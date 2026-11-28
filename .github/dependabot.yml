@@ -18,6 +18,13 @@ updates:
       - dependency-name: "serde_jcs"
         versions:
           - ">=0.4.0"
+      # uniffi 0.33 changes the FFI-generated bindings. The C# golden-parity
+      # lane fails when 0.32-generated bindings run against the 0.33 runtime
+      # metadata (PR #243 head, csharp-connect: GOLDEN PARITY FAIL). Keep
+      # 0.32.x until the binding migration is scheduled by hand.
+      - dependency-name: "uniffi"
+        versions:
+          - ">=0.33.0"
 
   # rust-gen declares its own [workspace], so it is outside the root members.
   - package-ecosystem: cargo

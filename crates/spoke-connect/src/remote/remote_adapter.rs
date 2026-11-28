@@ -77,7 +77,8 @@ use spoke_schemas::{
 use crate::cognition::WIRE_INVALID_INPUT;
 use crate::core::{
     check_response_correlation, derive_peer_id_from_ed25519_pubkey, dispatch_allowed,
-    is_allowlisted, sign_hello_ed25519, verify_hello_ed25519, CapabilityTokenProof, CoreError,
+    is_allowlisted, require_signed_negotiated_capabilities, sign_hello_ed25519,
+    verify_hello_ed25519, CapabilityTokenProof, CoreError,
     Correlation, EnvelopeAuthError, EnvelopeAuthErrorKind, InboundSequence, NonceStore,
     OutboundSequence, CAPABILITY_SPOKE_KNOWLEDGE_SCOPED,
 };
@@ -2312,16 +2313,15 @@ pub async fn connect_remote_adapter(
         }
 
         // 4. Bind the authenticated session and start the receive loop.
-        //    The negotiated capability set is the intersection of the two
-        //    authenticated hello manifests (mirror of TS
-        //    `negotiatedCapabilities`); the reverse-invoke dispatch gate
-        //    evaluates `tools.*` ops against it (frozen §3).
-        let negotiated: Vec<String> = local_manifest
-            .capabilities
-            .iter()
-            .filter(|cap| remote_manifest.capabilities.iter().any(|remote| remote == *cap))
-            .cloned()
-            .collect();
+        //    The signed `negotiated_capabilities` is the authority: reject an
+        //    empty set or any member the dialer did not negotiate, then bind
+        //    the signed value instead of recomputing it (frozen §3).
+        let negotiated = require_signed_negotiated_capabilities(
+            &session_doc.negotiated_capabilities,
+            &local_manifest.capabilities,
+            &remote_manifest.capabilities,
+        )
+        .map_err(|error| RemoteAdapterError::Handshake(error.to_string()))?;
         adapter.establish(
             EstablishedSession {
                 session_id: session_doc.session_id.to_string(),
@@ -2621,6 +2621,149 @@ mod tests {
             }
         }
         adapter.close();
+        host.close();
+    }
+
+    fn capability_manifest(host_id: &str, capabilities: &[&str]) -> HostCapabilityManifest {
+        serde_json::from_value(json!({
+            "schema_version": 1,
+            "host_id": host_id,
+            "roles": ["data-store"],
+            "capabilities": capabilities,
+            "namespaces": ["world_a"],
+            "extensions": {},
+        }))
+        .expect("valid manifest")
+    }
+
+    async fn spoof_dial(signed: Vec<String>) -> Option<RemoteAdapterError> {
+        let pair = loopback_transport_pair();
+        let host_seed = [0x11u8; 32];
+        let client_seed = [0x22u8; 32];
+        let host_pubkey = ed25519_dalek::SigningKey::from_bytes(&host_seed)
+            .verifying_key()
+            .to_bytes();
+        let host_peer = derive_peer_id_from_ed25519_pubkey(&host_pubkey);
+        let host_peer_for_dial = host_peer.clone();
+        let hello_nonce = crate::hello::generate_nonce().expect("hello nonce");
+        let host_manifest =
+            capability_manifest("spoof-host", &["spoke-baseline", "spoke-knowledge"]);
+
+        let server: Arc<dyn Transport> = Arc::new(pair.server);
+        let spoof = Arc::clone(&server);
+        tokio::spawn(async move {
+            let bytes = spoof.recv().await.expect("client hello");
+            let hello: ConnectHello = serde_json::from_slice(&bytes).expect("hello decode");
+            let responder_hello = sign_hello_ed25519(
+                &host_seed,
+                &hello_nonce,
+                &connect_manifest(&host_manifest),
+                Some(hello.nonce.as_str()),
+            )
+            .expect("hello sign");
+            spoof
+                .send(&serde_json::to_vec(&responder_hello).expect("hello bytes"))
+                .await
+                .expect("hello send");
+            let snapshot = crate::core::authenticate_session(
+                &host_seed,
+                &crate::core::SessionSignInput {
+                    session_id: "spoof-session-0001".to_string(),
+                    initiator_peer_id: hello.peer_id.as_str().to_string(),
+                    responder_peer_id: host_peer.clone(),
+                    opened_at: chrono::Utc::now(),
+                    negotiated_capabilities: signed,
+                    initial_sequence: 0,
+                },
+                HashMap::new(),
+            )
+            .expect("snapshot sign");
+            spoof
+                .send(&serde_json::to_vec(&snapshot).expect("snapshot bytes"))
+                .await
+                .expect("snapshot send");
+            let _ = spoof.recv().await;
+        });
+
+        connect_remote_adapter(RemoteAdapterOptions {
+            transport: Arc::new(pair.client),
+            local_identity: RemoteIdentity { seed: client_seed },
+            local_manifest: capability_manifest("spoof-client", &["spoke-baseline"]),
+            remote_pubkey: host_pubkey,
+            allowlist: vec![host_peer_for_dial],
+            invoke_timeout_ms: None,
+            capability_token: None,
+        })
+        .await
+        .err()
+    }
+
+    #[tokio::test]
+    async fn dialer_rejects_a_signed_capability_outside_the_intersection() {
+        let error = spoof_dial(vec![
+            "spoke-baseline".to_string(),
+            "l2-computable".to_string(),
+        ])
+        .await
+        .expect("dial must fail closed");
+        assert!(error.to_string().contains("was not negotiated"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn dialer_rejects_an_empty_signed_set() {
+        let error = spoof_dial(Vec::new()).await.expect("dial must fail closed");
+        assert!(
+            error
+                .to_string()
+                .contains("signed negotiated capabilities empty"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn disjoint_manifests_fail_the_responder_handshake_closed() {
+        use crate::remote::responder::{connect_responder, ConnectResponderOptions};
+
+        let pair = loopback_transport_pair();
+        let host_seed = [0x11u8; 32];
+        let client_seed = [0x22u8; 32];
+        let host_pubkey = ed25519_dalek::SigningKey::from_bytes(&host_seed)
+            .verifying_key()
+            .to_bytes();
+        let client_pubkey = ed25519_dalek::SigningKey::from_bytes(&client_seed)
+            .verifying_key()
+            .to_bytes();
+        let host_peer = derive_peer_id_from_ed25519_pubkey(&host_pubkey);
+        let client_peer = derive_peer_id_from_ed25519_pubkey(&client_pubkey);
+
+        let host = connect_responder(ConnectResponderOptions {
+            transport: Arc::new(pair.server),
+            identity: RemoteIdentity { seed: host_seed },
+            manifest: capability_manifest("disjoint-host", &["spoke-history"]),
+            allowlist: vec![client_peer.clone()],
+            peer_keys: HashMap::from([(client_peer, client_pubkey)]),
+            ports: None,
+            invoke_timeout_ms: None,
+        })
+        .await;
+        let dial = connect_remote_adapter(RemoteAdapterOptions {
+            transport: Arc::new(pair.client),
+            local_identity: RemoteIdentity { seed: client_seed },
+            local_manifest: capability_manifest("disjoint-client", &["spoke-baseline"]),
+            remote_pubkey: host_pubkey,
+            allowlist: vec![host_peer],
+            invoke_timeout_ms: None,
+            capability_token: None,
+        })
+        .await;
+        assert!(dial.is_err(), "disjoint manifests must not establish");
+        let closed = tokio::time::timeout(Duration::from_secs(2), async {
+            while !matches!(host.state(), RemoteAdapterState::Closed) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        assert!(closed.is_ok(), "responder must close the handshake");
         host.close();
     }
 }

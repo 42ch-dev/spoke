@@ -31,6 +31,7 @@ pub(crate) mod jcs;
 mod nonce;
 mod peer_id;
 mod sequence;
+mod session;
 
 pub use allowlist::is_allowlisted;
 pub use capability_token::{
@@ -63,3 +64,7 @@ pub use hello_crypto::{sign_hello_ed25519, verify_hello_ed25519};
 pub use nonce::NonceStore;
 pub use peer_id::{derive_peer_id_from_ed25519_pubkey, ed25519_pubkey_from_peer_id};
 pub use sequence::{InboundSequence, OutboundSequence, MAX_SEQUENCE};
+pub use session::{
+    negotiated_capabilities, require_negotiated_capabilities,
+    require_signed_negotiated_capabilities,
+};

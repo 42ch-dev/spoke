@@ -156,7 +156,10 @@ import {
 import { CoreError } from "../core/error.js";
 import { signHelloEd25519, verifyHelloEd25519 } from "../core/hello.js";
 import { generateNonce, NonceStore } from "../core/nonce.js";
-import { negotiatedCapabilities, Session } from "../core/session.js";
+import {
+  requireSignedNegotiatedCapabilities,
+  Session,
+} from "../core/session.js";
 import { decodeJsonMessage, encodeJsonMessage } from "../framing.js";
 import { derivePeerIdFromEd25519Pubkey } from "../identity.js";
 import {
@@ -1717,7 +1720,8 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
           session_id: sessionDoc.session_id,
           initiator_peer_id: localPeerId,
           responder_peer_id: remotePeerId,
-          negotiated_capabilities: negotiatedCapabilities(
+          negotiated_capabilities: requireSignedNegotiatedCapabilities(
+            sessionDoc.negotiated_capabilities,
             localManifest.capabilities,
             remoteManifest.capabilities,
           ),

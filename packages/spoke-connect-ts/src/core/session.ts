@@ -48,6 +48,35 @@ export function requireNegotiatedCapabilities(
   return [first, ...rest];
 }
 
+/**
+ * The signed snapshot set a dialer may bind: non-empty and a subset of its
+ * own computed intersection. Returns the signed set so the caller binds the
+ * peer's value instead of recomputing it.
+ */
+export function requireSignedNegotiatedCapabilities(
+  signed: readonly string[],
+  local: readonly string[],
+  remote: readonly string[],
+): [string, ...string[]] {
+  const [first, ...rest] = signed;
+  if (first === undefined) {
+    throw new CoreError(
+      "handshake_failed",
+      "signed negotiated capabilities empty",
+    );
+  }
+  const agreed = new Set(negotiatedCapabilities(local, remote));
+  for (const capability of signed) {
+    if (!agreed.has(capability)) {
+      throw new CoreError(
+        "handshake_failed",
+        `signed capability ${capability} was not negotiated`,
+      );
+    }
+  }
+  return [first, ...rest];
+}
+
 export interface SessionOptions {
   session_id: string;
   initiator_peer_id: string;

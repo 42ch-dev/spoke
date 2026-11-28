@@ -39,12 +39,14 @@ async function startHandshakeServer(options: {
   seed: Uint8Array;
   peerId: string;
   onMessage: (socket: WebSocket, doc: unknown) => void;
+  signedCapabilities?: readonly string[];
 }): Promise<{
   port: number;
   connections: WebSocket[];
   close: () => Promise<void>;
 }> {
   const { seed: seedA, peerId: peerIdA, onMessage } = options;
+  const signedCapabilities = options.signedCapabilities ?? ["spoke-baseline"];
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   const port = await new Promise<number>((resolve, reject) => {
     server.once("error", reject);
@@ -85,7 +87,9 @@ async function startHandshakeServer(options: {
                   initiator_peer_id: doc.peer_id,
                   responder_peer_id: peerIdA,
                   opened_at: new Date().toISOString(),
-                  negotiated_capabilities: ["spoke-baseline"],
+                  negotiated_capabilities: [
+                    ...signedCapabilities,
+                  ] as [string, ...string[]],
                   initial_sequence: 0,
                 },
                 {},
@@ -619,4 +623,44 @@ describe("connectClient transport robustness", () => {
     15000,
   );
 
+  it.each<[string, string[], RegExp]>([
+    [
+      "a signed capability the client did not negotiate",
+      ["spoke-baseline", "l2-computable"],
+      /was not negotiated/,
+    ],
+    ["an empty signed set", [], /signed negotiated capabilities empty/],
+  ])("rejects the dial on %s", async (_label, signedCapabilities, error) => {
+    const seedA = seed(0xa0);
+    const seedB = seed(0x70);
+    const pubkeyA = getPublicKeyEd25519(seedA);
+    const peerIdA = derivePeerIdFromEd25519Pubkey(pubkeyA);
+    const server = await startHandshakeServer({
+      seed: seedA,
+      peerId: peerIdA,
+      onMessage: () => {},
+      signedCapabilities,
+    });
+    try {
+      await expect(
+        connectClient({
+          url: `ws://127.0.0.1:${server.port}`,
+          identity: { seed: seedB },
+          manifest: schemaConformantManifest(),
+          remotePubkey: pubkeyA,
+          allowlist: [peerIdA],
+          timeoutMs: 5000,
+        }),
+      ).rejects.toThrow(error);
+      const socket = server.connections[0];
+      if (socket.readyState !== WebSocket.CLOSED) {
+        await new Promise<void>((resolve) =>
+          socket.once("close", () => resolve()),
+        );
+      }
+    } finally {
+      for (const c of server.connections) c.close();
+      await server.close();
+    }
+  }, 15000);
 });

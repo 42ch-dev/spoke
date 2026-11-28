@@ -53,6 +53,7 @@ export { signHelloEd25519, verifyHelloEd25519 } from "./hello.js";
 export {
   negotiatedCapabilities,
   requireNegotiatedCapabilities,
+  requireSignedNegotiatedCapabilities,
   Session,
 } from "./session.js";
 export type { SessionOptions } from "./session.js";

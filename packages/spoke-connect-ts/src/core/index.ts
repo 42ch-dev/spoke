@@ -50,5 +50,9 @@ export {
 export { generateNonce, NonceStore } from "./nonce.js";
 export { isAllowlisted } from "./allowlist.js";
 export { signHelloEd25519, verifyHelloEd25519 } from "./hello.js";
-export { negotiatedCapabilities, Session } from "./session.js";
+export {
+  negotiatedCapabilities,
+  requireNegotiatedCapabilities,
+  Session,
+} from "./session.js";
 export type { SessionOptions } from "./session.js";

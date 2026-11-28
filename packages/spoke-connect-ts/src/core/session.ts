@@ -16,6 +16,7 @@
  */
 
 import { dispatchAllowed as coreDispatchAllowed } from "./dispatch.js";
+import { CoreError } from "./error.js";
 import { InboundSequence, OutboundSequence } from "./sequence.js";
 
 /** Intersection (agreed subset) of two hosts' capability lists, in local order. */
@@ -25,6 +26,26 @@ export function negotiatedCapabilities(
 ): string[] {
   const remoteSet = new Set(remote);
   return local.filter((capability) => remoteSet.has(capability));
+}
+
+/**
+ * The agreed subset a session may be opened with: `negotiatedCapabilities`
+ * narrowed to a non-empty tuple, so a snapshot cannot sign an empty set.
+ * An empty intersection means the hosts agree on nothing — fail the
+ * handshake instead of inventing a capability neither side declared.
+ */
+export function requireNegotiatedCapabilities(
+  local: readonly string[],
+  remote: readonly string[],
+): [string, ...string[]] {
+  const [first, ...rest] = negotiatedCapabilities(local, remote);
+  if (first === undefined) {
+    throw new CoreError(
+      "handshake_failed",
+      "negotiated capabilities empty: local and remote manifests share no capability",
+    );
+  }
+  return [first, ...rest];
 }
 
 export interface SessionOptions {

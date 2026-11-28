@@ -927,6 +927,7 @@ describe("history serving over the loopback responder", () => {
     const service = new HistoryPortService(port, admission());
     const host = await dialHistoryHost({
       clientCapabilities: ["spoke-baseline"],
+      hostCapabilities: ["spoke-baseline", "spoke-history"],
       ports: { asHistory: () => service },
     });
     try {

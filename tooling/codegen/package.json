@@ -9,7 +9,7 @@
     "codegen": "node src/run.mjs"
   },
   "dependencies": {
-    "@apidevtools/json-schema-ref-parser": "^16.0.8",
+    "@apidevtools/json-schema-ref-parser": "^16.1.1",
     "glob": "^14.0.6",
     "json-schema-to-typescript": "^16.0.0"
   }

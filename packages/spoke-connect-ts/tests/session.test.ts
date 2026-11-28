@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { negotiatedCapabilities, Session } from "../src/core/session.js";
+import {
+  negotiatedCapabilities,
+  requireNegotiatedCapabilities,
+  requireSignedNegotiatedCapabilities,
+  Session,
+} from "../src/core/session.js";
 
 function baselineSession(): Session {
   return new Session({
@@ -72,5 +77,83 @@ describe("negotiatedCapabilities (agreed subset)", () => {
   it("is empty when the sets are disjoint", () => {
     expect(negotiatedCapabilities(["l2-computable"], ["spoke-baseline"])).toEqual([]);
     expect(negotiatedCapabilities([], ["spoke-baseline"])).toEqual([]);
+  });
+});
+
+describe("requireNegotiatedCapabilities (fail closed)", () => {
+  it("returns the non-empty intersection", () => {
+    expect(
+      requireNegotiatedCapabilities(
+        ["spoke-baseline", "l2-computable"],
+        ["spoke-baseline"],
+      ),
+    ).toEqual(["spoke-baseline"]);
+  });
+
+  it("throws handshake_failed on an empty intersection", () => {
+    expect(() =>
+      requireNegotiatedCapabilities(["l2-computable"], ["spoke-baseline"]),
+    ).toThrowError(expect.objectContaining({ code: "handshake_failed" }));
+    expect(() => requireNegotiatedCapabilities([], [])).toThrowError(
+      expect.objectContaining({ code: "handshake_failed" }),
+    );
+  });
+});
+
+describe("requireSignedNegotiatedCapabilities (signed set is the gate)", () => {
+  it("binds the signed set unchanged", () => {
+    expect(
+      requireSignedNegotiatedCapabilities(
+        ["spoke-baseline"],
+        ["spoke-baseline", "spoke-knowledge"],
+        ["spoke-baseline"],
+      ),
+    ).toEqual(["spoke-baseline"]);
+  });
+
+  it("rejects an empty signed set", () => {
+    expect(() =>
+      requireSignedNegotiatedCapabilities(
+        [],
+        ["spoke-baseline"],
+        ["spoke-baseline"],
+      ),
+    ).toThrowError(expect.objectContaining({ code: "handshake_failed" }));
+  });
+
+  it("rejects a signed capability outside the local intersection", () => {
+    expect(() =>
+      requireSignedNegotiatedCapabilities(
+        ["spoke-baseline", "l2-computable"],
+        ["spoke-baseline"],
+        ["spoke-baseline"],
+      ),
+    ).toThrowError(expect.objectContaining({ code: "handshake_failed" }));
+  });
+
+  it("binds a smaller signed set instead of the intersection", () => {
+    const bound = requireSignedNegotiatedCapabilities(
+      ["spoke-baseline"],
+      ["spoke-baseline", "l2-computable"],
+      ["spoke-baseline", "l2-computable"],
+    );
+    const session = new Session({
+      session_id: "sess-1",
+      initiator_peer_id: "peer-b",
+      responder_peer_id: "peer-a",
+      negotiated_capabilities: bound,
+    });
+    expect(session.dispatchAllowed("compute")).toBe(false);
+    expect(session.dispatchAllowed("check")).toBe(true);
+  });
+
+  it("rejects a signed set that omits spoke-connect declared by both peers", () => {
+    expect(() =>
+      requireSignedNegotiatedCapabilities(
+        ["spoke-baseline"],
+        ["spoke-connect", "spoke-baseline"],
+        ["spoke-connect", "spoke-baseline"],
+      ),
+    ).toThrowError(expect.objectContaining({ code: "handshake_failed" }));
   });
 });

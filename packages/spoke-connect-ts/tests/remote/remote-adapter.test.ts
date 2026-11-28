@@ -913,7 +913,7 @@ describe("RemoteAdapter loopback interop", () => {
       const noBaseline: HostCapabilityManifest = {
         ...schemaConformantManifest(),
         host_id: "test-client",
-        capabilities: ["l2-computable"],
+        capabilities: ["spoke-baseline"],
       };
       const { client, host } = await dial(hostAdapter, {
         clientManifest: noBaseline,
@@ -1820,6 +1820,45 @@ describe("RemoteAdapter loopback interop", () => {
     },
     15000,
   );
+
+  it.each<[string, string[], RegExp]>([
+    [
+      "a signed capability outside the local intersection",
+      ["spoke-baseline", "l2-computable"],
+      /was not negotiated/,
+    ],
+    ["an empty signed set", [], /signed negotiated capabilities empty/],
+  ])("rejects the dial on %s", async (_label, signedCapabilities, error) => {
+    const hostAdapter = ToyWorldAdapter.withCommittedFixtures();
+    const pair = loopbackTransportPair();
+    const clientSeed = seed(0x10);
+    const hostSeed = seed(0xa0);
+    const host = await startLoopbackHost({
+      transport: pair.server,
+      seed: hostSeed,
+      clientPubkey: getPublicKeyEd25519(clientSeed),
+      allowlist: [
+        derivePeerIdFromEd25519Pubkey(getPublicKeyEd25519(clientSeed)),
+      ],
+      adapter: hostAdapter,
+      signedCapabilities,
+    });
+    try {
+      await expect(
+        connectRemoteAdapter({
+          transport: pair.client,
+          localIdentity: { seed: clientSeed },
+          localManifest: clientManifest(),
+          remotePubkey: getPublicKeyEd25519(hostSeed),
+          allowlist: [
+            derivePeerIdFromEd25519Pubkey(getPublicKeyEd25519(hostSeed)),
+          ],
+        }),
+      ).rejects.toThrow(error);
+    } finally {
+      host.close();
+    }
+  }, 15000);
 });
 
 function sampleExtractRequestAdapter(runId = "run-adapter-ke"): ExtractRequest {

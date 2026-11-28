@@ -61,7 +61,7 @@ import {
 import { CoreError } from "../core/error.js";
 import { signHelloEd25519, verifyHelloEd25519 } from "../core/hello.js";
 import { generateNonce, NonceStore } from "../core/nonce.js";
-import { negotiatedCapabilities, Session } from "../core/session.js";
+import { requireNegotiatedCapabilities, Session } from "../core/session.js";
 import { decodeJsonMessage, encodeJsonMessage } from "../framing.js";
 import { derivePeerIdFromEd25519Pubkey } from "../identity.js";
 import {
@@ -1199,14 +1199,16 @@ export class ConnectResponder {
     this.#clientPubkey = clientPubkey;
     this.#remoteManifestInternal = helloDoc.host;
 
+    const agreed = requireNegotiatedCapabilities(
+      this.#manifest.capabilities,
+      helloDoc.host.capabilities,
+    );
+
     const session = new Session({
       session_id: `${SESSION_ID_PREFIX}${clientPeerId}`,
       initiator_peer_id: clientPeerId,
       responder_peer_id: responderPeerId,
-      negotiated_capabilities: negotiatedCapabilities(
-        this.#manifest.capabilities,
-        helloDoc.host.capabilities,
-      ),
+      negotiated_capabilities: agreed,
     });
     this.#session = session;
 
@@ -1223,10 +1225,7 @@ export class ConnectResponder {
       initiator_peer_id: clientPeerId,
       responder_peer_id: responderPeerId,
       opened_at: new Date().toISOString(),
-      negotiated_capabilities:
-        session.negotiated_capabilities.length > 0
-          ? (session.negotiated_capabilities as [string, ...string[]])
-          : (["spoke-baseline"] as [string, ...string[]]),
+      negotiated_capabilities: agreed,
       initial_sequence: 0,
     });
     await this.#sendEnvelope(snapshot);

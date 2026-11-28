@@ -31,6 +31,7 @@ pub(crate) mod jcs;
 mod nonce;
 mod peer_id;
 mod sequence;
+mod session;
 
 pub use allowlist::is_allowlisted;
 pub use capability_token::{
@@ -42,7 +43,8 @@ pub use dispatch::{
     capability_satisfies, cognition_requirement_field, cognition_requirement_present,
     dispatch_allowed, required_capability, reserved_prefix_op, token_authorizes_op,
     CAPABILITY_KE_EXTRACTION, CAPABILITY_KE_OWNERSHIP, CAPABILITY_L2_COMPUTABLE,
-    CAPABILITY_SPOKE_BASELINE, CAPABILITY_SPOKE_COGNITION, CAPABILITY_SPOKE_HISTORY,
+    CAPABILITY_SPOKE_BASELINE, CAPABILITY_SPOKE_COGNITION, CAPABILITY_SPOKE_CONNECT,
+    CAPABILITY_SPOKE_HISTORY,
     CAPABILITY_SPOKE_JUDGMENT, CAPABILITY_SPOKE_KNOWLEDGE, CAPABILITY_SPOKE_KNOWLEDGE_ADOPTION,
     CAPABILITY_SPOKE_KNOWLEDGE_SCOPED, CAPABILITY_SPOKE_MEMORY,
     CAPABILITY_SPOKE_MEMORY_REFLECTION, CAPABILITY_SPOKE_MEMORY_TRANSFER,
@@ -63,3 +65,7 @@ pub use hello_crypto::{sign_hello_ed25519, verify_hello_ed25519};
 pub use nonce::NonceStore;
 pub use peer_id::{derive_peer_id_from_ed25519_pubkey, ed25519_pubkey_from_peer_id};
 pub use sequence::{InboundSequence, OutboundSequence, MAX_SEQUENCE};
+pub use session::{
+    negotiated_capabilities, require_negotiated_capabilities,
+    require_signed_negotiated_capabilities,
+};

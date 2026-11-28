@@ -3512,7 +3512,10 @@ mod remote_adapter_ffi_tests {
             InvokeParityCase {
                 label: "dispatch_deny_op_unsupported",
                 dial: || DialOptions {
-                    client_manifest: Some(manifest("test-client", &["l2-computable"])),
+                    // No spoke-knowledge ⇒ negotiated set is
+                    // ["spoke-baseline"] ⇒ the host dispatch gate denies
+                    // the knowledge op.
+                    client_manifest: Some(manifest("test-client", &["spoke-baseline"])),
                     ..Default::default()
                 },
                 fresh_pair: false,
@@ -6236,7 +6239,13 @@ mod multi_peer_router_ffi_tests {
             local_identity: RemoteIdentity {
                 seed: seed_client(),
             },
-            local_manifest: manifest("test-client", &["spoke-baseline", "spoke-knowledge"]),
+            // Every family the fixtures advertise, so each peer's
+            // intersection is non-empty; peer selection still reads each
+            // hello's own capabilities.
+            local_manifest: manifest(
+                "test-client",
+                &["spoke-baseline", "spoke-knowledge", "l2-computable"],
+            ),
             remote_pubkey: host_pubkey,
             allowlist: vec![peer_id_host],
             invoke_timeout_ms: None,

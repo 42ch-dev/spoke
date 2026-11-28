@@ -33,7 +33,7 @@ import {
 import { CoreError } from "../../src/core/error.js";
 import { signHelloEd25519, verifyHelloEd25519 } from "../../src/core/hello.js";
 import { generateNonce, NonceStore } from "../../src/core/nonce.js";
-import { negotiatedCapabilities, Session } from "../../src/core/session.js";
+import { requireNegotiatedCapabilities, Session } from "../../src/core/session.js";
 import { decodeJsonMessage, encodeJsonMessage } from "../../src/framing.js";
 import { derivePeerIdFromEd25519Pubkey } from "../../src/identity.js";
 import {
@@ -313,14 +313,15 @@ export async function startMinimalResponder(
     }
     stats.hellosVerified += 1;
 
+    const agreed = requireNegotiatedCapabilities(
+      manifest.capabilities,
+      helloDoc.host.capabilities,
+    );
     session = new Session({
       session_id: SESSION_ID,
       initiator_peer_id: clientPeerId,
       responder_peer_id: responderPeerId,
-      negotiated_capabilities: negotiatedCapabilities(
-        manifest.capabilities,
-        helloDoc.host.capabilities,
-      ),
+      negotiated_capabilities: agreed,
     });
 
     sendEnvelope(
@@ -333,10 +334,7 @@ export async function startMinimalResponder(
         initiator_peer_id: clientPeerId,
         responder_peer_id: responderPeerId,
         opened_at: new Date().toISOString(),
-        negotiated_capabilities:
-          session.negotiated_capabilities.length > 0
-            ? (session.negotiated_capabilities as [string, ...string[]])
-            : (["spoke-baseline"] as [string, ...string[]]),
+        negotiated_capabilities: agreed,
         initial_sequence: 0,
       },
       {},

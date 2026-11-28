@@ -12,6 +12,8 @@
 
 use serde_json::Value;
 
+/// Session-capability root: both peers declare it to join a connect session.
+pub const CAPABILITY_SPOKE_CONNECT: &str = "spoke-connect";
 /// Baseline capability: required by the baseline core ops.
 pub const CAPABILITY_SPOKE_BASELINE: &str = "spoke-baseline";
 /// Optional capability: required by the three remote knowledge ops.

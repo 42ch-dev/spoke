@@ -408,9 +408,10 @@ async fn fails_pending_invokes_with_session_closed_when_transport_closes_mid_fli
 #[tokio::test]
 async fn maps_host_dispatch_denials_to_capability_port_missing() {
     let host_adapter = ToyWorldAdapter::with_committed_fixtures();
-    // A client manifest without spoke-baseline ⇒ the negotiated set is empty
-    // ⇒ the host's dispatch gate denies every port.* op.
-    let no_baseline = manifest("test-client", &["l2-computable"]);
+    // A client manifest without spoke-knowledge ⇒ the negotiated set is
+    // `["spoke-baseline"]` ⇒ the host's dispatch gate denies every
+    // knowledge op.
+    let no_baseline = manifest("test-client", &["spoke-baseline"]);
     let (client, host) = dial(
         host_adapter,
         DialOptions {
@@ -1583,9 +1584,13 @@ async fn dial_peer(
         local_identity: RemoteIdentity {
             seed: seed_client(),
         },
-        // The knowledge catalogue is served by every fixture host, so the
-        // client hello carries the flag too (negotiation is the intersection).
-        local_manifest: manifest("test-client", &["spoke-baseline", "spoke-knowledge"]),
+        // The client declares every family so each peer's intersection is
+        // non-empty; peer selection still reads each hello's own
+        // capabilities (the intersection only gates serving).
+        local_manifest: manifest(
+            "test-client",
+            &["spoke-baseline", "spoke-knowledge", "l2-computable"],
+        ),
         remote_pubkey: host_pubkey,
         allowlist: vec![peer_id_host],
         invoke_timeout_ms: None,
@@ -3699,40 +3704,40 @@ async fn responder_registration_last_wins_replaces_the_registered_handler() {
 }
 
 #[tokio::test]
-async fn responder_still_establishes_on_an_empty_capabilities_intersection() {
-    // Disjoint capability sets: the negotiated intersection is empty, so
-    // the responder's signed session snapshot must fall back to
-    // `["spoke-baseline"]` (wire minItems 1). The dialer computes its own
-    // intersection for gating, so the fallback has no authorization impact —
-    // the dial must simply establish.
-    let client_only: HostCapabilityManifest = serde_json::from_value(json!({
-        "schema_version": 1,
-        "host_id": "test-client",
-        "roles": ["data-store"],
-        "capabilities": ["client-only-capability"],
-        "namespaces": ["toy_world"],
-        "extensions": {},
-    }))
-    .expect("valid manifest");
-    let responder_only: HostCapabilityManifest = serde_json::from_value(json!({
-        "schema_version": 1,
-        "host_id": "test-responder",
-        "roles": ["data-store"],
-        "capabilities": ["responder-only-capability"],
-        "namespaces": ["toy_world"],
-        "extensions": {},
-    }))
-    .expect("valid manifest");
-    let (responder, client, _pair) = dial_with_responder(ResponderDialOptions {
-        client_manifest: Some(client_only),
-        responder_manifest: Some(responder_only),
-        ..ResponderDialOptions::default()
+async fn responder_fails_closed_on_an_empty_capabilities_intersection() {
+    // Disjoint capability sets: the responder cannot sign a non-empty
+    // negotiated set, so the handshake fails closed — the dial is rejected
+    // and the responder closes instead of fabricating a capability.
+    let pair = loopback_transport_pair();
+    let peer_id_client = derive_peer_id_from_ed25519_pubkey(&pubkey_client());
+    let peer_id_responder = derive_peer_id_from_ed25519_pubkey(&pubkey_host());
+    let responder = connect_responder(ConnectResponderOptions {
+        transport: Arc::new(pair.server.clone()),
+        identity: RemoteIdentity { seed: seed_host() },
+        manifest: manifest("test-responder", &["responder-only-capability"]),
+        allowlist: vec![peer_id_client.clone()],
+        peer_keys: HashMap::from([(peer_id_client, pubkey_client())]),
+        ports: None,
+        invoke_timeout_ms: None,
     })
     .await;
-    assert_eq!(responder.state(), RemoteAdapterState::Established);
-    assert_eq!(client.state(), RemoteAdapterState::Established);
-    assert_eq!(responder.session_id(), client.session_id());
-    client.close();
+    let dial = connect_remote_adapter(RemoteAdapterOptions {
+        transport: Arc::new(pair.client.clone()),
+        local_identity: RemoteIdentity { seed: seed_client() },
+        local_manifest: manifest("test-client", &["client-only-capability"]),
+        remote_pubkey: pubkey_host(),
+        allowlist: vec![peer_id_responder],
+        invoke_timeout_ms: None,
+        capability_token: None,
+    })
+    .await;
+    assert!(dial.is_err(), "empty intersection must fail the dial closed");
+    until_state(
+        || responder.state(),
+        RemoteAdapterState::Closed,
+        "responder",
+    )
+    .await;
     responder.close();
 }
 

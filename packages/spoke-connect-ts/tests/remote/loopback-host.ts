@@ -46,7 +46,7 @@ import {
 } from "../../src/core/envelope-auth.js";
 import { signHelloEd25519, verifyHelloEd25519 } from "../../src/core/hello.js";
 import { generateNonce, NonceStore } from "../../src/core/nonce.js";
-import { negotiatedCapabilities, Session } from "../../src/core/session.js";
+import { requireNegotiatedCapabilities, Session } from "../../src/core/session.js";
 import { decodeJsonMessage, encodeJsonMessage } from "../../src/framing.js";
 import { schemaConformantManifest } from "../fixtures/golden.js";
 import { derivePeerIdFromEd25519Pubkey } from "../../src/identity.js";
@@ -83,6 +83,11 @@ export interface LoopbackHostOptions {
   allowlist: readonly string[];
   adapter: BaselinePorts;
   hostManifest?: HostCapabilityManifest;
+  /**
+   * Hostile-host injection: sign this set instead of the computed
+   * intersection, so a dialer's rejection path can be exercised.
+   */
+  signedCapabilities?: readonly string[];
   /**
    * Product `op_capability_requirements` map (contract §5.1). Ops not
    * listed fall back to the core table; unknown ops are denied. Defaults to
@@ -393,14 +398,18 @@ type GateResult =
     }
     stats.hellosVerified += 1;
 
+    const agreed: [string, ...string[]] =
+      options.signedCapabilities !== undefined
+        ? ([...options.signedCapabilities] as [string, ...string[]])
+        : requireNegotiatedCapabilities(
+            hostManifest.capabilities,
+            helloDoc.host.capabilities,
+          );
     session = new Session({
       session_id: SESSION_ID,
       initiator_peer_id: clientPeerId,
       responder_peer_id: hostPeerId,
-      negotiated_capabilities: negotiatedCapabilities(
-        hostManifest.capabilities,
-        helloDoc.host.capabilities,
-      ),
+      negotiated_capabilities: agreed,
     });
 
     sendEnvelope(
@@ -421,10 +430,7 @@ type GateResult =
         initiator_peer_id: clientPeerId,
         responder_peer_id: hostPeerId,
         opened_at: new Date().toISOString(),
-        negotiated_capabilities:
-          session.negotiated_capabilities.length > 0
-            ? (session.negotiated_capabilities as [string, ...string[]])
-            : (["spoke-baseline"] as [string, ...string[]]),
+        negotiated_capabilities: agreed,
         initial_sequence: 0,
       },
       {},

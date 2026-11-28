@@ -33,6 +33,7 @@ export {
   CAPABILITY_L2_COMPUTABLE,
   CAPABILITY_SPOKE_BASELINE,
   CAPABILITY_SPOKE_COGNITION,
+  CAPABILITY_SPOKE_CONNECT,
   CAPABILITY_SPOKE_HISTORY,
   CAPABILITY_SPOKE_JUDGMENT,
   CAPABILITY_SPOKE_KNOWLEDGE_ADOPTION,
@@ -50,5 +51,10 @@ export {
 export { generateNonce, NonceStore } from "./nonce.js";
 export { isAllowlisted } from "./allowlist.js";
 export { signHelloEd25519, verifyHelloEd25519 } from "./hello.js";
-export { negotiatedCapabilities, Session } from "./session.js";
+export {
+  negotiatedCapabilities,
+  requireNegotiatedCapabilities,
+  requireSignedNegotiatedCapabilities,
+  Session,
+} from "./session.js";
 export type { SessionOptions } from "./session.js";

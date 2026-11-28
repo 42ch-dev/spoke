@@ -24,7 +24,8 @@ use crate::cognition::{unsupported_cognition_requirement, WIRE_INVALID_INPUT};
 use crate::core::{
     authenticate_invoke_request, authenticate_invoke_response_with_op, authenticate_session,
     check_response_correlation, cognition_requirement_present, derive_peer_id_from_ed25519_pubkey,
-    is_allowlisted, required_capability, sign_hello_ed25519, verify_hello_ed25519,
+    is_allowlisted, negotiated_capabilities, require_negotiated_capabilities,
+    required_capability, sign_hello_ed25519, verify_hello_ed25519,
     verify_invoke_request_auth, verify_invoke_response_auth_with_op, Correlation,
     EnvelopeAuthError, InboundSequence, InvokeRequestSignInput, InvokeResponseSignInput,
     NonceStore, OutboundSequence, SessionSignInput, CAPABILITY_KE_OWNERSHIP,
@@ -58,19 +59,6 @@ const SESSION_ID_PREFIX: &str = "connect-responder-session-";
 /// Session-lifecycle labels (frozen contract §4 labels; identical to
 /// [`crate::remote::RemoteAdapterState`] — one state vocabulary).
 pub type ConnectResponderState = crate::remote::RemoteAdapterState;
-
-/// The agreed capability subset of the two signed hellos: the plain
-/// intersection in local-manifest order (mirror of the TS
-/// `negotiatedCapabilities`). One family, no aliasing — a legacy flag carries
-/// no authority here, so `spoke-cognition` appears only when both sides
-/// declare it.
-fn negotiated_capabilities(local: &[String], remote: &[String]) -> Vec<String> {
-    local
-        .iter()
-        .filter(|cap| remote.iter().any(|advertised| advertised == *cap))
-        .cloned()
-        .collect()
-}
 
 /// Optional-family op → required face probe (D4 catalogue). Serving order
 /// is gate → probe → serve/deny: after the capability gate passes, the
@@ -1329,8 +1317,11 @@ impl ConnectResponder {
             serde_json::from_value(serde_json::to_value(&wire).expect("hello host serializes"))
                 .map_err(|error| format!("dialer hello host decode failed: {error}"))?
         };
-        let negotiated: Vec<String> =
-            negotiated_capabilities(&self.manifest.capabilities, &remote_manifest.capabilities);
+        let negotiated = require_negotiated_capabilities(
+            &self.manifest.capabilities,
+            &remote_manifest.capabilities,
+        )
+        .map_err(|error| error.to_string())?;
 
         *self.session.lock().expect("session lock") = Some(ResponderSession {
             session_id: format!("{SESSION_ID_PREFIX}{derived_client_peer_id}"),
@@ -1360,11 +1351,8 @@ impl ConnectResponder {
             .map_err(|error| error.to_string())?;
         // The session snapshot is signed with the responder identity
         // (`spoke-connect-session-jcs-v1`) — the dialer verifies it against
-        // this responder's hello public key. The wire snapshot requires ≥1
-        // negotiated capability; the dialer derives its own set from the
-        // hellos, so the fallback only covers a degenerate
-        // empty-intersection dial (carried-over demo behavior, no
-        // authorization impact).
+        // this responder's hello public key. The signed set is the session's
+        // negotiated set, and it is the dispatch gate for both peers.
         let snapshot = authenticate_session(
             &self.local_secret,
             &SessionSignInput {
@@ -1372,11 +1360,7 @@ impl ConnectResponder {
                 initiator_peer_id: derived_client_peer_id,
                 responder_peer_id,
                 opened_at: chrono::Utc::now(),
-                negotiated_capabilities: if negotiated.is_empty() {
-                    vec!["spoke-baseline".to_owned()]
-                } else {
-                    negotiated
-                },
+                negotiated_capabilities: negotiated,
                 initial_sequence: 0,
             },
             HashMap::new(),

@@ -1311,7 +1311,7 @@ describe("connectResponder forward tool serving", () => {
 
 describe("connectResponder carried-over demo behaviors", () => {
   it(
-    "still establishes on an empty capabilities intersection (snapshot fallback)",
+    "fails closed on an empty capabilities intersection (no snapshot)",
     async () => {
       const clientOnly: HostCapabilityManifest = {
         ...schemaConformantManifest(),
@@ -1325,16 +1325,36 @@ describe("connectResponder carried-over demo behaviors", () => {
         namespaces: ["toy_world"],
         capabilities: ["responder-only-capability"],
       };
-      const { responder, client } = await dialWithResponder({
-        clientManifest: clientOnly,
-        responderManifest: responderOnly,
+      const seedResponder = seed(0xa0);
+      const seedClient = seed(0x10);
+      const pubkeyResponder = getPublicKeyEd25519(seedResponder);
+      const pubkeyClient = getPublicKeyEd25519(seedClient);
+      const peerIdResponder = derivePeerIdFromEd25519Pubkey(pubkeyResponder);
+      const peerIdClient = derivePeerIdFromEd25519Pubkey(pubkeyClient);
+      const pair = loopbackTransportPair();
+      const sent: Record<string, unknown>[] = [];
+      const responder = await connectResponder({
+        transport: sentCapture(sent)(pair.server),
+        identity: { seed: seedResponder },
+        manifest: responderOnly,
+        allowlist: [peerIdClient],
+        peerKeys: { [peerIdClient]: pubkeyClient },
       });
       try {
-        expect(responder.state).toBe("Established");
-        expect(client.state).toBe("Established");
-        expect(responder.sessionId).toBe(client.sessionId);
+        await expect(
+          connectRemoteAdapter({
+            transport: pair.client,
+            localIdentity: { seed: seedClient },
+            localManifest: clientOnly,
+            remotePubkey: pubkeyResponder,
+            allowlist: [peerIdResponder],
+          }),
+        ).rejects.toThrow();
+        await untilState(responder, "Closed", "responder");
+        expect(
+          sent.filter((frame) => "negotiated_capabilities" in frame),
+        ).toEqual([]);
       } finally {
-        client.close();
         responder.close();
       }
     },

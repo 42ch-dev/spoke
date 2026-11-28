@@ -9,6 +9,15 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    ignore:
+      # serde_jcs 0.4 changes the accepted signed-integer set, which breaks the
+      # envelope_auth signing contract (5 tests in
+      # crates/spoke-connect/src/core/envelope_auth.rs). Keep 0.3.x until
+      # spoke-connect adapts the contract; that is a breaking wire change and an
+      # owner decision, not a dependency bump.
+      - dependency-name: "serde_jcs"
+        versions:
+          - ">=0.4.0"
 
   # rust-gen declares its own [workspace], so it is outside the root members.
   - package-ecosystem: cargo

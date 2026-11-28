@@ -13,6 +13,9 @@
  * manifest alone and not unsigned hello `extensions`.
  */
 
+/** Session-capability root: both peers declare it to join a connect session. */
+export const CAPABILITY_SPOKE_CONNECT = "spoke-connect";
+
 /** Baseline capability: required by the baseline core ops. */
 export const CAPABILITY_SPOKE_BASELINE = "spoke-baseline";
 

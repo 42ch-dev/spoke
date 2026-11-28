@@ -51,6 +51,15 @@ pub fn require_signed_negotiated_capabilities(
             reason: format!("signed capability {capability} was not negotiated"),
         });
     }
+    let spoke_connect = crate::core::CAPABILITY_SPOKE_CONNECT;
+    if local.iter().any(|cap| cap == spoke_connect)
+        && remote.iter().any(|cap| cap == spoke_connect)
+        && !signed.iter().any(|cap| cap == spoke_connect)
+    {
+        return Err(CoreError::HandshakeFailed {
+            reason: "signed capability set omits spoke-connect declared by both peers".to_string(),
+        });
+    }
     Ok(signed.to_vec())
 }
 
@@ -117,6 +126,31 @@ mod tests {
                 &caps(&["spoke-baseline", "l2-computable"]),
                 &caps(&["spoke-baseline"]),
                 &caps(&["spoke-baseline"]),
+            ),
+            Err(CoreError::HandshakeFailed { .. })
+        ));
+    }
+
+    #[test]
+    fn require_signed_negotiated_capabilities_binds_a_smaller_signed_set() {
+        let bound = require_signed_negotiated_capabilities(
+            &caps(&["spoke-baseline"]),
+            &caps(&["spoke-baseline", "l2-computable"]),
+            &caps(&["spoke-baseline", "l2-computable"]),
+        )
+        .expect("signed subset binds");
+        assert_eq!(bound, caps(&["spoke-baseline"]));
+        assert!(!crate::core::dispatch_allowed("compute", &bound));
+        assert!(crate::core::dispatch_allowed("check", &bound));
+    }
+
+    #[test]
+    fn require_signed_negotiated_capabilities_rejects_a_missing_spoke_connect() {
+        assert!(matches!(
+            require_signed_negotiated_capabilities(
+                &caps(&["spoke-baseline"]),
+                &caps(&["spoke-connect", "spoke-baseline"]),
+                &caps(&["spoke-connect", "spoke-baseline"]),
             ),
             Err(CoreError::HandshakeFailed { .. })
         ));

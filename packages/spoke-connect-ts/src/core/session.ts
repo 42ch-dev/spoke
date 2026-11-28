@@ -15,7 +15,10 @@
  * includes `spoke-connect` only when both declare it).
  */
 
-import { dispatchAllowed as coreDispatchAllowed } from "./dispatch.js";
+import {
+  CAPABILITY_SPOKE_CONNECT,
+  dispatchAllowed as coreDispatchAllowed,
+} from "./dispatch.js";
 import { CoreError } from "./error.js";
 import { InboundSequence, OutboundSequence } from "./sequence.js";
 
@@ -73,6 +76,16 @@ export function requireSignedNegotiatedCapabilities(
         `signed capability ${capability} was not negotiated`,
       );
     }
+  }
+  if (
+    local.includes(CAPABILITY_SPOKE_CONNECT) &&
+    remote.includes(CAPABILITY_SPOKE_CONNECT) &&
+    !signed.includes(CAPABILITY_SPOKE_CONNECT)
+  ) {
+    throw new CoreError(
+      "handshake_failed",
+      "signed capability set omits spoke-connect declared by both peers",
+    );
   }
   return [first, ...rest];
 }

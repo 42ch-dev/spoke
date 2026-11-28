@@ -130,4 +130,30 @@ describe("requireSignedNegotiatedCapabilities (signed set is the gate)", () => {
       ),
     ).toThrowError(expect.objectContaining({ code: "handshake_failed" }));
   });
+
+  it("binds a smaller signed set instead of the intersection", () => {
+    const bound = requireSignedNegotiatedCapabilities(
+      ["spoke-baseline"],
+      ["spoke-baseline", "l2-computable"],
+      ["spoke-baseline", "l2-computable"],
+    );
+    const session = new Session({
+      session_id: "sess-1",
+      initiator_peer_id: "peer-b",
+      responder_peer_id: "peer-a",
+      negotiated_capabilities: bound,
+    });
+    expect(session.dispatchAllowed("compute")).toBe(false);
+    expect(session.dispatchAllowed("check")).toBe(true);
+  });
+
+  it("rejects a signed set that omits spoke-connect declared by both peers", () => {
+    expect(() =>
+      requireSignedNegotiatedCapabilities(
+        ["spoke-baseline"],
+        ["spoke-connect", "spoke-baseline"],
+        ["spoke-connect", "spoke-baseline"],
+      ),
+    ).toThrowError(expect.objectContaining({ code: "handshake_failed" }));
+  });
 });

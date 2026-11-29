@@ -11,8 +11,8 @@ use spoke_schemas::data::judgment::JudgmentEvidenceRef;
 use spoke_schemas::data::relation::Relation;
 use spoke_schemas::{ConnectSession, SchemaVersion};
 
-const VERSION_MAX: u64 = 9_007_199_254_740_991; // 2^53 - 1
-const REVISION_MAX: u64 = 9_007_199_254_740_992; // 2^53
+const VERSION_MAX: u64 = 9_007_199_254_740_991;
+const REVISION_MAX: u64 = 9_007_199_254_740_992;
 
 fn relation(revision: Option<u64>, created_at: Option<&str>) -> Value {
     let mut value = json!({

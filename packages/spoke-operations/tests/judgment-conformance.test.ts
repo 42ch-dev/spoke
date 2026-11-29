@@ -1,15 +1,4 @@
-/**
- * Judgment conformance corpus runner (spoke-judgment wire contract).
- *
- * Executes `fixtures/judgment-conformance/`: every `valid.json` envelope
- * must pass `validateJudgment`, every `refusals.json` case must reject
- * `INVALID_INPUT` with `details.field` equal to the case's exact logical
- * path, and every `canonical-parity.json` pair must canonicalize to the
- * case's expected RFC 8785 bytes. The Rust runner
- * (`crates/spoke-operations/tests/judgment_conformance.rs`) asserts the same
- * corpus, so shared `expected_canonical` strings make each vector a
- * cross-stack byte-parity check.
- */
+// see docs/reference/judgment.md
 
 import { readFileSync } from "node:fs";
 

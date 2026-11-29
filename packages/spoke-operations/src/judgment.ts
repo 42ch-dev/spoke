@@ -1,18 +1,4 @@
-/**
- * `spoke-judgment` envelope validation and canonical comparison (spoke-judgment
- * wire contract): `validateJudgment` checks the `Judgment` wire shape —
- * required fields, the closed `Judgment` / `JudgmentRef` / `verdict`
- * objects, positive-integer revisions, the `verdict` core, and reserved
- * `verdict.detail` member names. It is deterministic, performs no I/O, and
- * does NOT judge verdict truth, evidence existence or content correctness,
- * authorization, or product-specific `detail` shape.
- *
- * `judgmentsEqualCanonical` is the RFC 8785 comparison helper: two producers
- * of the same `Judgment` emit byte-identical canonical bytes, `verdict.detail`
- * and `extensions` included.
- *
- * Rust parity: `crates/spoke-operations/src/judgment.rs`.
- */
+// see docs/reference/judgment.md
 
 import canonicalize from "canonicalize";
 

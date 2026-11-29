@@ -63,7 +63,6 @@ const DEFAULT_ADMITTED_SCOPES = [SOURCE_SCOPE, DESTINATION_SCOPE];
 
 const PRINCIPAL: Principal = { principal_id: "prn_client", extensions: {} };
 
-// ── Scripted provider ─────────────────────────────────────────────────────
 
 type JsonObject = Record<string, unknown>;
 
@@ -432,7 +431,6 @@ function fixtureScopedStore(state: FixtureState) {
   };
 }
 
-// ── Loopback dial ─────────────────────────────────────────────────────────
 
 interface DialedAdoptionHost {
   client: RemoteAdapter;
@@ -481,7 +479,6 @@ async function dialAdoptionHost(options: {
   };
 }
 
-// ── Step execution ────────────────────────────────────────────────────────
 
 type StepOutcome =
   | { kind: "value"; value: unknown }
@@ -558,7 +555,6 @@ async function runStep(
   }
 }
 
-// ── Expect vocabulary ─────────────────────────────────────────────────────
 
 /** `dotted.path[0]` lookup into a plain value. */
 function pathGet(value: unknown, path: string): unknown {
@@ -684,7 +680,6 @@ function checkExpect(
   }
 }
 
-// ── Corpus ────────────────────────────────────────────────────────────────
 
 interface CorpusCase {
   id: string;
@@ -910,7 +905,6 @@ describe("adoption wire conformance (fixtures/adoption-conformance)", () => {
   }
 });
 
-// ── Dedup store invariants (B3 single-flight, recorded-outcome snapshots) ──
 
 const DEDUP_ADMISSION = (peerId: string) =>
   spokeOk({
@@ -1542,7 +1536,6 @@ describe("served result failure branch + extension validation (E3 / qc3 F-021/F-
   });
 });
 
-// ── Provider Reject receipt details domain (qc1 F-031) ────────────────
 
 describe("provider Reject receipt details domain (F-031)", () => {
   it("enforces [0, 2^53] on details.adopted_revision and preserves an in-domain receipt", async () => {
@@ -1579,7 +1572,6 @@ describe("provider Reject receipt details domain (F-031)", () => {
   });
 });
 
-// ── Connect-level two-branch adopt payload (qc2 QC2-21 / F-030) ────────
 
 describe("connect-level adoption failure payload (F-030)", () => {
   it("a served failure envelope passes the client payload gate on first delivery and dedup replay", async () => {
@@ -1648,7 +1640,6 @@ describe("connect-level adoption failure payload (F-030)", () => {
   });
 });
 
-// ── Responder adoption reject boundary (qc3 F-032) ────────────────────
 
 describe("responder adoption reject boundary (F-032)", () => {
   it("an injected service's out-of-domain details.adopted_revision answers INTERNAL_ERROR kind transport", async () => {
@@ -1687,7 +1678,6 @@ describe("responder adoption reject boundary (F-032)", () => {
   });
 });
 
-// ── Destination admission at the serving boundary (C7 / QC2-08) ────────
 
 describe("adoption destination admission (contract Wire-wide rules)", () => {
   it("a destination scope outside the admitted context answers NOT_AUTHORIZED with zero provider calls — before dedup, single-flight and source work", async () => {
@@ -1776,7 +1766,6 @@ describe("adoption request extensions and numeric parity", () => {
     }
   });
 
-// ── Scoped put caller-OCC fence (C1 / F-001 / QC2-01) ───────────────────
 
 describe("scoped put caller OCC fence (spoke-knowledge-adoption wire-wide C1)", () => {
   /**

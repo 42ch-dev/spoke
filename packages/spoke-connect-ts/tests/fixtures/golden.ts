@@ -84,7 +84,6 @@ export const GOLDEN_JCS_HEX: string = fixture.jcs_hex;
 /** base64url (no padding) of the raw 64-byte Ed25519 signature over GOLDEN_JCS_HEX. */
 export const GOLDEN_SIGNATURE: string = fixture.signature_b64u;
 
-// ── Responder golden (5-field signed object, dial binding) ─────────────────
 // Pinned alongside the initiator vector when the dial-binding mechanism
 // landed: the same golden key pair + manifest signed over `peer_nonce` = the
 // initiator golden nonce. Both languages sign AND verify this vector

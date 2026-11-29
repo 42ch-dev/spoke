@@ -1083,7 +1083,6 @@ export class ConnectResponder {
     return this.#remoteManifestInternal;
   }
 
-  // ── Tool serving + reverse invoke (frozen contract §6) ──────────────────
 
   registerToolHandler(capabilityId: string, handler: ToolHandler): void {
     const parsed = parseToolCapabilityId(capabilityId);

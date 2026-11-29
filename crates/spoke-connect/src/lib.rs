@@ -46,9 +46,9 @@
 //! the node's network event loop**: it must return promptly and must not
 //! block on I/O. Panics are contained — the invoke is answered with an
 //! `internal_error` wire envelope and the node keeps running.
-//! (simplify: dispatch off-loop, e.g. `spawn_blocking`, when handler latency
-//! matters.) The hook is spike-scoped; the dispatcher is adapter-owned in
-//! products.
+//! (simplify: dispatch inline on the loop; upgrade: dispatch off-loop, e.g.
+//! `spawn_blocking`, when handler latency matters.) The hook is spike-scoped;
+//! the dispatcher is adapter-owned in products.
 //!
 //! # Generated wire types
 //!

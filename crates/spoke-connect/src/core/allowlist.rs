@@ -8,8 +8,8 @@
 /// peer (fail-closed).
 #[must_use]
 pub fn is_allowlisted(allowlist: &[String], peer_id: &str) -> bool {
-    // simplify: linear scan. Switch to a HashSet if allowlists grow past a
-    // handful of peers.
+    // simplify: linear scan. upgrade: switch to a HashSet if allowlists grow
+    // past a handful of peers.
     allowlist.iter().any(|entry| entry == peer_id)
 }
 

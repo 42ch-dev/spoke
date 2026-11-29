@@ -2488,7 +2488,6 @@ mod tests {
         assert_eq!(adapter.state(), RemoteAdapterState::Closed);
     }
 
-    // ── Cognition capability over a real session (consumer contract §2) ────
 
     /// Dial a real loopback session where BOTH signed hellos declare
     /// `capabilities`. The host serves no ports face: every cognition case

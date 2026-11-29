@@ -27,9 +27,9 @@ pub const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// handshake, invoke response, and timeout sweep on the node stalls behind
 /// it. Panics are contained (the invoke is answered with an `internal_error`
 /// wire envelope and the node keeps running) but remain a caller bug.
-/// (simplify: the spike dispatches inline on the loop; products should
-/// dispatch off-loop — e.g. `tokio::task::spawn_blocking` or an adapter task
-/// pool — once handler latency matters.)
+/// (simplify: the spike dispatches inline on the loop; upgrade: dispatch
+/// off-loop — e.g. `tokio::task::spawn_blocking` or an adapter task pool —
+/// once handler latency matters.)
 pub type InvokeHandler =
     dyn Fn(&str, serde_json::Value) -> Result<serde_json::Value, ErrorEnvelope> + Send + Sync;
 
@@ -63,8 +63,8 @@ pub type InvokeHandlerV2 = dyn Fn(&PeerId, &str, serde_json::Value) -> Result<se
 /// **synchronously on the node's network event loop** — it must return
 /// promptly and must not block on I/O (every handshake, invoke response,
 /// and timeout sweep on the node stalls behind it).
-/// (simplify: spike answers challenges from a supplier hook; products may
-/// hold a token cache or mint on demand.)
+/// (simplify: spike answers challenges from a supplier hook; upgrade: hold a
+/// token cache or mint on demand when challenge volume matters.)
 pub type CapabilityTokenProvider = dyn Fn(&str) -> Result<serde_json::Value, String> + Send + Sync;
 
 /// Node configuration.

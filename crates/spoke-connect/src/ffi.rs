@@ -3041,7 +3041,6 @@ mod remote_adapter_ffi_tests {
         host.close();
     }
 
-    // ── D7 parity gate: async adapter ↔ FFI error surface (AR-5) ───────────
 
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -4216,7 +4215,6 @@ mod remote_adapter_ffi_tests {
         responder.close();
     }
 
-    // ── Task 5: concurrency + close semantics over the tool faces ─────────
 
     #[test]
     fn ffi_invoke_tool_concurrent_invokes_from_os_threads_block_on_independently() {
@@ -4383,7 +4381,6 @@ mod remote_adapter_ffi_tests {
         responder.close();
     }
 
-    // ── D16: foreign-callback `ToolHandler` + dialer-side serving ─────────
 
     use super::foreign_tool_handler::{into_remote_handler, ToolHandler as FfiToolHandler};
 
@@ -5372,7 +5369,6 @@ mod connect_responder_ffi_tests {
         dialer.close();
     }
 
-    // ── Task 5: both-directions integration over the router ──────────────
 
     #[test]
     fn both_ends_register_handlers_and_invoke_in_both_directions_over_the_router() {
@@ -5668,7 +5664,6 @@ mod connect_responder_ffi_tests {
         assert_eq!(responder.session_id(), None);
     }
 
-    // ── Ports serving through a foreign `PortsHandler` (D16) ──────────────
 
     /// Manifest (both ends) declaring the optional families — the
     /// negotiated set must include l2-computable / l5-fork for the
@@ -6601,7 +6596,6 @@ mod multi_peer_router_ffi_tests {
         host.close();
     }
 
-    // ── D15: `MultiPeerRouterFFI.invoke_tool` (router tool face) ──────────
 
     /// Tool-carrying manifest: every tool capability id appears both in
     /// `capabilities[]` (the router's tools hard filter — the required

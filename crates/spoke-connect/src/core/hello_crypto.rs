@@ -290,7 +290,6 @@ mod tests {
             .expect("verify golden hello");
     }
 
-    // ── Responder golden (5-field signed object, dial binding) ──────────────
     // The `responder` block of the shared fixture pins the 5-field vector:
     // the SAME golden key pair / manifest signed over `peer_nonce` = the
     // initiator golden nonce. These tests assert the Rust signer reproduces

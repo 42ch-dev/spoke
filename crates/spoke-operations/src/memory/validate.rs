@@ -553,7 +553,6 @@ mod tests {
         }
     }
 
-    // ---- §8.2 freeze allowlist ----
 
     #[test]
     fn freeze_allowlist_admits_reads_and_maintenance_ops() {
@@ -605,7 +604,6 @@ mod tests {
         }
     }
 
-    // ---- page bounds ----
 
     #[test]
     fn spaces_list_rejects_limit_above_max_page_size() {
@@ -639,7 +637,6 @@ mod tests {
         assert!(validate_memory_recall(&request, max_page()).is_ok());
     }
 
-    // ---- selection / filter invariants (§6.12, §6.13) ----
 
     #[test]
     fn recall_rejects_empty_selected_contexts() {
@@ -721,7 +718,6 @@ mod tests {
         expect_invalid(validate_memory_reflections_list(&request, max_page()), "limit");
     }
 
-    // ---- per-op conditionals ----
 
     #[test]
     fn subjects_fence_rejects_archive_on_context_target() {
@@ -970,7 +966,6 @@ mod tests {
         expect_invalid(validate_memory_imports_stage(&request), "chunk.chunk_ordinal");
     }
 
-    // ---- content byte limits ----
 
     #[test]
     fn content_serialized_bytes_known_vectors() {

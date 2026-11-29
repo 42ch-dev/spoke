@@ -585,7 +585,6 @@ mod tests {
             assert_eq!(reject.code, SpokeRejectCode::InvalidPacketInput);
         }
     }
-    // === P2/T2 cognition availability and projection source set ===
 
     use crate::cognition::CurrentViewPolicy;
     use spoke_schemas::data::cognition::CognitionRecord as SchemaRecord;

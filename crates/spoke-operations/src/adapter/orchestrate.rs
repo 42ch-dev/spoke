@@ -3111,7 +3111,6 @@ mod tests {
         }
     }
 
-    // === P2/T2 authorization-first cognition assembly ===
 
     struct FirstInputPolicy;
 
@@ -3507,7 +3506,6 @@ mod tests {
         assert_eq!(store.findings_put_calls, 0);
     }
 
-    // === P2/T2 shared authorization/assembly vectors through the public path ===
 
     use crate::cognition::CurrentViewPolicy;
     use crate::result::SpokeReject;

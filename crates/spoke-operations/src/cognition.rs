@@ -1676,14 +1676,6 @@ fn gate(ok: bool, message: &str) -> SpokeResult<()> {
     }
 }
 
-// === C6 shared selection predicates and traceable projection ===
-// (cognition-data-contract.md §5). Pure in-memory evaluation over typed
-// records: one-record conjunction, complete (kind, namespace, id) reference
-// identity, categorical absent/eq arms, inclusive q ranges over declared
-// (uncalibrated) values, and an attribution-preserving projection whose
-// current view is chosen only by an explicitly injected product policy. No
-// storage/reference I/O, no registry resolution, no probability synthesis,
-// no averaging/latest-wins merging and no built-in policy.
 
 /// Explicitly injected product policy for current assessed projections.
 /// The library supplies no policy algorithm: it verifies only that the

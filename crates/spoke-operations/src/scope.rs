@@ -1258,7 +1258,6 @@ mod tests {
         assert_eq!(authorized_scope_entries(&entries, &absent_true).len(), 1);
     }
 
-    // === P2/T2 authorization-first cognition carriers ===
 
     fn cognition_entry(wire_owner: bool) -> KnowledgeEntry {
         let mut wire = json!({

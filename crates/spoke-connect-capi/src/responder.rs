@@ -219,7 +219,6 @@ fn to_optional_u64(value: Option<u64>) -> SpokeConnectOptionalU64 {
     }
 }
 
-// ── Foreign-callback `PortsHandler` (D16 serving face) ───────────────────
 
 /// The carrier's [`ffi::PortsHandler`] implementation over a host vtable: one
 /// callback call per D4 serve op.
@@ -684,7 +683,6 @@ impl ffi::PortsHandler for SharedForeignPortsHandler {
     }
 }
 
-// ── Handle borrows and releases ──────────────────────────────────────────
 
 /// Borrows a responder handle.
 unsafe fn responder_handle<'a>(
@@ -893,7 +891,6 @@ pub unsafe extern "C" fn spoke_connect_tool_handler_free(handler: *mut SpokeConn
     unsafe { release_handle(handler as *mut Arc<ForeignToolHandler>) };
 }
 
-// ── Accepting `ConnectResponder` ─────────────────────────────────────────
 
 /// Accepts a connection over `transport` and returns a responder. The
 /// transport handle is borrowed: the caller keeps ownership of it (and of its
@@ -1125,7 +1122,6 @@ mod tests {
         SPOKE_CONNECT_TRANSPORT_CLOSED,
     };
 
-    // ── Shared fixtures (loaded, never re-derived) ───────────────────────
 
     const ROUTER_FIXTURE: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -1248,7 +1244,6 @@ mod tests {
         })
     }
 
-    // ── Host-side transport harness ──────────────────────────────────────
 
     fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         mutex.lock().unwrap_or_else(|poison| poison.into_inner())
@@ -1530,7 +1525,6 @@ mod tests {
         }
     }
 
-    // ── Host ports / tool callback contexts ──────────────────────────────
 
     /// How the host ports callback answers the next `list_rules` call.
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1880,7 +1874,6 @@ mod tests {
         (handler, state)
     }
 
-    // ── Knowledge-face host (scoped knowledge, no baseline) ──────────────
 
     /// The reject code a scoped `get` answers for an unknown entry.
     static ENTRY_NOT_FOUND_CODE: &[u8] = b"KNOWLEDGE_ENTRY_NOT_FOUND";
@@ -2202,7 +2195,6 @@ mod tests {
         (handler, state)
     }
 
-    // ── C ABI helpers ────────────────────────────────────────────────────
 
     fn slice_of(bytes: &[u8]) -> SpokeConnectSlice {
         SpokeConnectSlice {
@@ -2441,7 +2433,6 @@ mod tests {
         }
     }
 
-    // ── Tests ────────────────────────────────────────────────────────────
 
     /// The responder C face completes the handshake against a C dialer and
     /// reports the same session the dialer sees; no ports handle is required.

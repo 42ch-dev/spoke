@@ -1,17 +1,4 @@
-/**
- * `spoke-knowledge-adoption` family helpers: the `adoption_anchor`
- * immutability gate for the normal put path, the bounded retirement-chain
- * resolver — the destination copy rules live in provider
- * `AdoptionPort` implementations (`adapter/ports.ts`), not this module
- * (spoke-knowledge-adoption contract §Anchor immutability /
- * §Retirement-chain resolution / §Copy rules and create-only OCC).
- *
- * Equality of two anchors is RFC 8785 canonical-JSON byte equality — the
- * same rule `history.ts` `revisionSnapshotsEqualCanonical` applies, so a
- * put that carries the identical stored anchor never refuses.
- *
- * Rust parity: `crates/spoke-operations/src/adoption.rs`.
- */
+// see docs/reference/knowledge-adoption.md
 
 import canonicalize from "canonicalize";
 

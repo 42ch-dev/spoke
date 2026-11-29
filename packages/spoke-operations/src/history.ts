@@ -1,11 +1,4 @@
-/**
- * `spoke-history` family helpers: the port result type and the
- * canonical-JSON snapshot comparison (spoke-history contract: two providers
- * returning the same snapshot at the same revision MUST produce identical
- * bytes under RFC 8785 canonical JSON).
- *
- * Rust parity: `crates/spoke-operations/src/history.rs`.
- */
+// see docs/reference/history.md
 
 import canonicalize from "canonicalize";
 

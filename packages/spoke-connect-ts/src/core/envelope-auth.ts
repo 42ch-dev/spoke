@@ -1,46 +1,4 @@
-/**
- * Envelope authentication for post-hello connect envelopes over **raw**
- * Ed25519 key bytes (`spoke-connect-session-jcs-v1`,
- * `spoke-connect-invoke-request-jcs-v1`, `spoke-connect-invoke-response-jcs-v1`).
- *
- * Same construction as hello (`spoke-connect-hello-jcs-v1`, see
- * `src/core/hello.ts` / `crates/spoke-connect/src/core/hello_crypto.rs`):
- * the signed object — exactly the keys of the locked field tables
- * (`.agents/specs/connect/spoke-connect.md` §Authenticated field sets) — is
- * canonicalized with RFC 8785 JCS → UTF-8 bytes, signed with the
- * sender's peer-identity Ed25519 private key (the same key used for hello),
- * and the raw 64-byte signature is encoded base64url without padding
- * (exactly 86 characters).
- *
- * Signed-object rules (locked, contract §3):
- * - `extensions` and the `signature` field are excluded from every signed
- *   object.
- * - `ConnectInvokeRequest.auth` is included in the signed object **when
- *   present** on the wire and absent when absent (it is trust-affecting and
- *   MUST be bound).
- * - The `ConnectInvokeResponse` signed object mirrors the wire branch
- *   exactly (`payload` success branch XOR `error` branch) — the two
- *   branches are NEVER merged into one object with optional payload/error;
- *   the discriminator is implicit in which keys are present.
- *
- * Verify is fail-closed (contract §7, in order): presence → canonical
- * base64url round-trip (`decode → encode` equality rejects non-canonical
- * final-char slack bits and padded input) → exact-keys signed-object
- * construction (unknown keys = field-set drift) → JCS → Ed25519 verify with
- * the peer's hello public key → session binding. Every rejection throws
- * `EnvelopeAuthError` with `code: "auth_failed"` and a stable machine kind
- * in `details.kind`: `envelope_auth_missing` / `envelope_auth_invalid` /
- * `envelope_auth_session_unbound`.
- *
- * Key misuse on either side (a secret or public key that is not 32 bytes)
- * throws `CoreError("crypto")`, mirroring `signHelloEd25519` /
- * `verifyHelloEd25519` — the key is supplied by the adapter, never the wire,
- * so a wrong-length key is a local programming error, not a wire rejection,
- * and carries no envelope-auth kind.
- *
- * Module-internal (contract §9): imported by RemoteAdapter / connect-client
- * and the core tests; NOT re-exported from the package root.
- */
+// see docs/reference/connect.md §Envelope authentication
 
 import type {
   ConnectInvokeRequest,

@@ -1,17 +1,4 @@
-/**
- * Per-direction session sequence counters (pure; no atomics).
- *
- * Ported from `crates/spoke-connect/src/core/sequence.rs`; see
- * `.agents/specs/connect/spoke-connect.md` contract §Ordering semantics / §Session-core state
- * machine: each peer maintains its **own** outbound counter per session
- * starting at 0; inbound invokes are accepted iff
- * `sequence == next_expected_inbound` (start 0) and then advance by 1. When
- * the next outbound sequence would exceed 2⁵³−1 (the JSON-safe wire
- * maximum), the session MUST be closed and reopened — **no wrap-around**.
- *
- * Pure single-threaded counters; a transport needing concurrent allocation
- * wraps them in its own synchronization.
- */
+// see docs/reference/connect.md §Ordering and correlation
 
 import { CoreInvokeError } from "./error.js";
 

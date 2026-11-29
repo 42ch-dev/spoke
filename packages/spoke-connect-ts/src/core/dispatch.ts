@@ -1,17 +1,4 @@
-/**
- * Op dispatch gate: required capability ⊆ negotiated capabilities.
- *
- * Ported from `crates/spoke-connect/src/core/dispatch.rs`; see
- * `.agents/specs/connect/spoke-connect.md` contract §Op dispatch gate (MUST): before executing
- * or forwarding a `ConnectInvokeRequest`, a host that performs op dispatch
- * MUST ensure the capability required by `op` is present in the session's
- * `negotiated_capabilities`. If absent, the host MUST NOT run the op handler
- * and MUST answer with an error branch (e.g. `op_unsupported`) — no side
- * effects.
- *
- * The gate is evaluated against `negotiated_capabilities`, not the remote
- * manifest alone and not unsigned hello `extensions`.
- */
+// see docs/reference/connect.md §Capability vocabulary
 
 /** Session-capability root: both peers declare it to join a connect session. */
 export const CAPABILITY_SPOKE_CONNECT = "spoke-connect";

@@ -474,8 +474,8 @@ pub trait HistoryDedupStore: Send + Sync {
 /// for the lifetime of the store, so a replayed evicted key answers
 /// `RECEIPT_EXPIRED` forever — never `Unseen`.
 ///
-/// shortcut: tombstones grow unboundedly with distinct evicted keys; a
-/// durable host store owns the bounded-retention guarantee.
+/// shortcut: tombstones grow unboundedly with distinct evicted keys; upgrade:
+/// a durable host store takes over bounded retention.
 pub struct InMemoryHistoryDedupStore {
     max_entries: usize,
     state: Mutex<InMemoryDedupState>,

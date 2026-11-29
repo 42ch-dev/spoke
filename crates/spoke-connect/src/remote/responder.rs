@@ -3418,7 +3418,6 @@ pub async fn connect_responder(options: ConnectResponderOptions) -> Arc<ConnectR
 #[cfg(test)]
 mod tests {
 
-    // ── Scoped-put null-shape checks (F-016/F-018) ─────────────────────
 
     fn minimal_put_entry() -> Value {
         json!({

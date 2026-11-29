@@ -25,8 +25,8 @@ use spoke_schemas::connect::ConnectHello;
 #[must_use]
 pub(crate) fn is_allowlisted(allowlist: &[PeerId], peer: &PeerId) -> bool {
     // Boundary conversion: the core rule is string-keyed.
-    // simplify: linear scan (mirrors the core rule). Switch to a HashSet if
-    // allowlists grow past a handful of peers.
+    // simplify: linear scan (mirrors the core rule). upgrade: switch to a
+    // HashSet if allowlists grow past a handful of peers.
     let allowlist: Vec<String> = allowlist.iter().map(ToString::to_string).collect();
     core::is_allowlisted(&allowlist, &peer.to_string())
 }

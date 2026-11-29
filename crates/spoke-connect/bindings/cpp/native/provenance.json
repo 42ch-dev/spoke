@@ -3,7 +3,7 @@
   "nativeArtifacts": {
     "osx-arm64": {
       "target": "aarch64-apple-darwin",
-      "sourceRevision": "f5c4e1724d6c2d9e38af050daa4ffdd2ebd63fc0",
+      "sourceRevision": "28d8cf8de4fd093174478cd5d109867b8510d02a",
       "recipeRevision": "ac508b0e487d03b94955af74c8ecab035c00bcfb",
       "rustcVersion": "rustc 1.98.1 (48a229cea 2026-09-01)\nbinary: rustc\ncommit-hash: 48a229ceaefd4985c50990b14116b6d856af0985\ncommit-date: 2026-09-01\nhost: aarch64-apple-darwin\nrelease: 1.98.1\nLLVM version: 22.1.8",
       "compilerVersion": "Apple clang version 17.0.0 (clang-1700.0.13.5)",
@@ -32,7 +32,7 @@
     },
     "win-x64": {
       "target": "x86_64-pc-windows-msvc",
-      "sourceRevision": "f5c4e1724d6c2d9e38af050daa4ffdd2ebd63fc0",
+      "sourceRevision": "28d8cf8de4fd093174478cd5d109867b8510d02a",
       "recipeRevision": "ac508b0e487d03b94955af74c8ecab035c00bcfb",
       "rustcVersion": "rustc 1.98.1 (48a229cea 2026-09-01)\nbinary: rustc\ncommit-hash: 48a229ceaefd4985c50990b14116b6d856af0985\ncommit-date: 2026-09-01\nhost: x86_64-pc-windows-msvc\nrelease: 1.98.1\nLLVM version: 22.1.8",
       "compilerVersion": "Microsoft (R) C/C++ Optimizing Compiler Version 19.52.37029 for x64",
@@ -58,7 +58,7 @@
       "artifacts": [
         {
           "path": "spoke_connect_capi.dll",
-          "sha256": "2490db44b320b86612065ae358b3657cb276b3602f82d5afb58a18b932f219b3"
+          "sha256": "4f44e47d46754611a1f33123f40b5b9bc7addfdf8ed0f0651e14c2e77e00d782"
         },
         {
           "path": "spoke_connect_capi.dll.lib",

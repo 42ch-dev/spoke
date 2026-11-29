@@ -1,27 +1,4 @@
-/**
- * Capability-token issuance and validation over **raw** Ed25519 key bytes.
- *
- * Ported from `crates/spoke-connect/src/core/capability_token.rs`; see
- * `.agents/specs/connect/spoke-connect.md` contract §Method — capability-token:
- * - Signed claims object = exactly `{iss, sub, aud, capabilities, exp}`
- *   plus optional `iat` / `jti`. Unknown claim keys reject (fail closed) so
- *   the JCS bytes stay intentional.
- * - Canonicalize with RFC 8785 JCS (`src/jcs.ts` `canonicalize`) → UTF-8
- *   bytes; sign with the **issuer** Ed25519 private key; the raw 64-byte
- *   signature is encoded base64url without padding. The signature covers
- *   **only** JCS(`claims`) — not the `{v, claims, sig}` wire wrapper.
- * - The issuer key MUST derive `claims.iss`; verification recovers the
- *   issuer public key from the `iss` peer id itself (Ed25519 peer ids use
- *   the identity multihash, so the mapping is an encoding inversion — see
- *   `identity.ts::ed25519PubkeyFromPeerId`).
- *
- * Validation is **offline**: signature + trusted-issuer list + subject /
- * audience / expiry + capability membership. No revocation list, no refresh
- * token, no issuance endpoint (see spec non-goals).
- *
- * Sync on Rust, async on TS — the Ed25519 helpers are async (WebCrypto
- * primary, `@noble/ed25519` fallback, same bytes; see `src/crypto.ts`).
- */
+// see docs/reference/connect.md §Auth methods and .agents/adr/implemented/architecture/2026-08-01-spoke-connect-ts-route.md
 
 import canonicalize from "canonicalize";
 

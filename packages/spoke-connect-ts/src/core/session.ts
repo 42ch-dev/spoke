@@ -1,19 +1,4 @@
-/**
- * Thin session helper (per-session core state, AD-P0-3).
- *
- * Holds the per-direction sequence counters, `session_id`,
- * `negotiated_capabilities`, and the two session peer ids bound to the
- * authenticated hellos (see `.agents/specs/connect/spoke-connect.md`
- * contract §Session-core state machine: Established ⇒
- * outbound counter = 0, inbound expected = 0). This is the optional thin
- * helper, not a full `Disconnected→…→Closed` state-machine class — the
- * guards it wraps (sequence, dispatch gate) are the pure core port; the
- * transport layer owns dialing and stream lifecycle.
- *
- * `negotiatedCapabilities` implements the spec's "agreed subset": the
- * intersection of both hosts' manifest `capabilities[]` (which naturally
- * includes `spoke-connect` only when both declare it).
- */
+// see docs/reference/connect.md §Session-core state machine
 
 import {
   CAPABILITY_SPOKE_CONNECT,

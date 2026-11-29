@@ -1,11 +1,4 @@
-/**
- * `noise-peerid` allowlist check (fail-closed).
- *
- * Ported from `crates/spoke-connect/src/core/allowlist.rs`; see
- * `.agents/specs/connect/spoke-connect.md` contract §Auth model: the trust root is a
- * deployment-configured peer id allowlist. An empty allowlist rejects every
- * remote peer.
- */
+// see docs/reference/connect.md §Auth methods
 
 /** Whether `peerId` is on the allowlist. An empty allowlist rejects every peer (fail-closed). */
 export function isAllowlisted(allowlist: readonly string[], peerId: string): boolean {

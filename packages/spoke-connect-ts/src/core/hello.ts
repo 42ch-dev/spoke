@@ -1,25 +1,4 @@
-/**
- * Hello signing and verification over **raw** Ed25519 key bytes
- * (`spoke-connect-hello-jcs-v1`).
- *
- * Ported from `crates/spoke-connect/src/core/hello_crypto.rs`; see
- * `.agents/specs/connect/spoke-connect.md` contract §Signature canonicalization /
- * §Identity binding:
- * - Signed object = exactly `{protocol_version, peer_id, nonce, host}` for
- *   the **initiator** hello (4 fields), and exactly
- *   `{protocol_version, peer_id, nonce, host, peer_nonce}` for the
- *   **responder** hello (5 fields, `peer_nonce` = the initiator's nonce —
- *   dial binding). Role is carried by the hello itself: `peer_nonce` is
- *   present in responder hellos, absent in initiator hellos.
- * - Canonicalize with RFC 8785 JCS → UTF-8 bytes (`src/jcs.ts`).
- * - Sign with the Ed25519 private key whose public key derives `peer_id`;
- *   the raw 64-byte signature is encoded base64url without padding.
- * - Top-level hello `extensions` and the `signature` field are **not** part
- *   of the signed object.
- *
- * Wire-shape gates enforced here (Rust enforces them via generated types):
- * `nonce` must be ≥ 16 chars and `protocol_version` must equal 1.
- */
+// see docs/reference/connect.md §Signed hello
 
 import type { ConnectHello, HostCapabilityManifest } from "@42ch/spoke-schemas";
 

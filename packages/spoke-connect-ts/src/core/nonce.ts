@@ -1,16 +1,4 @@
-/**
- * Single-use `(peer_id, nonce)` replay store + hello nonce generator.
- *
- * Ported from `crates/spoke-connect/src/core/nonce.rs`; see
- * `.agents/specs/connect/spoke-connect.md` contract §Nonce / replay protection: nonce
- * uniqueness is scoped per **sender** `peer_id`; a receiver MUST reject a
- * hello whose `(peer_id, nonce)` pair was already accepted. An in-memory set
- * for the life of the process is sufficient for protocol v1.
- *
- * The store only records **accepted** hellos — the caller must not call
- * `checkAndRecord` for a hello that failed an earlier gate, so a rejected
- * hello stays retry-safe.
- */
+// see docs/reference/connect.md §Signed hello
 
 import { base64UrlEncode } from "../crypto.js";
 

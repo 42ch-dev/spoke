@@ -43,7 +43,6 @@ use crate::{
     SpokeConnectOptionalU64, SpokeConnectSlice,
 };
 
-// ── Foreign-callback transport vtable (A2) ───────────────────────────────
 
 /// Send one envelope. `envelope` is borrowed for the duration of the call;
 /// the host copies anything it retains. Returns status 0, or 400 / 401 with
@@ -129,7 +128,6 @@ pub unsafe extern "C" fn spoke_connect_transport_free(transport: *mut SpokeConne
     unsafe { release_handle(transport as *mut Arc<ForeignTransport>) };
 }
 
-// ── Loopback transports (AR-7 production parity) ─────────────────────────
 
 /// Opaque loopback transport pair handle.
 #[repr(C)]
@@ -294,7 +292,6 @@ pub unsafe extern "C" fn spoke_connect_loopback_transport_free(
     unsafe { release_handle(transport as *mut Arc<ffi::LoopbackTransport>) };
 }
 
-// ── Dialing `RemoteAdapter` ──────────────────────────────────────────────
 
 /// Opaque `RemoteAdapter` handle.
 #[repr(C)]
@@ -783,7 +780,6 @@ pub unsafe extern "C" fn spoke_connect_remote_adapter_close(
     }
 }
 
-// ── Multi-peer capability router ─────────────────────────────────────────
 
 /// Opaque `MultiPeerRouter` handle.
 #[repr(C)]
@@ -1153,7 +1149,6 @@ mod tests {
         SpokeConnectToolHandlerTable,
     };
 
-    // ── Shared fixtures (loaded, never re-derived) ───────────────────────
 
     /// The cross-language identity vector: seeds, public keys, wire peer ids
     /// and manifests for the client and the four host identities this
@@ -1309,7 +1304,6 @@ mod tests {
         .expect("rule JSON matches the L6 schema")
     }
 
-    // ── Host-side transport harness ──────────────────────────────────────
 
     fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         mutex.lock().unwrap_or_else(|poison| poison.into_inner())
@@ -1651,7 +1645,6 @@ mod tests {
         }
     }
 
-    // ── Serving peer harness ─────────────────────────────────────────────
 
     /// A serving ports face: it answers `port.rule.list` with the rule that
     /// identifies this peer and records the references it was asked for.
@@ -1817,7 +1810,6 @@ mod tests {
         (responder, client_end, log, calls)
     }
 
-    // ── C ABI helpers ────────────────────────────────────────────────────
 
     fn slice_of(bytes: &[u8]) -> SpokeConnectSlice {
         SpokeConnectSlice {
@@ -1927,7 +1919,6 @@ mod tests {
         (transport, log)
     }
 
-    // ── C tool-handler harness (D16) ─────────────────────────────────────
 
     /// The state a pure-C tool-handler context shares with the assertions.
     #[derive(Default)]
@@ -2232,7 +2223,6 @@ mod tests {
         (status, json, error)
     }
 
-    // ── Tests ────────────────────────────────────────────────────────────
 
     /// The fixtures are the shared identity vector: the derived peer id of
     /// each pinned public key must equal the pinned peer id (through the

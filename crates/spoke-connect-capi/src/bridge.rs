@@ -37,7 +37,6 @@ use crate::{
     SPOKE_CONNECT_OK, SPOKE_CONNECT_TRANSPORT_CLOSED, SPOKE_CONNECT_TRANSPORT_IO,
 };
 
-// ── Foreign-callback transport bridge (A2) ──────────────────────────────
 
 /// Opaque foreign-callback `Transport` handle.
 #[repr(C)]
@@ -227,7 +226,6 @@ pub(crate) unsafe fn transport_handle<'a>(
     Ok(unsafe { &*(handle as *const Arc<ForeignTransport>) })
 }
 
-// ── Foreign-callback `ToolHandler` bridge (D16 serving face) ────────────
 
 /// Opaque foreign tool-handler handle.
 #[repr(C)]
@@ -376,7 +374,6 @@ pub(crate) unsafe fn tool_handler_handle<'a>(
     Ok(unsafe { &*(handle as *const Arc<ForeignToolHandler>) })
 }
 
-// ── Output projections ───────────────────────────────────────────────────
 
 /// Writes the owned JSON a `Result<String, FfiError>` call produced, or
 /// projects its failure. The caller has already required and zeroed

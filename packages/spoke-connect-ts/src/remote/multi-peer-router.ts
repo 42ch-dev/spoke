@@ -34,7 +34,6 @@ import {
 /** The router's own identity when the consumer configures none (contract §8). */
 const DEFAULT_ROUTER_HOST_ID = "multi-peer-router";
 
-// ── Locked op → selection-input tables (contract §2 / §3) ────────────────
 
 /**
  * The eight orchestrated op names (contract §2 — locked). Selection resolves
@@ -79,7 +78,6 @@ function requiredCapability(op: string): string | undefined {
   return PORT_OP_CAPABILITY_REQUIREMENTS[op];
 }
 
-// ── Payload-derived selection inputs (contract §2 / §3) ──────────────────
 
 function requestNamespace(payload: Record<string, unknown>): string | undefined {
   const topLevel = payload["namespace"];
@@ -159,7 +157,6 @@ function noCapablePeer(op: string, reason: string): SpokeReject {
   );
 }
 
-// ── Pure selection (contract §3 + §4 + §5) ───────────────────────────────
 
 /** One selection candidate: a registered peer's id + cached manifest (§2). */
 export interface SelectablePeer {
@@ -309,7 +306,6 @@ export class MultiPeerRouter implements BaselinePorts {
     this.#hostId = options.hostId || DEFAULT_ROUTER_HOST_ID;
   }
 
-  // ── Registry (contract §7.4) ───────────────────────────────────────────
 
   registerPeer(adapter: RoutedRemoteAdapter): string {
     const peerId = adapter.remotePeerId;
@@ -413,7 +409,6 @@ export class MultiPeerRouter implements BaselinePorts {
     return selected.value.adapter.invokeTool(capabilityId, args);
   }
 
-  // ── HostManifestPort — aggregated locally (contract §6, no round-trip) ──
 
   async getHostCapabilityManifest(): Promise<SpokeResult<HostCapabilityManifest>> {
     const connected = this.#connectedPeers();

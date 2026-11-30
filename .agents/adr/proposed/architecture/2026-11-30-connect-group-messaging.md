@@ -1,6 +1,6 @@
 # ADR: Group messaging over connect `tools.*` ops
 
-Status: implemented — group messaging stays outside the connect wire; product hosts carry it over existing `tools.*` invokes with a hub-owned message log
+Status: proposed — group messaging stays outside the connect wire; product hosts carry it over existing `tools.*` invokes with a hub-owned message log; no implementation ships from this repository
 
 Date: 2026-11-30
 
@@ -10,7 +10,7 @@ Agents that cooperate through connect need a message board: members post into on
 
 The composition choices affect every product host. A new envelope family would reopen the closed envelope set and the version negotiation for every interoperating peer. A peer-to-peer mesh would move ordering, membership, and backfill into replication. Storing messages as knowledge entries would tie a transient conversation to settled knowledge state. A `port.*` family would add a product capability map beside a dispatch gate that already carries a rule for self-describing tools.
 
-## Decision
+## Proposal
 
 Group messaging rides the existing `tools.<ns>.<tool_id>` channel. A board is a set of self-describing tool ops: each host declares the ABI it serves through a `ToolDescriptor` in `HostCapabilityManifest.tools[]` and lists the same id in `capabilities[]`, so the op string is the required capability and enters `negotiated_capabilities` when both hellos list it. A post, a delivery, and a history read are each an ordinary `ConnectInvokeRequest` answered by an ordinary `ConnectInvokeResponse`, and the two payload shapes are the whole wire contract:
 
@@ -30,7 +30,7 @@ The hub owns the message log. It assigns every accepted message a monotonic `mes
 
 History backfill is an ordinary op. `tools.<ns>.history` takes `{since_seq, limit}` and answers `{messages, next_seq, has_more}`, and paging is mandatory because a served call runs inside the host's serve budget, 5000 ms by default.
 
-Authenticity beyond one hop is application-layer. Every message carries an author Ed25519 signature over `{board_id, message_seq, author_peer_id, body, ts}`, and a joining member verifies that signature against the public key that derives `author_peer_id`.
+Authenticity beyond one hop is application-layer. Every message carries an author Ed25519 signature over `{board_id, client_message_id, author_peer_id, body, ts}`, and a joining member verifies that signature against the public key that derives `author_peer_id`. The hub assigns `message_seq` after accepting a post, so the author signs only fields the author controls; the sequence's integrity rests on the hub's hop signature.
 
 Membership is product-side. `allowlist` and `peerKeys` are constructor-static exact `peer_id` matches with fail-closed empty semantics, so admission is invitation-based — an out-of-band `peer_id` plus public key — and the hub constructs one responder per admitted peer. Connect defines no join handshake.
 
@@ -60,7 +60,7 @@ A member that joins late walks the log from its beginning in pages. Because join
 
 ### Authenticity and membership rationale
 
-An envelope signature is verified against the hello public key of the peer at the other end of the session. For every member that peer is the hub, so a fan-out envelope proves that the hub sent it and says nothing about who wrote the content; a hub that re-emits an edited message produces envelopes that verify. The author signature covers the board, the sequence, the author, the body, and the timestamp. `peer_id` is the libp2p PeerId of an Ed25519 public key under the identity multihash, so the verification key is recovered from `author_peer_id` and origin verification stands independent of the hub's storage.
+An envelope signature is verified against the hello public key of the peer at the other end of the session. For every member that peer is the hub, so a fan-out envelope proves that the hub sent it and says nothing about who wrote the content; a hub that re-emits an edited message produces envelopes that verify. The author signature covers the board, a client-chosen message id, the author, the body, and the timestamp — the fields the author controls before the hub assigns `message_seq` — so the verification key is recovered from `author_peer_id` and origin verification stands independent of the hub's storage. The hub remains the authority for order: its hop signature protects the sequence it assigned, but neither signature proves that a hub omitted a message.
 
 One key serves both the session and the content. The Ed25519 key that signs a member's hello is the key that derives its `peer_id`, and the author signature verifies against that same derived key, so a member holds no second identity to publish and a verifier consults no key server.
 
@@ -73,6 +73,24 @@ A reverse invoke carries a per-waiter timeout. When a member is offline the hub'
 Fan-out still earns its cost for members that are online. A delivery arrives as a reverse invoke on a session the member already holds, so the member's registered handler receives the message without a poll, and `history` stays reserved for recovery and backfill. Concurrent invokes are allowed on one session and the registered handler runs off the receive loop, so the hub sends to many members at once without serializing them behind one member's response.
 
 Membership changes and tombstones take the same append path as content, which keeps `history` the single surface through which a member reconstructs the board.
+
+## Acceptance criteria
+
+- A hub and two members establish one session pair each, and a member that joins after the first post reads the complete earlier log through paged `tools.<ns>.history`.
+- A member that is offline during a post receives the message on reconnect through `history`, and the failed fan-out waiter leaves the session and the log intact.
+- A message whose author signature does not verify against the key derived from `author_peer_id` is rejected and never appended.
+- A peer outside the hub's `allowlist` fails the handshake before reaching `Established`.
+- An undeclared board op answers `op_unsupported` at the dispatch gate with no handler side effect.
+- Join, leave, and tombstone events appear in the same log and in the same paged reads as content.
+
+## Risks
+
+- The hub is a single point of availability, storage, and fan-out bandwidth.
+- Each message costs one signed post plus one signed reverse invoke per member, so fan-out grows linearly with membership.
+- A hub can omit or reorder entries without detection by either signature class; an author signature proves that a stored message is genuine, not that the log is complete.
+- `allowlist` and `peerKeys` are constructor-static, so admitting a member reconfigures the hub and may interrupt its sessions.
+- A large backfill is bounded by the per-call serve budget; a client pages across several rounds to catch up.
+- A client that loses its persisted `message_seq` cursor must re-read from the beginning, because connect sequences do not survive a new session.
 
 ## Alternatives considered
 

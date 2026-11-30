@@ -6,6 +6,7 @@ import {
   getPublicKeyEd25519,
 } from "@42ch/spoke-connect";
 import {
+  ConnectResponder,
   loopbackTransportPair,
   type EnvelopeBytes,
   type Transport,
@@ -599,6 +600,102 @@ describe("message board over connect tools.* ops", () => {
       }),
     ).rejects.toThrow(/peer id/);
     expect(log.page(BOARD_ID, 0, 500).messages).toHaveLength(0);
+  });
+
+  it("denies a board op on an early responder while a later member is still initializing", async () => {
+    const seedHub = seed(0x01);
+    const seedA = seed(0x40);
+    const hubPubkey = getPublicKeyEd25519(seedHub);
+    const hubPeerId = derivePeerIdFromEd25519Pubkey(hubPubkey);
+    const hubManifest = boardManifest("board-hub", BOARD_CAPABILITIES);
+    const pairA = loopbackTransportPair();
+    const log = new MessageLog();
+
+    // Hold the second responder's creation open so startup is observed in its
+    // partially-initialized state, then fail it.
+    const realConnect = ConnectResponder.connect.bind(ConnectResponder);
+    let connectCalls = 0;
+    let secondStarted: () => void = () => {};
+    let failSecond: (error: Error) => void = () => {};
+    // ES2022 target: Promise.withResolvers is unavailable.
+    const secondGate = new Promise<void>((resolve) => {
+      secondStarted = resolve;
+    });
+    const secondFailure = new Promise<never>((_, reject) => {
+      failSecond = reject;
+    });
+    const connectSpy = vi
+      .spyOn(ConnectResponder, "connect")
+      .mockImplementation(async (options) => {
+        connectCalls += 1;
+        if (connectCalls === 2) {
+          secondStarted();
+          return secondFailure;
+        }
+        return realConnect(options);
+      });
+
+    try {
+      const startup = startHub({
+        boardId: BOARD_ID,
+        log,
+        members: [
+          {
+            transport: pairA.server,
+            seed: seedHub,
+            manifest: hubManifest,
+            peerId: peerIdOf(seedA),
+          },
+          {
+            transport: loopbackTransportPair().server,
+            seed: seedHub,
+            manifest: hubManifest,
+            peerId: peerIdOf(seed(0x80)),
+          },
+        ],
+      });
+      await secondGate;
+
+      // The first responder already exists and admits its invited member.
+      const a = await joinBoard({
+        boardId: BOARD_ID,
+        transport: pairA.client,
+        seed: seedA,
+        manifest: boardManifest("board-member-a", BOARD_CAPABILITIES),
+        remotePubkey: hubPubkey,
+        allowlist: [hubPeerId],
+      });
+      const fields = {
+        board_id: BOARD_ID,
+        client_message_id: "early-client-id",
+        author_peer_id: a.peerId,
+        body: "posted before startup finished",
+        ts: new Date().toISOString(),
+      };
+      const author_sig = await signBoardMessage(seedA, fields);
+
+      try {
+        const result = await a.adapter.invokeTool(POST_OP, {
+          ...fields,
+          author_sig,
+        });
+        expect(result.ok).toBe(false);
+        if (!result.ok) {
+          expect(result.details?.wire_code).toBe("op_unsupported");
+        }
+      } finally {
+        failSecond(new Error("member b initialization failed"));
+        await expect(startup).rejects.toThrow(
+          "member b initialization failed",
+        );
+      }
+
+      // No join records were appended and the early responder was closed.
+      expect(log.page(BOARD_ID, 0, 500).messages).toHaveLength(0);
+      a.close();
+    } finally {
+      connectSpy.mockRestore();
+    }
   });
 
   it("closes already-created responders when startup fails", async () => {

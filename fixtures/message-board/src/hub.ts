@@ -134,16 +134,15 @@ export async function startHub(options: StartHubOptions): Promise<Hub> {
 
   try {
     for (const [index, member] of members.entries()) {
-      const responder = await connectResponder({
-        transport: member.transport,
-        identity: { seed: member.seed },
-        manifest: member.manifest,
-        allowlist: [member.peerId],
-        peerKeys: { [member.peerId]: memberPubkeys[index] },
-      });
-      responder.registerToolHandler(POST_OP, postHandler(member.peerId));
-      responder.registerToolHandler(HISTORY_OP, historyHandler);
-      peers.push(responder);
+      peers.push(
+        await connectResponder({
+          transport: member.transport,
+          identity: { seed: member.seed },
+          manifest: member.manifest,
+          allowlist: [member.peerId],
+          peerKeys: { [member.peerId]: memberPubkeys[index] },
+        }),
+      );
     }
   } catch (error) {
     for (const peer of peers) {
@@ -159,6 +158,14 @@ export async function startHub(options: StartHubOptions): Promise<Hub> {
       author_peer_id: member.peerId,
       ts: now(),
     });
+  }
+
+  // Handlers land last: until every responder exists and the joins are
+  // recorded, a board op answers `op_unsupported`, so a half-started hub
+  // cannot append a post that a later failure would not roll back.
+  for (const [index, peer] of peers.entries()) {
+    peer.registerToolHandler(POST_OP, postHandler(members[index].peerId));
+    peer.registerToolHandler(HISTORY_OP, historyHandler);
   }
 
   return {

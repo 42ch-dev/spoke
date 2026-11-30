@@ -1,7 +1,7 @@
 /**
  * Board ABI: the three `tools.message-board.*` ops, their opaque payload
  * shapes, and the hub manifest that declares them (ADR
- * `.agents/adr/proposed/architecture/2026-11-30-connect-group-messaging.md`).
+ * `.agents/adr/implemented/architecture/2026-11-30-connect-group-messaging.md`).
  *
  * A board op needs no core vocabulary row: `tools.<ns>.<tool_id>` is gated on
  * its own exact string, so declaring the descriptor here is the whole wire

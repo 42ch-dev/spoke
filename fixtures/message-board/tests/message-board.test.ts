@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { HostCapabilityManifest } from "@42ch/spoke-schemas";
 import {
@@ -17,6 +17,7 @@ import { joinBoard, type BoardMember } from "../src/member.js";
 import {
   BOARD_CAPABILITIES,
   DELIVER_OP,
+  HISTORY_OP,
   POST_OP,
   boardManifest,
   type BoardEvent,
@@ -40,6 +41,8 @@ function sequence(count: number): number[] {
 
 interface ScriptedLink {
   online: boolean;
+  /** Accept sends but never resolve them (an established peer that went silent). */
+  silent: boolean;
   /** Drop the Nth send issued after this call (one-shot). */
   failAfter(n: number): void;
   transport: Transport;
@@ -51,11 +54,15 @@ function scriptedTransport(inner: Transport): ScriptedLink {
   let failAt = -1;
   const link: ScriptedLink = {
     online: true,
+    silent: false,
     failAfter(n: number): void {
       failAt = sends + n;
     },
     transport: {
       async send(bytes: EnvelopeBytes): Promise<void> {
+        if (link.silent) {
+          return new Promise<void>(() => {});
+        }
         sends += 1;
         if (!link.online) {
           throw new Error("link is offline");
@@ -326,7 +333,11 @@ describe("message board over connect tools.* ops", () => {
 
     rig.linkB.online = false;
     const posted = await a.post("sent while b was offline");
-    expect(posted).toBeGreaterThan(0);
+    const saved = await a.history(0, 500);
+    expect(
+      saved.messages.find((event) => event.body === "sent while b was offline")
+        ?.message_seq,
+    ).toBe(posted);
     expect(b.inbox.map((event) => event.body)).not.toContain(
       "sent while b was offline",
     );
@@ -468,5 +479,188 @@ describe("message board over connect tools.* ops", () => {
     rig.hub.close();
     const afterClose = rig.log.page(rig.boardId, 0, 500);
     expect(afterClose.messages.map((event) => event.kind)).toContain("leave");
+  });
+
+  it("refuses a record from another board on both read paths", async () => {
+    const rig = await startRig();
+    const a = await rig.joinA();
+    const ts = new Date().toISOString();
+    const fields = {
+      board_id: "board-other",
+      client_message_id: "foreign-client-id",
+      author_peer_id: rig.peerIdA,
+      body: "foreign body",
+      ts,
+    };
+    const foreign: BoardEvent = {
+      kind: "message",
+      ...fields,
+      message_seq: 999,
+      author_sig: await signBoardMessage(rig.seedA, fields),
+    };
+
+    const before = a.inbox.length;
+    const delivery = await rig.hub.peers[0].invokeTool(DELIVER_OP, {
+      message: foreign,
+    } satisfies DeliverRequest);
+    expect(delivery.ok).toBe(false);
+    expect(a.inbox).toHaveLength(before);
+
+    vi.spyOn(rig.log, "page").mockReturnValueOnce({
+      messages: [foreign],
+      next_seq: foreign.message_seq,
+      has_more: false,
+    });
+    await expect(a.history(0, 500)).rejects.toThrow(/board/);
+    rig.hub.close();
+  });
+
+  it("acknowledges a saved post without waiting for a silent member", async () => {
+    const rig = await startRig();
+    const a = await rig.joinA();
+    await rig.joinB();
+    rig.linkB.silent = true;
+
+    const started = Date.now();
+    const text = "saved while b is silent";
+    const posted = await a.post(text);
+    expect(Date.now() - started).toBeLessThan(2000);
+
+    const page = await a.history(0, 500);
+    expect(
+      page.messages.find((event) => event.body === text)?.message_seq,
+    ).toBe(posted);
+    rig.linkB.silent = false;
+    rig.hub.close();
+  }, 15_000);
+
+  it("keeps the cursor monotonic when syncs overlap", async () => {
+    const rig = await startRig();
+    const a = await rig.joinA();
+    const b = await rig.joinB();
+    await a.post("older");
+
+    const invoke = b.adapter.invokeTool.bind(b.adapter);
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let firstPageReady: () => void = () => {};
+    const firstPage = new Promise<void>((resolve) => {
+      firstPageReady = resolve;
+    });
+    let historyCalls = 0;
+    vi.spyOn(b.adapter, "invokeTool").mockImplementation(
+      async (capabilityId, args) => {
+        if (capabilityId !== HISTORY_OP) {
+          return invoke(capabilityId, args);
+        }
+        historyCalls += 1;
+        const result = await invoke(capabilityId, args);
+        if (historyCalls === 1) {
+          firstPageReady();
+          await held;
+        }
+        return result;
+      },
+    );
+
+    const older = b.sync();
+    await firstPage;
+    await a.post("newer");
+    const newerSeq = rig.log
+      .page(rig.boardId, 0, 500)
+      .messages.at(-1)?.message_seq;
+    await b.sync();
+    expect(b.cursor).toBe(newerSeq);
+    release();
+    await older;
+    expect(b.cursor).toBe(newerSeq);
+    rig.hub.close();
+  });
+
+  it("rejects an invalid member peer id before touching the log", async () => {
+    const seedHub = seed(0x01);
+    const hubManifest = boardManifest("board-hub", BOARD_CAPABILITIES);
+    const log = new MessageLog();
+
+    await expect(
+      startHub({
+        boardId: BOARD_ID,
+        log,
+        members: [
+          {
+            transport: loopbackTransportPair().server,
+            seed: seedHub,
+            manifest: hubManifest,
+            peerId: "not-an-ed25519-peer",
+          },
+        ],
+      }),
+    ).rejects.toThrow(/peer id/);
+    expect(log.page(BOARD_ID, 0, 500).messages).toHaveLength(0);
+  });
+
+  it("closes already-created responders when startup fails", async () => {
+    const seedHub = seed(0x01);
+    const hubManifest = boardManifest("board-hub", BOARD_CAPABILITIES);
+    const firstPair = loopbackTransportPair();
+    const log = new MessageLog();
+
+    await expect(
+      startHub({
+        boardId: BOARD_ID,
+        log,
+        members: [
+          {
+            transport: firstPair.server,
+            seed: seedHub,
+            manifest: hubManifest,
+            peerId: peerIdOf(seed(0x40)),
+          },
+          {
+            transport: loopbackTransportPair().server,
+            seed: seed(0x01).subarray(0, 31),
+            manifest: hubManifest,
+            peerId: peerIdOf(seed(0x80)),
+          },
+        ],
+      }),
+    ).rejects.toThrow(/32 bytes/);
+
+    expect(log.page(BOARD_ID, 0, 500).messages).toHaveLength(0);
+    await expect(
+      joinBoard({
+        boardId: BOARD_ID,
+        transport: firstPair.client,
+        seed: seed(0x40),
+        manifest: boardManifest("board-member-a", BOARD_CAPABILITIES),
+        remotePubkey: getPublicKeyEd25519(seedHub),
+        allowlist: [derivePeerIdFromEd25519Pubkey(getPublicKeyEd25519(seedHub))],
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("returns copies so a reader cannot rewrite the log", () => {
+    const log = new MessageLog();
+    log.append({
+      kind: "message",
+      board_id: BOARD_ID,
+      author_peer_id: "peer-a",
+      ts: new Date().toISOString(),
+      body: "original",
+    });
+
+    const page = log.page(BOARD_ID, 0);
+    const record = page.messages[0];
+    if (record === undefined) {
+      throw new Error("expected one record");
+    }
+    record.body = "rewritten";
+    record.message_seq = 999;
+
+    const reread = log.page(BOARD_ID, 0);
+    expect(reread.messages[0]?.body).toBe("original");
+    expect(reread.messages[0]?.message_seq).toBe(1);
   });
 });

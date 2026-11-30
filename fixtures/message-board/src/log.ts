@@ -54,7 +54,7 @@ export class MessageLog {
         has_more = true;
         break;
       }
-      messages.push(events[i]);
+      messages.push({ ...events[i] });
     }
     return {
       messages,

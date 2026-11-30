@@ -122,6 +122,12 @@ export async function joinBoard(options: JoinBoardOptions): Promise<BoardMember>
           "deliver payload carries no message record",
         );
       }
+      if (request.message.board_id !== options.boardId) {
+        return spokeReject(
+          SpokeRejectCode.INVALID_INPUT,
+          `delivered record belongs to board ${String(request.message.board_id)}, not ${options.boardId}`,
+        );
+      }
       if (!(await authorAuthentic(request.message))) {
         return spokeReject(
           SpokeRejectCode.INVALID_INPUT,
@@ -147,6 +153,11 @@ export async function joinBoard(options: JoinBoardOptions): Promise<BoardMember>
     }
     const page = result.value as HistoryResult;
     for (const event of page.messages) {
+      if (event.board_id !== options.boardId) {
+        throw new Error(
+          `${HISTORY_OP} returned a record from board ${String(event.board_id)}, not ${options.boardId}`,
+        );
+      }
       if (!(await authorAuthentic(event))) {
         throw new Error(
           `${HISTORY_OP} returned a record whose author signature does not verify`,
@@ -195,7 +206,8 @@ export async function joinBoard(options: JoinBoardOptions): Promise<BoardMember>
         fetched.push(...page.messages);
         since = page.next_seq;
         if (!page.has_more || page.messages.length === 0) {
-          cursor = since;
+          // Overlapping syncs can finish out of order; never lower the mark.
+          cursor = Math.max(cursor, since);
           return fetched;
         }
       }

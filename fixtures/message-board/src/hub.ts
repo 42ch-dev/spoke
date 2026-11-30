@@ -103,7 +103,9 @@ export async function startHub(options: StartHubOptions): Promise<Hub> {
       ...fields,
       author_sig: request.author_sig,
     });
-    await deliver({
+    // Fan-out is best effort: awaiting it would let a silent member hold the
+    // poster's ack past its invoke timeout even though the record is saved.
+    void deliver({
       kind: "message",
       ...fields,
       author_sig: request.author_sig,
@@ -122,6 +124,34 @@ export async function startHub(options: StartHubOptions): Promise<Hub> {
     return spokeOk(log.page(boardId, sinceSeq, limit));
   };
 
+  const memberPubkeys = members.map((member) => {
+    const pubkey = ed25519PubkeyFromPeerId(member.peerId);
+    if (pubkey === undefined) {
+      throw new Error(`hub member peer_id ${member.peerId} is not an Ed25519 peer id`);
+    }
+    return pubkey;
+  });
+
+  try {
+    for (const [index, member] of members.entries()) {
+      const responder = await connectResponder({
+        transport: member.transport,
+        identity: { seed: member.seed },
+        manifest: member.manifest,
+        allowlist: [member.peerId],
+        peerKeys: { [member.peerId]: memberPubkeys[index] },
+      });
+      responder.registerToolHandler(POST_OP, postHandler(member.peerId));
+      responder.registerToolHandler(HISTORY_OP, historyHandler);
+      peers.push(responder);
+    }
+  } catch (error) {
+    for (const peer of peers) {
+      peer.close();
+    }
+    throw error;
+  }
+
   for (const member of members) {
     log.append({
       kind: "join",
@@ -129,23 +159,6 @@ export async function startHub(options: StartHubOptions): Promise<Hub> {
       author_peer_id: member.peerId,
       ts: now(),
     });
-  }
-
-  for (const member of members) {
-    const pubkey = ed25519PubkeyFromPeerId(member.peerId);
-    if (pubkey === undefined) {
-      throw new Error(`hub member peer_id ${member.peerId} is not an Ed25519 peer id`);
-    }
-    const responder = await connectResponder({
-      transport: member.transport,
-      identity: { seed: member.seed },
-      manifest: member.manifest,
-      allowlist: [member.peerId],
-      peerKeys: { [member.peerId]: pubkey },
-    });
-    responder.registerToolHandler(POST_OP, postHandler(member.peerId));
-    responder.registerToolHandler(HISTORY_OP, historyHandler);
-    peers.push(responder);
   }
 
   return {

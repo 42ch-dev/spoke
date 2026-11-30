@@ -33,7 +33,7 @@ import {
   type PostRequest,
   type PostResult,
 } from "./protocol.js";
-import { signBoardMessage } from "./signature.js";
+import { signBoardMessage, verifyBoardMessage } from "./signature.js";
 
 export interface JoinBoardOptions {
   boardId: string;
@@ -42,6 +42,8 @@ export interface JoinBoardOptions {
   manifest: HostCapabilityManifest;
   remotePubkey: Uint8Array;
   allowlist: readonly string[];
+  /** Resume the read cursor from a previous session (default: nothing read yet). */
+  sinceSeq?: number;
 }
 
 export interface BoardMember {
@@ -50,6 +52,8 @@ export interface BoardMember {
   adapter: RemoteAdapter;
   /** Records pushed by the hub's `deliver` reverse invokes, in arrival order. */
   inbox: BoardEvent[];
+  /** Highest `message_seq` this member has read; survives into a new session. */
+  readonly cursor: number;
   /** Sign and post `body`; resolves with the hub-assigned `message_seq`. */
   post(body: string): Promise<number>;
   /** One page ordered by `message_seq`, after `sinceSeq` (default: nothing read yet). */
@@ -61,6 +65,37 @@ export interface BoardMember {
 
 function boardError(op: string, result: SpokeReject): Error {
   return new Error(`${op} rejected: ${result.code} ${result.message}`);
+}
+
+/**
+ * Author authenticity is a reader obligation: a hub-authenticated envelope only
+ * proves the hub sent it. Membership and tombstone events carry no author
+ * signature, so a member trusts them only as hub log positions.
+ */
+async function authorAuthentic(event: BoardEvent): Promise<boolean> {
+  if (event.kind !== "message") {
+    return true;
+  }
+  if (
+    typeof event.board_id !== "string" ||
+    typeof event.client_message_id !== "string" ||
+    typeof event.author_peer_id !== "string" ||
+    typeof event.body !== "string" ||
+    typeof event.ts !== "string" ||
+    typeof event.author_sig !== "string"
+  ) {
+    return false;
+  }
+  return verifyBoardMessage(
+    {
+      board_id: event.board_id,
+      client_message_id: event.client_message_id,
+      author_peer_id: event.author_peer_id,
+      body: event.body,
+      ts: event.ts,
+    },
+    event.author_sig,
+  );
 }
 
 export async function joinBoard(options: JoinBoardOptions): Promise<BoardMember> {
@@ -75,7 +110,7 @@ export async function joinBoard(options: JoinBoardOptions): Promise<BoardMember>
     getPublicKeyEd25519(options.seed),
   );
   const inbox: BoardEvent[] = [];
-  let cursor = 0;
+  let cursor = options.sinceSeq ?? 0;
 
   adapter.registerToolHandler(
     DELIVER_OP,
@@ -85,6 +120,12 @@ export async function joinBoard(options: JoinBoardOptions): Promise<BoardMember>
         return spokeReject(
           SpokeRejectCode.INVALID_INPUT,
           "deliver payload carries no message record",
+        );
+      }
+      if (!(await authorAuthentic(request.message))) {
+        return spokeReject(
+          SpokeRejectCode.INVALID_INPUT,
+          "delivered record author signature does not verify",
         );
       }
       inbox.push(request.message);
@@ -104,13 +145,24 @@ export async function joinBoard(options: JoinBoardOptions): Promise<BoardMember>
     if (!result.ok) {
       throw boardError(HISTORY_OP, result);
     }
-    return result.value as HistoryResult;
+    const page = result.value as HistoryResult;
+    for (const event of page.messages) {
+      if (!(await authorAuthentic(event))) {
+        throw new Error(
+          `${HISTORY_OP} returned a record whose author signature does not verify`,
+        );
+      }
+    }
+    return page;
   };
 
   return {
     peerId,
     adapter,
     inbox,
+    get cursor(): number {
+      return cursor;
+    },
     history,
     async post(body: string): Promise<number> {
       const fields = {
@@ -122,7 +174,10 @@ export async function joinBoard(options: JoinBoardOptions): Promise<BoardMember>
       };
       const author_sig = await signBoardMessage(options.seed, fields);
       const result = await adapter.invokeTool(POST_OP, {
-        ...fields,
+        board_id: fields.board_id,
+        client_message_id: fields.client_message_id,
+        body: fields.body,
+        ts: fields.ts,
         author_sig,
       } satisfies PostRequest);
       if (!result.ok) {
@@ -132,11 +187,15 @@ export async function joinBoard(options: JoinBoardOptions): Promise<BoardMember>
     },
     async sync(): Promise<BoardEvent[]> {
       const fetched: BoardEvent[] = [];
+      // Commit the shared cursor only once the whole batch is ready to return,
+      // so a failed page leaves the caller's retry reading from the old mark.
+      let since = cursor;
       for (;;) {
-        const page = await history();
+        const page = await history(since);
         fetched.push(...page.messages);
-        cursor = page.next_seq;
+        since = page.next_seq;
         if (!page.has_more || page.messages.length === 0) {
+          cursor = since;
           return fetched;
         }
       }

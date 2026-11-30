@@ -31,14 +31,35 @@ export class MessageLog {
   ): HistoryResult {
     const requested = Number.isFinite(limit) ? Math.trunc(limit) : DEFAULT_PAGE_LIMIT;
     const size = Math.min(Math.max(1, requested), MAX_PAGE_LIMIT);
-    const matched = this.#events.filter(
-      (event) => event.board_id === boardId && event.message_seq > sinceSeq,
-    );
-    const messages = matched.slice(0, size);
+    const events = this.#events;
+    // Append order is sequence order, so binary-search past the cursor instead
+    // of scanning and materializing the whole matching suffix.
+    let low = 0;
+    let high = events.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (events[mid].message_seq > sinceSeq) {
+        high = mid;
+      } else {
+        low = mid + 1;
+      }
+    }
+    const messages: BoardEvent[] = [];
+    let has_more = false;
+    for (let i = low; i < events.length; i++) {
+      if (events[i].board_id !== boardId) {
+        continue;
+      }
+      if (messages.length === size) {
+        has_more = true;
+        break;
+      }
+      messages.push(events[i]);
+    }
     return {
       messages,
       next_seq: messages[messages.length - 1]?.message_seq ?? sinceSeq,
-      has_more: matched.length > size,
+      has_more,
     };
   }
 }

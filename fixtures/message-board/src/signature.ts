@@ -19,7 +19,13 @@ import type { SignedBoardFields } from "./protocol.js";
 
 /** JCS UTF-8 bytes the author signature covers: exactly the five signed fields. */
 export function boardSigningBytes(fields: SignedBoardFields): Uint8Array {
-  const jcs = canonicalize({ ...fields });
+  const jcs = canonicalize({
+    board_id: fields.board_id,
+    client_message_id: fields.client_message_id,
+    author_peer_id: fields.author_peer_id,
+    body: fields.body,
+    ts: fields.ts,
+  });
   if (jcs === undefined) {
     throw new Error(
       "canonicalize returned undefined — signed board fields are not JSON-serializable",

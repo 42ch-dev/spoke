@@ -1,0 +1,28 @@
+{
+  "name": "@42ch/spoke-fixture-message-board",
+  "version": "0.0.0",
+  "private": true,
+  "description": "SPOKE connect reference message board — hub-owned append-only log, author-signed posts, paged history backfill",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@42ch/spoke-connect": "workspace:*",
+    "@42ch/spoke-operations": "workspace:*",
+    "@42ch/spoke-schemas": "workspace:*",
+    "canonicalize": "5.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.10",
+    "@typescript/native": "npm:typescript@^7.0.2",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "vitest": "^5.1.2"
+  }
+}

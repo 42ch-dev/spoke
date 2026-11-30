@@ -1,6 +1,6 @@
 # ADR: Group messaging over connect `tools.*` ops
 
-Status: proposed — group messaging stays outside the connect wire; product hosts carry it over existing `tools.*` invokes with a hub-owned message log; no implementation ships from this repository
+Status: implemented — group messaging stays outside the connect wire; the reference hub and member implementation live under `fixtures/message-board/`
 
 Date: 2026-11-30
 
@@ -10,7 +10,7 @@ Agents that cooperate through connect need a message board: members post into on
 
 The composition choices affect every product host. A new envelope family would reopen the closed envelope set and the version negotiation for every interoperating peer. A peer-to-peer mesh would move ordering, membership, and backfill into replication. Storing messages as knowledge entries would tie a transient conversation to settled knowledge state. A `port.*` family would add a product capability map beside a dispatch gate that already carries a rule for self-describing tools.
 
-## Proposal
+## Decision
 
 Group messaging rides the existing `tools.<ns>.<tool_id>` channel. A board is a set of self-describing tool ops: each host declares the ABI it serves through a `ToolDescriptor` in `HostCapabilityManifest.tools[]` and lists the same id in `capabilities[]`, so the op string is the required capability and enters `negotiated_capabilities` when both hellos list it. A post, a delivery, and a history read are each an ordinary `ConnectInvokeRequest` answered by an ordinary `ConnectInvokeResponse`, and the two payload shapes are the whole wire contract:
 
@@ -36,7 +36,7 @@ Membership is product-side. `allowlist` and `peerKeys` are constructor-static ex
 
 Delivery is push-as-acceleration. A reverse invoke to an offline member fails its waiter — `INTERNAL_ERROR` with `details.kind = "timeout"` while the hub's session is still established, `session_closed` once the hub has observed the close — the message stays in the log, and the member recovers it through `history`. Member join and leave events are appended to the same log so that a backfilled history explains its own membership, and deletion is an appended tombstone.
 
-This decision changes no protocol surface and adds no runtime to this repository. A reference hub belongs to a product repository or to `fixtures/` / `examples/` work, outside the published connect crates and packages.
+This decision changes no protocol surface. The reference hub and member ship under `fixtures/message-board/`, outside the published connect crates and packages.
 
 ### Wire and dispatch rationale
 
@@ -74,14 +74,23 @@ Fan-out still earns its cost for members that are online. A delivery arrives as 
 
 Membership changes and tombstones take the same append path as content, which keeps `history` the single surface through which a member reconstructs the board.
 
-## Acceptance criteria
+## Reference implementation
 
-- A hub and two members establish one session pair each, and a member that joins after the first post reads the complete earlier log through paged `tools.<ns>.history`.
-- A member that is offline during a post receives the message on reconnect through `history`, and the failed fan-out waiter leaves the session and the log intact.
-- A message whose author signature does not verify against the key derived from `author_peer_id` is rejected and never appended.
-- A peer outside the hub's `allowlist` fails the handshake before reaching `Established`.
-- An undeclared board op answers `op_unsupported` at the dispatch gate with no handler side effect.
-- Join, leave, and tombstone events appear in the same log and in the same paged reads as content.
+`fixtures/message-board/` (`@42ch/spoke-fixture-message-board`, private) ships the reference board on the published connect packages.
+
+- `src/protocol.ts` holds the board ABI: `BOARD_NAMESPACE`, the `tools.message-board.post` / `history` / `deliver` op ids, `BOARD_CAPABILITIES`, the `BoardEvent` record (`message` | `join` | `leave` | `tombstone`), the request and result shapes, their JSON Schema descriptors, and `boardManifest()`.
+- `src/signature.ts` holds the canonical signing bytes and the Ed25519 `signBoardMessage` / `verifyBoardMessage` pair.
+- `src/log.ts` holds `MessageLog`, the in-memory append-only log the hub owns: `append` assigns `message_seq`, and `page` binary-searches past `since_seq` with `limit` clamped to `[1, MAX_PAGE_LIMIT]`.
+- `src/hub.ts` holds `startHub()`: it appends a `join` per configured member, builds one responder per member with `allowlist: [peerId]` and the key derived from that id, registers the `post` and `history` handlers, fans each accepted message out through `deliver`, and `close()` appends a `leave` per member. The log is injected by the caller, so it outlives a hub restart.
+- `src/member.ts` holds `joinBoard()`: it dials the hub, registers the `deliver` handler, and exposes `post`, `history`, `sync`, `inbox`, and `cursor`.
+
+`tests/message-board.test.ts` (vitest) proves:
+
+- Author signature on read: the hub rejects a post whose signature does not verify against the key derived from the session's `author_peer_id` and never appends it; a member refuses a delivered or history record whose author signature does not verify.
+- Hub-assigned sequence: `post` resolves with the `message_seq` the hub assigned, and `history` returns the log in that order.
+- Paged history: a late joiner reads the complete earlier log across pages, a failed page does not advance the cursor, and a fresh member resumes from a supplied cursor after a hub restart.
+- Membership events: `join`, `leave`, and tombstone records share the content log and the same paged reads.
+- Best-effort delivery: an offline member's failed delivery leaves the log intact and the member backfills through `sync`; the post request carries no author field on the wire; a peer outside the hub allowlist fails the handshake; an undeclared board op answers `op_unsupported`.
 
 ## Risks
 
@@ -111,4 +120,4 @@ Membership changes and tombstones take the same append path as content, which ke
 - Each message costs one post plus one reverse invoke per member, each signed and verified under the existing envelope rules, so fan-out cost grows with membership size.
 - `history` is the single recovery surface. Content, join and leave events, and tombstones share one append-only log, so a late joiner reads the same record as a founding member.
 - A `message_seq` position survives reconnects, so a member that dials the hub again resumes `history` from where its previous session stopped.
-- This repository carries the boundary only. A reference hub lives in a product repository or in `fixtures/` / `examples/` work, outside the published connect crates and packages.
+- This repository carries the boundary and a reference implementation. The reference hub and member live under `fixtures/message-board/`, outside the published connect crates and packages; no published connect crate or package gains a board runtime.

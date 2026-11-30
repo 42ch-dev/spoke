@@ -82,6 +82,34 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.10)(vite@6.4.5(@types/node@26.6.10))
 
+  fixtures/message-board:
+    dependencies:
+      '@42ch/spoke-connect':
+        specifier: workspace:*
+        version: link:../../packages/spoke-connect-ts
+      '@42ch/spoke-operations':
+        specifier: workspace:*
+        version: link:../../packages/spoke-operations
+      '@42ch/spoke-schemas':
+        specifier: workspace:*
+        version: link:../../packages/spoke-schemas
+      canonicalize:
+        specifier: 5.1.0
+        version: 5.1.0
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.10
+        version: 26.6.10
+      '@typescript/native':
+        specifier: npm:typescript@^7.0.2
+        version: typescript@7.0.2
+      typescript:
+        specifier: npm:@typescript/typescript6@^6.0.2
+        version: '@typescript/typescript6@6.0.2'
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@26.6.10)(vite@6.4.5(@types/node@26.6.10))
+
   fixtures/toy-world:
     dependencies:
       '@42ch/spoke-operations':

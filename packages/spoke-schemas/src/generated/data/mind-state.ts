@@ -149,7 +149,7 @@ export interface MentalFieldMap {
   [k: string]: unknown | undefined;
 }
 /**
- * Field-level change record for temporal-delta presentation of mental-state changes; presentation only, not authoritative state. Authoritative values live on the holder KnowledgeEntry under modules.mental / modules.cognition.
+ * Field-level change record for temporal-delta presentation of mental-state changes; presentation only, not authoritative state. Authoritative values live on the holder KnowledgeEntry under modules.mental / modules.cognition. Member presence, not member value, decides insert/remove: an insert has `next` present and `previous` absent, and a remove has `previous` present and `next` absent. A member whose value is JSON `null` is still present, so a delta carrying both `previous` and `next` (null values included) is an update outside the item_key requirement. A delta addresses a structured item when its path ends in a known slot key whose item value is an object, or in an array index under a known slot key; only insert/remove deltas on such structured items require `item_key`. Direct text or other primitive slot values do not require `item_key`.
  * @generated
  */
 export interface MindDelta {
@@ -158,6 +158,11 @@ export interface MindDelta {
    * @generated
    */
   path: string;
+  /**
+   * Optional item identity addressed by this delta. An insert (next without previous) or remove (previous without next) delta on a structured slot requires a non-empty key; every other delta may omit it.
+   * @generated
+   */
+  item_key?: string;
   previous?: unknown;
   next?: unknown;
 }

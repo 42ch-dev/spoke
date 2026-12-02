@@ -2244,7 +2244,7 @@ mod tests {
             "cognition-filter" => validate_cognition_filter(input).is_ok(),
             "cognition-selection" => validate_cognition_selection(input).is_ok(),
             "cognition-projection" => validate_cognition_projection(input).is_ok(),
-            "mind-state" => crate::mind_state::validate_mind_state(input).is_ok(),
+            "mind-state" => crate::mind_state::validate_mind_state(input, None).is_ok(),
             "timeline-event-observation" => run_timeline_observation_vector(vector),
             other => panic!("unsupported vector shape: {other}"),
         }
@@ -2642,14 +2642,17 @@ mod select_tests {
         // The producer's projection reaches MindState verbatim; that carrier
         // adds no second identity rule.
         assert!(
-            crate::mind_state::validate_mind_state(&json!({
-                "schema_version": 1,
-                "mind_state_id": "mind_shared_vectors",
-                "holder_entry_id": "ke_holder",
-                "deltas": [],
-                "cognition": projection,
-                "extensions": {},
-            }))
+            crate::mind_state::validate_mind_state(
+                &json!({
+                    "schema_version": 1,
+                    "mind_state_id": "mind_shared_vectors",
+                    "holder_entry_id": "ke_holder",
+                    "deltas": [],
+                    "cognition": projection,
+                    "extensions": {},
+                }),
+                None,
+            )
             .is_ok(),
             "vector {id} projection must pass the MindState carrier"
         );

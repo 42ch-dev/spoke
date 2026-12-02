@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { MindState } from "@42ch/spoke-schemas";
 import { describe, expect, it } from "vitest";
 
+import type { KnownSlotInventory } from "../narrative/slot-item.js";
 import { validateMindState } from "./validate.js";
 
 const timestampParityCases = JSON.parse(
@@ -26,6 +27,47 @@ const mentalFieldCases = JSON.parse(
     "utf8",
   ),
 ) as { accept: string[]; reject: string[] };
+
+const narrativeVectors = JSON.parse(
+  readFileSync(
+    join(
+      dirname(fileURLToPath(import.meta.url)),
+      "../../../../fixtures/narrative/slot-item-vectors.json",
+    ),
+    "utf8",
+  ),
+) as {
+  inventory: KnownSlotInventory;
+  vectors: {
+    id: string;
+    kind: string;
+    use_inventory?: boolean;
+    extra_mental?: Record<string, string[]>;
+    delta?: unknown;
+    expect: { accept: boolean };
+  }[];
+};
+
+const deltaVectors = narrativeVectors.vectors.filter(
+  (vector) => vector.kind === "delta",
+);
+
+function vectorInventory(
+  vector: (typeof deltaVectors)[number],
+): KnownSlotInventory | undefined {
+  if (!vector.use_inventory) {
+    return undefined;
+  }
+  if (vector.extra_mental === undefined) {
+    return narrativeVectors.inventory;
+  }
+  const inventory: KnownSlotInventory = {
+    ...narrativeVectors.inventory,
+    mental: { ...narrativeVectors.inventory.mental },
+  };
+  Object.assign(inventory.mental, vector.extra_mental);
+  return inventory;
+}
 
 const validState: MindState = {
   schema_version: 1,
@@ -180,5 +222,37 @@ describe("validateMindState", () => {
     expect(validateMindState(null)).toBe(false);
     expect(validateMindState([])).toBe(false);
     expect(validateMindState("mind")).toBe(false);
+  });
+});
+
+describe("validateMindState narrative item_key rule", () => {
+  it("accepts every accepted delta in the shared narrative vectors", () => {
+    for (const vector of deltaVectors) {
+      if (!vector.expect.accept) {
+        continue;
+      }
+      expect(
+        validateMindState(
+          { ...validState, deltas: [vector.delta] },
+          vectorInventory(vector),
+        ),
+        vector.id,
+      ).toBe(true);
+    }
+  });
+
+  it("rejects every rejected delta in the shared narrative vectors", () => {
+    for (const vector of deltaVectors) {
+      if (vector.expect.accept) {
+        continue;
+      }
+      expect(
+        validateMindState(
+          { ...validState, deltas: [vector.delta] },
+          vectorInventory(vector),
+        ),
+        vector.id,
+      ).toBe(false);
+    }
   });
 });

@@ -78,6 +78,14 @@ export {
 } from "./computable/validate.js";
 
 export { validateMindState } from "./mind-state/validate.js";
+export {
+  validateSlotItem,
+  validateSlotItems,
+  type KnownSlotInventory,
+  type NarrativeModule,
+  type NarrativePackId,
+  type SlotItemScope,
+} from "./narrative/slot-item.js";
 export { isValidSourceAnchor } from "./source-anchor/validate.js";
 export { isStrictTimestamp } from "./timestamp.js";
 export {

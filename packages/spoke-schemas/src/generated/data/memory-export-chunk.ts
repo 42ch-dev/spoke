@@ -1317,6 +1317,10 @@ export interface ProfileDocument {
    * @generated
    */
   profile_kind: string;
+  /**
+   * Trusted author-maintained content (§10).
+   * @generated
+   */
   document: Document;
   /**
    * principal_id; provider-populated from the authenticated context.
@@ -1341,7 +1345,8 @@ export interface ProfileDocument {
   extensions: ExtensionMap1;
 }
 /**
- * Trusted author-maintained content (§10).
+ * This interface was referenced by `ProfileDocument`'s JSON-Schema
+ * via the `definition` "Document".
  * @generated
  */
 export interface Document {

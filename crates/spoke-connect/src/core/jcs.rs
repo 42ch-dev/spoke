@@ -624,10 +624,22 @@ fn respell_paths_with(
                 Ok(respelled.unwrap_or(Value::Number(number)))
             }
             // An array element shares its array's path: positional indexes
-            // are not wire members.
+            // are not wire members. Only a direct object element of the
+            // operations array is an operation; a nested array keeps the
+            // generic bound.
             Value::Array(items) => items
                 .into_iter()
-                .map(|item| walk(item, owners, depth, false, false, None))
+                .map(|item| {
+                    let owners = if owners.patch_operations && item.is_object() {
+                        owners
+                    } else {
+                        Owners {
+                            patch_operations: false,
+                            ..owners
+                        }
+                    };
+                    walk(item, owners, depth, false, false, None)
+                })
                 .collect::<Result<Vec<_>, _>>()
                 .map(Value::Array),
             Value::Object(members) => {
@@ -712,7 +724,10 @@ fn respell_paths_with(
                     };
                     // A member no path owns keeps no path state, but its own
                     // subtree still faces the endpoint refusal.
-                    let member = if operations_entry {
+                    // Only the operations array itself admits the D17 patch
+                    // exception; any other member type keeps the generic
+                    // bound.
+                    let member = if operations_entry && member.is_array() {
                         walk(
                             member,
                             Owners {
@@ -962,6 +977,54 @@ mod tests {
                     },
                     "shadow": {
                         "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT}],
+                    },
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_err());
+        // D17 owns only direct object elements of the operations array: a
+        // non-array `operations` member and a nested array keep the generic
+        // bound.
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "to_revision": ENDPOINT,
+                    "operations": {"op": "replace", "path": "/revision", "value": ENDPOINT},
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_err());
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "to_revision": ENDPOINT,
+                    "operations": [[{"op": "replace", "path": "/revision", "value": ENDPOINT}]],
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_err());
+        // The wrapped form shares that refusal.
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "result": {
+                        "to_revision": ENDPOINT,
+                        "operations": {"op": "replace", "path": "/revision", "value": ENDPOINT},
+                    },
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_err());
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "result": {
+                        "to_revision": ENDPOINT,
+                        "operations": [[{"op": "replace", "path": "/revision", "value": ENDPOINT}]],
                     },
                 },
             }),

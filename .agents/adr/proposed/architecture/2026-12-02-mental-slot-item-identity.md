@@ -17,7 +17,7 @@ The structured mental state described by the research baseline is built from ite
 
 | Value | What it is | Carries item metadata? |
 |---|---|---|
-| Profile container | An object with at least one known slot key for its carrier/field group (plus reserved metadata when the host interprets the Pack) | No. It is not a slot item and needs no `item_key`, `provenance` or `origin` |
+| Profile container | An object with at least one known slot key for its carrier/field group (plus reserved metadata, validated only when the host interprets the Pack) | No. It is not a slot item and needs no `item_key`, `provenance` or `origin` |
 | Text slot value | A string under a known slot key | No |
 | Structured slot value | An object under a known slot key | Yes. It **is** a slot item and must satisfy the rules below |
 | Array under a known slot key | An array of slot items for that slot | Yes, per element. Every element is a slot item and every element is validated; an empty array is valid |

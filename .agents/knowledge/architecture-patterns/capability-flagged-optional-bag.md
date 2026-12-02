@@ -1,12 +1,21 @@
 ---
 module: schemas/codegen
 date: 2026-07-30
-problem_type: knowledge
+problem_type: architecture_pattern
 category: architecture-patterns
 severity: low
 plan_id: 2026-07-30-modules-wire-ship
-tags: [modules, capability-flag, narrative-modules, ModuleMap, ExtensionMap, codegen, wire, ops]
-applies_when: adding an optional cross-product functional-dialect bag (or any optional open namespace bag) to SPOKE durable objects behind a capability flag
+tags:
+  - modules
+  - capability-flag
+  - narrative-modules
+  - module-map
+  - extension-map
+  - codegen
+  - wire
+  - ops
+applies_when:
+  - adding an optional cross-product functional-dialect bag (or any optional open namespace bag) to SPOKE durable objects behind a capability flag
 ---
 
 # SPOKE capability-flagged optional namespace bag (`modules`)

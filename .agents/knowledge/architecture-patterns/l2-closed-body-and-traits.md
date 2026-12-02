@@ -1,8 +1,18 @@
-# L2 closed KnowledgeEntry body and trait attributes
+---
+module: schemas/data
+date: 2026-07-26
+problem_type: architecture_pattern
+category: architecture-patterns
+severity: low
+tags:
+  - knowledge-entry
+  - body
+  - traits
+  - l2
+  - schemas
+---
 
-**Category:** architecture-patterns  
-**Source:** compound 2026-07-26 (L2 typed body)  
-**Status:** durable
+# L2 closed KnowledgeEntry body and trait attributes
 
 ## Problem
 

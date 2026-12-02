@@ -82,6 +82,9 @@ function requiresItemKey(
     return false;
   }
   const segments = (delta.path as string).split("/");
+  if (segments[2] !== "mental") {
+    return false;
+  }
   const rest = segments.slice(4);
   if (!isKnownSlot(knownSlots, segments[3], rest[0])) {
     return false;

@@ -1092,6 +1092,74 @@
       "expect": {
         "accept": true
       }
+    },
+    {
+      "id": "item-unknown-members-code-unit-order",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_22",
+        "origin": "o",
+        "\ue000": 1,
+        "\ud83d\ude00": 2
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "[\"\ud83d\ude00\"]"
+        }
+      }
+    },
+    {
+      "id": "delta-array-index-primitive-value",
+      "kind": "delta",
+      "use_inventory": true,
+      "delta": {
+        "path": "/modules/mental/goals/user.goal/2",
+        "next": "plain text"
+      },
+      "expect": {
+        "accept": false
+      }
+    },
+    {
+      "id": "delta-present-invalid-key-no-inventory",
+      "kind": "delta",
+      "use_inventory": false,
+      "delta": {
+        "path": "/modules/mental/goals/user.goal/2",
+        "item_key": "",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      }
+    },
+    {
+      "id": "delta-cognition-records-extra-inventory",
+      "kind": "delta",
+      "use_inventory": true,
+      "delta": {
+        "path": "/modules/cognition/records/rec_1",
+        "next": {
+          "record_id": "rec_1"
+        }
+      },
+      "expect": {
+        "accept": true
+      },
+      "extra_mental": {
+        "records": [
+          "rec_1"
+        ]
+      }
     }
   ]
 }

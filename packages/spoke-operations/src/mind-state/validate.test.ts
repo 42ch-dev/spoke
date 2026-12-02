@@ -42,6 +42,7 @@ const narrativeVectors = JSON.parse(
     id: string;
     kind: string;
     use_inventory?: boolean;
+    extra_mental?: Record<string, string[]>;
     delta?: unknown;
     expect: { accept: boolean };
   }[];
@@ -50,6 +51,23 @@ const narrativeVectors = JSON.parse(
 const deltaVectors = narrativeVectors.vectors.filter(
   (vector) => vector.kind === "delta",
 );
+
+function vectorInventory(
+  vector: (typeof deltaVectors)[number],
+): KnownSlotInventory | undefined {
+  if (!vector.use_inventory) {
+    return undefined;
+  }
+  if (vector.extra_mental === undefined) {
+    return narrativeVectors.inventory;
+  }
+  const inventory: KnownSlotInventory = {
+    ...narrativeVectors.inventory,
+    mental: { ...narrativeVectors.inventory.mental },
+  };
+  Object.assign(inventory.mental, vector.extra_mental);
+  return inventory;
+}
 
 const validState: MindState = {
   schema_version: 1,
@@ -216,7 +234,7 @@ describe("validateMindState narrative item_key rule", () => {
       expect(
         validateMindState(
           { ...validState, deltas: [vector.delta] },
-          vector.use_inventory ? narrativeVectors.inventory : undefined,
+          vectorInventory(vector),
         ),
         vector.id,
       ).toBe(true);
@@ -231,7 +249,7 @@ describe("validateMindState narrative item_key rule", () => {
       expect(
         validateMindState(
           { ...validState, deltas: [vector.delta] },
-          vector.use_inventory ? narrativeVectors.inventory : undefined,
+          vectorInventory(vector),
         ),
         vector.id,
       ).toBe(false);

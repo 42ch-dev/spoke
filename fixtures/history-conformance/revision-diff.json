@@ -375,6 +375,10 @@
             "entity_id": "ke_gap",
             "keep": 2,
             "idempotency_key": "prune-diff-gap"
+          },
+          "expect": {
+            "success": true,
+            "provider_calls": 1
           }
         }
       ],

@@ -93,6 +93,9 @@ impl SeededEntity {
     /// retained checkpoint.
     fn reconstructable(&self, revision: u64) -> bool {
         revision >= self.floor
+            && self
+                .live_revision
+                .is_none_or(|live| revision < live)
             && !self.gaps.contains(&revision)
             && self.checkpoints.iter().any(|checkpoint| *checkpoint >= revision)
     }
@@ -313,14 +316,11 @@ impl HistoryPort for ScriptedHistoryPort {
         }
         let floor = entity.floor_revision();
         // Every stored revision the provider can reconstruct, up to the
-        // newest retained checkpoint and below the live head; declared
-        // gaps are never listed.
+        // newest retained checkpoint; the live head and declared gaps are
+        // never listed.
         let mut revisions: Vec<u64> = Vec::new();
         if let Some(newest) = entity.checkpoints.last().copied() {
-            let upper = entity
-                .live_revision
-                .map_or(newest, |live| newest.min(live.saturating_sub(1)));
-            revisions = (floor.max(1)..=upper)
+            revisions = (floor.max(1)..=newest)
                 .filter(|revision| entity.reconstructable(*revision) && *revision > after)
                 .collect();
         }
@@ -1708,6 +1708,7 @@ fn seeded_entity(id: &str) -> Value {
         "entity_kind": "knowledge_entry",
         "entity_id": id,
         "checkpoints": [1, 3, 5],
+        "live_revision": 6,
         "stored_snapshot": {
             "schema_version": 1,
             "entity_kind": "knowledge_entry",
@@ -1872,6 +1873,88 @@ async fn list_pages_with_a_cursor_bound_to_the_request() {
     assert_eq!(port.calls(), 2, "cursor refusals run before the port");
 }
 
+/// ADR worked pagination on one dialed harness: the first page's actual
+/// `next_cursor` drives the second request with the same limit.
+#[tokio::test]
+async fn worked_pagination_continues_with_the_issued_cursor() {
+    let port = ScriptedHistoryPort::load(&[seeded_entity("ke_page")]);
+    let service: Arc<dyn RemoteHistoryService> = history_service(Arc::clone(&port), None);
+    let host = dial_host(
+        Some(Arc::clone(&service)),
+        &HOST_CAPABILITIES,
+        &CLIENT_CAPABILITIES,
+        None,
+        None,
+        &[],
+    )
+    .await;
+    let client_peer = derive_peer_id_from_ed25519_pubkey(&pubkey_client());
+    let principal = principal(&client_peer);
+    let scope = scope(ADMITTED_SCOPE);
+
+    expect_ok(
+        host.client
+            .prune_history(
+                &scope,
+                "knowledge_entry",
+                "ke_page",
+                2,
+                Some("prune-worked-page"),
+            )
+            .await,
+    );
+
+    let first = expect_ok(
+        HistoryPort::list_history_revisions(
+            host.client.as_ref(),
+            &principal,
+            &scope,
+            "knowledge_entry",
+            "ke_page",
+            2,
+            None,
+        )
+        .await,
+    );
+    assert_eq!(
+        first
+            .revisions
+            .iter()
+            .map(|entry| entry.revision)
+            .collect::<Vec<_>>(),
+        vec![2, 3]
+    );
+    assert_eq!(first.floor_revision, 2);
+    let cursor = first.next_cursor.expect("the first page carries a cursor");
+
+    let second = expect_ok(
+        HistoryPort::list_history_revisions(
+            host.client.as_ref(),
+            &principal,
+            &scope,
+            "knowledge_entry",
+            "ke_page",
+            2,
+            Some(&cursor),
+        )
+        .await,
+    );
+    assert_eq!(
+        second
+            .revisions
+            .iter()
+            .map(|entry| entry.revision)
+            .collect::<Vec<_>>(),
+        vec![4, 5]
+    );
+    assert_eq!(second.floor_revision, 2);
+    assert!(
+        second.next_cursor.is_none(),
+        "the last page carries no cursor"
+    );
+    host.close();
+}
+
 #[tokio::test]
 async fn diff_rejects_reversed_ranges_and_passes_ordered_operations() {
     let port = ScriptedHistoryPort::load(&[seeded_entity("ke_1")]);
@@ -1965,26 +2048,29 @@ fn history_cursor_vectors_encode_and_decode_canonically() {
         let binding = cursor_binding_from(&vector["binding"]);
         let after = vector["after"].as_u64().expect("vector after");
         let cursor = vector["cursor"].as_str().expect("vector cursor");
-        // Decode-only vectors (e.g. entity-mismatch) omit `encode`; assert
-        // encoding only where the vector declares it.
-        match vector.get("encode").and_then(Value::as_str) {
-            Some("accept") => assert_eq!(
-                expect_ok(encode_history_cursor(&binding, after)),
-                cursor,
-                "vector {id}: encoded cursor"
-            ),
-            Some("reject") => match encode_history_cursor(&binding, after) {
-                SpokeResult::Reject(reject) => assert_eq!(
-                    reject.code,
-                    SpokeRejectCode::InvalidInput,
-                    "vector {id}: encode refusal code"
-                ),
-                SpokeResult::Ok(encoded) => {
-                    panic!("vector {id}: encode must refuse, got {encoded}")
-                }
-            },
-            Some(other) => panic!("vector {id}: unknown encode {other}"),
+        // Decode-only vectors (e.g. entity-mismatch) omit `encode`; a
+        // present non-string value is a broken vector, not an omission.
+        match vector.get("encode") {
             None => {}
+            Some(Value::String(encode)) => match encode.as_str() {
+                "accept" => assert_eq!(
+                    expect_ok(encode_history_cursor(&binding, after)),
+                    cursor,
+                    "vector {id}: encoded cursor"
+                ),
+                "reject" => match encode_history_cursor(&binding, after) {
+                    SpokeResult::Reject(reject) => assert_eq!(
+                        reject.code,
+                        SpokeRejectCode::InvalidInput,
+                        "vector {id}: encode refusal code"
+                    ),
+                    SpokeResult::Ok(encoded) => {
+                        panic!("vector {id}: encode must refuse, got {encoded}")
+                    }
+                },
+                other => panic!("vector {id}: unknown encode {other}"),
+            },
+            Some(other) => panic!("vector {id}: encode must be a string, got {other}"),
         }
         let replay = vector
             .get("replay_binding")

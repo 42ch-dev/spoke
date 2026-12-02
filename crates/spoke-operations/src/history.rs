@@ -84,12 +84,18 @@ pub enum JsonPatchOp {
     Replace,
 }
 
-/// One JSON Patch operation. `value` is `Some` iff `op` is not `remove`.
+/// One JSON Patch operation. `value` is `Some` iff `op` is not `remove`;
+/// an explicit `null` stays `Some(Value::Null)` instead of collapsing to an
+/// absent member.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JsonPatchOperation {
     pub op: JsonPatchOp,
     pub path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "spoke_schemas::presence::deserialize_json_value",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub value: Option<Value>,
 }
 
@@ -234,98 +240,119 @@ pub fn decode_history_cursor(
     spoke_ok(after)
 }
 
-fn diff_at(
-    path: &str,
-    from: &Value,
-    to: &Value,
-    operations: &mut Vec<JsonPatchOperation>,
-) {
-    match (from, to) {
-        (Value::Object(left), Value::Object(right)) => {
-            let mut keys: Vec<&String> = left.keys().chain(right.keys()).collect();
-            // RFC 8785 sorts keys by UTF-16 code units, not UTF-8 bytes.
-            keys.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
-            keys.dedup_by(|next, prior| next.as_str() == prior.as_str());
-            for key in keys {
-                let child = format!(
-                    "{path}/{}",
-                    key.replace('~', "~0").replace('/', "~1")
-                );
-                match (left.get(key), right.get(key)) {
-                    (Some(_), None) => operations.push(JsonPatchOperation {
-                        op: JsonPatchOp::Remove,
-                        path: child,
-                        value: None,
-                    }),
-                    (None, Some(value)) => operations.push(JsonPatchOperation {
-                        op: JsonPatchOp::Add,
-                        path: child,
-                        value: Some(value.clone()),
-                    }),
-                    (Some(left_value), Some(right_value)) => {
-                        diff_at(&child, left_value, right_value, operations);
-                    }
-                    (None, None) => {}
-                }
-            }
-        }
-        (Value::Array(left), Value::Array(right)) => {
-            let common = left.len().min(right.len());
-            for index in 0..common {
-                diff_at(
-                    &format!("{path}/{index}"),
-                    &left[index],
-                    &right[index],
-                    operations,
-                );
-            }
-            // Descending removals then ascending additions keep every index valid.
-            for index in (right.len()..left.len()).rev() {
-                operations.push(JsonPatchOperation {
-                    op: JsonPatchOp::Remove,
-                    path: format!("{path}/{index}"),
-                    value: None,
-                });
-            }
-            for index in left.len()..right.len() {
-                operations.push(JsonPatchOperation {
-                    op: JsonPatchOp::Add,
-                    path: format!("{path}/{index}"),
-                    value: Some(right[index].clone()),
-                });
-            }
-        }
-        (Value::Null, Value::Null)
-        | (Value::Bool(_), Value::Bool(_))
-        | (Value::Number(_), Value::Number(_))
-        | (Value::String(_), Value::String(_)) => {
-            let equal = matches!(
-                (serde_jcs::to_vec(from), serde_jcs::to_vec(to)),
-                (Ok(left), Ok(right)) if left == right
-            );
-            if !equal {
-                operations.push(JsonPatchOperation {
-                    op: JsonPatchOp::Replace,
-                    path: path.to_owned(),
-                    value: Some(to.clone()),
-                });
-            }
-        }
-        _ => operations.push(JsonPatchOperation {
-            op: JsonPatchOp::Replace,
-            path: path.to_owned(),
-            value: Some(to.clone()),
-        }),
-    }
+enum DiffTask<'a> {
+    Compare {
+        path: String,
+        from: &'a Value,
+        to: &'a Value,
+    },
+    Emit(JsonPatchOperation),
 }
 
 /// Total, deterministic JSON Patch generator over two decoded JSON values
 /// (spoke-history ADR §Diff). Emits only `add`, `remove` and `replace`, with
 /// absolute RFC 6901 paths; scalars compare by canonical bytes and object
-/// keys visit in RFC 8785 UTF-16 order.
+/// keys visit in RFC 8785 UTF-16 order. Traversal uses an explicit stack, so
+/// deeply nested values never exhaust the call stack.
 pub fn diff_json_values(from: &Value, to: &Value) -> Vec<JsonPatchOperation> {
     let mut operations = Vec::new();
-    diff_at("", from, to, &mut operations);
+    let mut stack = vec![DiffTask::Compare {
+        path: String::new(),
+        from,
+        to,
+    }];
+    while let Some(task) = stack.pop() {
+        let (path, from, to) = match task {
+            DiffTask::Emit(operation) => {
+                operations.push(operation);
+                continue;
+            }
+            DiffTask::Compare { path, from, to } => (path, from, to),
+        };
+        match (from, to) {
+            (Value::Object(left), Value::Object(right)) => {
+                let mut keys: Vec<&String> = left.keys().chain(right.keys()).collect();
+                // RFC 8785 sorts keys by UTF-16 code units, not UTF-8 bytes.
+                keys.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+                keys.dedup_by(|next, prior| next.as_str() == prior.as_str());
+                // Push in reverse so the stack pops keys in ascending order.
+                for key in keys.into_iter().rev() {
+                    let child = format!(
+                        "{path}/{}",
+                        key.replace('~', "~0").replace('/', "~1")
+                    );
+                    match (left.get(key), right.get(key)) {
+                        (Some(_), None) => stack.push(DiffTask::Emit(JsonPatchOperation {
+                            op: JsonPatchOp::Remove,
+                            path: child,
+                            value: None,
+                        })),
+                        (None, Some(value)) => stack.push(DiffTask::Emit(JsonPatchOperation {
+                            op: JsonPatchOp::Add,
+                            path: child,
+                            value: Some(value.clone()),
+                        })),
+                        (Some(left_value), Some(right_value)) => {
+                            stack.push(DiffTask::Compare {
+                                path: child,
+                                from: left_value,
+                                to: right_value,
+                            });
+                        }
+                        (None, None) => {}
+                    }
+                }
+            }
+            (Value::Array(left), Value::Array(right)) => {
+                let common = left.len().min(right.len());
+                // Push additions, then removals, then compares, each reversed,
+                // so the stack pops compares ascending, removals descending,
+                // additions ascending.
+                for index in (left.len()..right.len()).rev() {
+                    stack.push(DiffTask::Emit(JsonPatchOperation {
+                        op: JsonPatchOp::Add,
+                        path: format!("{path}/{index}"),
+                        value: Some(right[index].clone()),
+                    }));
+                }
+                for index in right.len()..left.len() {
+                    stack.push(DiffTask::Emit(JsonPatchOperation {
+                        op: JsonPatchOp::Remove,
+                        path: format!("{path}/{index}"),
+                        value: None,
+                    }));
+                }
+                for index in (0..common).rev() {
+                    stack.push(DiffTask::Compare {
+                        path: format!("{path}/{index}"),
+                        from: &left[index],
+                        to: &right[index],
+                    });
+                }
+            }
+            (Value::Null, Value::Null)
+            | (Value::Bool(_), Value::Bool(_))
+            | (Value::Number(_), Value::Number(_))
+            | (Value::String(_), Value::String(_)) => {
+                let equal = matches!(
+                    (serde_jcs::to_vec(from), serde_jcs::to_vec(to)),
+                    (Ok(left), Ok(right)) if left == right
+                );
+                if !equal {
+                    operations.push(JsonPatchOperation {
+                        op: JsonPatchOp::Replace,
+                        path,
+                        value: Some(to.clone()),
+                    });
+                }
+            }
+            _ => operations.push(JsonPatchOperation {
+                op: JsonPatchOp::Replace,
+                path,
+                value: Some(to.clone()),
+            }),
+        }
+    }
     operations
 }
 
@@ -538,5 +565,63 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn json_patch_value_presence_round_trips() {
+        let add: JsonPatchOperation = serde_json::from_value(
+            serde_json::json!({"op": "add", "path": "/v", "value": null}),
+        )
+        .expect("add decodes");
+        assert_eq!(add.value, Some(Value::Null));
+        assert_eq!(
+            serde_json::to_value(&add).expect("add encodes"),
+            serde_json::json!({"op": "add", "path": "/v", "value": null})
+        );
+
+        let replace: JsonPatchOperation = serde_json::from_value(
+            serde_json::json!({"op": "replace", "path": "/v", "value": null}),
+        )
+        .expect("replace decodes");
+        assert_eq!(replace.value, Some(Value::Null));
+        assert_eq!(
+            serde_json::to_value(&replace).expect("replace encodes"),
+            serde_json::json!({"op": "replace", "path": "/v", "value": null})
+        );
+
+        let remove: JsonPatchOperation =
+            serde_json::from_value(serde_json::json!({"op": "remove", "path": "/v"}))
+                .expect("remove decodes");
+        assert_eq!(remove.value, None);
+        assert_eq!(
+            serde_json::to_value(&remove).expect("remove encodes"),
+            serde_json::json!({"op": "remove", "path": "/v"})
+        );
+
+        let generated = diff_json_values(
+            &serde_json::json!({"v": 1}),
+            &serde_json::json!({"v": null}),
+        );
+        assert_eq!(generated.len(), 1);
+        assert_eq!(generated[0].op, JsonPatchOp::Replace);
+        assert_eq!(generated[0].value, Some(Value::Null));
+        assert_eq!(
+            serde_json::to_value(&generated[0]).expect("operation encodes"),
+            serde_json::json!({"op": "replace", "path": "/v", "value": null})
+        );
+    }
+
+    #[test]
+    fn deep_equal_arrays_do_not_overflow_the_stack() {
+        let mut from = Value::from(0);
+        let mut to = Value::from(0);
+        for _ in 0..20_000 {
+            from = Value::Array(vec![from]);
+            to = Value::Array(vec![to]);
+        }
+        assert!(diff_json_values(&from, &to).is_empty());
+        // Deep values drop recursively; leak them so only traversal depth is measured.
+        std::mem::forget(from);
+        std::mem::forget(to);
     }
 }

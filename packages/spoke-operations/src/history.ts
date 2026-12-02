@@ -222,69 +222,94 @@ export function decodeHistoryCursor(
   return spokeOk(record.after);
 }
 
-function escapeJsonPointer(token: string): string {
-  return token.replace(/~/g, "~0").replace(/\//g, "~1");
-}
-
-function diffAt(
-  path: string,
-  from: unknown,
-  to: unknown,
-  operations: JsonPatchOperation[],
-): void {
-  const fromType = from === null ? "null" : Array.isArray(from) ? "array" : typeof from;
-  const toType = to === null ? "null" : Array.isArray(to) ? "array" : typeof to;
-  if (fromType !== toType) {
-    operations.push({ op: "replace", path, value: to });
-    return;
-  }
-  if (fromType === "object") {
-    const left = from as Record<string, unknown>;
-    const right = to as Record<string, unknown>;
-    // RFC 8785 sorts keys by UTF-16 code units; the default sort already does.
-    const keys = [...new Set([...Object.keys(left), ...Object.keys(right)])].sort();
-    for (const key of keys) {
-      const child = `${path}/${escapeJsonPointer(key)}`;
-      if (!Object.hasOwn(right, key)) {
-        operations.push({ op: "remove", path: child });
-      } else if (!Object.hasOwn(left, key)) {
-        operations.push({ op: "add", path: child, value: right[key] });
-      } else {
-        diffAt(child, left[key], right[key], operations);
-      }
-    }
-    return;
-  }
-  if (fromType === "array") {
-    const left = from as unknown[];
-    const right = to as unknown[];
-    const common = Math.min(left.length, right.length);
-    for (let index = 0; index < common; index += 1) {
-      diffAt(`${path}/${index}`, left[index], right[index], operations);
-    }
-    // Descending removals then ascending additions keep every index valid.
-    for (let index = left.length - 1; index >= right.length; index -= 1) {
-      operations.push({ op: "remove", path: `${path}/${index}` });
-    }
-    for (let index = left.length; index < right.length; index += 1) {
-      operations.push({ op: "add", path: `${path}/${index}`, value: right[index] });
-    }
-    return;
-  }
-  const fromBytes = canonicalJson(from);
-  if (fromBytes === undefined || fromBytes !== canonicalJson(to)) {
-    operations.push({ op: "replace", path, value: to });
-  }
-}
+type DiffWork =
+  | { kind: "compare"; path: string; from: unknown; to: unknown }
+  | { kind: "emit"; operation: JsonPatchOperation };
 
 /**
  * Total, deterministic JSON Patch generator over two decoded JSON values
  * (spoke-history ADR §Diff). Emits only `add`, `remove` and `replace`, with
  * absolute RFC 6901 paths; scalars compare by canonical bytes and object
- * keys visit in RFC 8785 UTF-16 order.
+ * keys visit in RFC 8785 UTF-16 order. Traversal uses an explicit stack, so
+ * deeply nested values never exhaust the call stack.
  */
 export function diffJsonValues(from: unknown, to: unknown): JsonPatchOperation[] {
   const operations: JsonPatchOperation[] = [];
-  diffAt("", from, to, operations);
+  const stack: DiffWork[] = [{ kind: "compare", path: "", from, to }];
+  while (stack.length > 0) {
+    const work = stack.pop()!;
+    if (work.kind === "emit") {
+      operations.push(work.operation);
+      continue;
+    }
+    const { path } = work;
+    const fromType =
+      work.from === null ? "null" : Array.isArray(work.from) ? "array" : typeof work.from;
+    const toType =
+      work.to === null ? "null" : Array.isArray(work.to) ? "array" : typeof work.to;
+    if (fromType !== toType) {
+      operations.push({ op: "replace", path, value: work.to });
+      continue;
+    }
+    if (fromType === "object") {
+      const left = work.from as Record<string, unknown>;
+      const right = work.to as Record<string, unknown>;
+      // RFC 8785 sorts keys by UTF-16 code units; the default sort already does.
+      const keys = [...new Set([...Object.keys(left), ...Object.keys(right)])].sort();
+      // Push in reverse so the stack pops keys in ascending order.
+      for (let index = keys.length - 1; index >= 0; index -= 1) {
+        const key = keys[index];
+        const child = `${path}/${key.replace(/~/g, "~0").replace(/\//g, "~1")}`;
+        if (!Object.hasOwn(right, key)) {
+          stack.push({ kind: "emit", operation: { op: "remove", path: child } });
+        } else if (!Object.hasOwn(left, key)) {
+          stack.push({
+            kind: "emit",
+            operation: { op: "add", path: child, value: right[key] },
+          });
+        } else {
+          stack.push({
+            kind: "compare",
+            path: child,
+            from: left[key],
+            to: right[key],
+          });
+        }
+      }
+      continue;
+    }
+    if (fromType === "array") {
+      const left = work.from as unknown[];
+      const right = work.to as unknown[];
+      const common = Math.min(left.length, right.length);
+      // Push additions, then removals, then compares, each reversed, so the
+      // stack pops compares ascending, removals descending, additions ascending.
+      for (let index = right.length - 1; index >= left.length; index -= 1) {
+        stack.push({
+          kind: "emit",
+          operation: { op: "add", path: `${path}/${index}`, value: right[index] },
+        });
+      }
+      for (let index = right.length; index < left.length; index += 1) {
+        stack.push({
+          kind: "emit",
+          operation: { op: "remove", path: `${path}/${index}` },
+        });
+      }
+      for (let index = common - 1; index >= 0; index -= 1) {
+        stack.push({
+          kind: "compare",
+          path: `${path}/${index}`,
+          from: left[index],
+          to: right[index],
+        });
+      }
+      continue;
+    }
+    const fromBytes = canonicalJson(work.from);
+    if (fromBytes === undefined || fromBytes !== canonicalJson(work.to)) {
+      operations.push({ op: "replace", path, value: work.to });
+    }
+  }
   return operations;
 }

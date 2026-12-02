@@ -211,3 +211,15 @@ describe("json patch generator fixtures", () => {
     });
   }
 });
+
+describe("json patch generator depth", () => {
+  it("diffs deeply nested equal arrays without exhausting the stack", () => {
+    let from: unknown = 0;
+    let to: unknown = 0;
+    for (let depth = 0; depth < 20_000; depth += 1) {
+      from = [from];
+      to = [to];
+    }
+    expect(diffJsonValues(from, to)).toEqual([]);
+  });
+});

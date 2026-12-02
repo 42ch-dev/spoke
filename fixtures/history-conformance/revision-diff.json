@@ -193,6 +193,28 @@
         }
       ],
       "operations": "[{\"op\":\"add\",\"path\":\"/1\",\"value\":{\"a\":2}}]"
+    },
+    {
+      "id": "null-value-replace",
+      "what": "an explicit null value survives as value: null, not an absent member",
+      "from": {
+        "v": 1
+      },
+      "to": {
+        "v": null
+      },
+      "operations": "[{\"op\":\"replace\",\"path\":\"/v\",\"value\":null}]"
+    },
+    {
+      "id": "pointer-escape-both",
+      "what": "a key containing both / and ~ escapes to one RFC 6901 pointer",
+      "from": {
+        "a~/b": 1
+      },
+      "to": {
+        "a~/b": 2
+      },
+      "operations": "[{\"op\":\"replace\",\"path\":\"/a~0~1b\",\"value\":2}]"
     }
   ]
 }

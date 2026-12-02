@@ -1071,6 +1071,12 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
     };
     const decoded =
       cursor === undefined ? undefined : decodeHistoryCursor(cursor, binding);
+    // A cursor the caller bound to another selector/limit/scope cannot guard
+    // the continuation; refusing keeps the page-replay guard from silently
+    // disappearing.
+    if (decoded !== undefined && !decoded.ok) {
+      return decoded;
+    }
     return this.#invokeMapped<HistoryRevisionList>(
       HISTORY_OPS.listHistoryRevisions,
       request,

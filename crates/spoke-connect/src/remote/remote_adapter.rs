@@ -2166,6 +2166,26 @@ impl HistoryPort for RemoteAdapter {
         limit: u64,
         cursor: Option<&str>,
     ) -> SpokeResult<HistoryRevisionList> {
+        // The caller's own selectors bind the cursor: a rebound or malformed
+        // cursor is `INVALID_INPUT` locally, so the answer never depends on
+        // the peer's outcome. Decode before the invoke for the same reason
+        // the TS adapter refuses before sending.
+        let binding = HistoryCursorBinding {
+            scope: scope.clone(),
+            entity_kind: entity_kind.to_string(),
+            entity_id: entity_id.to_string(),
+            limit,
+        };
+        let after = match cursor {
+            None => None,
+            Some(cursor) => match decode_history_cursor(cursor, &binding) {
+                SpokeResult::Ok(position) => Some(position),
+                // A cursor the caller bound to another selector/limit/scope
+                // cannot guard the continuation; refusing keeps the
+                // page-replay guard from silently disappearing.
+                SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
+            },
+        };
         let mut request = json!({
             "entity_kind": entity_kind,
             "entity_id": entity_id,
@@ -2185,16 +2205,6 @@ impl HistoryPort for RemoteAdapter {
         // Contract §Connect operations: the page must bind the request's
         // selectors and resolved limit — a malformed success is a transport
         // decode error, never `Ok`.
-        let binding = HistoryCursorBinding {
-            scope: scope.clone(),
-            entity_kind: entity_kind.to_string(),
-            entity_id: entity_id.to_string(),
-            limit,
-        };
-        let after = cursor.and_then(|cursor| match decode_history_cursor(cursor, &binding) {
-            SpokeResult::Ok(position) => Some(position),
-            SpokeResult::Reject(_) => None,
-        });
         if let SpokeResult::Reject(reject) =
             crate::remote::serve_ports::validate_history_list(&payload, &binding, limit, after)
         {

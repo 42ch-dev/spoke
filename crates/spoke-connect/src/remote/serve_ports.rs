@@ -1165,10 +1165,29 @@ fn is_patch_value_endpoint(value: &Value) -> bool {
     }
 }
 
+/// Envelope containers enclosing a raw history success value in the deepest
+/// wire form the signer emits: the response envelope object, `payload` and
+/// (reverse-invoke) `result`. The value's own root is the next container, so
+/// any value accepted here stays within the peer's frame nesting bound.
+const WRAPPED_SUCCESS_ENVELOPE_DEPTH: usize = 2;
+
+/// Envelope containers enclosing a reject `details` map in the deepest wire
+/// form the signer emits: the response envelope object, `payload` and the
+/// served `error` member. Its direct members start one container deeper.
+const WRAPPED_REJECT_ENVELOPE_DEPTH: usize = 3;
+
 /// Maximum container depth of an entire raw history success value accepted by
 /// the responder (TypeScript `HISTORY_SUCCESS_MAX_DEPTH`): the recursive
-/// signer/framer clone and serialize the whole value, not only patch values.
-const HISTORY_SUCCESS_MAX_DEPTH: usize = 256;
+/// signer/framer clone and serialize the whole value, not only patch values,
+/// and the peer parses the resulting frame under [`super::MAX_FRAME_NESTING`].
+const HISTORY_SUCCESS_MAX_DEPTH: usize =
+    super::MAX_FRAME_NESTING - WRAPPED_SUCCESS_ENVELOPE_DEPTH;
+
+/// Maximum container depth of a reject `details` map (the map is the root,
+/// counted as one) so every accepted map serializes into a frame the peer
+/// parses under [`super::MAX_FRAME_NESTING`].
+const REJECT_DETAILS_MAX_DEPTH: usize =
+    super::MAX_FRAME_NESTING - WRAPPED_REJECT_ENVELOPE_DEPTH;
 
 /// Whether the stack of `(value, depth)` entries stays within `max_depth`
 /// containers. Iterative and allocation-free beyond the work stack; a
@@ -1205,7 +1224,7 @@ fn json_within_depth_cap(root: &Value, max_depth: usize) -> bool {
 pub(crate) fn reject_details_within_depth_cap(details: &Map<String, Value>) -> bool {
     json_stack_within_depth_cap(
         details.values().map(|value| (value, 2)).collect(),
-        HISTORY_SUCCESS_MAX_DEPTH,
+        REJECT_DETAILS_MAX_DEPTH,
     )
 }
 
@@ -5622,6 +5641,104 @@ mod history_tests {
             *seen.lock().expect("seen"),
             vec![Some("s1".to_owned()), None]
         );
+    }
+
+    /// The history depth caps are derived from the peer's receive-frame
+    /// budget: the deepest accepted success and reject-details frames parse,
+    /// the next level does not. Both response forms (bare `payload` and the
+    /// reverse-invoke `payload.result`) stay parseable at the cap.
+    #[test]
+    fn history_depth_caps_keep_every_accepted_frame_parseable() {
+        fn nested(depth: usize) -> Value {
+            let mut value = Value::from(0);
+            for _ in 0..depth {
+                value = Value::Array(vec![value]);
+            }
+            value
+        }
+
+        let at_cap = nested(HISTORY_SUCCESS_MAX_DEPTH);
+        assert!(history_success_within_depth_cap(&at_cap));
+        assert!(!history_success_within_depth_cap(&nested(
+            HISTORY_SUCCESS_MAX_DEPTH + 1
+        )));
+        // Bare `payload` and the reverse-invoke wrapper both fit the peer's
+        // frame budget at the cap.
+        for frame in [
+            json!({ "payload": at_cap.clone() }),
+            json!({ "payload": { "result": at_cap } }),
+        ] {
+            assert!(
+                crate::remote::parse_json_frame(
+                    &serde_json::to_vec(&frame).expect("frame serializes")
+                )
+                .is_ok(),
+                "{frame:?}"
+            );
+        }
+        // One level deeper, the wrapped frame exceeds the receive-frame
+        // nesting bound the cap is derived from.
+        let over_cap = nested(HISTORY_SUCCESS_MAX_DEPTH + 1);
+        let wrapped = json!({ "payload": { "result": over_cap } });
+        assert!(
+            crate::remote::parse_json_frame(
+                &serde_json::to_vec(&wrapped).expect("frame serializes")
+            )
+            .is_err()
+        );
+
+        // Reject details: the map root is one container, so its deepest
+        // accepted member container sits at the reject cap.
+        let details = |member_depth: usize| {
+            let mut map = Map::new();
+            map.insert("deep".into(), nested(member_depth));
+            map
+        };
+        let deepest_accepted = REJECT_DETAILS_MAX_DEPTH - 1;
+        assert!(reject_details_within_depth_cap(&details(deepest_accepted)));
+        assert!(!reject_details_within_depth_cap(&details(
+            deepest_accepted + 1
+        )));
+        // The served-error form is the deeper envelope; it fits at the cap
+        // and overflows one level deeper.
+        let served_error = |member_depth: usize| {
+            json!({ "payload": { "error": { "details": details(member_depth) } } })
+        };
+        assert!(
+            crate::remote::parse_json_frame(
+                &serde_json::to_vec(&served_error(deepest_accepted)).expect("frame serializes")
+            )
+            .is_ok()
+        );
+        assert!(
+            crate::remote::parse_json_frame(
+                &serde_json::to_vec(&served_error(deepest_accepted + 1))
+                    .expect("frame serializes")
+            )
+            .is_err()
+        );
+        // The bare transport error form encloses the map in two containers,
+        // so a capped map always parses there too — only the wrapped form
+        // consumes the whole receive-frame budget.
+        let bare_error = |member_depth: usize| {
+            json!({ "error": { "details": details(member_depth) } })
+        };
+        assert!(
+            crate::remote::parse_json_frame(
+                &serde_json::to_vec(&bare_error(deepest_accepted)).expect("frame serializes")
+            )
+            .is_ok()
+        );
+        // Above the shared cap both forms are refused by the serving gate,
+        // and the reject gate is not the broader success gate: a map the
+        // success cap accepts is already too deep as reject details.
+        assert!(!reject_details_within_depth_cap(&details(
+            deepest_accepted + 1
+        )));
+        assert!(json_within_depth_cap(
+            &Value::Object(details(deepest_accepted + 1)),
+            HISTORY_SUCCESS_MAX_DEPTH
+        ));
     }
 
     /// A1-D5: the adoption admission sees the request's declared destination

@@ -990,8 +990,26 @@ function isValidPatchValue(
   return true;
 }
 
-/** Maximum container depth of an entire raw history success value (256). */
-const HISTORY_SUCCESS_MAX_DEPTH = 256;
+/** Deepest container nesting the Rust peer's inbound frame parser accepts. */
+const RECEIVE_FRAME_MAX_DEPTH = 256;
+/**
+ * Envelope containers enclosing a history success value in the deepest wire
+ * form the signer emits: the response envelope object, `payload` and the
+ * reverse-invoke `result`. The value's own root is the next container.
+ */
+const WRAPPED_SUCCESS_ENVELOPE_DEPTH = 2;
+/**
+ * Envelope containers enclosing a reject `details` map in the deepest wire
+ * form the signer emits: the response envelope object, `payload` and the
+ * served `error` member. Its direct members start one container deeper.
+ */
+const WRAPPED_REJECT_ENVELOPE_DEPTH = 3;
+/** Maximum container depth of an entire raw history success value. */
+const HISTORY_SUCCESS_MAX_DEPTH =
+  RECEIVE_FRAME_MAX_DEPTH - WRAPPED_SUCCESS_ENVELOPE_DEPTH;
+/** Maximum container depth of a reject `details` map (the root counts as one). */
+const REJECT_DETAILS_MAX_DEPTH =
+  RECEIVE_FRAME_MAX_DEPTH - WRAPPED_REJECT_ENVELOPE_DEPTH;
 
 /**
  * Container-depth walk over a decoded value with the root counted as one
@@ -1042,6 +1060,17 @@ export function isPatchValueWithinDepthCap(root: unknown): boolean {
  */
 export function isHistorySuccessWithinDepthCap(value: unknown): boolean {
   return jsonWithinDepthCap(value, HISTORY_SUCCESS_MAX_DEPTH);
+}
+
+/**
+ * Depth cap over a raw history reject `details` map: the map's own root counts
+ * as one container, so every accepted map serializes into a frame the Rust
+ * peer parses under its fixed receive-frame budget.
+ */
+export function isHistoryRejectDetailsWithinDepthCap(
+  details: unknown,
+): boolean {
+  return jsonWithinDepthCap(details, REJECT_DETAILS_MAX_DEPTH);
 }
 
 /**

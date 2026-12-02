@@ -72,6 +72,7 @@ import {
 } from "./guards.js";
 import {
   isHistoryDiffOutputWithinDepthCap,
+  isHistoryRejectDetailsWithinDepthCap,
   isHistorySuccessWithinDepthCap,
   isValidKnowledgeEntryDeep,
   isValidSuccessPayload,
@@ -1673,7 +1674,7 @@ export class ConnectResponder {
       // `details`; bound them before recursive error construction.
       if (
         result.details !== undefined &&
-        !isHistorySuccessWithinDepthCap(result.details)
+        !isHistoryRejectDetailsWithinDepthCap(result.details)
       ) {
         await this.#sendReverseErrorEnvelope(
           doc,

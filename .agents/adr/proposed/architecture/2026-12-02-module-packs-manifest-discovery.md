@@ -24,7 +24,7 @@ The alternative of leaving discovery out of band worked while one host validated
 - `narrative-modules` remains the broad capability gate for the bag; `module_packs` says which Pack dialects and versions inside it the host interprets, and the `unsupported_pack_version` refusal applies only to a Pack the host lists there.
 - A Pack the member does not list, and a manifest without the member, promise nothing: a recognized container of that Pack is preserved verbatim and refused on no version ground, which is the existing opted-out behavior.
 - The existing rule "manifest `extensions` MUST NOT duplicate `roles`, `capabilities`, or `namespaces`" (`.agents/specs/protocol/spoke-data-model.md` § HostCapabilityManifest (host collaboration)) is extended to cover `module_packs`, so Pack support is stated in one place.
-- The validation context's `declared_packs` is built from this member by the host adapter and still passed to the pure validator as caller-supplied data; validation itself reads no manifest.
+- The validation context's `declared_packs` is built from this member by the host adapter: a Pack absent from `module_packs` maps to an empty version array, and when the manifest member itself is absent all three Packs map to empty arrays. The resulting context always contains all three keys, so the validator's explicit opt-out (an empty array for a Pack) stays reachable without treating a missing context key as one. Validation itself reads no manifest.
 - Multi-peer router composition reads the member when it composes Peers by the Pack dialects they serve.
 
 ## Alternatives considered

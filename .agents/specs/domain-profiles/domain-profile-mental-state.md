@@ -54,7 +54,7 @@ All nine fields are optional. Individual and group holders reuse the same shapes
 
 | Carrier | Holder | Slots | Authority |
 |---|---|---|---|
-| `modules.relational` | One participant of a pair | 10 (`relationship.position`, `stage`, `state`, `framework`, `turning_point`, `milestone`, `significant_contribution`, `gift`, `emotional_residue`, `open_loop`) | This holder's state toward one named counterpart |
+| `modules.relational` | One participant of a pair | 10 (`relationship.position`, `relationship.stage`, `relationship.state`, `relationship.framework`, `relationship.turning_point`, `relationship.milestone`, `relationship.significant_contribution`, `relationship.gift`, `relationship.emotional_residue`, `relationship.open_loop`) | This holder's state toward one named counterpart |
 | `modules.shared` | Group or world entry | 5 (`memory.emotional_event`, `collective.relationship`, `storyworld.state`, `storyworld.history`, `storyworld.open_loop`) | State held by the group or world |
 
 Each participant owns its own dyadic half; the protocol never merges, averages or requires agreement. Collective state lives on the group or world holder, `Relation` remains the graph edge, and Belief authority remains in `modules.cognition.records`. Every structured Dyadic item carries `counterparty_entry_id`, non-empty and different from the holder entry id. Slot topology, reserved metadata and versioning: [`narrative-pack-reference-bundle.md`](narrative-pack-reference-bundle.md).

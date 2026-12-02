@@ -6401,6 +6401,67 @@ async fn ke_remote_extract_refuses_malformed_source_anchor_before_the_provider()
         (0, 0),
         "a malformed source anchor must never reach the service or its loader"
     );
+
+    // A positional enclosing request decodes field by field in Serde, which
+    // skips the `sources` walk; the member shape is required before it.
+    let positional = raw_invoke(
+        &pair.client,
+        seed,
+        &session_id,
+        4,
+        "ke-extract-positional-request",
+        "extract",
+        json!([
+            [],
+            {},
+            "run-positional",
+            [json!([
+                {},
+                Value::Null,
+                Value::Null,
+                1,
+                "s",
+                Value::Null,
+                Value::Null,
+                Value::Null
+            ])]
+        ]),
+    )
+    .await;
+    assert_eq!(
+        positional["error"]["code"], "INVALID_INPUT",
+        "a positional request carrying a malformed anchor must refuse: {positional}"
+    );
+    assert_eq!(
+        host.calls(),
+        (0, 0),
+        "a positional request must never reach the service or its loader"
+    );
+
+    // Preservation control: the declared object envelope with a well-formed
+    // anchor still serves.
+    let valid = raw_invoke(
+        &pair.client,
+        seed,
+        &session_id,
+        5,
+        "ke-extract-valid-object",
+        "extract",
+        json!({
+            "run_id": "run-valid-object",
+            "sources": [{ "schema_version": 1, "source_id": "s", "extensions": {} }],
+        }),
+    )
+    .await;
+    assert_ne!(
+        valid["error"]["code"], "INVALID_INPUT",
+        "the declared object envelope must not be an input failure: {valid}"
+    );
+    assert_eq!(
+        host.calls().0,
+        1,
+        "the declared object envelope must reach the loader: {valid}"
+    );
     responder.close();
 }
 

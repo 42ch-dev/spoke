@@ -190,6 +190,16 @@ pub fn validate_promote_request_wire(wire: &Value) -> SpokeResult<()> {
         }
     };
 
+    if !candidate_wire.is_object() {
+        // The declared candidate is an object; the derived struct decoder
+        // would also accept a positional sequence, skipping the raw gates.
+        return spoke_reject(
+            SpokeRejectCode::InvalidInput,
+            "PromoteRequest candidate must be an object",
+            None,
+        );
+    }
+
     if let SpokeResult::Reject(reject) = validate_revision(candidate_wire) {
         return SpokeResult::Reject(reject);
     }
@@ -556,6 +566,74 @@ mod tests {
         ] {
             assert!(check(refused.clone()).is_reject(), "accepted: {refused}");
         }
+    }
+
+    /// A positional `candidate` sequence skips the named revision and anchor
+    /// lookups; the enclosing shape is required before them.
+    #[test]
+    fn refuses_positional_candidate_with_malformed_anchor() {
+        const CANDIDATE_MEMBERS: [&str; 15] = [
+            "adoption_anchor",
+            "body",
+            "canonical_name",
+            "created_at",
+            "disclosure",
+            "entry_id",
+            "entry_type",
+            "extensions",
+            "modules",
+            "owner",
+            "revision",
+            "schema_version",
+            "source_anchor",
+            "status",
+            "updated_at",
+        ];
+        let wire = |candidate: Value| json!({ "candidate": candidate, "extensions": {} });
+        let positional = |anchor: Value| {
+            let mut candidate = candidate_wire(|_| {});
+            candidate["candidate"]
+                .as_object_mut()
+                .expect("candidate object")
+                .extend([
+                    ("modules".into(), json!({})),
+                    ("source_anchor".into(), anchor),
+                ]);
+            let candidate = candidate["candidate"].clone();
+            Value::Array(
+                CANDIDATE_MEMBERS
+                    .map(|member| candidate.get(member).cloned().unwrap_or(Value::Null))
+                    .into(),
+            )
+        };
+
+        for anchor in [
+            Value::Null,
+            json!([
+                {},
+                Value::Null,
+                Value::Null,
+                1,
+                "src_1",
+                Value::Null,
+                Value::Null,
+                Value::Null
+            ]),
+        ] {
+            let candidate = positional(anchor);
+            let decoded = serde_json::from_value::<PromoteRequest>(wire(candidate.clone()));
+            assert!(
+                decoded.is_ok(),
+                "the positional wire form must decode, or this vector proves nothing: {decoded:?}"
+            );
+            assert!(
+                validate_promote_request_wire(&wire(candidate)).is_reject(),
+                "a positional candidate must refuse before the typed decode"
+            );
+        }
+
+        // Preservation control: the declared object envelope still passes.
+        assert!(validate_promote_request_wire(&candidate_wire(|_| {})).is_ok());
     }
 
     /// The provenance anchors carry their own `schema_version` members;

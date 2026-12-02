@@ -2010,7 +2010,13 @@ fn decode_history_snapshot_response(
     entity_id: &str,
     revision: u64,
 ) -> SpokeResult<RevisionSnapshot> {
-    let snapshot = payload.as_object_mut().and_then(|o| o.remove("snapshot"));
+    // The declared envelope is an object; the derived `RevisionSnapshot`
+    // decoder would also accept a positional sequence, skipping the raw
+    // anchor lookup below, so a non-object member is malformed up front.
+    let snapshot = payload
+        .as_object_mut()
+        .and_then(|o| o.remove("snapshot"))
+        .filter(Value::is_object);
     if let Some(raw_snapshot) = snapshot.as_ref() {
         if let Some(source_anchor) = raw_snapshot
             .get("snapshot")
@@ -2840,5 +2846,62 @@ mod tests {
                 })
             ));
         }
+
+        // A positional outer snapshot decodes field by field in Serde and
+        // skips the named anchor lookup, so the member shape is required.
+        // `RevisionSnapshot` order: entity_id, entity_kind, extensions,
+        // revision, schema_version, snapshot.
+        let positional_anchor =
+            json!([{}, Value::Null, Value::Null, 1, "s", Value::Null, Value::Null, Value::Null]);
+        let positional = json!({
+            "snapshot": [
+                "ke_1",
+                "knowledge_entry",
+                {},
+                3,
+                1,
+                {
+                    "schema_version": 1,
+                    "entry_id": "ke_1",
+                    "canonical_name": "x",
+                    "entry_type": "note",
+                    "status": "confirmed",
+                    "body": {},
+                    "revision": 3,
+                    "extensions": {},
+                    "source_anchor": positional_anchor,
+                }
+            ],
+        });
+        assert!(matches!(
+            decode_history_snapshot_response(positional, "knowledge_entry", "ke_1", 3),
+            SpokeResult::Reject(SpokeReject {
+                code: SpokeRejectCode::InternalError,
+                ..
+            })
+        ));
+
+        // Preservation control: the declared object envelope still decodes.
+        let valid = json!({
+            "snapshot": {
+                "schema_version": 1,
+                "entity_kind": "knowledge_entry",
+                "entity_id": "ke_1",
+                "revision": 3,
+                "snapshot": {
+                    "schema_version": 1,
+                    "entry_id": "ke_1",
+                    "canonical_name": "x",
+                    "entry_type": "note",
+                    "status": "confirmed",
+                    "body": {},
+                    "revision": 3,
+                    "extensions": {},
+                    "source_anchor": { "schema_version": 1, "source_id": "s", "extensions": {} },
+                },
+                "extensions": {},
+            },
+        });
+        assert!(decode_history_snapshot_response(valid, "knowledge_entry", "ke_1", 3).is_ok());
     }
 }

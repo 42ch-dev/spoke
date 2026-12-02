@@ -314,6 +314,17 @@ fn decode_knowledge_call(
                     None,
                 );
             }
+            // The declared `entry` is an object; Serde's derived decoder
+            // would also accept a positional sequence, skipping every raw
+            // gate below, so the enclosing shape is required before them.
+            // An absent `entry` keeps the typed decode's "missing entry".
+            if payload.get("entry").is_some_and(|entry| !entry.is_object()) {
+                return spoke_reject(
+                    SpokeRejectCode::InvalidInput,
+                    "invalid port.knowledge.put payload: entry must be an object",
+                    None,
+                );
+            }
             if let Some(members) = payload.get("entry").and_then(Value::as_object) {
                 // Every schema-optional member whose declared kind is not
                 // nullable: a present `null` is malformed, not absent —
@@ -1858,6 +1869,18 @@ impl ConnectResponder {
         // are checked first so Serde cannot drop a null pin or accept a
         // positional array before the provider is called.
         let payload = doc.get("payload").cloned().unwrap_or_else(|| json!({}));
+        // The declared request is an object; the derived decoder would also
+        // accept a positional sequence, which skips the `sources` walk below.
+        if !payload.is_object() {
+            self.send_reverse_error_envelope(
+                doc,
+                SpokeRejectCode::InvalidInput.as_str(),
+                &format!("invalid {op} payload: payload must be an object"),
+                None,
+            )
+            .await?;
+            return Ok(());
+        }
         if let Some(sources) = payload.get("sources").and_then(Value::as_array) {
             for source in sources {
                 if let SpokeResult::Reject(reject) = validate_source_anchor(source) {
@@ -3827,6 +3850,83 @@ mod tests {
                 code: SpokeRejectCode::InvalidInput,
                 ..
             })
+        ));
+    }
+
+    /// The declared `KnowledgeEntry` member order of the generated decoder;
+    /// the positional vectors below rely on it.
+    const ENTRY_MEMBERS: [&str; 15] = [
+        "adoption_anchor",
+        "body",
+        "canonical_name",
+        "created_at",
+        "disclosure",
+        "entry_id",
+        "entry_type",
+        "extensions",
+        "modules",
+        "owner",
+        "revision",
+        "schema_version",
+        "source_anchor",
+        "status",
+        "updated_at",
+    ];
+
+    fn positional_entry(entry: &Value) -> Value {
+        Value::Array(
+            ENTRY_MEMBERS
+                .map(|member| entry.get(member).cloned().unwrap_or(Value::Null))
+                .into(),
+        )
+    }
+
+    /// A positional `entry` sequence decodes field by field in Serde, so
+    /// every named raw gate is skipped; the enclosing shape is required
+    /// before them. The null and positional anchors refuse the same way.
+    #[test]
+    fn scoped_put_refuses_positional_entry_with_malformed_anchor() {
+        for anchor in [
+            Value::Null,
+            json!([
+                {},
+                Value::Null,
+                Value::Null,
+                1,
+                "src_1",
+                Value::Null,
+                Value::Null,
+                Value::Null
+            ]),
+        ] {
+            let mut entry = minimal_put_entry();
+            entry["modules"] = json!({});
+            entry["source_anchor"] = anchor;
+            let positional = positional_entry(&entry);
+            let decoded = serde_json::from_value::<spoke_schemas::knowledge_entry::KnowledgeEntry>(
+                positional.clone(),
+            );
+            assert!(
+                decoded.is_ok(),
+                "the positional wire form must decode, or this vector proves nothing: {decoded:?}"
+            );
+            assert!(matches!(
+                decode_knowledge_call(
+                    "port.knowledge.put",
+                    &json!({ "entry": positional, "expected_base_revision": Value::Null }),
+                    None,
+                ),
+                SpokeResult::Reject(SpokeReject {
+                    code: SpokeRejectCode::InvalidInput,
+                    ..
+                })
+            ));
+        }
+
+        // Preservation control: the declared object envelope still decodes.
+        assert!(matches!(
+            decode_put(minimal_put_entry()),
+            SpokeResult::Ok(KnowledgeCall::PutKnowledgeEntry(_, _))
         ));
     }
 

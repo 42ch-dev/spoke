@@ -696,8 +696,8 @@ mod tests {
 
     #[test]
     fn validate_mind_state_cognition_delta_ignores_extra_inventory_key() {
-        // The fixture overlay retains `mental.records`; a cognition path must
-        // stay keyless even though that key is a known mental slot name.
+        // An inventory JSON may carry an unknown mental key (`records`); the
+        // decoder ignores it, and a cognition path must stay keyless.
         let inventory: KnownSlotInventory = serde_json::from_value(json!({
             "mental": {
                 "identity": [],
@@ -715,10 +715,6 @@ mod tests {
             "shared": []
         }))
         .expect("inventory with an extra mental key");
-        assert_eq!(
-            inventory.mental.slots("records"),
-            Some(&["rec_1".to_string()][..])
-        );
 
         let mut state = valid_mind_state();
         state.as_object_mut().unwrap().insert(

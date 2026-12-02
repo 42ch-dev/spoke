@@ -7,7 +7,7 @@
 
 use crate::result::{spoke_ok_unit, spoke_reject, SpokeRejectCode, SpokeResult};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 /// Narrative Pack identity. This plan only defines the type; the shipped
 /// constant arrives with the Pack-validation plan.
@@ -29,10 +29,6 @@ pub enum NarrativeModule {
 }
 
 /// Caller-supplied known slots: one sorted slot-name array per mental field.
-///
-/// Callers may hand the shipped inventory over verbatim, so unknown mental
-/// keys are retained rather than dropped; the delta rule never consults them
-/// for non-mental paths.
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 pub struct KnownMentalSlots {
     pub identity: Vec<String>,
@@ -44,8 +40,6 @@ pub struct KnownMentalSlots {
     pub dispositions: Vec<String>,
     pub norms: Vec<String>,
     pub constraints: Vec<String>,
-    #[serde(flatten)]
-    pub extra: BTreeMap<String, Vec<String>>,
 }
 
 impl KnownMentalSlots {
@@ -60,7 +54,7 @@ impl KnownMentalSlots {
             "dispositions" => &self.dispositions,
             "norms" => &self.norms,
             "constraints" => &self.constraints,
-            _ => self.extra.get(field)?,
+            _ => return None,
         })
     }
 }

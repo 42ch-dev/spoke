@@ -5,6 +5,7 @@
 //! inference stay product-owned.
 
 use crate::result::{spoke_ok_unit, spoke_reject, SpokeRejectCode, SpokeResult};
+use crate::util::validate_source_anchor;
 use serde_json::{json, Map, Value};
 use spoke_schemas::integers::SCHEMA_VERSION_MAX;
 use spoke_schemas::timestamp::parse_strict;
@@ -231,12 +232,9 @@ pub fn validate_mind_state(value: &Value) -> SpokeResult<()> {
     }
 
     if let Some(source_anchor) = state.get("source_anchor") {
-        if !is_plain_object(source_anchor) {
-            return reject(
-                "source_anchor",
-                SpokeRejectCode::InvalidInput,
-                "MindState source_anchor must be an object when present",
-            );
+        let anchor = validate_source_anchor(source_anchor);
+        if anchor.is_reject() {
+            return anchor;
         }
     }
 
@@ -415,6 +413,46 @@ mod tests {
             .unwrap()
             .insert("snapshot".into(), json!([]));
 
+        assert!(validate_mind_state(&state).is_reject());
+    }
+
+    #[test]
+    fn validate_mind_state_validates_source_anchor_shape() {
+        let mut state = valid_mind_state();
+        state.as_object_mut().unwrap().insert(
+            "source_anchor".into(),
+            json!({
+                "schema_version": 1,
+                "source_id": "src_1",
+                "extensions": {},
+                "span_digest": { "algorithm": "sha256", "value": "a".repeat(64) },
+                "source_snapshot": { "system": "git", "revision": "4f3c1a0" },
+            }),
+        );
+        assert!(validate_mind_state(&state).is_ok());
+
+        let mut state = valid_mind_state();
+        state.as_object_mut().unwrap().insert(
+            "source_anchor".into(),
+            json!({
+                "schema_version": 1,
+                "source_id": "src_1",
+                "extensions": {},
+                "span_digest": { "algorithm": "sha256", "value": "A".repeat(64) },
+            }),
+        );
+        assert!(validate_mind_state(&state).is_reject());
+
+        let mut state = valid_mind_state();
+        state.as_object_mut().unwrap().insert(
+            "source_anchor".into(),
+            json!({
+                "schema_version": 1,
+                "source_id": "src_1",
+                "extensions": {},
+                "content_digest": "x",
+            }),
+        );
         assert!(validate_mind_state(&state).is_reject());
     }
 

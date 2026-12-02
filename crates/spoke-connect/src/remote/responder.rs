@@ -343,10 +343,12 @@ fn decode_knowledge_call(
                 // F-018 residual: the same `Option`-null collapse hides
                 // inside the nested declared objects — every declared
                 // member of `body` / `source_anchor` / `source_anchor.span`
-                // / `body.attributes[]` is non-nullable on the wire, so an
-                // explicit null anywhere under them is malformed (none of
-                // their members carries a nullable type; extension bags
-                // nested inside keep opaque `null` values legal).
+                // / `source_anchor.span_digest` /
+                // `source_anchor.source_snapshot` / `body.attributes[]` is
+                // non-nullable on the wire, so an explicit null anywhere
+                // under them is malformed (none of their members carries a
+                // nullable type; extension bags nested inside keep opaque
+                // `null` values legal).
                 for (parent, keys) in [
                     ("body", &["summary", "tags", "attributes", "state", "computable"][..]),
                     (
@@ -357,6 +359,8 @@ fn decode_knowledge_call(
                             "span",
                             "label",
                             "mime_type",
+                            "span_digest",
+                            "source_snapshot",
                             "extensions",
                         ][..],
                     ),
@@ -384,21 +388,24 @@ fn decode_knowledge_call(
                         }
                     }
                 }
-                if let Some(span) = members
-                    .get("source_anchor")
-                    .and_then(Value::as_object)
-                    .and_then(|anchor| anchor.get("span"))
-                    .and_then(Value::as_object)
-                {
-                    if let Some(null_member) = ["start", "end"]
-                        .iter()
-                        .find(|name| span.get(**name).is_some_and(Value::is_null))
-                    {
-                        return spoke_reject(
-                            SpokeRejectCode::InvalidInput,
-                            format!("invalid port.knowledge.put payload: entry.source_anchor.span.{null_member} must not be null"),
-                            None,
-                        );
+                if let Some(anchor) = members.get("source_anchor").and_then(Value::as_object) {
+                    for (parent, keys) in [
+                        ("span", &["start", "end"][..]),
+                        ("span_digest", &["algorithm", "value"][..]),
+                        ("source_snapshot", &["system", "revision"][..]),
+                    ] {
+                        if let Some(nested) = anchor.get(parent).and_then(Value::as_object) {
+                            if let Some(null_member) = keys
+                                .iter()
+                                .find(|name| nested.get(**name).is_some_and(Value::is_null))
+                            {
+                                return spoke_reject(
+                                    SpokeRejectCode::InvalidInput,
+                                    format!("invalid port.knowledge.put payload: entry.source_anchor.{parent}.{null_member} must not be null"),
+                                    None,
+                                );
+                            }
+                        }
                     }
                 }
                 if let Some(attributes) = members
@@ -3745,6 +3752,45 @@ mod tests {
         entry["extensions"]["ns"] = json!({ "k": Value::Null });
         assert!(matches!(decode_put(entry), SpokeResult::Ok(_)));
     }
+
+    /// The digest and snapshot members mirror the same null-collapse
+    /// parity: a present `null` at either optional member or its nested
+    /// members is malformed `INVALID_INPUT`, never absent (TS
+    /// `isValidSourceAnchor`).
+    #[test]
+    fn scoped_put_refuses_null_source_anchor_digest_and_snapshot_members() {
+        for anchor in [
+            json!({
+                "schema_version": 1,
+                "source_id": "src_1",
+                "extensions": {},
+                "span_digest": Value::Null,
+            }),
+            json!({
+                "schema_version": 1,
+                "source_id": "src_1",
+                "extensions": {},
+                "source_snapshot": Value::Null,
+            }),
+            json!({
+                "schema_version": 1,
+                "source_id": "src_1",
+                "extensions": {},
+                "source_snapshot": { "system": Value::Null, "revision": "abc" },
+            }),
+        ] {
+            let mut entry = minimal_put_entry();
+            entry["source_anchor"] = anchor;
+            assert!(matches!(
+                decode_put(entry),
+                SpokeResult::Reject(SpokeReject {
+                    code: SpokeRejectCode::InvalidInput,
+                    ..
+                })
+            ));
+        }
+    }
+
     use super::*;
     use crate::remote::transport::loopback_transport_pair;
 

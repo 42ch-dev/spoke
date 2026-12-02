@@ -5,6 +5,7 @@ use serde_json::{Map, Value};
 use spoke_schemas::integers::{REVISION_MAX, SCHEMA_VERSION_MAX};
 use spoke_schemas::knowledge_entry::KnowledgeEntry;
 use spoke_schemas::knowledge_entry::KnowledgeEntryBody;
+use spoke_schemas::source_anchor::SourceAnchor;
 
 /// Extract a trimmed non-empty string field from a JSON object value.
 pub(crate) fn trimmed_string_field(value: &Value, field: &str) -> Option<String> {
@@ -85,6 +86,38 @@ pub(crate) fn validate_anchor_schema_versions(entry: &KnowledgeEntry) -> SpokeRe
     spoke_ok_unit()
 }
 
+/// Closed-shape gate for a wire `SourceAnchor` (TS `isValidSourceAnchor`).
+///
+/// The generated typed decode rejects unknown keys, the non-`sha256`
+/// algorithm, a non-64-hex digest, empty snapshot strings and missing
+/// members. The standalone carrier's `schema_version` decoder already
+/// bounds the value, but the ceiling is asserted again so a generator
+/// change cannot widen the wire.
+pub(crate) fn validate_source_anchor(anchor: &Value) -> SpokeResult<()> {
+    if serde_json::from_value::<SourceAnchor>(anchor.clone()).is_err() {
+        let mut details = Map::new();
+        details.insert("field".into(), Value::String("source_anchor".into()));
+        return spoke_reject(
+            SpokeRejectCode::InvalidInput,
+            "source_anchor must match the closed SourceAnchor shape",
+            Some(details),
+        );
+    }
+
+    let schema_version = anchor.get("schema_version").and_then(Value::as_u64);
+    if !matches!(schema_version, Some(version) if version <= SCHEMA_VERSION_MAX) {
+        let mut details = Map::new();
+        details.insert("field".into(), Value::String("source_anchor".into()));
+        return spoke_reject(
+            SpokeRejectCode::InvalidInput,
+            "source_anchor schema_version must be an integer in [1, 2^53-1]",
+            Some(details),
+        );
+    }
+
+    spoke_ok_unit()
+}
+
 /// Validate wire `revision` per promote rules (TS `validateRevision`):
 /// omitted or `null` is fine, otherwise a non-negative integer in the
 /// inclusive `[0, 2^53]` revision domain. An exact integer token is
@@ -117,4 +150,82 @@ pub(crate) fn validate_revision_wire(revision: Option<&Value>) -> SpokeResult<()
         "KnowledgeEntry revision must be an integer in [0, 2^53] or omitted",
         Some(details),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn digest(value: &str) -> Value {
+        json!({ "algorithm": "sha256", "value": value })
+    }
+
+    fn anchor(extra: Value) -> Value {
+        let mut anchor = json!({
+            "schema_version": 1,
+            "source_id": "src_1",
+            "extensions": {},
+        });
+        anchor
+            .as_object_mut()
+            .expect("anchor object")
+            .extend(extra.as_object().expect("extra object").clone());
+        anchor
+    }
+
+    #[test]
+    fn source_anchor_accepts_valid_digest_and_snapshot_shapes() {
+        let hex = "a".repeat(64);
+        for value in [
+            anchor(json!({})),
+            anchor(json!({ "span_digest": digest(&hex) })),
+            anchor(json!({ "source_snapshot": { "system": "git", "revision": "4f3c1a0" } })),
+            anchor(json!({ "source_snapshot": { "revision": "v1.2.3" } })),
+            anchor(json!({
+                "span_digest": digest(&hex),
+                "source_snapshot": { "system": "git", "revision": "4f3c1a0" },
+            })),
+            anchor(json!({
+                "span": { "start": 0, "end": 12 },
+                "label": "Act I",
+                "mime_type": "text/plain",
+                "span_digest": digest(&hex),
+                "source_snapshot": { "system": "git", "revision": "4f3c1a0" },
+            })),
+        ] {
+            assert!(validate_source_anchor(&value).is_ok(), "{value}");
+        }
+    }
+
+    #[test]
+    fn source_anchor_rejects_malformed_closed_shapes() {
+        let hex = "a".repeat(64);
+        for value in [
+            anchor(json!({ "span_digest": digest(&"A".repeat(64)) })),
+            anchor(json!({ "span_digest": digest(&"a".repeat(63)) })),
+            anchor(json!({ "span_digest": digest(&"a".repeat(65)) })),
+            anchor(json!({ "span_digest": { "value": hex.clone() } })),
+            anchor(json!({ "span_digest": { "algorithm": "sha256" } })),
+            anchor(json!({ "span_digest": { "algorithm": "sha256", "value": hex.clone(), "salt": "x" } })),
+            anchor(json!({ "source_snapshot": { "system": "git" } })),
+            anchor(json!({ "source_snapshot": { "revision": "" } })),
+            anchor(json!({ "source_snapshot": { "system": "", "revision": "abc" } })),
+            anchor(json!({ "source_snapshot": { "system": "git", "revision": "abc", "ref": "main" } })),
+            anchor(json!({ "span": { "start": 0, "end": 1, "unit": "char" } })),
+            anchor(json!({ "content_digest": "x" })),
+            anchor(json!({ "source_id": 7 })),
+            anchor(json!({ "schema_version": 0 })),
+            anchor(json!({ "schema_version": 9_007_199_254_740_992u64 })),
+            anchor(json!({ "extensions": null })),
+            anchor(json!({ "extensions": { "Product": {} } })),
+            anchor(json!({ "extensions": { "product": "x" } })),
+            json!({ "schema_version": 1, "source_id": "src_1" }),
+            Value::Null,
+            json!([]),
+            anchor(json!({ "span_digest": { "algorithm": "md5", "value": hex } })),
+        ] {
+            assert!(validate_source_anchor(&value).is_reject(), "{value}");
+        }
+    }
 }

@@ -23,7 +23,7 @@ The taxonomy is also only partially supported as evidence. The paper does not is
 
 Each Pack owns only its authority domain. No Pack writes another Pack's carrier, and no second authority appears beside the holder modules: `MindState` remains derivative and `modules.cognition.records` remains the Belief authority.
 
-**Participant Pack: the 25 taxonomy slots over the nine existing fields.** Each of the nine `modules.mental` fields is a *slot group*; the Pack defines which taxonomy slots a structured value in that group MAY carry. A field value is either the legacy scalar/array/object form, unchanged and valid, or a structured profile object whose keys are the exact slot names below. The 25 slots fall into three holder-kind profiles — `user.*` (12), `avatar.*` (3) and `role.*` (10) — and a user, avatar or role holder uses the profile named for its kind; the other profiles' slots stay unknown extension slots on that holder.
+**Participant Pack: the 25 taxonomy slots over the nine existing fields.** Each of the nine `modules.mental` fields is a *slot group*; the Pack defines which taxonomy slots a structured value in that group MAY carry. A field value is either the legacy scalar/array/object form, unchanged and valid, or a structured profile object whose keys are the exact slot names below. All 25 are known optional Participant slots: any holder may carry any subset, and the `user.*` (12), `avatar.*` (3) and `role.*` (10) prefixes are taxonomy vocabulary, not a closed subject-plane and not an authorization rule. Nothing is inferred about a holder from which prefixes it carries.
 
 | Field (slot group) | Known slots |
 |---|---|
@@ -37,7 +37,7 @@ Each Pack owns only its authority domain. No Pack writes another Pack's carrier,
 | `norms` | `role.values_principles` |
 | `constraints` | `avatar.capability`, `role.background`, `role.social_network` |
 
-Structured slot values are slot items under `2026-12-02-mental-slot-item-identity.md`. Any key inside a profile object that is not a known slot — including another holder-kind profile's slot — is an extension slot.
+Structured slot values are slot items under `2026-12-02-mental-slot-item-identity.md`. Any key inside a profile object that is not one of the 25 known slots is an extension slot.
 
 **Dyadic Pack: the 10 taxonomy slots** on `modules.relational`: `relationship.position`, `relationship.stage`, `relationship.state`, `relationship.framework`, `relationship.turning_point`, `relationship.milestone`, `relationship.significant_contribution`, `relationship.gift`, `relationship.emotional_residue`, `relationship.open_loop`. Every item names the counterpart as `2026-12-02-relational-state-carrier.md` requires.
 
@@ -45,7 +45,7 @@ Structured slot values are slot items under `2026-12-02-mental-slot-item-identit
 
 The Reference Bundle is these 40 slot names at pinned Pack versions. Slot names are fixed by the taxonomy and are not renamed by this record; which field group each Participant slot sits in is this record's mapping and changes only by Pack version bump. Trust, affinity and standing scores are not slots: they are product estimands (`2026-12-02-relational-state-carrier.md`).
 
-**Holders without a `subject_plane` enum.** User, avatar and role are separate holder entries; the holder's kind is expressed by `CognitionReference.kind`, the open `Subject.kind` of `.agents/specs/memory/spoke-memory.md` §6.3, and `entry_type`.
+**Holders without a `subject_plane` enum.** User, avatar and role are separate holder entries; the holder's kind is expressed by `CognitionReference.kind`, the open `Subject.kind` of `.agents/specs/memory/spoke-memory.md` §6.3, and `entry_type`. The slot prefixes do not stand in for any of these.
 
 **Known and unknown slots.** Each Pack schema defines the semantics of its known slot keys: name, text or structured, and the structured item shape. Any other key — an unknown field on `modules.mental`, an unknown key inside a profile object, an unknown key on `modules.relational` or `modules.shared` — is an extension slot: it round-trips verbatim under the existing `ModuleMap` preserve rule and is never validated, stripped or interpreted.
 
@@ -80,7 +80,7 @@ Keys are Pack ids, values are the Pack versions the host serves. `narrative-modu
 ## Acceptance criteria
 
 - `module_packs` is an optional manifest member; a manifest without it validates unchanged, and a manifest whose `extensions` repeats its Pack ids or versions is rejected by the extended no-duplication rule.
-- The Participant, Dyadic and Shared Pack schemas define exactly the 25, 10 and 5 taxonomy slots named above and no others; the Reference Bundle names all three at pinned versions and lists the same 40 slot names.
+- The Participant, Dyadic and Shared Pack schemas define exactly the 25, 10 and 5 taxonomy slots named above and no others; the Reference Bundle names all three at pinned versions and lists the same 40 slot names. Every one of the 25 Participant slots is a known slot on every holder: a holder carrying `user.*`, `avatar.*` and `role.*` slots together validates with none of them treated as extension slots.
 - Every legacy `modules.mental` value validates unchanged; a profile object using known slots validates; an unknown field, an unknown profile key and an unknown key on `modules.relational` / `modules.shared` each survive a TypeScript and Rust preserve round-trip byte-identically.
 - Adding an optional slot definition to a Pack schema keeps version 1 documents valid; a changed item shape on a known slot is refused at the old version and accepted only at the bumped version.
 - A cross-Pack reference on a host that does not declare the referenced Pack round-trips unchanged and produces no error.

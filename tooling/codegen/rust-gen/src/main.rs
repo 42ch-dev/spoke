@@ -718,6 +718,55 @@ fn version_newtype_names(rust: &str) -> Vec<String> {
     names
 }
 
+const DIGEST_ALGORITHM_ENUM: &str = "SourceAnchorSpanDigestAlgorithm";
+const DIGEST_ALGORITHM_DERIVE: &str = ":: serde :: Deserialize , ";
+const DIGEST_ALGORITHM_DESERIALIZE: &str = r#" impl < 'de > :: serde :: Deserialize < 'de > for SourceAnchorSpanDigestAlgorithm { fn deserialize < D > (deserializer : D) -> :: std :: result :: Result < Self , D :: Error > where D : :: serde :: Deserializer < 'de > , { let value = < :: std :: string :: String as :: serde :: Deserialize > :: deserialize (deserializer) ? ; if value == "sha256" { :: std :: result :: Result :: Ok (Self :: Sha256) } else { :: std :: result :: Result :: Err (:: serde :: de :: Error :: custom ("algorithm must be the string \"sha256\"")) } } }"#;
+
+/// The digest algorithm is a string enum on the wire. Serde's derived unit
+/// enum also accepts the externally tagged object form (`{"sha256":null}`),
+/// so the generated enum gets a string-only decoder; the public enum and its
+/// `"sha256"` spelling stay unchanged.
+fn rewrite_string_only_digest_algorithm(rust: &str) -> Result<String, String> {
+    let rule = "string-only digest algorithm";
+    let marker = format!("pub enum {DIGEST_ALGORITHM_ENUM}");
+    match rust.matches(&marker).count() {
+        0 => return Ok(rust.to_string()),
+        1 => {}
+        count => return Err(format!("{rule}: found {count} {DIGEST_ALGORITHM_ENUM} enums")),
+    }
+    let enum_at = rust
+        .find(&marker)
+        .ok_or_else(|| format!("{rule}: no {DIGEST_ALGORITHM_ENUM}"))?;
+    let derive_at = rust[..enum_at]
+        .rfind("# [derive (")
+        .ok_or_else(|| format!("{rule}: no derive attribute for {DIGEST_ALGORITHM_ENUM}"))?;
+    let derive_end = rust[derive_at..]
+        .find(")]")
+        .map(|rel| derive_at + rel + 2)
+        .ok_or_else(|| format!("{rule}: unterminated derive for {DIGEST_ALGORITHM_ENUM}"))?;
+    let derive = &rust[derive_at..derive_end];
+    let deserialize_at = derive
+        .find(DIGEST_ALGORITHM_DERIVE)
+        .ok_or_else(|| format!("{rule}: {DIGEST_ALGORITHM_ENUM} does not derive Deserialize"))?;
+    let mut without_deserialize = String::with_capacity(derive.len());
+    without_deserialize.push_str(&derive[..deserialize_at]);
+    without_deserialize.push_str(&derive[deserialize_at + DIGEST_ALGORITHM_DERIVE.len()..]);
+
+    let mut out = rust.to_string();
+    out.replace_range(derive_at..derive_end, &without_deserialize);
+    let enum_at = out
+        .find(&marker)
+        .ok_or_else(|| format!("{rule}: {DIGEST_ALGORITHM_ENUM} disappeared"))?;
+    let open = out[enum_at..]
+        .find('{')
+        .map(|rel| enum_at + rel)
+        .ok_or_else(|| format!("{rule}: no body for {DIGEST_ALGORITHM_ENUM}"))?;
+    let close = matching_brace(&out, open)
+        .ok_or_else(|| format!("{rule}: unbalanced {DIGEST_ALGORITHM_ENUM}"))?;
+    out.insert_str(close + 1, DIGEST_ALGORITHM_DESERIALIZE);
+    Ok(out)
+}
+
 /// Field names in `rust` whose declared type is exactly `name`.
 fn scoped_field_uses(rust: &str, name: &str) -> BTreeSet<String> {
     let mut uses = BTreeSet::new();
@@ -2240,6 +2289,13 @@ fn generate_schema_rust(
         )
     })?;
 
+    let rust = rewrite_string_only_digest_algorithm(&rust).map_err(|err| {
+        format!(
+            "string-only digest algorithm rewrite failed for {}: {err}",
+            schema_path.display()
+        )
+    })?;
+
     if let Some(parent) = out_path.parent() {
         fs::create_dir_all(parent).map_err(|err| {
             format!(
@@ -2955,6 +3011,39 @@ mod tests {
         assert!(
             error.contains("JudgmentEvidenceRef::revision"),
             "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn digest_algorithm_enum_decodes_only_the_string_form() {
+        let source = "# [doc = \"Named digest algorithm. Only sha256 is defined.\"] # [derive (:: serde :: Deserialize , :: serde :: Serialize , Clone , Copy , Debug , Eq , Hash , Ord , PartialEq , PartialOrd)] pub enum SourceAnchorSpanDigestAlgorithm { # [serde (rename = \"sha256\")] Sha256 , } impl :: std :: fmt :: Display for SourceAnchorSpanDigestAlgorithm { fn fmt (& self , f : & mut :: std :: fmt :: Formatter < '_ >) -> :: std :: fmt :: Result { match * self { Self :: Sha256 => f . write_str (\"sha256\") , } } }";
+        let output = rewrite_string_only_digest_algorithm(source).expect("rewrites");
+        assert!(
+            !output.contains("# [derive (:: serde :: Deserialize , :: serde :: Serialize"),
+            "derived Deserialize must be replaced: {output}"
+        );
+        assert!(
+            output.contains(
+                "impl < 'de > :: serde :: Deserialize < 'de > for SourceAnchorSpanDigestAlgorithm"
+            ),
+            "string-only impl missing: {output}"
+        );
+        assert!(
+            output.contains("< :: std :: string :: String as :: serde :: Deserialize >"),
+            "decoder must read a string: {output}"
+        );
+        assert!(
+            output.contains("value == \"sha256\""),
+            "decoder must require the sha256 spelling: {output}"
+        );
+    }
+
+    #[test]
+    fn digest_algorithm_rewrite_is_a_no_op_without_the_enum() {
+        let source = "pub struct Plain { pub value : :: std :: string :: String , }";
+        assert_eq!(
+            rewrite_string_only_digest_algorithm(source).expect("no-op"),
+            source
         );
     }
 

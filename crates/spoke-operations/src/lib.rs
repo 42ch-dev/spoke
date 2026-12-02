@@ -76,6 +76,7 @@ pub use tools::port::{ToolInvokePort, ToolInvokeRequest, ToolInvokeResponse};
 pub use upsert::{
     validate_upsert_knowledge_entry, UpsertMode, ValidateUpsertKnowledgeEntryContext,
 };
+pub use util::validate_source_anchor;
 pub use result::{
     spoke_ok, spoke_ok_unit, spoke_reject, SpokeReject, SpokeRejectCode, SpokeResult,
 };

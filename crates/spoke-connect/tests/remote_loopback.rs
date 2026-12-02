@@ -6326,6 +6326,84 @@ async fn ke_remote_extract_decodes_the_request_after_the_provider_probe() {
     responder.close();
 }
 
+#[tokio::test]
+async fn ke_remote_extract_refuses_malformed_source_anchor_before_the_provider() {
+    // The raw source-anchor gate runs before the typed decode, so a
+    // decodable-but-invalid pin never reaches the extraction service.
+    let host = CanonicalExtractHost::new(ExtractBehavior::Batch);
+    let serving: Arc<dyn RemoteServePorts + Send + Sync> = Arc::new(
+        RemoteServePortsComposite::new(
+            Arc::new(ToyWorldAdapter::with_committed_fixtures()),
+            None,
+            None,
+        )
+        .with_extract(Arc::new(host.clone())),
+    );
+    let (responder, pair, seed) = start_raw_ke_responder(serving, &["ke-extraction"]).await;
+    let session_id = raw_handshake(
+        &pair.client,
+        seed,
+        &ke_remote_manifest("test-client", &["ke-extraction"]),
+    )
+    .await;
+
+    let hex = "a".repeat(64);
+    for (index, source) in [
+        json!({
+            "schema_version": 1,
+            "source_id": "s",
+            "extensions": {},
+            "source_snapshot": Value::Null,
+        }),
+        json!({
+            "schema_version": 1,
+            "source_id": "s",
+            "extensions": {},
+            "source_snapshot": ["v1", "git"],
+        }),
+        json!({
+            "schema_version": 1,
+            "source_id": "s",
+            "extensions": {},
+            "span_digest": { "algorithm": { "sha256": Value::Null }, "value": hex },
+        }),
+        json!([
+            {},
+            Value::Null,
+            Value::Null,
+            1,
+            "s",
+            Value::Null,
+            Value::Null,
+            Value::Null
+        ]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let response = raw_invoke(
+            &pair.client,
+            seed,
+            &session_id,
+            index as i64,
+            &format!("ke-extract-bad-anchor-{index}"),
+            "extract",
+            json!({ "run_id": format!("run-bad-anchor-{index}"), "sources": [source] }),
+        )
+        .await;
+        assert_eq!(
+            response["error"]["code"], "INVALID_INPUT",
+            "malformed source anchor must refuse: {response}"
+        );
+    }
+    assert_eq!(
+        host.calls(),
+        (0, 0),
+        "a malformed source anchor must never reach the service or its loader"
+    );
+    responder.close();
+}
+
 // ── serve-side timeout boundary (B1/B2) ──────────────────────────────────
 
 /// Provider fixture for the serve-wait witnesses: the blocking methods record

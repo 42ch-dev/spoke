@@ -9,8 +9,8 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 use spoke_operations::{
     assert_adoption_anchor_preserved, from_error_envelope, parse_tool_capability_id, spoke_ok,
-    spoke_reject, to_error_envelope, BaselinePorts, ScopedKnowledgePort, SpokeReject,
-    SpokeRejectCode, SpokeResult,
+    spoke_reject, to_error_envelope, validate_source_anchor, BaselinePorts, ScopedKnowledgePort,
+    SpokeReject, SpokeRejectCode, SpokeResult,
 };
 use spoke_schemas::connect::connect_hello::HostCapabilityManifest as ConnectHostCapabilityManifest;
 use spoke_schemas::connect::connect_invoke_response::ConnectInvokeResponse;
@@ -341,29 +341,12 @@ fn decode_knowledge_call(
                     );
                 }
                 // F-018 residual: the same `Option`-null collapse hides
-                // inside the nested declared objects — every declared
-                // member of `body` / `source_anchor` / `source_anchor.span`
-                // / `source_anchor.span_digest` /
-                // `source_anchor.source_snapshot` / `body.attributes[]` is
-                // non-nullable on the wire, so an explicit null anywhere
-                // under them is malformed (none of their members carries a
-                // nullable type; extension bags nested inside keep opaque
-                // `null` values legal).
+                // inside the other nested declared objects — every declared
+                // member of `body` / `adoption_anchor` / `body.attributes[]`
+                // is non-nullable on the wire. The `source_anchor` subtree is
+                // covered by the shared raw gate below.
                 for (parent, keys) in [
                     ("body", &["summary", "tags", "attributes", "state", "computable"][..]),
-                    (
-                        "source_anchor",
-                        &[
-                            "schema_version",
-                            "source_id",
-                            "span",
-                            "label",
-                            "mime_type",
-                            "span_digest",
-                            "source_snapshot",
-                            "extensions",
-                        ][..],
-                    ),
                     (
                         "adoption_anchor",
                         &[
@@ -389,42 +372,8 @@ fn decode_knowledge_call(
                     }
                 }
                 if let Some(source_anchor) = members.get("source_anchor") {
-                    if !source_anchor.is_object() {
-                        return spoke_reject(
-                            SpokeRejectCode::InvalidInput,
-                            "invalid port.knowledge.put payload: entry.source_anchor must be an object",
-                            None,
-                        );
-                    }
-                    let anchor = source_anchor.as_object().expect("checked object");
-                    // Serde would also decode these objects from a sequence
-                    // by field order; the wire declares objects only.
-                    for pin in ["span_digest", "source_snapshot"] {
-                        if anchor.get(pin).is_some_and(|value| !value.is_object()) {
-                            return spoke_reject(
-                                SpokeRejectCode::InvalidInput,
-                                format!("invalid port.knowledge.put payload: entry.source_anchor.{pin} must be an object"),
-                                None,
-                            );
-                        }
-                    }
-                    for (parent, keys) in [
-                        ("span", &["start", "end"][..]),
-                        ("span_digest", &["algorithm", "value"][..]),
-                        ("source_snapshot", &["system", "revision"][..]),
-                    ] {
-                        if let Some(nested) = anchor.get(parent).and_then(Value::as_object) {
-                            if let Some(null_member) = keys
-                                .iter()
-                                .find(|name| nested.get(**name).is_some_and(Value::is_null))
-                            {
-                                return spoke_reject(
-                                    SpokeRejectCode::InvalidInput,
-                                    format!("invalid port.knowledge.put payload: entry.source_anchor.{parent}.{null_member} must not be null"),
-                                    None,
-                                );
-                            }
-                        }
+                    if let SpokeResult::Reject(reject) = validate_source_anchor(source_anchor) {
+                        return SpokeResult::Reject(reject);
                     }
                 }
                 if let Some(attributes) = members
@@ -1905,8 +1854,24 @@ impl ConnectResponder {
             return Ok(());
         };
         // Decode/validate before the service runs: the invoke payload IS the
-        // `ExtractRequest` (F1), not a wrapper object.
+        // `ExtractRequest` (F1), not a wrapper object. The raw source anchors
+        // are checked first so Serde cannot drop a null pin or accept a
+        // positional array before the provider is called.
         let payload = doc.get("payload").cloned().unwrap_or_else(|| json!({}));
+        if let Some(sources) = payload.get("sources").and_then(Value::as_array) {
+            for source in sources {
+                if let SpokeResult::Reject(reject) = validate_source_anchor(source) {
+                    self.send_reverse_error_envelope(
+                        doc,
+                        reject.code.as_str(),
+                        &reject.message,
+                        reject.details.as_ref(),
+                    )
+                    .await?;
+                    return Ok(());
+                }
+            }
+        }
         let request = match serde_json::from_value::<ExtractRequest>(payload) {
             Ok(request) => request,
             Err(error) => {
@@ -3863,6 +3828,49 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    /// The shared raw gate rejects every remaining positional or non-string
+    /// member shape before typed decode can normalize it.
+    #[test]
+    fn scoped_put_refuses_malformed_source_anchor_members() {
+        let hex = "a".repeat(64);
+        for anchor in [
+            json!({
+                "schema_version": 1,
+                "source_id": "src_1",
+                "extensions": {},
+                "span": [1.0, 2.0],
+            }),
+            json!({
+                "schema_version": 1,
+                "source_id": "src_1",
+                "extensions": {},
+                "span_digest": { "algorithm": { "sha256": null }, "value": hex },
+            }),
+            json!({
+                "schema_version": 1,
+                "source_id": "src_1",
+                "extensions": {},
+                "source_snapshot": { "revision": "v1", "system": null },
+            }),
+            json!({
+                "schema_version": 1,
+                "source_id": "src_1",
+                "extensions": {},
+                "label": Value::Null,
+            }),
+        ] {
+            let mut entry = minimal_put_entry();
+            entry["source_anchor"] = anchor;
+            assert!(matches!(
+                decode_put(entry),
+                SpokeResult::Reject(SpokeReject {
+                    code: SpokeRejectCode::InvalidInput,
+                    ..
+                })
+            ));
+        }
     }
 
     use super::*;

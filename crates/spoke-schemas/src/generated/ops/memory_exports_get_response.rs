@@ -8590,21 +8590,25 @@ impl SourceAnchorSpanDigest {
     }
 }
 #[doc = "Named digest algorithm. Only sha256 is defined."]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
+#[derive(:: serde :: Serialize, Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum SourceAnchorSpanDigestAlgorithm {
     #[serde(rename = "sha256")]
     Sha256,
+}
+impl<'de> ::serde::Deserialize<'de> for SourceAnchorSpanDigestAlgorithm {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        let value = <::std::string::String as ::serde::Deserialize>::deserialize(deserializer)?;
+        if value == "sha256" {
+            ::std::result::Result::Ok(Self::Sha256)
+        } else {
+            ::std::result::Result::Err(::serde::de::Error::custom(
+                "algorithm must be the string \"sha256\"",
+            ))
+        }
+    }
 }
 impl ::std::fmt::Display for SourceAnchorSpanDigestAlgorithm {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {

@@ -33,9 +33,9 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Map, Value};
 use spoke_operations::{
     from_error_envelope, parse_tool_capability_id, spoke_ok, spoke_reject, to_error_envelope,
-    AdoptionPort, ComputablePort, FindingPort, ForkTimelineQueryPort, HistoryPort,
-    HostManifestPort, KnowledgeEntryPort, KnowledgeQueryPort, MemoryPort, RelationPort,
-    RuleQueryPort, ScopeQueryPort, SpokeReject, SpokeRejectCode, SpokeResult,
+    validate_source_anchor, AdoptionPort, ComputablePort, FindingPort, ForkTimelineQueryPort,
+    HistoryPort, HostManifestPort, KnowledgeEntryPort, KnowledgeQueryPort, MemoryPort,
+    RelationPort, RuleQueryPort, ScopeQueryPort, SpokeReject, SpokeRejectCode, SpokeResult,
 };
 use spoke_schemas::connect::connect_hello::HostCapabilityManifest as ConnectHostCapabilityManifest;
 use spoke_schemas::connect::connect_invoke_request::ConnectInvokeRequest;
@@ -2001,6 +2001,45 @@ impl MemoryPort for RemoteAdapter {
     }
 }
 
+/// Decode a `history.revisions.get` success payload: the raw source anchor
+/// is gated before Serde can normalize it, then the typed snapshot must
+/// decode and target the request selectors.
+fn decode_history_snapshot_response(
+    mut payload: Value,
+    entity_kind: &str,
+    entity_id: &str,
+    revision: u64,
+) -> SpokeResult<RevisionSnapshot> {
+    let snapshot = payload.as_object_mut().and_then(|o| o.remove("snapshot"));
+    if let Some(raw_snapshot) = snapshot.as_ref() {
+        if let Some(source_anchor) = raw_snapshot
+            .get("snapshot")
+            .and_then(|entity| entity.get("source_anchor"))
+        {
+            if let SpokeResult::Reject(reject) = validate_source_anchor(source_anchor) {
+                return SpokeResult::Reject(reject);
+            }
+        }
+    }
+    match snapshot.map(serde_json::from_value::<RevisionSnapshot>) {
+        Some(Ok(snapshot)) => {
+            match crate::remote::serve_ports::validate_history_snapshot(
+                &snapshot,
+                entity_kind,
+                entity_id,
+                revision,
+            ) {
+                SpokeResult::Ok(()) => spoke_ok(snapshot),
+                SpokeResult::Reject(reject) => SpokeResult::Reject(reject),
+            }
+        }
+        _ => internal_error(
+            "transport",
+            "history.revisions.get response missing or malformed snapshot",
+        ),
+    }
+}
+
 /// Client `HistoryPort` over the session (spoke-history contract §Connect
 /// operations): `get` sends the request object and decodes the wrapped
 /// `snapshot` member; `prune` attaches the wire-required `idempotency_key`
@@ -2041,25 +2080,7 @@ impl HistoryPort for RemoteAdapter {
         // present `snapshot` member that decodes as a `RevisionSnapshot`
         // and targets the request selectors — a malformed or wrong-target
         // success is a transport decode error, never `Ok`.
-        let mut payload = payload;
-        let snapshot = payload.as_object_mut().and_then(|o| o.remove("snapshot"));
-        match snapshot.map(serde_json::from_value::<RevisionSnapshot>) {
-            Some(Ok(snapshot)) => {
-                match crate::remote::serve_ports::validate_history_snapshot(
-                    &snapshot,
-                    entity_kind,
-                    entity_id,
-                    revision,
-                ) {
-                    SpokeResult::Ok(()) => spoke_ok(snapshot),
-                    SpokeResult::Reject(reject) => SpokeResult::Reject(reject),
-                }
-            }
-            _ => internal_error(
-                "transport",
-                "history.revisions.get response missing or malformed snapshot",
-            ),
-        }
+        decode_history_snapshot_response(payload, entity_kind, entity_id, revision)
     }
 
     async fn prune_history(
@@ -2764,5 +2785,60 @@ mod tests {
         .await;
         assert!(closed.is_ok(), "responder must close the handshake");
         host.close();
+    }
+
+    /// A malformed but decodable source anchor in a history success is an
+    /// `INVALID_INPUT` refusal, never a normalized `Ok`.
+    #[test]
+    fn history_snapshot_refuses_malformed_source_anchor_pins() {
+        let hex = "a".repeat(64);
+        for anchor in [
+            json!({
+                "schema_version": 1,
+                "source_id": "s",
+                "extensions": {},
+                "source_snapshot": ["v1", "git"],
+            }),
+            json!({
+                "schema_version": 1,
+                "source_id": "s",
+                "extensions": {},
+                "span_digest": { "algorithm": { "sha256": null }, "value": hex },
+            }),
+            json!({
+                "schema_version": 1,
+                "source_id": "s",
+                "extensions": {},
+                "source_snapshot": { "revision": "v1", "system": null },
+            }),
+        ] {
+            let payload = json!({
+                "snapshot": {
+                    "schema_version": 1,
+                    "entity_kind": "knowledge_entry",
+                    "entity_id": "ke_1",
+                    "revision": 3,
+                    "snapshot": {
+                        "schema_version": 1,
+                        "entry_id": "ke_1",
+                        "canonical_name": "x",
+                        "entry_type": "note",
+                        "status": "confirmed",
+                        "body": {},
+                        "revision": 3,
+                        "extensions": {},
+                        "source_anchor": anchor,
+                    },
+                    "extensions": {},
+                },
+            });
+            assert!(matches!(
+                decode_history_snapshot_response(payload, "knowledge_entry", "ke_1", 3),
+                SpokeResult::Reject(SpokeReject {
+                    code: SpokeRejectCode::InvalidInput,
+                    ..
+                })
+            ));
+        }
     }
 }

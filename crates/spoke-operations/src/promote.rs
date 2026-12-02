@@ -1,7 +1,7 @@
 //! Promote acceptance validation and apply.
 
 use crate::result::{spoke_ok, spoke_ok_unit, spoke_reject, SpokeRejectCode, SpokeResult};
-use crate::util::{validate_anchor_schema_versions, validate_revision_wire};
+use crate::util::{validate_anchor_schema_versions, validate_revision_wire, validate_source_anchor};
 use serde_json::{json, Map, Value};
 use spoke_schemas::integers::{REVISION_MAX, SCHEMA_VERSION_MAX};
 use spoke_schemas::knowledge_entry::KnowledgeEntry;
@@ -192,6 +192,13 @@ pub fn validate_promote_request_wire(wire: &Value) -> SpokeResult<()> {
 
     if let SpokeResult::Reject(reject) = validate_revision(candidate_wire) {
         return SpokeResult::Reject(reject);
+    }
+
+    if let Some(source_anchor) = candidate_wire.get("source_anchor") {
+        let validated = validate_source_anchor(source_anchor);
+        if validated.is_reject() {
+            return validated;
+        }
     }
 
     let request: PromoteRequest = match serde_json::from_value(wire.clone()) {
@@ -534,6 +541,12 @@ mod tests {
             anchor(json!({ "span": { "start": 0, "end": 1, "unit": "char" } })),
             anchor(json!({ "content_digest": "x" })),
             anchor(json!({ "source_id": 7 })),
+            anchor(json!({ "span_digest": ["sha256", hex.clone()] })),
+            anchor(json!({ "source_snapshot": ["4f3c1a0", "git"] })),
+            anchor(json!({ "span_digest": null })),
+            anchor(json!({ "span": [1.0, 2.0] })),
+            anchor(json!({ "source_snapshot": { "revision": "v1", "system": null } })),
+            anchor(json!({ "span_digest": { "algorithm": { "sha256": null }, "value": hex.clone() } })),
             anchor(json!({ "schema_version": 0 })),
             anchor(json!({ "extensions": null })),
             anchor(json!({ "extensions": { "Product": {} } })),

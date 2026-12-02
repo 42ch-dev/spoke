@@ -86,37 +86,196 @@ pub(crate) fn validate_anchor_schema_versions(entry: &KnowledgeEntry) -> SpokeRe
     spoke_ok_unit()
 }
 
+const SOURCE_ANCHOR_MEMBERS: [&str; 8] = [
+    "schema_version",
+    "source_id",
+    "span",
+    "label",
+    "mime_type",
+    "span_digest",
+    "source_snapshot",
+    "extensions",
+];
+const SOURCE_SPAN_MEMBERS: [&str; 2] = ["start", "end"];
+const BYTE_DIGEST_MEMBERS: [&str; 2] = ["algorithm", "value"];
+const SOURCE_SNAPSHOT_MEMBERS: [&str; 2] = ["system", "revision"];
+
+fn unknown_member<'a>(value: &'a Map<String, Value>, allowed: &[&str], path: &str) -> Option<String> {
+    value
+        .keys()
+        .find(|key| !allowed.contains(&key.as_str()))
+        .map(|key| format!("{path}.{key} is not a declared member"))
+}
+
+fn is_lower_hex_64(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn is_extension_namespace(value: &str) -> bool {
+    let mut bytes = value.bytes();
+    matches!(bytes.next(), Some(b'a'..=b'z'))
+        && bytes.all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' || byte == b'-'
+        })
+}
+
+/// Why `anchor` is not a closed wire `SourceAnchor`; `None` when it is.
+///
+/// Raw checks run before Serde so a positional array or an explicit `null`
+/// cannot decode as an omitted member or an object. Only a reason string is
+/// returned: caller-supplied values never enter the rejection details.
+fn source_anchor_shape_error(anchor: &Value) -> Option<String> {
+    let Some(anchor) = anchor.as_object() else {
+        return Some("source_anchor must be an object".into());
+    };
+    if let Some(reason) = unknown_member(anchor, &SOURCE_ANCHOR_MEMBERS, "source_anchor") {
+        return Some(reason);
+    }
+    for required in ["schema_version", "source_id", "extensions"] {
+        if !anchor.contains_key(required) {
+            return Some(format!("source_anchor.{required} is required"));
+        }
+    }
+    for member in ["label", "mime_type", "span", "span_digest", "source_snapshot"] {
+        if anchor.get(member).is_some_and(Value::is_null) {
+            return Some(format!("source_anchor.{member} must not be null"));
+        }
+    }
+    if !anchor.get("schema_version").is_some_and(Value::is_number) {
+        return Some("source_anchor.schema_version must be a number".into());
+    }
+    if !anchor.get("source_id").is_some_and(Value::is_string) {
+        return Some("source_anchor.source_id must be a string".into());
+    }
+    for member in ["label", "mime_type"] {
+        if anchor.get(member).is_some_and(|value| !value.is_string()) {
+            return Some(format!("source_anchor.{member} must be a string"));
+        }
+    }
+    if let Some(span) = anchor.get("span") {
+        let Some(span) = span.as_object() else {
+            return Some("source_anchor.span must be an object".into());
+        };
+        if let Some(reason) = unknown_member(span, &SOURCE_SPAN_MEMBERS, "source_anchor.span") {
+            return Some(reason);
+        }
+        for member in SOURCE_SPAN_MEMBERS {
+            if !span.get(member).is_some_and(Value::is_number) {
+                return Some(format!("source_anchor.span.{member} must be a number"));
+            }
+        }
+    }
+    if let Some(digest) = anchor.get("span_digest") {
+        let Some(digest) = digest.as_object() else {
+            return Some("source_anchor.span_digest must be an object".into());
+        };
+        if let Some(reason) =
+            unknown_member(digest, &BYTE_DIGEST_MEMBERS, "source_anchor.span_digest")
+        {
+            return Some(reason);
+        }
+        match digest.get("algorithm") {
+            Some(Value::String(algorithm)) if algorithm == "sha256" => {}
+            _ => {
+                return Some(
+                    "source_anchor.span_digest.algorithm must be the string \"sha256\"".into(),
+                )
+            }
+        }
+        match digest.get("value") {
+            Some(Value::String(value)) if is_lower_hex_64(value) => {}
+            _ => {
+                return Some(
+                    "source_anchor.span_digest.value must be 64 lowercase hex characters".into(),
+                )
+            }
+        }
+    }
+    if let Some(snapshot) = anchor.get("source_snapshot") {
+        let Some(snapshot) = snapshot.as_object() else {
+            return Some("source_anchor.source_snapshot must be an object".into());
+        };
+        if let Some(reason) =
+            unknown_member(snapshot, &SOURCE_SNAPSHOT_MEMBERS, "source_anchor.source_snapshot")
+        {
+            return Some(reason);
+        }
+        for member in SOURCE_SNAPSHOT_MEMBERS {
+            if snapshot.get(member).is_some_and(Value::is_null) {
+                return Some(format!(
+                    "source_anchor.source_snapshot.{member} must not be null"
+                ));
+            }
+        }
+        match snapshot.get("revision") {
+            Some(Value::String(revision)) if !revision.is_empty() => {}
+            _ => {
+                return Some(
+                    "source_anchor.source_snapshot.revision must be a non-empty string".into(),
+                )
+            }
+        }
+        if let Some(system) = snapshot.get("system") {
+            if !system.as_str().is_some_and(|system| !system.is_empty()) {
+                return Some(
+                    "source_anchor.source_snapshot.system must be a non-empty string".into(),
+                );
+            }
+        }
+    }
+    match anchor.get("extensions") {
+        Some(Value::Object(extensions)) => {
+            for (namespace, bag) in extensions {
+                if !is_extension_namespace(namespace) {
+                    return Some(format!(
+                        "source_anchor.extensions.{namespace} is not a valid namespace"
+                    ));
+                }
+                if !bag.is_object() {
+                    return Some(format!(
+                        "source_anchor.extensions.{namespace} must be an object"
+                    ));
+                }
+            }
+        }
+        _ => return Some("source_anchor.extensions must be an object".into()),
+    }
+    None
+}
+
 /// Closed-shape gate for a wire `SourceAnchor` (TS `isValidSourceAnchor`).
 ///
-/// The generated typed decode rejects unknown keys, the non-`sha256`
-/// algorithm, a non-64-hex digest, empty snapshot strings and missing
-/// members. The pin objects are checked for object shape before decode:
-/// Serde also accepts a sequence by field order, which TypeScript refuses.
-/// The ceiling is read from the decoded `schema_version`, so integral
-/// spellings such as `1.0` / `1e0` are accepted like the TypeScript gate.
-pub(crate) fn validate_source_anchor(anchor: &Value) -> SpokeResult<()> {
-    let reject = |message: &str| {
+/// Raw shape checks run first so Serde cannot normalize an explicitly null
+/// optional member or a positional array into a valid anchor. The generated
+/// decode then enforces the remaining typed rules; the ceiling is read from
+/// the decoded `schema_version`, so integral spellings such as `1.0` / `1e0`
+/// are accepted like the TypeScript gate.
+pub fn validate_source_anchor(anchor: &Value) -> SpokeResult<()> {
+    let reject = |reason: String| {
         let mut details = Map::new();
         details.insert("field".into(), Value::String("source_anchor".into()));
-        spoke_reject(SpokeRejectCode::InvalidInput, message, Some(details))
+        details.insert("reason".into(), Value::String(reason.clone()));
+        spoke_reject(SpokeRejectCode::InvalidInput, reason, Some(details))
     };
 
-    if !anchor.is_object() {
-        return reject("source_anchor must be an object");
-    }
-
-    for pin in ["span_digest", "source_snapshot"] {
-        if anchor.get(pin).is_some_and(|value| !value.is_object()) {
-            return reject(&format!("source_anchor.{pin} must be an object"));
-        }
+    if let Some(reason) = source_anchor_shape_error(anchor) {
+        return reject(reason);
     }
 
     let decoded = match serde_json::from_value::<SourceAnchor>(anchor.clone()) {
         Ok(decoded) => decoded,
-        Err(_) => return reject("source_anchor must match the closed SourceAnchor shape"),
+        Err(error) => {
+            return reject(format!(
+                "source_anchor failed closed-shape decode ({:?})",
+                error.classify()
+            ))
+        }
     };
     if decoded.schema_version.get() > SCHEMA_VERSION_MAX {
-        return reject("source_anchor schema_version must be an integer in [1, 2^53-1]");
+        return reject("source_anchor schema_version must be an integer in [1, 2^53-1]".into());
     }
 
     spoke_ok_unit()
@@ -222,6 +381,30 @@ mod tests {
     }
 
     #[test]
+    fn source_anchor_rejection_preserves_reason_and_field() {
+        let value = anchor(json!({
+            "source_snapshot": { "revision": "v1", "system": null },
+        }));
+        let SpokeResult::Reject(reject) = validate_source_anchor(&value) else {
+            panic!("must reject");
+        };
+        assert_eq!(reject.code, SpokeRejectCode::InvalidInput);
+        let details = reject.details.expect("details");
+        assert_eq!(
+            details.get("field").and_then(Value::as_str),
+            Some("source_anchor")
+        );
+        assert!(
+            details
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .contains("source_snapshot.system"),
+            "reason must name the member: {details:?}"
+        );
+    }
+
+    #[test]
     fn source_anchor_rejects_malformed_closed_shapes() {
         let hex = "a".repeat(64);
         for value in [
@@ -237,6 +420,21 @@ mod tests {
             anchor(json!({ "source_snapshot": { "system": "git", "revision": "abc", "ref": "main" } })),
             anchor(json!({ "span_digest": ["sha256", hex.clone()] })),
             anchor(json!({ "source_snapshot": ["4f3c1a0", "git"] })),
+            anchor(json!({ "span_digest": { "algorithm": { "sha256": null }, "value": hex.clone() } })),
+            anchor(json!({ "source_snapshot": { "revision": "4f3c1a0", "system": null } })),
+            anchor(json!({ "span": [1.0, 2.0] })),
+            anchor(json!({ "label": null })),
+            anchor(json!({ "mime_type": null })),
+            json!([
+                {},
+                Value::Null,
+                Value::Null,
+                1,
+                "src_1",
+                Value::Null,
+                Value::Null,
+                Value::Null
+            ]),
             anchor(json!({ "span": { "start": 0, "end": 1, "unit": "char" } })),
             anchor(json!({ "content_digest": "x" })),
             anchor(json!({ "source_id": 7 })),

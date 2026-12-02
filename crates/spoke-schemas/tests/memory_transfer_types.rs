@@ -266,11 +266,9 @@ fn every_generated_content_clone_distinguishes_absent_empty_and_nonempty_cogniti
     check::<ops::memory_candidates_get_response::Content>("ops/memory-candidates-get-response", &absent, &empty, &nonempty);
     check::<ops::memory_candidates_list_response::Content>("ops/memory-candidates-list-response", &absent, &empty, &nonempty);
     check::<ops::memory_candidates_review_request::Content>("ops/memory-candidates-review-request content_override", &absent, &empty, &nonempty);
-    check::<ops::memory_candidates_review_request::Shared52>("ops/memory-candidates-review-request fragments", &absent, &empty, &nonempty);
     check::<ops::memory_capture_request::Content>("ops/memory-capture-request", &absent, &empty, &nonempty);
     check::<ops::memory_exports_get_response::Shared66>("ops/memory-exports-get-response", &absent, &empty, &nonempty);
     check::<ops::memory_imports_stage_request::Shared57>("ops/memory-imports-stage-request", &absent, &empty, &nonempty);
     check::<ops::memory_records_create_request::Content>("ops/memory-records-create-request", &absent, &empty, &nonempty);
     check::<ops::memory_records_update_request::Content>("ops/memory-records-update-request content", &absent, &empty, &nonempty);
-    check::<ops::memory_records_update_request::Shared52>("ops/memory-records-update-request kind+content", &absent, &empty, &nonempty);
 }

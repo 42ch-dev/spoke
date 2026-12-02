@@ -147,7 +147,7 @@ pub enum CandidatesDismissPollBranch {
         #[serde(deserialize_with = "crate::timestamp::deserialize_strict")]
         created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[doc = "Present iff failed; the memory error envelope adds required details.retry_class to the shared error shape (§14.1–14.2)."]
-        error: Shared3,
+        error: MemoryErrorEnvelope,
         #[doc = "Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip."]
         extensions: ::std::collections::HashMap<
             ExtensionKey,
@@ -505,7 +505,7 @@ pub enum CandidatesReviewPollBranch {
         #[serde(deserialize_with = "crate::timestamp::deserialize_strict")]
         created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[doc = "Present iff failed; the memory error envelope adds required details.retry_class to the shared error shape (§14.1–14.2)."]
-        error: Shared3,
+        error: MemoryErrorEnvelope,
         #[doc = "Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip."]
         extensions: ::std::collections::HashMap<
             ExtensionKey,
@@ -863,7 +863,7 @@ pub enum CapturePollBranch {
         #[serde(deserialize_with = "crate::timestamp::deserialize_strict")]
         created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[doc = "Present iff failed; the memory error envelope adds required details.retry_class to the shared error shape (§14.1–14.2)."]
-        error: Shared3,
+        error: MemoryErrorEnvelope,
         #[doc = "Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip."]
         extensions: ::std::collections::HashMap<
             ExtensionKey,
@@ -1352,7 +1352,7 @@ pub enum ExportsCreatePollBranch {
         #[serde(deserialize_with = "crate::timestamp::deserialize_strict")]
         created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[doc = "Present iff failed; the memory error envelope adds required details.retry_class to the shared error shape (§14.1–14.2)."]
-        error: Shared3,
+        error: MemoryErrorEnvelope,
         #[doc = "Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip."]
         extensions: ::std::collections::HashMap<
             ExtensionKey,
@@ -1959,7 +1959,7 @@ pub enum GrantsGrantPollBranch {
         #[serde(deserialize_with = "crate::timestamp::deserialize_strict")]
         created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[doc = "Present iff failed; the memory error envelope adds required details.retry_class to the shared error shape (§14.1–14.2)."]
-        error: Shared3,
+        error: MemoryErrorEnvelope,
         #[doc = "Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip."]
         extensions: ::std::collections::HashMap<
             ExtensionKey,
@@ -2314,7 +2314,7 @@ pub enum GrantsRevokePollBranch {
         #[serde(deserialize_with = "crate::timestamp::deserialize_strict")]
         created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[doc = "Present iff failed; the memory error envelope adds required details.retry_class to the shared error shape (§14.1–14.2)."]
-        error: Shared3,
+        error: MemoryErrorEnvelope,
         #[doc = "Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip."]
         extensions: ::std::collections::HashMap<
             ExtensionKey,
@@ -2784,7 +2784,7 @@ pub enum ImportsActivatePollBranch {
         #[serde(deserialize_with = "crate::timestamp::deserialize_strict")]
         created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[doc = "Present iff failed; the memory error envelope adds required details.retry_class to the shared error shape (§14.1–14.2)."]
-        error: Shared3,
+        error: MemoryErrorEnvelope,
         #[doc = "Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip."]
         extensions: ::std::collections::HashMap<
             ExtensionKey,
@@ -3293,7 +3293,7 @@ pub enum ImportsDiscardPollBranch {
         #[serde(deserialize_with = "crate::timestamp::deserialize_strict")]
         created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[doc = "Present iff failed; the memory error envelope adds required details.retry_class to the shared error shape (§14.1–14.2)."]
-        error: Shared3,
+        error: MemoryErrorEnvelope,
         #[doc = "Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip."]
         extensions: ::std::collections::HashMap<
             ExtensionKey,
@@ -3664,7 +3664,7 @@ pub enum ImportsStagePollBranch {
         #[serde(deserialize_with = "crate::timestamp::deserialize_strict")]
         created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[doc = "Present iff failed; the memory error envelope adds required details.retry_class to the shared error shape (§14.1–14.2)."]
-        error: Shared3,
+        error: MemoryErrorEnvelope,
         #[doc = "Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip."]
         extensions: ::std::collections::HashMap<
             ExtensionKey,
@@ -4141,7 +4141,7 @@ impl ::std::convert::TryFrom<::std::string::String> for ImportsStagePollBranchVa
         value.parse()
     }
 }
-#[doc = "Memory error envelope: shared ErrorEnvelope plus required details.retry_class (§14.1–14.2)."]
+#[doc = "Present iff failed; the memory error envelope adds required details.retry_class to the shared error shape (§14.1–14.2)."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum MemoryErrorEnvelope {
@@ -5710,7 +5710,7 @@ pub enum ProfileUpdatePollBranch {
         #[serde(deserialize_with = "crate::timestamp::deserialize_strict")]
         created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[doc = "Present iff failed; the memory error envelope adds required details.retry_class to the shared error shape (§14.1–14.2)."]
-        error: Shared3,
+        error: MemoryErrorEnvelope,
         #[doc = "Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip."]
         extensions: ::std::collections::HashMap<
             ExtensionKey,
@@ -6288,7 +6288,7 @@ pub enum RecordsCreatePollBranch {
         #[serde(deserialize_with = "crate::timestamp::deserialize_strict")]
         created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[doc = "Present iff failed; the memory error envelope adds required details.retry_class to the shared error shape (§14.1–14.2)."]
-        error: Shared3,
+        error: MemoryErrorEnvelope,
         #[doc = "Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip."]
         extensions: ::std::collections::HashMap<
             ExtensionKey,
@@ -6643,7 +6643,7 @@ pub enum RecordsDeletePollBranch {
         #[serde(deserialize_with = "crate::timestamp::deserialize_strict")]
         created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[doc = "Present iff failed; the memory error envelope adds required details.retry_class to the shared error shape (§14.1–14.2)."]
-        error: Shared3,
+        error: MemoryErrorEnvelope,
         #[doc = "Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip."]
         extensions: ::std::collections::HashMap<
             ExtensionKey,
@@ -6997,7 +6997,7 @@ pub enum RecordsPromotePollBranch {
         #[serde(deserialize_with = "crate::timestamp::deserialize_strict")]
         created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[doc = "Present iff failed; the memory error envelope adds required details.retry_class to the shared error shape (§14.1–14.2)."]
-        error: Shared3,
+        error: MemoryErrorEnvelope,
         #[doc = "Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip."]
         extensions: ::std::collections::HashMap<
             ExtensionKey,
@@ -7358,7 +7358,7 @@ pub enum RecordsUpdatePollBranch {
         #[serde(deserialize_with = "crate::timestamp::deserialize_strict")]
         created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[doc = "Present iff failed; the memory error envelope adds required details.retry_class to the shared error shape (§14.1–14.2)."]
-        error: Shared3,
+        error: MemoryErrorEnvelope,
         #[doc = "Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip."]
         extensions: ::std::collections::HashMap<
             ExtensionKey,
@@ -7775,7 +7775,7 @@ pub enum ReflectionsGeneratePollBranch {
         #[serde(deserialize_with = "crate::timestamp::deserialize_strict")]
         created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[doc = "Present iff failed; the memory error envelope adds required details.retry_class to the shared error shape (§14.1–14.2)."]
-        error: Shared3,
+        error: MemoryErrorEnvelope,
         #[doc = "Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip."]
         extensions: ::std::collections::HashMap<
             ExtensionKey,
@@ -8479,1305 +8479,21 @@ impl
         Self(value)
     }
 }
-#[doc = "Memory error envelope: shared ErrorEnvelope plus required details.retry_class (§14.1–14.2)."]
+#[doc = "Shared ops error shape. Ops responses use either a success payload or a top-level error field — not both."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-#[serde(untagged, deny_unknown_fields)]
-pub enum Shared3 {
-    Variant0 {
-        code: Shared3Variant0Code,
-        details: Shared3Variant0Details,
-        extensions: Shared2,
-        #[doc = "Human-readable error message."]
-        message: ::std::string::String,
-    },
-    Variant1 {
-        code: Shared3Variant1Code,
-        details: Shared3Variant1Details,
-        extensions: Shared2,
-        #[doc = "Human-readable error message."]
-        message: ::std::string::String,
-    },
-    Variant2 {
-        code: Shared3Variant2Code,
-        details: Shared3Variant2Details,
-        extensions: Shared2,
-        #[doc = "Human-readable error message."]
-        message: ::std::string::String,
-    },
-    Variant3 {
-        code: Shared3Variant3Code,
-        details: Shared3Variant3Details,
-        extensions: Shared2,
-        #[doc = "Human-readable error message."]
-        message: ::std::string::String,
-    },
-    Variant4 {
-        code: Shared3Variant4Code,
-        details: Shared3Variant4Details,
-        extensions: Shared2,
-        #[doc = "Human-readable error message."]
-        message: ::std::string::String,
-    },
-    Variant5 {
-        code: Shared3Variant5Code,
-        details: Shared3Variant5Details,
-        extensions: Shared2,
-        #[doc = "Human-readable error message."]
-        message: ::std::string::String,
-    },
-    Variant6 {
-        code: Shared3Variant6Code,
-        details: Shared3Variant6Details,
-        extensions: Shared2,
-        #[doc = "Human-readable error message."]
-        message: ::std::string::String,
-    },
-    Variant7 {
-        code: Shared3Variant7Code,
-        details: Shared3Variant7Details,
-        extensions: Shared2,
-        #[doc = "Human-readable error message."]
-        message: ::std::string::String,
-    },
-    Variant8 {
-        code: Shared3Variant8Code,
-        details: Shared3Variant8Details,
-        extensions: Shared2,
-        #[doc = "Human-readable error message."]
-        message: ::std::string::String,
-    },
-    Variant9 {
-        code: Shared3Variant9Code,
-        details: Shared3Variant9Details,
-        extensions: Shared2,
-        #[doc = "Human-readable error message."]
-        message: ::std::string::String,
-    },
-    Variant10 {
-        code: Shared3Variant10Code,
-        details: Shared3Variant10Details,
-        extensions: Shared2,
-        #[doc = "Human-readable error message."]
-        message: ::std::string::String,
-    },
-    Variant11 {
-        code: Shared3Variant11Code,
-        details: Shared3Variant11Details,
-        extensions: Shared2,
-        #[doc = "Human-readable error message."]
-        message: ::std::string::String,
-    },
-    Variant12 {
-        code: Shared3Variant12Code,
-        details: Shared3Variant12Details,
-        extensions: Shared2,
-        #[doc = "Human-readable error message."]
-        message: ::std::string::String,
-    },
-    Variant13 {
-        code: Shared3Variant13Code,
-        details: Shared3Variant13Details,
-        extensions: Shared2,
-        #[doc = "Human-readable error message."]
-        message: ::std::string::String,
-    },
-    Variant14 {
-        code: Shared3Variant14Code,
-        details: Shared3Variant14Details,
-        extensions: Shared2,
-        #[doc = "Human-readable error message."]
-        message: ::std::string::String,
-    },
-    Variant15 {
-        code: Shared3Variant15Code,
-        details: Shared3Variant15Details,
-        extensions: Shared2,
-        #[doc = "Human-readable error message."]
-        message: ::std::string::String,
-    },
-    Variant16 {
-        code: Shared3Variant16Code,
-        details: Shared3Variant16Details,
-        extensions: Shared2,
-        #[doc = "Human-readable error message."]
-        message: ::std::string::String,
-    },
-    Variant17 {
-        code: Shared3Variant17Code,
-        details: Shared3Variant17Details,
-        extensions: Shared2,
-        #[doc = "Human-readable error message."]
-        message: ::std::string::String,
-    },
-    Variant18 {
-        code: Shared3Variant18Code,
-        details: Shared3Variant18Details,
-        extensions: Shared2,
-        #[doc = "Human-readable error message."]
-        message: ::std::string::String,
-    },
-    Variant19 {
-        code: Shared3Variant19Code,
-        details: Shared3Variant19Details,
-        extensions: Shared2,
-        #[doc = "Human-readable error message."]
-        message: ::std::string::String,
-    },
-    Variant20 {
-        code: ::std::string::String,
-        details: Shared3Variant20Details,
-        extensions: Shared2,
-        #[doc = "Human-readable error message."]
-        message: ::std::string::String,
-    },
-}
-#[doc = "`Shared3Variant0Code`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum Shared3Variant0Code {
-    #[serde(rename = "INVALID_INPUT")]
-    InvalidInput,
-}
-impl ::std::fmt::Display for Shared3Variant0Code {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::InvalidInput => f.write_str("INVALID_INPUT"),
-        }
-    }
-}
-impl ::std::str::FromStr for Shared3Variant0Code {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "INVALID_INPUT" => Ok(Self::InvalidInput),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared3Variant0Code {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared3Variant0Code {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-#[doc = "`Shared3Variant0Details`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-pub struct Shared3Variant0Details {
-    pub retry_class: ::std::string::String,
-}
-impl Shared3Variant0Details {
-    pub fn builder() -> builder::Shared3Variant0Details {
-        Default::default()
-    }
-}
-#[doc = "`Shared3Variant10Code`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum Shared3Variant10Code {
-    #[serde(rename = "CURSOR_INVALID")]
-    CursorInvalid,
-}
-impl ::std::fmt::Display for Shared3Variant10Code {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::CursorInvalid => f.write_str("CURSOR_INVALID"),
-        }
-    }
-}
-impl ::std::str::FromStr for Shared3Variant10Code {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "CURSOR_INVALID" => Ok(Self::CursorInvalid),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared3Variant10Code {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared3Variant10Code {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-#[doc = "`Shared3Variant10Details`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-pub struct Shared3Variant10Details {
-    pub retry_class: ::std::string::String,
-}
-impl Shared3Variant10Details {
-    pub fn builder() -> builder::Shared3Variant10Details {
-        Default::default()
-    }
-}
-#[doc = "`Shared3Variant11Code`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum Shared3Variant11Code {
-    #[serde(rename = "REVISION_CONFLICT")]
-    RevisionConflict,
-}
-impl ::std::fmt::Display for Shared3Variant11Code {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::RevisionConflict => f.write_str("REVISION_CONFLICT"),
-        }
-    }
-}
-impl ::std::str::FromStr for Shared3Variant11Code {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "REVISION_CONFLICT" => Ok(Self::RevisionConflict),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared3Variant11Code {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared3Variant11Code {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-#[doc = "`Shared3Variant11Details`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-pub struct Shared3Variant11Details {
-    pub retry_class: ::std::string::String,
-}
-impl Shared3Variant11Details {
-    pub fn builder() -> builder::Shared3Variant11Details {
-        Default::default()
-    }
-}
-#[doc = "`Shared3Variant12Code`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum Shared3Variant12Code {
-    #[serde(rename = "INVALID_STATUS_TRANSITION")]
-    InvalidStatusTransition,
-}
-impl ::std::fmt::Display for Shared3Variant12Code {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::InvalidStatusTransition => f.write_str("INVALID_STATUS_TRANSITION"),
-        }
-    }
-}
-impl ::std::str::FromStr for Shared3Variant12Code {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "INVALID_STATUS_TRANSITION" => Ok(Self::InvalidStatusTransition),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared3Variant12Code {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared3Variant12Code {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-#[doc = "`Shared3Variant12Details`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-pub struct Shared3Variant12Details {
-    pub retry_class: ::std::string::String,
-}
-impl Shared3Variant12Details {
-    pub fn builder() -> builder::Shared3Variant12Details {
-        Default::default()
-    }
-}
-#[doc = "`Shared3Variant13Code`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum Shared3Variant13Code {
-    #[serde(rename = "SPACE_FROZEN")]
-    SpaceFrozen,
-}
-impl ::std::fmt::Display for Shared3Variant13Code {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::SpaceFrozen => f.write_str("SPACE_FROZEN"),
-        }
-    }
-}
-impl ::std::str::FromStr for Shared3Variant13Code {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "SPACE_FROZEN" => Ok(Self::SpaceFrozen),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared3Variant13Code {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared3Variant13Code {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-#[doc = "`Shared3Variant13Details`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-pub struct Shared3Variant13Details {
-    pub retry_class: ::std::string::String,
-}
-impl Shared3Variant13Details {
-    pub fn builder() -> builder::Shared3Variant13Details {
-        Default::default()
-    }
-}
-#[doc = "`Shared3Variant14Code`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum Shared3Variant14Code {
-    #[serde(rename = "SUBJECT_FENCED")]
-    SubjectFenced,
-}
-impl ::std::fmt::Display for Shared3Variant14Code {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::SubjectFenced => f.write_str("SUBJECT_FENCED"),
-        }
-    }
-}
-impl ::std::str::FromStr for Shared3Variant14Code {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "SUBJECT_FENCED" => Ok(Self::SubjectFenced),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared3Variant14Code {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared3Variant14Code {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-#[doc = "`Shared3Variant14Details`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-pub struct Shared3Variant14Details {
-    pub retry_class: ::std::string::String,
-}
-impl Shared3Variant14Details {
-    pub fn builder() -> builder::Shared3Variant14Details {
-        Default::default()
-    }
-}
-#[doc = "`Shared3Variant15Code`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum Shared3Variant15Code {
-    #[serde(rename = "NOT_FOUND")]
-    NotFound,
-}
-impl ::std::fmt::Display for Shared3Variant15Code {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::NotFound => f.write_str("NOT_FOUND"),
-        }
-    }
-}
-impl ::std::str::FromStr for Shared3Variant15Code {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "NOT_FOUND" => Ok(Self::NotFound),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared3Variant15Code {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared3Variant15Code {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-#[doc = "`Shared3Variant15Details`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-pub struct Shared3Variant15Details {
-    pub retry_class: ::std::string::String,
-}
-impl Shared3Variant15Details {
-    pub fn builder() -> builder::Shared3Variant15Details {
-        Default::default()
-    }
-}
-#[doc = "`Shared3Variant16Code`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum Shared3Variant16Code {
-    #[serde(rename = "op_unsupported")]
-    OpUnsupported,
-}
-impl ::std::fmt::Display for Shared3Variant16Code {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::OpUnsupported => f.write_str("op_unsupported"),
-        }
-    }
-}
-impl ::std::str::FromStr for Shared3Variant16Code {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "op_unsupported" => Ok(Self::OpUnsupported),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared3Variant16Code {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared3Variant16Code {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-#[doc = "`Shared3Variant16Details`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-pub struct Shared3Variant16Details {
-    pub retry_class: ::std::string::String,
-}
-impl Shared3Variant16Details {
-    pub fn builder() -> builder::Shared3Variant16Details {
-        Default::default()
-    }
-}
-#[doc = "`Shared3Variant17Code`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum Shared3Variant17Code {
-    #[serde(rename = "capability_missing")]
-    CapabilityMissing,
-}
-impl ::std::fmt::Display for Shared3Variant17Code {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::CapabilityMissing => f.write_str("capability_missing"),
-        }
-    }
-}
-impl ::std::str::FromStr for Shared3Variant17Code {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "capability_missing" => Ok(Self::CapabilityMissing),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared3Variant17Code {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared3Variant17Code {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-#[doc = "`Shared3Variant17Details`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-pub struct Shared3Variant17Details {
-    pub retry_class: ::std::string::String,
-}
-impl Shared3Variant17Details {
-    pub fn builder() -> builder::Shared3Variant17Details {
-        Default::default()
-    }
-}
-#[doc = "`Shared3Variant18Code`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum Shared3Variant18Code {
-    #[serde(rename = "OUTCOME_UNCERTAIN")]
-    OutcomeUncertain,
-}
-impl ::std::fmt::Display for Shared3Variant18Code {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::OutcomeUncertain => f.write_str("OUTCOME_UNCERTAIN"),
-        }
-    }
-}
-impl ::std::str::FromStr for Shared3Variant18Code {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "OUTCOME_UNCERTAIN" => Ok(Self::OutcomeUncertain),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared3Variant18Code {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared3Variant18Code {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-#[doc = "`Shared3Variant18Details`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-pub struct Shared3Variant18Details {
-    pub retry_class: ::std::string::String,
-}
-impl Shared3Variant18Details {
-    pub fn builder() -> builder::Shared3Variant18Details {
-        Default::default()
-    }
-}
-#[doc = "`Shared3Variant19Code`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum Shared3Variant19Code {
-    #[serde(rename = "INTERNAL_ERROR")]
-    InternalError,
-}
-impl ::std::fmt::Display for Shared3Variant19Code {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::InternalError => f.write_str("INTERNAL_ERROR"),
-        }
-    }
-}
-impl ::std::str::FromStr for Shared3Variant19Code {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "INTERNAL_ERROR" => Ok(Self::InternalError),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared3Variant19Code {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared3Variant19Code {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-#[doc = "`Shared3Variant19Details`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-pub struct Shared3Variant19Details {
-    pub retry_class: ::std::string::String,
-}
-impl Shared3Variant19Details {
-    pub fn builder() -> builder::Shared3Variant19Details {
-        Default::default()
-    }
-}
-#[doc = "`Shared3Variant1Code`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum Shared3Variant1Code {
-    #[serde(rename = "NOT_AUTHORIZED")]
-    NotAuthorized,
-}
-impl ::std::fmt::Display for Shared3Variant1Code {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::NotAuthorized => f.write_str("NOT_AUTHORIZED"),
-        }
-    }
-}
-impl ::std::str::FromStr for Shared3Variant1Code {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "NOT_AUTHORIZED" => Ok(Self::NotAuthorized),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared3Variant1Code {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared3Variant1Code {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-#[doc = "`Shared3Variant1Details`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-pub struct Shared3Variant1Details {
-    pub retry_class: ::std::string::String,
-}
-impl Shared3Variant1Details {
-    pub fn builder() -> builder::Shared3Variant1Details {
-        Default::default()
-    }
-}
-#[doc = "`Shared3Variant20Details`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-pub struct Shared3Variant20Details {
-    pub retry_class: RetryClass,
-}
-impl Shared3Variant20Details {
-    pub fn builder() -> builder::Shared3Variant20Details {
-        Default::default()
-    }
-}
-#[doc = "`Shared3Variant2Code`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum Shared3Variant2Code {
-    #[serde(rename = "GRANT_REVOKED")]
-    GrantRevoked,
-}
-impl ::std::fmt::Display for Shared3Variant2Code {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::GrantRevoked => f.write_str("GRANT_REVOKED"),
-        }
-    }
-}
-impl ::std::str::FromStr for Shared3Variant2Code {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "GRANT_REVOKED" => Ok(Self::GrantRevoked),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared3Variant2Code {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared3Variant2Code {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-#[doc = "`Shared3Variant2Details`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-pub struct Shared3Variant2Details {
-    pub retry_class: ::std::string::String,
-}
-impl Shared3Variant2Details {
-    pub fn builder() -> builder::Shared3Variant2Details {
-        Default::default()
-    }
-}
-#[doc = "`Shared3Variant3Code`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum Shared3Variant3Code {
-    #[serde(rename = "CANDIDATE_CONSUMED")]
-    CandidateConsumed,
-}
-impl ::std::fmt::Display for Shared3Variant3Code {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::CandidateConsumed => f.write_str("CANDIDATE_CONSUMED"),
-        }
-    }
-}
-impl ::std::str::FromStr for Shared3Variant3Code {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "CANDIDATE_CONSUMED" => Ok(Self::CandidateConsumed),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared3Variant3Code {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared3Variant3Code {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-#[doc = "`Shared3Variant3Details`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-pub struct Shared3Variant3Details {
-    pub retry_class: ::std::string::String,
-}
-impl Shared3Variant3Details {
-    pub fn builder() -> builder::Shared3Variant3Details {
-        Default::default()
-    }
-}
-#[doc = "`Shared3Variant4Code`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum Shared3Variant4Code {
-    #[serde(rename = "PROFILE_INCOMPLETE")]
-    ProfileIncomplete,
-}
-impl ::std::fmt::Display for Shared3Variant4Code {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::ProfileIncomplete => f.write_str("PROFILE_INCOMPLETE"),
-        }
-    }
-}
-impl ::std::str::FromStr for Shared3Variant4Code {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "PROFILE_INCOMPLETE" => Ok(Self::ProfileIncomplete),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared3Variant4Code {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared3Variant4Code {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-#[doc = "`Shared3Variant4Details`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-pub struct Shared3Variant4Details {
-    pub retry_class: ::std::string::String,
-}
-impl Shared3Variant4Details {
-    pub fn builder() -> builder::Shared3Variant4Details {
-        Default::default()
-    }
-}
-#[doc = "`Shared3Variant5Code`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum Shared3Variant5Code {
-    #[serde(rename = "INSUFFICIENT_DATA")]
-    InsufficientData,
-}
-impl ::std::fmt::Display for Shared3Variant5Code {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::InsufficientData => f.write_str("INSUFFICIENT_DATA"),
-        }
-    }
-}
-impl ::std::str::FromStr for Shared3Variant5Code {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "INSUFFICIENT_DATA" => Ok(Self::InsufficientData),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared3Variant5Code {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared3Variant5Code {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-#[doc = "`Shared3Variant5Details`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-pub struct Shared3Variant5Details {
-    pub retry_class: ::std::string::String,
-}
-impl Shared3Variant5Details {
-    pub fn builder() -> builder::Shared3Variant5Details {
-        Default::default()
-    }
-}
-#[doc = "`Shared3Variant6Code`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum Shared3Variant6Code {
-    #[serde(rename = "IDEMPOTENCY_CONFLICT")]
-    IdempotencyConflict,
-}
-impl ::std::fmt::Display for Shared3Variant6Code {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::IdempotencyConflict => f.write_str("IDEMPOTENCY_CONFLICT"),
-        }
-    }
-}
-impl ::std::str::FromStr for Shared3Variant6Code {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "IDEMPOTENCY_CONFLICT" => Ok(Self::IdempotencyConflict),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared3Variant6Code {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared3Variant6Code {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-#[doc = "`Shared3Variant6Details`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-pub struct Shared3Variant6Details {
-    pub retry_class: ::std::string::String,
-}
-impl Shared3Variant6Details {
-    pub fn builder() -> builder::Shared3Variant6Details {
-        Default::default()
-    }
-}
-#[doc = "`Shared3Variant7Code`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum Shared3Variant7Code {
-    #[serde(rename = "EXPORT_EXPIRED")]
-    ExportExpired,
-}
-impl ::std::fmt::Display for Shared3Variant7Code {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::ExportExpired => f.write_str("EXPORT_EXPIRED"),
-        }
-    }
-}
-impl ::std::str::FromStr for Shared3Variant7Code {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "EXPORT_EXPIRED" => Ok(Self::ExportExpired),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared3Variant7Code {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared3Variant7Code {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-#[doc = "`Shared3Variant7Details`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-pub struct Shared3Variant7Details {
-    pub retry_class: ::std::string::String,
-}
-impl Shared3Variant7Details {
-    pub fn builder() -> builder::Shared3Variant7Details {
-        Default::default()
-    }
-}
-#[doc = "`Shared3Variant8Code`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum Shared3Variant8Code {
-    #[serde(rename = "IMPORT_CONFLICT")]
-    ImportConflict,
-}
-impl ::std::fmt::Display for Shared3Variant8Code {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::ImportConflict => f.write_str("IMPORT_CONFLICT"),
-        }
-    }
-}
-impl ::std::str::FromStr for Shared3Variant8Code {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "IMPORT_CONFLICT" => Ok(Self::ImportConflict),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared3Variant8Code {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared3Variant8Code {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-#[doc = "`Shared3Variant8Details`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-pub struct Shared3Variant8Details {
-    pub retry_class: ::std::string::String,
-}
-impl Shared3Variant8Details {
-    pub fn builder() -> builder::Shared3Variant8Details {
-        Default::default()
-    }
-}
-#[doc = "`Shared3Variant9Code`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum Shared3Variant9Code {
-    #[serde(rename = "RECEIPT_EXPIRED")]
-    ReceiptExpired,
-}
-impl ::std::fmt::Display for Shared3Variant9Code {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::ReceiptExpired => f.write_str("RECEIPT_EXPIRED"),
-        }
-    }
-}
-impl ::std::str::FromStr for Shared3Variant9Code {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "RECEIPT_EXPIRED" => Ok(Self::ReceiptExpired),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared3Variant9Code {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared3Variant9Code {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-#[doc = "`Shared3Variant9Details`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-pub struct Shared3Variant9Details {
-    pub retry_class: ::std::string::String,
-}
-impl Shared3Variant9Details {
-    pub fn builder() -> builder::Shared3Variant9Details {
+#[serde(deny_unknown_fields)]
+pub struct Shared3 {
+    #[doc = "Machine-readable error code."]
+    pub code: ::std::string::String,
+    #[doc = "Optional structured error context."]
+    #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
+    pub details: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+    pub extensions: Shared2,
+    #[doc = "Human-readable error message."]
+    pub message: ::std::string::String,
+}
+impl Shared3 {
+    pub fn builder() -> builder::Shared3 {
         Default::default()
     }
 }
@@ -9819,7 +8535,7 @@ pub struct Shared5 {
     #[serde(deserialize_with = "crate::timestamp::deserialize_strict")]
     pub created_at: ::chrono::DateTime<::chrono::offset::Utc>,
     #[doc = "Present iff failed; the memory error envelope adds required details.retry_class to the shared error shape (§14.1–14.2)."]
-    pub error: Shared3,
+    pub error: MemoryErrorEnvelope,
     #[doc = "Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip."]
     pub extensions: ::std::collections::HashMap<
         ExtensionKey,
@@ -9864,24 +8580,6 @@ pub struct Shared6 {
 }
 impl Shared6 {
     pub fn builder() -> builder::Shared6 {
-        Default::default()
-    }
-}
-#[doc = "Shared ops error shape. Ops responses use either a success payload or a top-level error field — not both."]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-#[serde(deny_unknown_fields)]
-pub struct Shared7 {
-    #[doc = "Machine-readable error code."]
-    pub code: ::std::string::String,
-    #[doc = "Optional structured error context."]
-    #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
-    pub details: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
-    pub extensions: Shared2,
-    #[doc = "Human-readable error message."]
-    pub message: ::std::string::String,
-}
-impl Shared7 {
-    pub fn builder() -> builder::Shared7 {
         Default::default()
     }
 }
@@ -10012,7 +8710,7 @@ pub enum SpacesCreatePollBranch {
         #[serde(deserialize_with = "crate::timestamp::deserialize_strict")]
         created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[doc = "Present iff failed; the memory error envelope adds required details.retry_class to the shared error shape (§14.1–14.2)."]
-        error: Shared3,
+        error: MemoryErrorEnvelope,
         #[doc = "Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip."]
         extensions: ::std::collections::HashMap<
             ExtensionKey,
@@ -10371,7 +9069,7 @@ pub enum SpacesFreezePollBranch {
         #[serde(deserialize_with = "crate::timestamp::deserialize_strict")]
         created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[doc = "Present iff failed; the memory error envelope adds required details.retry_class to the shared error shape (§14.1–14.2)."]
-        error: Shared3,
+        error: MemoryErrorEnvelope,
         #[doc = "Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip."]
         extensions: ::std::collections::HashMap<
             ExtensionKey,
@@ -10727,7 +9425,7 @@ pub enum SpacesUnfreezePollBranch {
         #[serde(deserialize_with = "crate::timestamp::deserialize_strict")]
         created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[doc = "Present iff failed; the memory error envelope adds required details.retry_class to the shared error shape (§14.1–14.2)."]
-        error: Shared3,
+        error: MemoryErrorEnvelope,
         #[doc = "Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip."]
         extensions: ::std::collections::HashMap<
             ExtensionKey,
@@ -11213,7 +9911,7 @@ pub enum SubjectsEnsurePollBranch {
         #[serde(deserialize_with = "crate::timestamp::deserialize_strict")]
         created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[doc = "Present iff failed; the memory error envelope adds required details.retry_class to the shared error shape (§14.1–14.2)."]
-        error: Shared3,
+        error: MemoryErrorEnvelope,
         #[doc = "Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip."]
         extensions: ::std::collections::HashMap<
             ExtensionKey,
@@ -11463,7 +10161,7 @@ pub enum SubjectsFencePollBranch {
         #[serde(deserialize_with = "crate::timestamp::deserialize_strict")]
         created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[doc = "Present iff failed; the memory error envelope adds required details.retry_class to the shared error shape (§14.1–14.2)."]
-        error: Shared3,
+        error: MemoryErrorEnvelope,
         #[doc = "Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip."]
         extensions: ::std::collections::HashMap<
             ExtensionKey,
@@ -14024,842 +12722,87 @@ pub mod builder {
         }
     }
     #[derive(Clone, Debug)]
-    pub struct Shared3Variant0Details {
-        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
+    pub struct Shared3 {
+        code: ::std::result::Result<::std::string::String, ::std::string::String>,
+        details: ::std::result::Result<
+            ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+            ::std::string::String,
+        >,
+        extensions: ::std::result::Result<super::Shared2, ::std::string::String>,
+        message: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
-    impl ::std::default::Default for Shared3Variant0Details {
+    impl ::std::default::Default for Shared3 {
         fn default() -> Self {
             Self {
-                retry_class: Err("no value supplied for retry_class".to_string()),
+                code: Err("no value supplied for code".to_string()),
+                details: Ok(Default::default()),
+                extensions: Err("no value supplied for extensions".to_string()),
+                message: Err("no value supplied for message".to_string()),
             }
         }
     }
-    impl Shared3Variant0Details {
-        pub fn retry_class<T>(mut self, value: T) -> Self
+    impl Shared3 {
+        pub fn code<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
-            self.retry_class = value
+            self.code = value
                 .try_into()
-                .map_err(|e| format!("error converting supplied value for retry_class: {e}"));
+                .map_err(|e| format!("error converting supplied value for code: {e}"));
             self
         }
-    }
-    impl ::std::convert::TryFrom<Shared3Variant0Details> for super::Shared3Variant0Details {
-        type Error = super::error::ConversionError;
-        fn try_from(
-            value: Shared3Variant0Details,
-        ) -> ::std::result::Result<Self, super::error::ConversionError> {
-            Ok(Self {
-                retry_class: value.retry_class?,
-            })
+        pub fn details<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<
+                ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+            >,
+            T::Error: ::std::fmt::Display,
+        {
+            self.details = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for details: {e}"));
+            self
         }
-    }
-    impl ::std::convert::From<super::Shared3Variant0Details> for Shared3Variant0Details {
-        fn from(value: super::Shared3Variant0Details) -> Self {
-            Self {
-                retry_class: Ok(value.retry_class),
-            }
+        pub fn extensions<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<super::Shared2>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.extensions = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for extensions: {e}"));
+            self
         }
-    }
-    #[derive(Clone, Debug)]
-    pub struct Shared3Variant10Details {
-        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
-    }
-    impl ::std::default::Default for Shared3Variant10Details {
-        fn default() -> Self {
-            Self {
-                retry_class: Err("no value supplied for retry_class".to_string()),
-            }
-        }
-    }
-    impl Shared3Variant10Details {
-        pub fn retry_class<T>(mut self, value: T) -> Self
+        pub fn message<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
-            self.retry_class = value
+            self.message = value
                 .try_into()
-                .map_err(|e| format!("error converting supplied value for retry_class: {e}"));
+                .map_err(|e| format!("error converting supplied value for message: {e}"));
             self
         }
     }
-    impl ::std::convert::TryFrom<Shared3Variant10Details> for super::Shared3Variant10Details {
+    impl ::std::convert::TryFrom<Shared3> for super::Shared3 {
         type Error = super::error::ConversionError;
-        fn try_from(
-            value: Shared3Variant10Details,
-        ) -> ::std::result::Result<Self, super::error::ConversionError> {
+        fn try_from(value: Shared3) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
-                retry_class: value.retry_class?,
+                code: value.code?,
+                details: value.details?,
+                extensions: value.extensions?,
+                message: value.message?,
             })
         }
     }
-    impl ::std::convert::From<super::Shared3Variant10Details> for Shared3Variant10Details {
-        fn from(value: super::Shared3Variant10Details) -> Self {
+    impl ::std::convert::From<super::Shared3> for Shared3 {
+        fn from(value: super::Shared3) -> Self {
             Self {
-                retry_class: Ok(value.retry_class),
-            }
-        }
-    }
-    #[derive(Clone, Debug)]
-    pub struct Shared3Variant11Details {
-        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
-    }
-    impl ::std::default::Default for Shared3Variant11Details {
-        fn default() -> Self {
-            Self {
-                retry_class: Err("no value supplied for retry_class".to_string()),
-            }
-        }
-    }
-    impl Shared3Variant11Details {
-        pub fn retry_class<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<::std::string::String>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.retry_class = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for retry_class: {e}"));
-            self
-        }
-    }
-    impl ::std::convert::TryFrom<Shared3Variant11Details> for super::Shared3Variant11Details {
-        type Error = super::error::ConversionError;
-        fn try_from(
-            value: Shared3Variant11Details,
-        ) -> ::std::result::Result<Self, super::error::ConversionError> {
-            Ok(Self {
-                retry_class: value.retry_class?,
-            })
-        }
-    }
-    impl ::std::convert::From<super::Shared3Variant11Details> for Shared3Variant11Details {
-        fn from(value: super::Shared3Variant11Details) -> Self {
-            Self {
-                retry_class: Ok(value.retry_class),
-            }
-        }
-    }
-    #[derive(Clone, Debug)]
-    pub struct Shared3Variant12Details {
-        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
-    }
-    impl ::std::default::Default for Shared3Variant12Details {
-        fn default() -> Self {
-            Self {
-                retry_class: Err("no value supplied for retry_class".to_string()),
-            }
-        }
-    }
-    impl Shared3Variant12Details {
-        pub fn retry_class<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<::std::string::String>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.retry_class = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for retry_class: {e}"));
-            self
-        }
-    }
-    impl ::std::convert::TryFrom<Shared3Variant12Details> for super::Shared3Variant12Details {
-        type Error = super::error::ConversionError;
-        fn try_from(
-            value: Shared3Variant12Details,
-        ) -> ::std::result::Result<Self, super::error::ConversionError> {
-            Ok(Self {
-                retry_class: value.retry_class?,
-            })
-        }
-    }
-    impl ::std::convert::From<super::Shared3Variant12Details> for Shared3Variant12Details {
-        fn from(value: super::Shared3Variant12Details) -> Self {
-            Self {
-                retry_class: Ok(value.retry_class),
-            }
-        }
-    }
-    #[derive(Clone, Debug)]
-    pub struct Shared3Variant13Details {
-        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
-    }
-    impl ::std::default::Default for Shared3Variant13Details {
-        fn default() -> Self {
-            Self {
-                retry_class: Err("no value supplied for retry_class".to_string()),
-            }
-        }
-    }
-    impl Shared3Variant13Details {
-        pub fn retry_class<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<::std::string::String>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.retry_class = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for retry_class: {e}"));
-            self
-        }
-    }
-    impl ::std::convert::TryFrom<Shared3Variant13Details> for super::Shared3Variant13Details {
-        type Error = super::error::ConversionError;
-        fn try_from(
-            value: Shared3Variant13Details,
-        ) -> ::std::result::Result<Self, super::error::ConversionError> {
-            Ok(Self {
-                retry_class: value.retry_class?,
-            })
-        }
-    }
-    impl ::std::convert::From<super::Shared3Variant13Details> for Shared3Variant13Details {
-        fn from(value: super::Shared3Variant13Details) -> Self {
-            Self {
-                retry_class: Ok(value.retry_class),
-            }
-        }
-    }
-    #[derive(Clone, Debug)]
-    pub struct Shared3Variant14Details {
-        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
-    }
-    impl ::std::default::Default for Shared3Variant14Details {
-        fn default() -> Self {
-            Self {
-                retry_class: Err("no value supplied for retry_class".to_string()),
-            }
-        }
-    }
-    impl Shared3Variant14Details {
-        pub fn retry_class<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<::std::string::String>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.retry_class = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for retry_class: {e}"));
-            self
-        }
-    }
-    impl ::std::convert::TryFrom<Shared3Variant14Details> for super::Shared3Variant14Details {
-        type Error = super::error::ConversionError;
-        fn try_from(
-            value: Shared3Variant14Details,
-        ) -> ::std::result::Result<Self, super::error::ConversionError> {
-            Ok(Self {
-                retry_class: value.retry_class?,
-            })
-        }
-    }
-    impl ::std::convert::From<super::Shared3Variant14Details> for Shared3Variant14Details {
-        fn from(value: super::Shared3Variant14Details) -> Self {
-            Self {
-                retry_class: Ok(value.retry_class),
-            }
-        }
-    }
-    #[derive(Clone, Debug)]
-    pub struct Shared3Variant15Details {
-        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
-    }
-    impl ::std::default::Default for Shared3Variant15Details {
-        fn default() -> Self {
-            Self {
-                retry_class: Err("no value supplied for retry_class".to_string()),
-            }
-        }
-    }
-    impl Shared3Variant15Details {
-        pub fn retry_class<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<::std::string::String>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.retry_class = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for retry_class: {e}"));
-            self
-        }
-    }
-    impl ::std::convert::TryFrom<Shared3Variant15Details> for super::Shared3Variant15Details {
-        type Error = super::error::ConversionError;
-        fn try_from(
-            value: Shared3Variant15Details,
-        ) -> ::std::result::Result<Self, super::error::ConversionError> {
-            Ok(Self {
-                retry_class: value.retry_class?,
-            })
-        }
-    }
-    impl ::std::convert::From<super::Shared3Variant15Details> for Shared3Variant15Details {
-        fn from(value: super::Shared3Variant15Details) -> Self {
-            Self {
-                retry_class: Ok(value.retry_class),
-            }
-        }
-    }
-    #[derive(Clone, Debug)]
-    pub struct Shared3Variant16Details {
-        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
-    }
-    impl ::std::default::Default for Shared3Variant16Details {
-        fn default() -> Self {
-            Self {
-                retry_class: Err("no value supplied for retry_class".to_string()),
-            }
-        }
-    }
-    impl Shared3Variant16Details {
-        pub fn retry_class<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<::std::string::String>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.retry_class = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for retry_class: {e}"));
-            self
-        }
-    }
-    impl ::std::convert::TryFrom<Shared3Variant16Details> for super::Shared3Variant16Details {
-        type Error = super::error::ConversionError;
-        fn try_from(
-            value: Shared3Variant16Details,
-        ) -> ::std::result::Result<Self, super::error::ConversionError> {
-            Ok(Self {
-                retry_class: value.retry_class?,
-            })
-        }
-    }
-    impl ::std::convert::From<super::Shared3Variant16Details> for Shared3Variant16Details {
-        fn from(value: super::Shared3Variant16Details) -> Self {
-            Self {
-                retry_class: Ok(value.retry_class),
-            }
-        }
-    }
-    #[derive(Clone, Debug)]
-    pub struct Shared3Variant17Details {
-        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
-    }
-    impl ::std::default::Default for Shared3Variant17Details {
-        fn default() -> Self {
-            Self {
-                retry_class: Err("no value supplied for retry_class".to_string()),
-            }
-        }
-    }
-    impl Shared3Variant17Details {
-        pub fn retry_class<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<::std::string::String>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.retry_class = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for retry_class: {e}"));
-            self
-        }
-    }
-    impl ::std::convert::TryFrom<Shared3Variant17Details> for super::Shared3Variant17Details {
-        type Error = super::error::ConversionError;
-        fn try_from(
-            value: Shared3Variant17Details,
-        ) -> ::std::result::Result<Self, super::error::ConversionError> {
-            Ok(Self {
-                retry_class: value.retry_class?,
-            })
-        }
-    }
-    impl ::std::convert::From<super::Shared3Variant17Details> for Shared3Variant17Details {
-        fn from(value: super::Shared3Variant17Details) -> Self {
-            Self {
-                retry_class: Ok(value.retry_class),
-            }
-        }
-    }
-    #[derive(Clone, Debug)]
-    pub struct Shared3Variant18Details {
-        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
-    }
-    impl ::std::default::Default for Shared3Variant18Details {
-        fn default() -> Self {
-            Self {
-                retry_class: Err("no value supplied for retry_class".to_string()),
-            }
-        }
-    }
-    impl Shared3Variant18Details {
-        pub fn retry_class<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<::std::string::String>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.retry_class = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for retry_class: {e}"));
-            self
-        }
-    }
-    impl ::std::convert::TryFrom<Shared3Variant18Details> for super::Shared3Variant18Details {
-        type Error = super::error::ConversionError;
-        fn try_from(
-            value: Shared3Variant18Details,
-        ) -> ::std::result::Result<Self, super::error::ConversionError> {
-            Ok(Self {
-                retry_class: value.retry_class?,
-            })
-        }
-    }
-    impl ::std::convert::From<super::Shared3Variant18Details> for Shared3Variant18Details {
-        fn from(value: super::Shared3Variant18Details) -> Self {
-            Self {
-                retry_class: Ok(value.retry_class),
-            }
-        }
-    }
-    #[derive(Clone, Debug)]
-    pub struct Shared3Variant19Details {
-        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
-    }
-    impl ::std::default::Default for Shared3Variant19Details {
-        fn default() -> Self {
-            Self {
-                retry_class: Err("no value supplied for retry_class".to_string()),
-            }
-        }
-    }
-    impl Shared3Variant19Details {
-        pub fn retry_class<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<::std::string::String>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.retry_class = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for retry_class: {e}"));
-            self
-        }
-    }
-    impl ::std::convert::TryFrom<Shared3Variant19Details> for super::Shared3Variant19Details {
-        type Error = super::error::ConversionError;
-        fn try_from(
-            value: Shared3Variant19Details,
-        ) -> ::std::result::Result<Self, super::error::ConversionError> {
-            Ok(Self {
-                retry_class: value.retry_class?,
-            })
-        }
-    }
-    impl ::std::convert::From<super::Shared3Variant19Details> for Shared3Variant19Details {
-        fn from(value: super::Shared3Variant19Details) -> Self {
-            Self {
-                retry_class: Ok(value.retry_class),
-            }
-        }
-    }
-    #[derive(Clone, Debug)]
-    pub struct Shared3Variant1Details {
-        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
-    }
-    impl ::std::default::Default for Shared3Variant1Details {
-        fn default() -> Self {
-            Self {
-                retry_class: Err("no value supplied for retry_class".to_string()),
-            }
-        }
-    }
-    impl Shared3Variant1Details {
-        pub fn retry_class<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<::std::string::String>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.retry_class = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for retry_class: {e}"));
-            self
-        }
-    }
-    impl ::std::convert::TryFrom<Shared3Variant1Details> for super::Shared3Variant1Details {
-        type Error = super::error::ConversionError;
-        fn try_from(
-            value: Shared3Variant1Details,
-        ) -> ::std::result::Result<Self, super::error::ConversionError> {
-            Ok(Self {
-                retry_class: value.retry_class?,
-            })
-        }
-    }
-    impl ::std::convert::From<super::Shared3Variant1Details> for Shared3Variant1Details {
-        fn from(value: super::Shared3Variant1Details) -> Self {
-            Self {
-                retry_class: Ok(value.retry_class),
-            }
-        }
-    }
-    #[derive(Clone, Debug)]
-    pub struct Shared3Variant20Details {
-        retry_class: ::std::result::Result<super::RetryClass, ::std::string::String>,
-    }
-    impl ::std::default::Default for Shared3Variant20Details {
-        fn default() -> Self {
-            Self {
-                retry_class: Err("no value supplied for retry_class".to_string()),
-            }
-        }
-    }
-    impl Shared3Variant20Details {
-        pub fn retry_class<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<super::RetryClass>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.retry_class = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for retry_class: {e}"));
-            self
-        }
-    }
-    impl ::std::convert::TryFrom<Shared3Variant20Details> for super::Shared3Variant20Details {
-        type Error = super::error::ConversionError;
-        fn try_from(
-            value: Shared3Variant20Details,
-        ) -> ::std::result::Result<Self, super::error::ConversionError> {
-            Ok(Self {
-                retry_class: value.retry_class?,
-            })
-        }
-    }
-    impl ::std::convert::From<super::Shared3Variant20Details> for Shared3Variant20Details {
-        fn from(value: super::Shared3Variant20Details) -> Self {
-            Self {
-                retry_class: Ok(value.retry_class),
-            }
-        }
-    }
-    #[derive(Clone, Debug)]
-    pub struct Shared3Variant2Details {
-        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
-    }
-    impl ::std::default::Default for Shared3Variant2Details {
-        fn default() -> Self {
-            Self {
-                retry_class: Err("no value supplied for retry_class".to_string()),
-            }
-        }
-    }
-    impl Shared3Variant2Details {
-        pub fn retry_class<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<::std::string::String>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.retry_class = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for retry_class: {e}"));
-            self
-        }
-    }
-    impl ::std::convert::TryFrom<Shared3Variant2Details> for super::Shared3Variant2Details {
-        type Error = super::error::ConversionError;
-        fn try_from(
-            value: Shared3Variant2Details,
-        ) -> ::std::result::Result<Self, super::error::ConversionError> {
-            Ok(Self {
-                retry_class: value.retry_class?,
-            })
-        }
-    }
-    impl ::std::convert::From<super::Shared3Variant2Details> for Shared3Variant2Details {
-        fn from(value: super::Shared3Variant2Details) -> Self {
-            Self {
-                retry_class: Ok(value.retry_class),
-            }
-        }
-    }
-    #[derive(Clone, Debug)]
-    pub struct Shared3Variant3Details {
-        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
-    }
-    impl ::std::default::Default for Shared3Variant3Details {
-        fn default() -> Self {
-            Self {
-                retry_class: Err("no value supplied for retry_class".to_string()),
-            }
-        }
-    }
-    impl Shared3Variant3Details {
-        pub fn retry_class<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<::std::string::String>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.retry_class = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for retry_class: {e}"));
-            self
-        }
-    }
-    impl ::std::convert::TryFrom<Shared3Variant3Details> for super::Shared3Variant3Details {
-        type Error = super::error::ConversionError;
-        fn try_from(
-            value: Shared3Variant3Details,
-        ) -> ::std::result::Result<Self, super::error::ConversionError> {
-            Ok(Self {
-                retry_class: value.retry_class?,
-            })
-        }
-    }
-    impl ::std::convert::From<super::Shared3Variant3Details> for Shared3Variant3Details {
-        fn from(value: super::Shared3Variant3Details) -> Self {
-            Self {
-                retry_class: Ok(value.retry_class),
-            }
-        }
-    }
-    #[derive(Clone, Debug)]
-    pub struct Shared3Variant4Details {
-        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
-    }
-    impl ::std::default::Default for Shared3Variant4Details {
-        fn default() -> Self {
-            Self {
-                retry_class: Err("no value supplied for retry_class".to_string()),
-            }
-        }
-    }
-    impl Shared3Variant4Details {
-        pub fn retry_class<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<::std::string::String>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.retry_class = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for retry_class: {e}"));
-            self
-        }
-    }
-    impl ::std::convert::TryFrom<Shared3Variant4Details> for super::Shared3Variant4Details {
-        type Error = super::error::ConversionError;
-        fn try_from(
-            value: Shared3Variant4Details,
-        ) -> ::std::result::Result<Self, super::error::ConversionError> {
-            Ok(Self {
-                retry_class: value.retry_class?,
-            })
-        }
-    }
-    impl ::std::convert::From<super::Shared3Variant4Details> for Shared3Variant4Details {
-        fn from(value: super::Shared3Variant4Details) -> Self {
-            Self {
-                retry_class: Ok(value.retry_class),
-            }
-        }
-    }
-    #[derive(Clone, Debug)]
-    pub struct Shared3Variant5Details {
-        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
-    }
-    impl ::std::default::Default for Shared3Variant5Details {
-        fn default() -> Self {
-            Self {
-                retry_class: Err("no value supplied for retry_class".to_string()),
-            }
-        }
-    }
-    impl Shared3Variant5Details {
-        pub fn retry_class<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<::std::string::String>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.retry_class = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for retry_class: {e}"));
-            self
-        }
-    }
-    impl ::std::convert::TryFrom<Shared3Variant5Details> for super::Shared3Variant5Details {
-        type Error = super::error::ConversionError;
-        fn try_from(
-            value: Shared3Variant5Details,
-        ) -> ::std::result::Result<Self, super::error::ConversionError> {
-            Ok(Self {
-                retry_class: value.retry_class?,
-            })
-        }
-    }
-    impl ::std::convert::From<super::Shared3Variant5Details> for Shared3Variant5Details {
-        fn from(value: super::Shared3Variant5Details) -> Self {
-            Self {
-                retry_class: Ok(value.retry_class),
-            }
-        }
-    }
-    #[derive(Clone, Debug)]
-    pub struct Shared3Variant6Details {
-        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
-    }
-    impl ::std::default::Default for Shared3Variant6Details {
-        fn default() -> Self {
-            Self {
-                retry_class: Err("no value supplied for retry_class".to_string()),
-            }
-        }
-    }
-    impl Shared3Variant6Details {
-        pub fn retry_class<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<::std::string::String>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.retry_class = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for retry_class: {e}"));
-            self
-        }
-    }
-    impl ::std::convert::TryFrom<Shared3Variant6Details> for super::Shared3Variant6Details {
-        type Error = super::error::ConversionError;
-        fn try_from(
-            value: Shared3Variant6Details,
-        ) -> ::std::result::Result<Self, super::error::ConversionError> {
-            Ok(Self {
-                retry_class: value.retry_class?,
-            })
-        }
-    }
-    impl ::std::convert::From<super::Shared3Variant6Details> for Shared3Variant6Details {
-        fn from(value: super::Shared3Variant6Details) -> Self {
-            Self {
-                retry_class: Ok(value.retry_class),
-            }
-        }
-    }
-    #[derive(Clone, Debug)]
-    pub struct Shared3Variant7Details {
-        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
-    }
-    impl ::std::default::Default for Shared3Variant7Details {
-        fn default() -> Self {
-            Self {
-                retry_class: Err("no value supplied for retry_class".to_string()),
-            }
-        }
-    }
-    impl Shared3Variant7Details {
-        pub fn retry_class<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<::std::string::String>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.retry_class = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for retry_class: {e}"));
-            self
-        }
-    }
-    impl ::std::convert::TryFrom<Shared3Variant7Details> for super::Shared3Variant7Details {
-        type Error = super::error::ConversionError;
-        fn try_from(
-            value: Shared3Variant7Details,
-        ) -> ::std::result::Result<Self, super::error::ConversionError> {
-            Ok(Self {
-                retry_class: value.retry_class?,
-            })
-        }
-    }
-    impl ::std::convert::From<super::Shared3Variant7Details> for Shared3Variant7Details {
-        fn from(value: super::Shared3Variant7Details) -> Self {
-            Self {
-                retry_class: Ok(value.retry_class),
-            }
-        }
-    }
-    #[derive(Clone, Debug)]
-    pub struct Shared3Variant8Details {
-        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
-    }
-    impl ::std::default::Default for Shared3Variant8Details {
-        fn default() -> Self {
-            Self {
-                retry_class: Err("no value supplied for retry_class".to_string()),
-            }
-        }
-    }
-    impl Shared3Variant8Details {
-        pub fn retry_class<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<::std::string::String>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.retry_class = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for retry_class: {e}"));
-            self
-        }
-    }
-    impl ::std::convert::TryFrom<Shared3Variant8Details> for super::Shared3Variant8Details {
-        type Error = super::error::ConversionError;
-        fn try_from(
-            value: Shared3Variant8Details,
-        ) -> ::std::result::Result<Self, super::error::ConversionError> {
-            Ok(Self {
-                retry_class: value.retry_class?,
-            })
-        }
-    }
-    impl ::std::convert::From<super::Shared3Variant8Details> for Shared3Variant8Details {
-        fn from(value: super::Shared3Variant8Details) -> Self {
-            Self {
-                retry_class: Ok(value.retry_class),
-            }
-        }
-    }
-    #[derive(Clone, Debug)]
-    pub struct Shared3Variant9Details {
-        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
-    }
-    impl ::std::default::Default for Shared3Variant9Details {
-        fn default() -> Self {
-            Self {
-                retry_class: Err("no value supplied for retry_class".to_string()),
-            }
-        }
-    }
-    impl Shared3Variant9Details {
-        pub fn retry_class<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<::std::string::String>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.retry_class = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for retry_class: {e}"));
-            self
-        }
-    }
-    impl ::std::convert::TryFrom<Shared3Variant9Details> for super::Shared3Variant9Details {
-        type Error = super::error::ConversionError;
-        fn try_from(
-            value: Shared3Variant9Details,
-        ) -> ::std::result::Result<Self, super::error::ConversionError> {
-            Ok(Self {
-                retry_class: value.retry_class?,
-            })
-        }
-    }
-    impl ::std::convert::From<super::Shared3Variant9Details> for Shared3Variant9Details {
-        fn from(value: super::Shared3Variant9Details) -> Self {
-            Self {
-                retry_class: Ok(value.retry_class),
+                code: Ok(value.code),
+                details: Ok(value.details),
+                extensions: Ok(value.extensions),
+                message: Ok(value.message),
             }
         }
     }
@@ -15066,7 +13009,7 @@ pub mod builder {
         completed_at: ::std::result::Result<super::Shared1, ::std::string::String>,
         created_at:
             ::std::result::Result<::chrono::DateTime<::chrono::offset::Utc>, ::std::string::String>,
-        error: ::std::result::Result<super::Shared3, ::std::string::String>,
+        error: ::std::result::Result<super::MemoryErrorEnvelope, ::std::string::String>,
         extensions: ::std::result::Result<
             ::std::collections::HashMap<
                 super::ExtensionKey,
@@ -15130,7 +13073,7 @@ pub mod builder {
         }
         pub fn error<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared3>,
+            T: ::std::convert::TryInto<super::MemoryErrorEnvelope>,
             T::Error: ::std::fmt::Display,
         {
             self.error = value
@@ -15438,91 +13381,6 @@ pub mod builder {
                 schema_version: Ok(value.schema_version),
                 space_id: Ok(value.space_id),
                 status: Ok(value.status),
-            }
-        }
-    }
-    #[derive(Clone, Debug)]
-    pub struct Shared7 {
-        code: ::std::result::Result<::std::string::String, ::std::string::String>,
-        details: ::std::result::Result<
-            ::serde_json::Map<::std::string::String, ::serde_json::Value>,
-            ::std::string::String,
-        >,
-        extensions: ::std::result::Result<super::Shared2, ::std::string::String>,
-        message: ::std::result::Result<::std::string::String, ::std::string::String>,
-    }
-    impl ::std::default::Default for Shared7 {
-        fn default() -> Self {
-            Self {
-                code: Err("no value supplied for code".to_string()),
-                details: Ok(Default::default()),
-                extensions: Err("no value supplied for extensions".to_string()),
-                message: Err("no value supplied for message".to_string()),
-            }
-        }
-    }
-    impl Shared7 {
-        pub fn code<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<::std::string::String>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.code = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for code: {e}"));
-            self
-        }
-        pub fn details<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<
-                ::serde_json::Map<::std::string::String, ::serde_json::Value>,
-            >,
-            T::Error: ::std::fmt::Display,
-        {
-            self.details = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for details: {e}"));
-            self
-        }
-        pub fn extensions<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<super::Shared2>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.extensions = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for extensions: {e}"));
-            self
-        }
-        pub fn message<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<::std::string::String>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.message = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for message: {e}"));
-            self
-        }
-    }
-    impl ::std::convert::TryFrom<Shared7> for super::Shared7 {
-        type Error = super::error::ConversionError;
-        fn try_from(value: Shared7) -> ::std::result::Result<Self, super::error::ConversionError> {
-            Ok(Self {
-                code: value.code?,
-                details: value.details?,
-                extensions: value.extensions?,
-                message: value.message?,
-            })
-        }
-    }
-    impl ::std::convert::From<super::Shared7> for Shared7 {
-        fn from(value: super::Shared7) -> Self {
-            Self {
-                code: Ok(value.code),
-                details: Ok(value.details),
-                extensions: Ok(value.extensions),
-                message: Ok(value.message),
             }
         }
     }

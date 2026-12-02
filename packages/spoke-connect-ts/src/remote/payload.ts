@@ -15,7 +15,11 @@
  * schema package's job and is intentionally not duplicated here.
  */
 
-import { isRevisionInteger, isStrictTimestamp } from "@42ch/spoke-operations";
+import {
+  isRevisionInteger,
+  isStrictTimestamp,
+  isValidSourceAnchor,
+} from "@42ch/spoke-operations";
 
 type FieldKind =
   | "string"
@@ -654,23 +658,6 @@ const RELATION_SHAPE: SuccessShape = {
   fields: RELATION_FIELDS,
 };
 
-const SOURCE_ANCHOR_REQUIRED_FIELDS = [
-  { name: "schema_version", kind: "schema_version" },
-  { name: "source_id", kind: "string" },
-  { name: "extensions", kind: "object" },
-] as const satisfies readonly Field[];
-
-const SOURCE_ANCHOR_OPTIONAL_FIELDS = [
-  { name: "span", kind: "object" },
-  { name: "label", kind: "string" },
-  { name: "mime_type", kind: "string" },
-] as const satisfies readonly Field[];
-
-const SOURCE_SPAN_REQUIRED_FIELDS = [
-  { name: "start", kind: "number" },
-  { name: "end", kind: "number" },
-] as const satisfies readonly Field[];
-
 const BODY_ATTRIBUTE_OPTIONAL_FIELDS = [
   { name: "display_type", kind: "string" },
   { name: "max_value", kind: "number" },
@@ -685,60 +672,6 @@ function matchesOptionalFields(
       !(field.name in value) ||
       matchesFieldKind(value[field.name], field.kind),
   );
-}
-
-const SOURCE_SPAN_WIRE_KEYS: Record<string, true> = { start: true, end: true };
-
-function isValidSourceSpan(value: unknown): boolean {
-  return (
-    isRecord(value) &&
-    Object.keys(value).every((key) => SOURCE_SPAN_WIRE_KEYS[key] === true) &&
-    SOURCE_SPAN_REQUIRED_FIELDS.every(
-      (field) =>
-        field.name in value &&
-        matchesFieldKind(value[field.name], field.kind),
-    ) &&
-    // `start`/`end` are plain numbers on the wire (Rust `f64`) — decimals
-    // are schema-valid, only non-numbers fail.
-    Number.isFinite(value.start) &&
-    Number.isFinite(value.end)
-  );
-}
-const SOURCE_ANCHOR_WIRE_KEYS: Record<string, true> = {
-  schema_version: true,
-  source_id: true,
-  span: true,
-  label: true,
-  mime_type: true,
-  extensions: true,
-};
-
-function isValidSourceAnchor(value: unknown): boolean {
-  if (!isRecord(value)) {
-    return false;
-  }
-  if (
-    !Object.keys(value).every((key) => SOURCE_ANCHOR_WIRE_KEYS[key] === true)
-  ) {
-    return false;
-  }
-  if (
-    !SOURCE_ANCHOR_REQUIRED_FIELDS.every(
-      (field) =>
-        field.name in value &&
-        matchesFieldKind(value[field.name], field.kind),
-    ) ||
-    // SchemaVersion is an integer >= 1 — a loose number is malformed.
-    !Number.isSafeInteger(value.schema_version) ||
-    (value.schema_version as number) < 1 ||
-    !isValidExtensionMap(value.extensions)
-  ) {
-    return false;
-  }
-  if (!matchesOptionalFields(value, SOURCE_ANCHOR_OPTIONAL_FIELDS)) {
-    return false;
-  }
-  return !("span" in value) || isValidSourceSpan(value.span);
 }
 
 const BODY_ATTRIBUTE_WIRE_KEYS: Record<string, true> = {

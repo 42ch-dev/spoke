@@ -82,6 +82,21 @@ export interface SlotItem {
    */
   origin?: string;
   extensions?: ExtensionMap;
+  /**
+   * Opaque item_key of the predecessor in the same (holder entry, module namespace, slot). Lineage is acyclic and never mutates the predecessor.
+   * @generated
+   */
+  supersedes_item_key?: string;
+  /**
+   * Optional start of this item's validity interval; must not be later than valid_until.
+   * @generated
+   */
+  valid_from?: string;
+  /**
+   * Optional end of this item's validity interval; must not be earlier than valid_from.
+   * @generated
+   */
+  valid_until?: string;
 }
 /**
  * Closed provenance for a structured slot item: at least one complete reference, plus an optional acquisition label.

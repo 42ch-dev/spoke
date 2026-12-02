@@ -284,9 +284,11 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146097 + day_of_era - 719468
 }
 
-/// Whole seconds and the fractional digit string of a timestamp that already
-/// cleared the strict grammar gate.
-fn timestamp_parts(value: &str) -> (i64, &str) {
+/// Whole seconds, leap-second flag and fractional digit string of a timestamp
+/// that already cleared the strict grammar gate. A leap second counts as
+/// second 59 with its own flag, so `23:59:60.5` sorts after `23:59:59.999…`
+/// and before the next minute.
+fn timestamp_parts(value: &str) -> (i64, bool, &str) {
     let bytes = value.as_bytes();
     let number = |start: usize, end: usize| -> i64 {
         value[start..end]
@@ -315,36 +317,41 @@ fn timestamp_parts(value: &str) -> (i64, &str) {
             }
         }
     };
+    let second = number(17, 19);
+    let leap = second == 60;
     let seconds = days_from_civil(number(0, 4), number(5, 7), number(8, 10)) * 86400
         + number(11, 13) * 3600
         + number(14, 16) * 60
-        + number(17, 19)
+        + second.min(59)
         - offset_seconds;
-    (seconds, fraction)
+    (seconds, leap, fraction)
 }
 
 /// Orders two strict RFC 3339 timestamps: whole seconds by integer arithmetic,
-/// then fractional digits as zero-padded decimal strings. Mirrors
-/// `compareTimestamps` (TypeScript) exactly; callers pass values that already
-/// cleared the strict timestamp gate.
+/// then the leap-second flag, then fractional digits as zero-padded decimal
+/// strings. Mirrors `compareTimestamps` (TypeScript) exactly; callers pass
+/// values that already cleared the strict timestamp gate.
 fn compare_timestamps(left: &str, right: &str) -> Ordering {
-    let (seconds_left, fraction_left) = timestamp_parts(left);
-    let (seconds_right, fraction_right) = timestamp_parts(right);
+    let (seconds_left, leap_left, fraction_left) = timestamp_parts(left);
+    let (seconds_right, leap_right, fraction_right) = timestamp_parts(right);
     match seconds_left.cmp(&seconds_right) {
-        Ordering::Equal => {
-            let width = fraction_left.len().max(fraction_right.len());
-            let a = fraction_left.as_bytes();
-            let b = fraction_right.as_bytes();
-            for index in 0..width {
-                let left_digit = a.get(index).copied().unwrap_or(b'0');
-                let right_digit = b.get(index).copied().unwrap_or(b'0');
-                match left_digit.cmp(&right_digit) {
-                    Ordering::Equal => {}
-                    other => return other,
+        Ordering::Equal => match leap_left.cmp(&leap_right) {
+            Ordering::Equal => {
+                let width = fraction_left.len().max(fraction_right.len());
+                let a = fraction_left.as_bytes();
+                let b = fraction_right.as_bytes();
+                for index in 0..width {
+                    let left_digit = a.get(index).copied().unwrap_or(b'0');
+                    let right_digit = b.get(index).copied().unwrap_or(b'0');
+                    match left_digit.cmp(&right_digit) {
+                        Ordering::Equal => {}
+                        other => return other,
+                    }
                 }
+                Ordering::Equal
             }
-            Ordering::Equal
-        }
+            other => other,
+        },
         other => other,
     }
 }

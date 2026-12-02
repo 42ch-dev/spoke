@@ -185,15 +185,17 @@ function timestampSeconds(match: RegExpExecArray): number {
     daysFromCivil(Number(match[1]), Number(match[2]), Number(match[3])) * 86400 +
     Number(match[4]) * 3600 +
     Number(match[5]) * 60 +
-    Number(match[6]) -
+    Math.min(Number(match[6]), 59) -
     offset
   );
 }
 
 /**
  * Orders two strict RFC 3339 timestamps by the shared rule: whole seconds by
- * integer arithmetic, then fractional digits as zero-padded decimal strings.
- * Callers pass values that already cleared `isStrictTimestamp`.
+ * integer arithmetic (a leap second counts as second 59), then the leap-second
+ * flag, then fractional digits as zero-padded decimal strings. The flag keeps
+ * `23:59:60.5` after `23:59:59.999…` and before the next minute. Callers pass
+ * values that already cleared `isStrictTimestamp`.
  */
 function compareTimestamps(left: string, right: string): number {
   const a = TIMESTAMP_PARTS_RE.exec(left)!;
@@ -202,6 +204,11 @@ function compareTimestamps(left: string, right: string): number {
   const secondsB = timestampSeconds(b);
   if (secondsA !== secondsB) {
     return secondsA < secondsB ? -1 : 1;
+  }
+  const leapA = a[6] === "60";
+  const leapB = b[6] === "60";
+  if (leapA !== leapB) {
+    return leapA ? 1 : -1;
   }
   const fractionA = a[7] ?? "";
   const fractionB = b[7] ?? "";

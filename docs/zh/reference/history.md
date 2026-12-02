@@ -127,7 +127,7 @@ Connect 服务面是 `RemoteHistoryService`，经 `HistoryPortService` 适配提
 - **裁剪使用实体写权限。** 裁剪要求与同一作用域内对所选实体 put 完全相同的权限。读取遵循所选实体的读取与披露规则。不存在单独的 `history_admin` 授权，也没有历史专用授权代码。
 - **幂等由 connect 拥有。** 服务面按 `(effective_scope, requester_principal_id, op, idempotency_key)` 记录 `{payload_digest, outcome}`，其中 `payload_digest` 是请求载荷 RFC 8785 规范 JSON 的 SHA-256。同键同摘要重放返回记录结果且不重新执行 port 调用；记录下来的响应校验失败以该错误重放；摘要不同应答 `IDEMPOTENCY_CONFLICT`；记录被逐出应答 `RECEIPT_EXPIRED` 且绝不重新执行。去重记录比 Connect 会话存活更久，被逐出记录留下的墓碑保留至存储生命周期结束。
 - **OCC 不变。** 条件实体 put 将 `expected_base_revision` 与当前行修订比较；历史不增加并行的写冲突拒绝，地板状态与保留历史都不准入或拒绝写入。
-- **整数范围精确。** `revision`、`from_revision`、`to_revision` 与 `keep` 具有 `u64` 语义且无 schema 上限。无法精确表示所接收值的运行时在解码时以 `INVALID_INPUT` 拒绝，绝不取整、截断或强制转换。列表 `limit` 限制为 1–1000，默认值为 100。
+- **整数范围精确。** `revision`、`from_revision` 与 `to_revision` 使用闭区间 `[0, 2^53]`。`keep` 是非负整数且无 schema 上限。无法精确表示修订值的运行时在解码时以 `INVALID_INPUT` 拒绝，绝不取整、截断或强制转换。列表 `limit` 限制为 1–1000，默认值为 100。
 - **作用域是准入结果，不是断言。** 请求 `scope` 可选；存在时必须等于准入作用域。不一致时，get、list 与 diff 应答 `NOT_FOUND`，prune 应答所选实体既有的写授权拒绝，且不调用 port。
 - **成功值在两端解码边界校验。** 服务面在发出成功前校验提供方输出，每个 `RemoteAdapter` 在返回 `Ok` 前校验响应；畸形成功值产生传输解码错误，绝不产生 `Ok`。
 

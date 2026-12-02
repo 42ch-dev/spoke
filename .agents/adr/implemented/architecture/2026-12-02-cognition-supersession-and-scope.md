@@ -29,12 +29,12 @@ This record covers closed cognition records only. Pack slot items and narrated w
 
 ## Validation
 
-Record-level validation checks the members' shape: `supersedes_record_id` is one non-empty string and never a list, each bound satisfies the strict timestamp grammar, and `valid_from <= valid_until` (equal bounds accept, an inverted interval rejects). Relations need the whole carrier, so only the module validator traverses a chain, and only to reject a cycle: `validateCognitionModule` / `validate_cognition_module` decides module shape and record placement first, then reports the first lineage failure in supplied `records` order:
+Record-level validation checks the members' shape: `supersedes_record_id` is one non-empty string and never a list, each supplied bound satisfies the strict timestamp grammar, and — only when both bounds are supplied — `valid_from <= valid_until` (equal bounds accept, an inverted interval rejects). Relations need the whole carrier, so only the module validator traverses a chain, and only to reject a cycle: `validateCognitionModule` / `validate_cognition_module` decides module shape and record placement first, then reports the first lineage failure in supplied `records` order:
 
 | Reason | Rejection condition |
 |---|---|
-| `lineage_member` | `supersedes_record_id` is not one non-empty string, or a bound fails the strict timestamp grammar |
-| `lineage_interval_order` | `valid_from > valid_until` |
+| `lineage_member` | `supersedes_record_id` is not one non-empty string, or a supplied bound fails the strict timestamp grammar |
+| `lineage_interval_order` | `valid_from > valid_until` when both bounds are supplied |
 | `lineage_predecessor_missing` | `supersedes_record_id` names no record of the same carrier under the same `holder`; a predecessor on another holder entry is reported here |
 | `lineage_target_mismatch` | The predecessor differs in `target.carrier`, `target.kind`, `target.target_id`, `assessment_context.context_id` or `assessment_context.fork_id` |
 | `lineage_cycle` | Following `supersedes_record_id` from a record reaches itself or a record already on the path |
@@ -49,7 +49,7 @@ The Memory placement refuses all three members: a recorded capture is immutable,
 - The module validator accepts a two-record lineage, a lineage with equal interval bounds, and two records that supersede one predecessor. It rejects a missing predecessor, a predecessor on another holder entry, a target-id, target-kind, context-id or fork-id mismatch, a self-reference, a two-node cycle, an inverted interval, a malformed bound, a list-valued or empty predecessor id, a `supersedes_item_key` member, a WorldFact carrying lineage, and a Memory content entry carrying lineage. Each rejection is deterministic, performs no I/O, and reports the first failure in supplied `records` order.
 - Recording a successor has no implicit side effect on any existing record: no rewrite, exclusion or ranking follows from the reference, and a history snapshot returns the stored entity as stored. Preserving a predecessor's data when a writer submits an explicit entry update is the writer's obligation.
 - Two successors of the same predecessor are both valid and both remain in a selected authorized source set; a current-view policy that ignores lineage returns the same projection as before the members existed and still lists the superseded record in `selection.input_record_ids`.
-- No helper, port or operation resolves, walks or ranks a lineage chain, excludes a superseded record, or evaluates a validity interval.
+- Only module validation traverses a lineage chain, and only to reject a cycle; no helper, port or operation resolves, ranks or excludes a superseded record or evaluates a validity interval.
 
 ## Alternatives considered
 

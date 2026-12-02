@@ -79,6 +79,9 @@ const PARTICIPANT_RESERVED_STRINGS = [
   "velocity_tier",
 ] as const;
 
+/** Context Pack keys in contract order (`specs/pack-validation.md`). */
+const DECLARED_PACK_KEYS = ["participant", "dyadic", "shared"] as const;
+
 const MEMBER_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -124,6 +127,19 @@ export function validateNarrativeModule(
   value: unknown,
   context: NarrativeValidationContext,
 ): SpokeResult<NarrativeModulePartition> {
+  // The frozen context requires all three Pack keys at runtime too: a missing
+  // key must not fall through to the empty-array opt-out.
+  const missing = DECLARED_PACK_KEYS.find(
+    (id) => !Object.prototype.hasOwnProperty.call(context.declared_packs, id),
+  );
+  if (missing !== undefined) {
+    return spokeReject(
+      SpokeRejectCode.INVALID_INPUT,
+      "Narrative validation context rejected: invalid_declared_packs",
+      { reason: "invalid_declared_packs", field: `declared_packs.${missing}` },
+    );
+  }
+
   const pack = MODULE_PACKS[context.module];
   const entries: ContainerEntry[] = [];
 

@@ -124,4 +124,50 @@ describe("validateNarrativeModule", () => {
       expect(second.value).toEqual(first.value);
     }
   });
+
+  it("rejects a context missing a declared Pack key before opting out", () => {
+    const contextWithout = (
+      ...missing: NarrativePackId[]
+    ): NarrativeValidationContext => {
+      const declared: Partial<Record<NarrativePackId, readonly number[]>> = {
+        participant: [],
+        dyadic: [],
+        shared: [],
+      };
+      for (const id of missing) {
+        delete declared[id];
+      }
+      return {
+        holder_entry_id: "kb_tw_bo",
+        module: "relational",
+        declared_packs: declared,
+      } as unknown as NarrativeValidationContext;
+    };
+
+    const firstMissing = validateNarrativeModule(
+      {},
+      contextWithout("participant", "shared"),
+    );
+    expect(firstMissing.ok).toBe(false);
+    if (!firstMissing.ok) {
+      expect(firstMissing.code).toBe("INVALID_INPUT");
+      expect(firstMissing.details).toStrictEqual({
+        reason: "invalid_declared_packs",
+        field: "declared_packs.participant",
+      });
+    }
+
+    const lastMissing = validateNarrativeModule({}, contextWithout("shared"));
+    expect(lastMissing.ok).toBe(false);
+    if (!lastMissing.ok) {
+      expect(lastMissing.code).toBe("INVALID_INPUT");
+      expect(lastMissing.details).toStrictEqual({
+        reason: "invalid_declared_packs",
+        field: "declared_packs.shared",
+      });
+    }
+
+    // A complete context with empty arrays stays an explicit opt-out.
+    expect(validateNarrativeModule({}, contextWithout()).ok).toBe(true);
+  });
 });

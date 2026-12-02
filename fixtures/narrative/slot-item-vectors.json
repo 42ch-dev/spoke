@@ -1937,6 +1937,45 @@
       }
     },
     {
+      "id": "item-interval-leap-second-before-midnight",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_40",
+        "origin": "o",
+        "valid_from": "2016-12-31T23:59:60.5Z",
+        "valid_until": "2017-01-01T00:00:00Z"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "item-interval-leap-second-before-midnight-inverted",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_41",
+        "origin": "o",
+        "valid_from": "2017-01-01T00:00:00Z",
+        "valid_until": "2016-12-31T23:59:60.5Z"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_validity_interval",
+          "field": "valid_until"
+        }
+      }
+    },
+    {
       "id": "item-lineage-key-empty",
       "kind": "item",
       "scope": {

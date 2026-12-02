@@ -1,0 +1,115 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { describe, expect, it } from "vitest";
+
+import type { SpokeResult } from "../result.js";
+import {
+  validateSlotItem,
+  validateSlotItems,
+  type SlotItemScope,
+} from "./slot-item.js";
+
+type RejectExpect = {
+  reason: string;
+  field: string | null;
+  item_key?: string;
+};
+
+type SlotItemVector = {
+  id: string;
+  kind: "item" | "items";
+  scope: SlotItemScope;
+  input: unknown;
+  expect: { accept: true } | { reject: RejectExpect };
+};
+
+type DeltaVector = {
+  id: string;
+  kind: "delta";
+  use_inventory: boolean;
+  delta: unknown;
+  expect: { accept: boolean };
+};
+
+const fixture = JSON.parse(
+  readFileSync(
+    join(
+      dirname(fileURLToPath(import.meta.url)),
+      "../../../../fixtures/narrative/slot-item-vectors.json",
+    ),
+    "utf8",
+  ),
+) as { vectors: (SlotItemVector | DeltaVector)[] };
+
+const itemVectors = fixture.vectors.filter(
+  (vector): vector is SlotItemVector => vector.kind !== "delta",
+);
+
+function run(vector: SlotItemVector): SpokeResult<void> {
+  return vector.kind === "items"
+    ? validateSlotItems(vector.input, vector.scope)
+    : validateSlotItem(vector.input, vector.scope);
+}
+
+describe("validateSlotItem / validateSlotItems", () => {
+  it("accepts every accepted vector", () => {
+    for (const vector of itemVectors) {
+      if (!("accept" in vector.expect)) {
+        continue;
+      }
+      expect(run(vector), vector.id).toEqual({ ok: true });
+    }
+  });
+
+  it("rejects every rejected vector with the frozen diagnostics", () => {
+    for (const vector of itemVectors) {
+      if (!("reject" in vector.expect)) {
+        continue;
+      }
+      const expected = vector.expect.reject;
+      const result = run(vector);
+
+      expect(result.ok, vector.id).toBe(false);
+      if (result.ok) {
+        continue;
+      }
+      expect(result.code, vector.id).toBe("INVALID_INPUT");
+      expect(result.details?.reason, vector.id).toBe(expected.reason);
+      if (expected.field === null) {
+        expect(result.details?.field, vector.id).toBeUndefined();
+      } else {
+        expect(result.details?.field, vector.id).toBe(expected.field);
+      }
+      expect(result.details?.item_key, vector.id).toBe(expected.item_key);
+    }
+  });
+
+  // JSON vectors cannot carry class instances, so the plain-record boundary
+  // for a root value and an extension namespace value is asserted here.
+  it("rejects non-plain objects", () => {
+    const scope: SlotItemScope = {
+      holder_entry_id: "kb_tw_bo",
+      module: "mental",
+      slot: "user.goal",
+    };
+
+    const dateRoot = validateSlotItem(new Date(0), scope);
+    expect(dateRoot.ok).toBe(false);
+    if (!dateRoot.ok) {
+      expect(dateRoot.details?.reason).toBe("invalid_slot_item");
+      expect(dateRoot.details?.field).toBeUndefined();
+    }
+
+    const dateNamespace = validateSlotItem(
+      { item_key: "goal_date", origin: "o", extensions: { toy: new Date(0) } },
+      scope,
+    );
+    expect(dateNamespace.ok).toBe(false);
+    if (!dateNamespace.ok) {
+      expect(dateNamespace.details?.reason).toBe("invalid_slot_item");
+      expect(dateNamespace.details?.field).toBe("extensions.toy");
+    }
+  });
+});

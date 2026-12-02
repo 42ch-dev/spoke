@@ -158,6 +158,11 @@ export interface MindDelta {
    * @generated
    */
   path: string;
+  /**
+   * Optional item identity addressed by this delta. An insert (next without previous) or remove (previous without next) delta on a structured slot requires a non-empty key; every other delta may omit it.
+   * @generated
+   */
+  item_key?: string;
   previous?: unknown;
   next?: unknown;
 }

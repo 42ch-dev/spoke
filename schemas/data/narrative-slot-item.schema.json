@@ -1,0 +1,54 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json",
+  "title": "SlotItem",
+  "description": "Closed protocol envelope for a structured narrative slot item. Identity is item_key, opaque, non-empty and unique within (holder entry, module namespace, slot). Slot content is a product extensions payload and is never a direct member. Every item carries at least one of provenance or origin; this schema expresses member shapes only, not that either-of rule.",
+  "type": "object",
+  "required": [
+    "item_key"
+  ],
+  "properties": {
+    "item_key": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Opaque item identity. No trimming and no grammar; uniqueness is scoped by (holder entry, module namespace, slot)."
+    },
+    "provenance": {
+      "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json#/definitions/SlotItemProvenance"
+    },
+    "origin": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Declared origin label for an item whose provenance is not referenced."
+    },
+    "extensions": {
+      "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/ExtensionMap",
+      "description": "Product payload bag keyed by namespace. No core validator interprets payload content; adapters round-trip unknown namespaces verbatim."
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "SlotItemProvenance": {
+      "title": "SlotItemProvenance",
+      "type": "object",
+      "required": [
+        "references"
+      ],
+      "properties": {
+        "references": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/cognition.schema.json#/definitions/CognitionReference"
+          },
+          "description": "Non-empty. Complete (kind, namespace, id) tuples; references identify support only and grant no access."
+        },
+        "acquisition": {
+          "$ref": "https://spoke42.invalid/schemas/data/cognition.schema.json#/definitions/AcquisitionPath"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Closed provenance for a structured slot item: at least one complete reference, plus an optional acquisition label."
+    }
+  }
+}

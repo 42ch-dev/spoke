@@ -4,6 +4,7 @@
 //! snapshot / deltas types. Wire shape only — mental transition and ToM
 //! inference stay product-owned.
 
+use crate::narrative::KnownSlotInventory;
 use crate::result::{spoke_ok_unit, spoke_reject, SpokeRejectCode, SpokeResult};
 use serde_json::{json, Map, Value};
 use spoke_schemas::integers::SCHEMA_VERSION_MAX;
@@ -103,15 +104,76 @@ fn reject(field: &str, code: SpokeRejectCode, message: &str) -> SpokeResult<()> 
     spoke_reject(code, message, Some(details))
 }
 
+fn reject_delta(index: usize, code: SpokeRejectCode, message: &str) -> SpokeResult<()> {
+    let mut details = Map::new();
+    details.insert("field".into(), json!("deltas"));
+    details.insert("index".into(), json!(index));
+    spoke_reject(code, message, Some(details))
+}
+
+fn is_array_index(value: &str) -> bool {
+    match value.as_bytes() {
+        [b'0'] => true,
+        [first, rest @ ..] => {
+            first.is_ascii_digit() && *first != b'0' && rest.iter().all(u8::is_ascii_digit)
+        }
+        [] => false,
+    }
+}
+
+/// A delta addresses a structured item when its path ends in a known slot key
+/// with an object item value, or in an array index directly under a known slot
+/// key. Only insert/remove deltas on such paths require `item_key`.
+fn requires_item_key(delta: &Map<String, Value>, known_slots: &KnownSlotInventory) -> bool {
+    let is_insert = delta.contains_key("next") && !delta.contains_key("previous");
+    let is_remove = delta.contains_key("previous") && !delta.contains_key("next");
+    if !is_insert && !is_remove {
+        return false;
+    }
+    let path = delta.get("path").and_then(Value::as_str).unwrap_or("");
+    let segments: Vec<&str> = path.split('/').collect();
+    // Only `/modules/mental/<field>` paths can address slots; a cognition
+    // delta stays keyless even when the inventory carries a same-named key.
+    if segments.get(2) != Some(&"mental") {
+        return false;
+    }
+    let Some(field) = segments.get(3) else {
+        return false;
+    };
+    let rest = &segments[4..];
+    let Some(slot) = rest.first() else {
+        return false;
+    };
+    let known = known_slots
+        .mental
+        .slots(field)
+        .is_some_and(|slots| slots.iter().any(|known| known == slot));
+    if !known {
+        return false;
+    }
+    if rest.len() == 2 {
+        return is_array_index(rest[1]);
+    }
+    rest.len() == 1
+        && delta
+            .get(if is_insert { "next" } else { "previous" })
+            .is_some_and(Value::is_object)
+}
+
 /// Wire-shape gate for MindState (optional capability spoke-cognition).
 ///
 /// Checks required fields (`schema_version`, `mind_state_id`,
 /// `holder_entry_id`, `extensions`), the closed envelope (no unknown
 /// properties), `snapshot` / `deltas` types when present, RFC 6901 delta
 /// paths rooted at `/modules/mental/<field>` or
-/// `/modules/cognition/{records,world_facts}`, and the optional derivative
-/// `cognition` CognitionProjection.
-pub fn validate_mind_state(value: &Value) -> SpokeResult<()> {
+/// `/modules/cognition/{records,world_facts}`, and, when a known-slot
+/// inventory is supplied, the `item_key` rule for insert/remove deltas on
+/// structured items. The optional derivative `cognition`
+/// CognitionProjection is validated when present.
+pub fn validate_mind_state(
+    value: &Value,
+    known_slots: Option<&KnownSlotInventory>,
+) -> SpokeResult<()> {
     let Some(state) = value.as_object() else {
         return spoke_reject(
             SpokeRejectCode::InvalidInput,
@@ -249,23 +311,40 @@ pub fn validate_mind_state(value: &Value) -> SpokeResult<()> {
             );
         };
         for (index, delta) in items.iter().enumerate() {
-            if !is_plain_object(delta) {
+            let Some(delta) = delta.as_object() else {
                 return reject(
                     "deltas",
                     SpokeRejectCode::InvalidInput,
                     "MindDelta must be a non-null plain object",
                 );
-            }
+            };
             let path = delta.get("path").and_then(Value::as_str).unwrap_or("");
             if !is_valid_mind_delta_path(path) {
-                let mut details = Map::new();
-                details.insert("field".into(), json!("deltas"));
-                details.insert("index".into(), json!(index));
-                return spoke_reject(
+                return reject_delta(
+                    index,
                     SpokeRejectCode::MissingRequiredField,
                     "MindDelta path must be an RFC 6901 pointer under /modules/mental/<field> or /modules/cognition/{records,world_facts}",
-                    Some(details),
                 );
+            }
+            match delta.get("item_key") {
+                Some(item_key) => {
+                    if !item_key.as_str().is_some_and(|key| !key.is_empty()) {
+                        return reject_delta(
+                            index,
+                            SpokeRejectCode::InvalidInput,
+                            "MindDelta item_key must be a non-empty string when present",
+                        );
+                    }
+                }
+                None => {
+                    if known_slots.is_some_and(|known| requires_item_key(delta, known)) {
+                        return reject_delta(
+                            index,
+                            SpokeRejectCode::MissingRequiredField,
+                            "MindDelta item_key is required for insert/remove deltas on structured narrative slots",
+                        );
+                    }
+                }
             }
         }
     }
@@ -316,7 +395,7 @@ mod tests {
 
     #[test]
     fn validate_mind_state_accepts_valid_record() {
-        assert!(validate_mind_state(&valid_mind_state()).is_ok());
+        assert!(validate_mind_state(&valid_mind_state(), None).is_ok());
     }
 
     #[test]
@@ -328,7 +407,7 @@ mod tests {
             "extensions": {}
         });
 
-        assert!(validate_mind_state(&state).is_ok());
+        assert!(validate_mind_state(&state, None).is_ok());
     }
 
     #[test]
@@ -336,7 +415,7 @@ mod tests {
         let mut state = valid_mind_state();
         state.as_object_mut().unwrap().remove("holder_entry_id");
 
-        let result = validate_mind_state(&state);
+        let result = validate_mind_state(&state, None);
 
         assert!(result.is_reject());
         if let SpokeResult::Reject(reject) = result {
@@ -349,7 +428,7 @@ mod tests {
         let mut state = valid_mind_state();
         state.as_object_mut().unwrap().remove("mind_state_id");
 
-        assert!(validate_mind_state(&state).is_reject());
+        assert!(validate_mind_state(&state, None).is_reject());
     }
 
     #[test]
@@ -360,7 +439,7 @@ mod tests {
             .unwrap()
             .insert("holder_entry_id".into(), json!("  "));
 
-        assert!(validate_mind_state(&state).is_reject());
+        assert!(validate_mind_state(&state, None).is_reject());
     }
 
     #[test]
@@ -371,7 +450,7 @@ mod tests {
             .unwrap()
             .insert("mind_engine".into(), json!({}));
 
-        assert!(validate_mind_state(&state).is_reject());
+        assert!(validate_mind_state(&state, None).is_reject());
     }
 
     #[test]
@@ -382,7 +461,7 @@ mod tests {
             .unwrap()
             .insert("deltas".into(), json!([{ "previous": 1, "next": 2 }]));
 
-        assert!(validate_mind_state(&state).is_reject());
+        assert!(validate_mind_state(&state, None).is_reject());
     }
 
     #[test]
@@ -393,7 +472,7 @@ mod tests {
             .unwrap()
             .insert("deltas".into(), json!([{ "path": "/modules/mental/beliefs" }]));
 
-        assert!(validate_mind_state(&state).is_ok());
+        assert!(validate_mind_state(&state, None).is_ok());
     }
 
     #[test]
@@ -404,7 +483,7 @@ mod tests {
             .unwrap()
             .insert("deltas".into(), json!({ "path": "beliefs" }));
 
-        assert!(validate_mind_state(&state).is_reject());
+        assert!(validate_mind_state(&state, None).is_reject());
     }
 
     #[test]
@@ -415,7 +494,7 @@ mod tests {
             .unwrap()
             .insert("snapshot".into(), json!([]));
 
-        assert!(validate_mind_state(&state).is_reject());
+        assert!(validate_mind_state(&state, None).is_reject());
     }
 
     #[test]
@@ -426,7 +505,7 @@ mod tests {
             .unwrap()
             .insert("extensions".into(), json!([]));
 
-        assert!(validate_mind_state(&state).is_reject());
+        assert!(validate_mind_state(&state, None).is_reject());
     }
 
     #[test]
@@ -437,7 +516,7 @@ mod tests {
             .unwrap()
             .insert("occurred_at".into(), json!("not-a-timestamp"));
 
-        assert!(validate_mind_state(&state).is_reject());
+        assert!(validate_mind_state(&state, None).is_reject());
     }
 
     #[test]
@@ -459,7 +538,7 @@ mod tests {
                 .unwrap()
                 .insert("occurred_at".into(), value.clone());
             assert!(
-                validate_mind_state(&state).is_ok(),
+                validate_mind_state(&state, None).is_ok(),
                 "expected {} to be accepted",
                 value
             );
@@ -471,7 +550,7 @@ mod tests {
                 .unwrap()
                 .insert("occurred_at".into(), value.clone());
             assert!(
-                validate_mind_state(&state).is_reject(),
+                validate_mind_state(&state, None).is_reject(),
                 "expected {} to be rejected",
                 value
             );
@@ -498,7 +577,7 @@ mod tests {
                 .unwrap()
                 .insert("deltas".into(), json!([{ "path": value }]));
             assert!(
-                validate_mind_state(&state).is_ok(),
+                validate_mind_state(&state, None).is_ok(),
                 "expected {} to be accepted",
                 value
             );
@@ -510,11 +589,142 @@ mod tests {
                 .unwrap()
                 .insert("deltas".into(), json!([{ "path": value }]));
             assert!(
-                validate_mind_state(&state).is_reject(),
+                validate_mind_state(&state, None).is_reject(),
                 "expected {} to be rejected",
                 value
             );
         }
+    }
+
+    #[test]
+    fn validate_mind_state_narrative_item_key_parity_with_shared_vectors() {
+        // Shared cross-language contract: TypeScript `validateMindState` and
+        // this validator read the same delta vectors and inventory from the
+        // narrative fixture, so the decision set can never drift.
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/narrative/slot-item-vectors.json");
+        let raw = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
+        let fixture: Value = serde_json::from_str(&raw)
+            .unwrap_or_else(|error| panic!("failed to parse {}: {error}", path.display()));
+        let base_inventory = fixture["inventory"].clone();
+
+        for vector in fixture["vectors"].as_array().expect("vectors") {
+            if vector["kind"].as_str() != Some("delta") {
+                continue;
+            }
+            let id = vector["id"].as_str().expect("vector id");
+            let use_inventory = vector["use_inventory"].as_bool().unwrap_or(false);
+            // A vector may overlay extra mental keys (for example `records`)
+            // to prove a cognition path stays keyless with the shipped
+            // inventory shape.
+            let known_slots = if use_inventory {
+                let mut inventory = base_inventory.clone();
+                if let Some(extra) = vector.get("extra_mental").and_then(Value::as_object) {
+                    let mental = inventory["mental"]
+                        .as_object_mut()
+                        .unwrap_or_else(|| panic!("vector {id} inventory.mental"));
+                    for (field, slots) in extra {
+                        mental.insert(field.clone(), slots.clone());
+                    }
+                }
+                Some(
+                    serde_json::from_value::<KnownSlotInventory>(inventory)
+                        .unwrap_or_else(|error| panic!("vector {id} inventory: {error}")),
+                )
+            } else {
+                None
+            };
+            let mut state = valid_mind_state();
+            state
+                .as_object_mut()
+                .unwrap()
+                .insert("deltas".into(), Value::Array(vec![vector["delta"].clone()]));
+            let expected_accept = vector["expect"]["accept"]
+                .as_bool()
+                .unwrap_or_else(|| panic!("vector {id} expect.accept"));
+            assert_eq!(
+                validate_mind_state(&state, known_slots.as_ref()).is_ok(),
+                expected_accept,
+                "vector {id}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_mind_state_narrative_item_key_rejections_keep_delta_details() {
+        let inventory = KnownSlotInventory {
+            mental: crate::narrative::KnownMentalSlots {
+                goals: vec!["user.goal".to_string()],
+                ..crate::narrative::KnownMentalSlots::default()
+            },
+            ..KnownSlotInventory::default()
+        };
+
+        let mut state = valid_mind_state();
+        state.as_object_mut().unwrap().insert(
+            "deltas".into(),
+            json!([{
+                "path": "/modules/mental/goals/user.goal",
+                "next": { "item_key": "goal_1", "origin": "o" }
+            }]),
+        );
+        let SpokeResult::Reject(reject) = validate_mind_state(&state, Some(&inventory)) else {
+            panic!("a structured insert without item_key must reject");
+        };
+        assert_eq!(reject.code, SpokeRejectCode::MissingRequiredField);
+        let details = reject.details.expect("delta details");
+        assert_eq!(details.get("field"), Some(&json!("deltas")));
+        assert_eq!(details.get("index"), Some(&json!(0)));
+
+        state.as_object_mut().unwrap().insert(
+            "deltas".into(),
+            json!([{
+                "path": "/modules/mental/goals/user.goal",
+                "item_key": "",
+                "next": { "item_key": "goal_1", "origin": "o" }
+            }]),
+        );
+        let SpokeResult::Reject(reject) = validate_mind_state(&state, Some(&inventory)) else {
+            panic!("an empty item_key must reject");
+        };
+        assert_eq!(reject.code, SpokeRejectCode::InvalidInput);
+        let details = reject.details.expect("delta details");
+        assert_eq!(details.get("field"), Some(&json!("deltas")));
+        assert_eq!(details.get("index"), Some(&json!(0)));
+    }
+
+    #[test]
+    fn validate_mind_state_cognition_delta_ignores_extra_inventory_key() {
+        // An inventory JSON may carry an unknown mental key (`records`); the
+        // decoder ignores it, and a cognition path must stay keyless.
+        let inventory: KnownSlotInventory = serde_json::from_value(json!({
+            "mental": {
+                "identity": [],
+                "beliefs": [],
+                "attention": [],
+                "goals": [],
+                "intentions": [],
+                "emotions": [],
+                "dispositions": [],
+                "norms": [],
+                "constraints": [],
+                "records": ["rec_1"]
+            },
+            "dyadic": [],
+            "shared": []
+        }))
+        .expect("inventory with an extra mental key");
+
+        let mut state = valid_mind_state();
+        state.as_object_mut().unwrap().insert(
+            "deltas".into(),
+            json!([{
+                "path": "/modules/cognition/records/rec_1",
+                "next": { "record_id": "rec_1" }
+            }]),
+        );
+        assert!(validate_mind_state(&state, Some(&inventory)).is_ok());
     }
 
     #[test]
@@ -525,7 +735,7 @@ mod tests {
             .unwrap()
             .insert("schema_version".into(), json!(0));
 
-        assert!(validate_mind_state(&state).is_reject());
+        assert!(validate_mind_state(&state, None).is_reject());
 
         // SchemaVersion is [1, 2^53-1]: the top endpoint is accepted and
         // the first value above it is refused.
@@ -533,19 +743,19 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .insert("schema_version".into(), json!((1u64 << 53) - 1));
-        assert!(validate_mind_state(&state).is_ok());
+        assert!(validate_mind_state(&state, None).is_ok());
 
         state
             .as_object_mut()
             .unwrap()
             .insert("schema_version".into(), json!(1u64 << 53));
-        assert!(validate_mind_state(&state).is_reject());
+        assert!(validate_mind_state(&state, None).is_reject());
     }
 
     #[test]
     fn validate_mind_state_rejects_null_and_non_object_state() {
-        assert!(validate_mind_state(&Value::Null).is_reject());
-        assert!(validate_mind_state(&json!([])).is_reject());
-        assert!(validate_mind_state(&json!("mind")).is_reject());
+        assert!(validate_mind_state(&Value::Null, None).is_reject());
+        assert!(validate_mind_state(&json!([]), None).is_reject());
+        assert!(validate_mind_state(&json!("mind"), None).is_reject());
     }
 }

@@ -242,6 +242,11 @@
           "pattern": "^/modules/mental/(identity|beliefs|attention|goals|intentions|emotions|dispositions|norms|constraints)(/.*)?$|^/modules/cognition/(records|world_facts)/.+$",
           "description": "RFC 6901 JSON Pointer with one of these exact roots: /modules/mental/<field>... for any of the nine mental fields; /modules/cognition/records/... for derivative standard cognition; /modules/cognition/world_facts/... for narrated-world facts. No dot-path and no path targeting the MindState itself as authority."
         },
+        "item_key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional item identity addressed by this delta. An insert (next without previous) or remove (previous without next) delta on a structured slot requires a non-empty key; every other delta may omit it."
+        },
         "previous": {
           "$ref": "#/definitions/OpaqueJson"
         },

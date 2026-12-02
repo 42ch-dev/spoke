@@ -24,6 +24,19 @@
     "extensions": {
       "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/ExtensionMap",
       "description": "Product payload bag keyed by namespace. No core validator interprets payload content; adapters round-trip unknown namespaces verbatim."
+    },
+    "supersedes_item_key": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Opaque item_key of the predecessor in the same (holder entry, module namespace, slot). Lineage is acyclic and never mutates the predecessor."
+    },
+    "valid_from": {
+      "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/Timestamp",
+      "description": "Optional start of this item's validity interval; must not be later than valid_until."
+    },
+    "valid_until": {
+      "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/Timestamp",
+      "description": "Optional end of this item's validity interval; must not be earlier than valid_from."
     }
   },
   "additionalProperties": false,

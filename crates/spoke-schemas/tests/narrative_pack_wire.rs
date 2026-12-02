@@ -194,3 +194,78 @@ fn shared_pack_round_trips_extension_slot() {
     assert_eq!(encoded, value);
     assert_eq!(encoded["product.custom"], extension_slot());
 }
+
+// Plan 3 lineage and validity members: a present `null` is invalid on the
+// typed path (the schema admits a string or the shared `Timestamp` string), and
+// the validity bounds keep their validated wire spelling because the frozen
+// typed path promises every value survives decode -> encode.
+const NARRATIVE_WIRE_MEMBERS: [&str; 3] =
+    ["supersedes_item_key", "valid_from", "valid_until"];
+
+#[test]
+fn slot_item_wire_members_reject_explicit_null_and_accept_absence() {
+    round_trip::<SlotItem>(&json!({ "item_key": "item_1" }));
+
+    for member in NARRATIVE_WIRE_MEMBERS {
+        rejects_null::<SlotItem>(json!({ "item_key": "item_1", (member): null }));
+    }
+}
+
+#[test]
+fn dyadic_slot_item_wire_members_reject_explicit_null() {
+    for member in NARRATIVE_WIRE_MEMBERS {
+        rejects_null::<DyadicSlotItem>(json!({
+            "item_key": "item_1",
+            "counterparty_entry_id": "entry_bob",
+            (member): null,
+        }));
+        rejects_null::<NarrativeDyadicPack>(json!({
+            "relationship.position": {
+                "item_key": "item_1",
+                "counterparty_entry_id": "entry_bob",
+                (member): null,
+            },
+        }));
+    }
+}
+
+#[test]
+fn pack_roots_reject_explicit_null_for_item_wire_members() {
+    for member in NARRATIVE_WIRE_MEMBERS {
+        rejects_null::<NarrativeParticipantPack>(json!({
+            "user.goal": { "item_key": "goal_1", (member): null },
+        }));
+        rejects_null::<NarrativeSharedPack>(json!({
+            "memory.emotional_event": { "item_key": "event_1", (member): null },
+        }));
+    }
+}
+
+fn wire_spelling_value(item_key: &str) -> Value {
+    json!({
+        "item_key": item_key,
+        "supersedes_item_key": "item_0",
+        "valid_from": "2026-01-01T00:30:00+02:00",
+        "valid_until": "2026-01-02T00:00:00.0000000002Z",
+    })
+}
+
+#[test]
+fn slot_item_validity_wire_spelling_survives_round_trip() {
+    let value = wire_spelling_value("item_1");
+    assert_eq!(round_trip::<SlotItem>(&value), value);
+}
+
+#[test]
+fn pack_roots_preserve_validity_wire_spelling() {
+    let participant = json!({ "user.goal": wire_spelling_value("goal_1") });
+    assert_eq!(round_trip::<NarrativeParticipantPack>(&participant), participant);
+
+    let shared = json!({ "memory.emotional_event": wire_spelling_value("event_1") });
+    assert_eq!(round_trip::<NarrativeSharedPack>(&shared), shared);
+
+    let mut dyadic_item = wire_spelling_value("position_1");
+    dyadic_item["counterparty_entry_id"] = json!("entry_bob");
+    let dyadic = json!({ "relationship.position": dyadic_item });
+    assert_eq!(round_trip::<NarrativeDyadicPack>(&dyadic), dyadic);
+}

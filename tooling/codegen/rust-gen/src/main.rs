@@ -79,6 +79,34 @@ const STORED_TIMESTAMP_SCHEMAS: &[&str] = &[
     "ops/history-revisions-get-response.schema.json",
 ];
 
+// Narrative item carriers publish the Plan 3 lineage and validity members on
+// the typed Pack path (`narrative-packs.md` § Generated types and lossless
+// paths). typify emits a plain `Option` for `supersedes_item_key` and
+// `Option<DateTime<Utc>>` for the two validity bounds, which collapses an
+// explicit `null` into absence and re-spells a nonzero offset or more than
+// nine fractional digits on encode. These modules type the two bounds as
+// `WireTimestamp` and decode all three members presence-sensitively instead.
+const NARRATIVE_WIRE_SCHEMAS: &[&str] = &[
+    "data/narrative-slot-item.schema.json",
+    "data/narrative-dyadic-pack.schema.json",
+    "data/narrative-participant-pack.schema.json",
+    "data/narrative-shared-pack.schema.json",
+];
+
+const NARRATIVE_VALIDITY_FIELDS: [&str; 2] = ["valid_from", "valid_until"];
+
+// Decoded members carry this attribute in a wire struct (`pub` field) and in
+// an enum's inline struct variant (private field); both decode from JSON, so
+// both get the presence-sensitive decoder.
+const PLAIN_OPTION_ATTR: &str =
+    "# [serde (skip_serializing_if = \"::std::option::Option::is_none\")] ";
+const PRESENT_OPTION_ATTR: &str = "# [serde (default , deserialize_with = \"deserialize_presence_sensitive\" , skip_serializing_if = \"::std::option::Option::is_none\")] ";
+const OPTION_DATETIME_TYPE: &str =
+    ":: std :: option :: Option < :: chrono :: DateTime < :: chrono :: offset :: Utc > >";
+const OPTION_WIRE_TYPE: &str = ":: std :: option :: Option < WireTimestamp >";
+const OPTION_BUILDER_WIRE_TYPE: &str =
+    ":: std :: option :: Option < super :: WireTimestamp >";
+
 const STORED_TIMESTAMP_FIELDS: [&str; 2] = ["created_at", "updated_at"];
 const STORED_TIMESTAMP_OWNER: &str = "RevisionSnapshotSnapshot";
 const STORED_TIMESTAMP_OPTION: &str = " : :: std :: option :: Option <";
@@ -1694,6 +1722,118 @@ fn normalize_stored_timestamps(rust: &str) -> Result<String, String> {
     Ok(out)
 }
 
+const PRESENCE_OPTION_HELPER: &str = r#"
+/// Presence-sensitive decode for an optional wire value: an absent member stays
+/// `None`, while an explicit `null` is invalid because the schema admits the
+/// member only with its declared type.
+fn deserialize_presence_sensitive<'de, D, T>(
+    deserializer: D,
+) -> ::std::result::Result<::std::option::Option<T>, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+    T: ::serde::Deserialize<'de>,
+{
+    ::std::result::Result::Ok(::std::option::Option::Some(T::deserialize(
+        deserializer,
+    )?))
+}
+"#;
+
+const WIRE_TIMESTAMP_IMPL: &str = r#"
+/// RFC 3339 timestamp that keeps its validated wire spelling. Decode runs the
+/// strict grammar gate and encode returns the stored string, so a typed Pack
+/// round-trip keeps a nonzero offset and fractional precision beyond
+/// `chrono`'s nanosecond resolution (`narrative-packs.md` § Generated types
+/// and lossless paths).
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(try_from = "::std::string::String", into = "::std::string::String")]
+pub struct WireTimestamp(::std::string::String);
+
+impl ::std::convert::TryFrom<&str> for WireTimestamp {
+    type Error = ::chrono::ParseError;
+
+    fn try_from(value: &str) -> ::std::result::Result<Self, Self::Error> {
+        crate::timestamp::parse_strict(value)?;
+        ::std::result::Result::Ok(Self(value.to_string()))
+    }
+}
+
+impl ::std::convert::TryFrom<::std::string::String> for WireTimestamp {
+    type Error = ::chrono::ParseError;
+
+    fn try_from(value: ::std::string::String) -> ::std::result::Result<Self, Self::Error> {
+        <Self as ::std::convert::TryFrom<&str>>::try_from(value.as_str())
+    }
+}
+
+impl ::std::convert::From<WireTimestamp> for ::std::string::String {
+    fn from(value: WireTimestamp) -> Self {
+        value.0
+    }
+}
+"#;
+
+/// Narrative wire members (`NARRATIVE_WIRE_SCHEMAS`): `supersedes_item_key`
+/// refuses an explicit `null` instead of collapsing it into absence, and the
+/// two validity bounds keep their validated wire string through
+/// `WireTimestamp`. The newtype and decoder helper are appended once.
+fn normalize_narrative_wire_members(rust: &str) -> Result<String, String> {
+    let rule = "narrative wire member";
+    if rust.contains("fn deserialize_presence_sensitive<")
+        || rust.contains("pub struct WireTimestamp")
+    {
+        return Err(format!("{rule}: narrative wire helpers already present"));
+    }
+    let mut out = rust.to_string();
+    let mut supersedes = 0usize;
+    for owner in ["pub ", ""] {
+        let from = format!(
+            "{PLAIN_OPTION_ATTR}{owner}supersedes_item_key : :: std :: option :: Option <"
+        );
+        let to = format!(
+            "{PRESENT_OPTION_ATTR}{owner}supersedes_item_key : :: std :: option :: Option <"
+        );
+        supersedes += out.matches(&from).count();
+        out = out.replace(&from, &to);
+    }
+    if supersedes == 0 {
+        return Err(format!("{rule}: no supersedes_item_key wire field"));
+    }
+    let mut validity = 0usize;
+    for name in NARRATIVE_VALIDITY_FIELDS {
+        let mut count = 0usize;
+        for owner in ["pub ", ""] {
+            let from = format!("{PLAIN_OPTION_ATTR}{owner}{name} : {OPTION_DATETIME_TYPE}");
+            let to = format!("{PRESENT_OPTION_ATTR}{owner}{name} : {OPTION_WIRE_TYPE}");
+            count += out.matches(&from).count();
+            out = out.replace(&from, &to);
+        }
+        if count == 0 {
+            return Err(format!("{rule}: no {name} wire field"));
+        }
+        validity += count;
+    }
+    // Builder struct fields and setter bounds share the same optional inner
+    // type inside `mod builder`; nothing else in these modules is a `DateTime`
+    // field by this point.
+    let builder_at = out
+        .find("pub mod builder")
+        .ok_or_else(|| format!("{rule}: no builder module"))?;
+    let tail = out[builder_at..].replace(OPTION_DATETIME_TYPE, OPTION_BUILDER_WIRE_TYPE);
+    let builder = tail.matches("super :: WireTimestamp").count();
+    out.truncate(builder_at);
+    out.push_str(&tail);
+    if out.contains(OPTION_DATETIME_TYPE) {
+        return Err(format!("{rule}: leftover DateTime<Utc> wire type"));
+    }
+    out.push_str(PRESENCE_OPTION_HELPER);
+    out.push_str(WIRE_TIMESTAMP_IMPL);
+    eprintln!(
+        "{rule}s: {supersedes} supersedes field(s), {validity} validity field(s), {builder} builder type(s)"
+    );
+    Ok(out)
+}
+
 fn normalize_boxed_option_fields(rust: &str) -> Result<String, String> {
     let mut out = String::with_capacity(rust.len());
     let mut rest = rust;
@@ -2081,6 +2221,7 @@ fn generate_schema_rust(
     presence_sensitive_map: bool,
     about_boxed: bool,
     stored_timestamps: bool,
+    narrative_wire_members: bool,
 ) -> Result<(), String> {
     let content = fs::read_to_string(schema_path)
         .map_err(|err| format!("failed to read {}: {err}", schema_path.display()))?;
@@ -2184,6 +2325,16 @@ fn generate_schema_rust(
     } else {
         rust
     };
+    let rust = if narrative_wire_members {
+        normalize_narrative_wire_members(&rust).map_err(|err| {
+            format!(
+                "narrative wire member normalization failed for {}: {err}",
+                schema_path.display()
+            )
+        })?
+    } else {
+        rust
+    };
     // Stored timestamps are already `StoredTimestamp` newtypes by this point, so
     // the direct-field scan only sees the fields that keep `DateTime<Utc>`.
     let rust = enforce_bounded_wire_fields(&rust).map_err(|err| {
@@ -2281,6 +2432,7 @@ fn main() {
             PRESENCE_SENSITIVE_MAP_SCHEMAS.contains(&rel_key.as_str());
         let about_boxed = ABOUT_BOXED_SCHEMAS.contains(&rel_key.as_str());
         let stored_timestamps = STORED_TIMESTAMP_SCHEMAS.contains(&rel_key.as_str());
+        let narrative_wire_members = NARRATIVE_WIRE_SCHEMAS.contains(&rel_key.as_str());
 
         match generate_schema_rust(
             schema_path,
@@ -2290,6 +2442,7 @@ fn main() {
             presence_sensitive_map,
             about_boxed,
             stored_timestamps,
+            narrative_wire_members,
         ) {
             Ok(()) => {
                 generated_files.insert(out_path.clone());

@@ -103,7 +103,9 @@ describe("validateNarrativeModule", () => {
         continue;
       }
       expect(result.code, vector.id).toBe("INVALID_INPUT");
-      expect(result.details, vector.id).toEqual(expectedDetails(expected));
+      expect(result.details, vector.id).toStrictEqual(
+        expectedDetails(expected),
+      );
     }
   });
 

@@ -4321,10 +4321,10 @@ pub struct Shared40 {
     pub truth: ::std::option::Option<Shared32>,
     #[doc = "Inclusive start of the validity interval."]
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub valid_from: ::std::option::Option<Shared2>,
+    pub valid_from: ::std::option::Option<crate::timestamp::CognitionTimestamp>,
     #[doc = "Inclusive end of the validity interval; never earlier than valid_from."]
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub valid_until: ::std::option::Option<Shared2>,
+    pub valid_until: ::std::option::Option<crate::timestamp::CognitionTimestamp>,
     pub view: Shared28,
 }
 impl Shared40 {
@@ -4461,10 +4461,10 @@ pub struct Shared41 {
     pub target: Shared27,
     #[doc = "Inclusive start of the validity interval."]
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub valid_from: ::std::option::Option<Shared2>,
+    pub valid_from: ::std::option::Option<crate::timestamp::CognitionTimestamp>,
     #[doc = "Inclusive end of the validity interval; never earlier than valid_from."]
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub valid_until: ::std::option::Option<Shared2>,
+    pub valid_until: ::std::option::Option<crate::timestamp::CognitionTimestamp>,
     pub view: Shared28,
 }
 impl Shared41 {
@@ -4717,10 +4717,10 @@ pub struct Shared42 {
     pub target: Shared27,
     #[doc = "Inclusive start of the validity interval."]
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub valid_from: ::std::option::Option<Shared2>,
+    pub valid_from: ::std::option::Option<crate::timestamp::CognitionTimestamp>,
     #[doc = "Inclusive end of the validity interval; never earlier than valid_from."]
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub valid_until: ::std::option::Option<Shared2>,
+    pub valid_until: ::std::option::Option<crate::timestamp::CognitionTimestamp>,
     pub view: Shared28,
 }
 impl Shared42 {
@@ -5278,7 +5278,11 @@ pub struct Shared55 {
     pub category: ::std::option::Option<Shared55Category>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub content_type: ::std::option::Option<Shared52>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::presence::deserialize_present_option",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
     pub effective_at: ::std::option::Option<Shared55EffectiveAt>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub holder: ::std::option::Option<Shared11>,
@@ -11177,10 +11181,14 @@ pub mod builder {
         >,
         target: ::std::result::Result<super::Shared27, ::std::string::String>,
         truth: ::std::result::Result<::std::option::Option<super::Shared32>, ::std::string::String>,
-        valid_from:
-            ::std::result::Result<::std::option::Option<super::Shared2>, ::std::string::String>,
-        valid_until:
-            ::std::result::Result<::std::option::Option<super::Shared2>, ::std::string::String>,
+        valid_from: ::std::result::Result<
+            ::std::option::Option<crate::timestamp::CognitionTimestamp>,
+            ::std::string::String,
+        >,
+        valid_until: ::std::result::Result<
+            ::std::option::Option<crate::timestamp::CognitionTimestamp>,
+            ::std::string::String,
+        >,
         view: ::std::result::Result<super::Shared28, ::std::string::String>,
     }
     impl ::std::default::Default for Shared40 {
@@ -11437,7 +11445,7 @@ pub mod builder {
         }
         pub fn valid_from<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::option::Option<super::Shared2>>,
+            T: ::std::convert::TryInto<::std::option::Option<crate::timestamp::CognitionTimestamp>>,
             T::Error: ::std::fmt::Display,
         {
             self.valid_from = value
@@ -11447,7 +11455,7 @@ pub mod builder {
         }
         pub fn valid_until<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::option::Option<super::Shared2>>,
+            T: ::std::convert::TryInto<::std::option::Option<crate::timestamp::CognitionTimestamp>>,
             T::Error: ::std::fmt::Display,
         {
             self.valid_until = value
@@ -11553,10 +11561,14 @@ pub mod builder {
             ::std::string::String,
         >,
         target: ::std::result::Result<super::Shared27, ::std::string::String>,
-        valid_from:
-            ::std::result::Result<::std::option::Option<super::Shared2>, ::std::string::String>,
-        valid_until:
-            ::std::result::Result<::std::option::Option<super::Shared2>, ::std::string::String>,
+        valid_from: ::std::result::Result<
+            ::std::option::Option<crate::timestamp::CognitionTimestamp>,
+            ::std::string::String,
+        >,
+        valid_until: ::std::result::Result<
+            ::std::option::Option<crate::timestamp::CognitionTimestamp>,
+            ::std::string::String,
+        >,
         view: ::std::result::Result<super::Shared28, ::std::string::String>,
     }
     impl ::std::default::Default for Shared41 {
@@ -11760,7 +11772,7 @@ pub mod builder {
         }
         pub fn valid_from<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::option::Option<super::Shared2>>,
+            T: ::std::convert::TryInto<::std::option::Option<crate::timestamp::CognitionTimestamp>>,
             T::Error: ::std::fmt::Display,
         {
             self.valid_from = value
@@ -11770,7 +11782,7 @@ pub mod builder {
         }
         pub fn valid_until<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::option::Option<super::Shared2>>,
+            T: ::std::convert::TryInto<::std::option::Option<crate::timestamp::CognitionTimestamp>>,
             T::Error: ::std::fmt::Display,
         {
             self.valid_until = value
@@ -11928,10 +11940,14 @@ pub mod builder {
             ::std::string::String,
         >,
         target: ::std::result::Result<super::Shared27, ::std::string::String>,
-        valid_from:
-            ::std::result::Result<::std::option::Option<super::Shared2>, ::std::string::String>,
-        valid_until:
-            ::std::result::Result<::std::option::Option<super::Shared2>, ::std::string::String>,
+        valid_from: ::std::result::Result<
+            ::std::option::Option<crate::timestamp::CognitionTimestamp>,
+            ::std::string::String,
+        >,
+        valid_until: ::std::result::Result<
+            ::std::option::Option<crate::timestamp::CognitionTimestamp>,
+            ::std::string::String,
+        >,
         view: ::std::result::Result<super::Shared28, ::std::string::String>,
     }
     impl ::std::default::Default for Shared42 {
@@ -12144,7 +12160,7 @@ pub mod builder {
         }
         pub fn valid_from<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::option::Option<super::Shared2>>,
+            T: ::std::convert::TryInto<::std::option::Option<crate::timestamp::CognitionTimestamp>>,
             T::Error: ::std::fmt::Display,
         {
             self.valid_from = value
@@ -12154,7 +12170,7 @@ pub mod builder {
         }
         pub fn valid_until<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::option::Option<super::Shared2>>,
+            T: ::std::convert::TryInto<::std::option::Option<crate::timestamp::CognitionTimestamp>>,
             T::Error: ::std::fmt::Display,
         {
             self.valid_until = value

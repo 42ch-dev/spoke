@@ -666,6 +666,54 @@ mod tests {
     }
 
     #[test]
+    fn packet_keeps_lineage_bound_spelling_across_the_year_boundary() {
+        // QC2-001: a four-digit bound that crosses UTC year 10000 is valid
+        // input. Normalizing it renders a five-digit year, so the packet must
+        // carry the supplied spelling through projection and conversion.
+        const BOUND: &str = "9999-12-31T23:30:00-01:00";
+        let mut record = cognition_record_json("kb_lineage", "rec_lineage");
+        record["valid_from"] = json!(BOUND);
+        let entry = entry_from_wire(json!({
+            "schema_version": 1,
+            "entry_id": "kb_lineage",
+            "entry_type": "character",
+            "canonical_name": "kb_lineage",
+            "status": "confirmed",
+            "body": {},
+            "extensions": {},
+            "modules": {
+                "cognition": {
+                    "records": [record],
+                    "world_facts": [],
+                    "extensions": {}
+                }
+            }
+        }));
+        let selection = cognition_selection("current");
+
+        let result = build_assemble_packet(BuildAssemblePacketInput {
+            packet_id: "pkt_lineage",
+            knowledge_entries: std::slice::from_ref(&entry),
+            extensions: None,
+            max_entries: None,
+            cognition_selection: Some(&selection),
+            current_view_policy: Some(&FirstInputPolicy),
+        });
+
+        let packet = match result {
+            SpokeResult::Ok(packet) => packet,
+            SpokeResult::Reject(reject) => {
+                panic!("valid lineage bound must survive assemble: {reject:?}")
+            }
+        };
+        let wire = serde_json::to_value(&packet).expect("packet serializes");
+        assert_eq!(
+            wire["cognition"]["items"][0]["assessments"][0]["valid_from"],
+            json!(BOUND)
+        );
+    }
+
+    #[test]
     fn recorded_at_view_rejects_instead_of_empty_projection() {
         let entry = cognition_entry("kb_a", "rec_a");
         let selection = cognition_selection("recorded_at");

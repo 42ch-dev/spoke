@@ -22,7 +22,7 @@ use spoke_schemas::data::cognition::{
     RepresentationPredicate, Shared0, Shared1, Truth, TruthPredicate,
 };
 use spoke_schemas::timestamp::{compare_strict, parse_strict};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Placement of a standard record: holder-side current authority
 /// (`view = "current"`), recorded-at-time Memory content (`view =
@@ -1258,7 +1258,7 @@ fn lineage_cycle(
         return false;
     };
     let mut current = start;
-    let mut seen: Vec<&str> = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
     for _ in 0..length {
         let Some(next_id) = current
             .get("supersedes_record_id")
@@ -1266,10 +1266,9 @@ fn lineage_cycle(
         else {
             return false;
         };
-        if next_id == start_id || seen.contains(&next_id) {
+        if next_id == start_id || !seen.insert(next_id) {
             return true;
         }
-        seen.push(next_id);
         let Some(next) = index.get(next_id).copied() else {
             return false;
         };
@@ -3028,6 +3027,21 @@ mod select_tests {
             "effective_at": { "max": "2026-07-23T09:00:00Z" },
         }))
         .expect("cutoff filter decodes");
+        // QC1-F001: a present null cutoff is a malformed filter, never an
+        // omitted one, so the typed selector/projector never sees it.
+        assert!(
+            serde_json::from_value::<CognitionFilter>(json!({ "effective_at": null })).is_err(),
+            "null cutoff must fail typed decode instead of becoming omission"
+        );
+        assert!(
+            serde_json::from_value::<CognitionSelection>(json!({
+                "view": "current",
+                "filter": { "effective_at": null },
+                "selection_policy": { "policy_id": "p", "policy_version": "v1" },
+            }))
+            .is_err(),
+            "null cutoff must fail typed selection decode"
+        );
         assert_eq!(
             field_of(select_cognition_records(&[], &filter)),
             Some("effective_at".to_owned())

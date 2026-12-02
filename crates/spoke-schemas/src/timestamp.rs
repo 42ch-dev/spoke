@@ -37,11 +37,16 @@ pub fn compare_strict(a: &str, b: &str) -> Result<Ordering, ParseError> {
 /// (the same strict gate as every generated `Timestamp`) and serializes the
 /// original text, so an offset spelling survives typed decode → encode.
 ///
-/// The codegen's scoped cutoff rewrite points the generated
-/// `CognitionFilterEffectiveAt.max` field and its builder at this type; the
-/// shared `Timestamp` newtype and every record timestamp keep their generated
-/// shape.
-#[derive(Clone, Debug, Eq, Hash, PartialEq, PartialOrd, Ord)]
+/// The codegen's scoped rewrite points the generated filter cutoff
+/// (`CognitionFilterEffectiveAt.max`) and the record lineage bounds
+/// (`valid_from` / `valid_until`) at this type; the shared `Timestamp`
+/// newtype and every other record timestamp keep their generated shape.
+///
+/// Identity is the spelling, so equality and hashing see the original text.
+/// Ordering is deliberately absent: comparing two spellings of one instant
+/// must go through [`CognitionTimestamp::instant`] or the shared D12
+/// comparator, never a derived ordering over the raw text.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct CognitionTimestamp {
     spelling: String,
     instant: DateTime<Utc>,

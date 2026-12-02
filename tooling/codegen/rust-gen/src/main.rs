@@ -230,6 +230,40 @@ fn newtype_name_len(rest: &str) -> usize {
         .unwrap_or(rest.len())
 }
 
+/// True for a transparent newtype whose inner type is `String` — typify's
+/// bounded-string output for `minLength`/`pattern`. Its `TryFrom` already
+/// enforces the bound, so no field-level integer decoder applies.
+fn is_string_newtype(tail: &str) -> bool {
+    let body = tail.split(';').next().unwrap_or_default();
+    let compact: String = body.chars().filter(|ch| !ch.is_whitespace()).collect();
+    let Some(inner) = compact
+        .strip_prefix('(')
+        .and_then(|inner| inner.strip_suffix(')'))
+    else {
+        return false;
+    };
+    let inner = inner.strip_prefix("pub").unwrap_or(inner);
+    inner.strip_prefix("::").unwrap_or(inner) == "std::string::String"
+}
+
+/// Names of the transparent `String` newtypes declared in `rust`. A scalar
+/// field named `revision` is a numeric revision-family member unless its type
+/// is one of these bounded string carriers.
+fn string_newtype_names(rust: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut rest = rust;
+    while let Some(idx) = rest.find(TRANSPARENT_ATTR) {
+        rest = &rest[idx + TRANSPARENT_ATTR.len()..];
+        let Some(end) = rest.find(';') else { break };
+        let name_len = newtype_name_len(rest);
+        if is_string_newtype(&rest[name_len..end]) {
+            names.push(rest[..name_len].to_string());
+        }
+        rest = &rest[end + 1..];
+    }
+    names
+}
+
 /// Independent count of emitted transparent newtypes whose declaration carries
 /// a `chrono::DateTime` inner type, regardless of the exact tail spelling the
 /// rewrite matches. A copy that changes its inner-type representation is still
@@ -531,7 +565,11 @@ fn chunk_field(chunk: &str) -> Option<(&str, usize, &str)> {
 }
 
 /// Annotate one field chunk. `None` when the chunk holds no gated field.
-fn annotate_wire_chunk(owner: &str, chunk: &str) -> Result<Option<String>, String> {
+fn annotate_wire_chunk(
+    owner: &str,
+    chunk: &str,
+    string_newtypes: &[String],
+) -> Result<Option<String>, String> {
     let rule = "bounded wire field";
     let Some((name, name_start, type_text)) = chunk_field(chunk) else {
         return Ok(None);
@@ -543,7 +581,9 @@ fn annotate_wire_chunk(owner: &str, chunk: &str) -> Result<Option<String>, Strin
                     "{rule}: unexpected type for {owner}::{name}: {type_text}"
                 ));
             }
-        } else if REVISION_FIELDS.contains(&name) {
+        } else if REVISION_FIELDS.contains(&name)
+            && !string_newtypes.iter().any(|newtype| newtype == type_text)
+        {
             return Err(format!(
                 "{rule}: unexpected type for {owner}::{name}: {type_text}"
             ));
@@ -602,14 +642,18 @@ fn annotate_wire_chunk(owner: &str, chunk: &str) -> Result<Option<String>, Strin
     Ok(Some(out))
 }
 
-fn annotate_wire_scope(owner: &str, body: &str) -> Result<(String, usize), String> {
+fn annotate_wire_scope(
+    owner: &str,
+    body: &str,
+    string_newtypes: &[String],
+) -> Result<(String, usize), String> {
     let mut out = String::with_capacity(body.len() + 64);
     let mut count = 0usize;
     for (index, chunk) in field_chunks(body).into_iter().enumerate() {
         if index > 0 {
             out.push(',');
         }
-        match annotate_wire_chunk(owner, chunk)? {
+        match annotate_wire_chunk(owner, chunk, string_newtypes)? {
             Some(annotated) => {
                 out.push_str(&annotated);
                 count += 1;
@@ -624,13 +668,14 @@ fn annotate_wire_scope(owner: &str, body: &str) -> Result<(String, usize), Strin
 /// public field types untouched.
 fn enforce_bounded_wire_fields(rust: &str) -> Result<String, String> {
     let scopes = wire_field_scopes(rust);
+    let string_newtypes = string_newtype_names(rust);
     let mut out = rust.to_string();
     let mut expected = 0usize;
     for (owner, start, end) in scopes.iter().rev() {
         if start >= end {
             continue;
         }
-        let (body, count) = annotate_wire_scope(owner, &rust[*start..*end])?;
+        let (body, count) = annotate_wire_scope(owner, &rust[*start..*end], &string_newtypes)?;
         out.replace_range(*start..*end, &body);
         expected += count;
     }
@@ -2910,6 +2955,41 @@ mod tests {
         assert!(
             error.contains("JudgmentEvidenceRef::revision"),
             "unexpected error: {error}"
+        );
+    }
+
+    const STRING_REVISION_NEWTYPE: &str = "# [serde (transparent)] pub struct SourceAnchorSourceSnapshotRevision (:: std :: string :: String) ;";
+
+    #[test]
+    fn string_revision_newtype_is_left_untagged() {
+        let source = format!(
+            "{STRING_REVISION_NEWTYPE} pub struct SourceAnchorSourceSnapshot {{ pub revision : SourceAnchorSourceSnapshotRevision , }}"
+        );
+        let output = enforce_bounded_wire_fields(&source).expect("string revision passes");
+        assert!(
+            output.contains("pub revision : SourceAnchorSourceSnapshotRevision ,"),
+            "string revision field changed: {output}"
+        );
+        assert!(
+            !output.contains("deserialize_with"),
+            "string revision was tagged as a numeric bound: {output}"
+        );
+    }
+
+    #[test]
+    fn numeric_revision_beside_string_newtype_still_gets_a_decoder() {
+        let source = format!(
+            "{STRING_REVISION_NEWTYPE} pub struct SourceAnchorSourceSnapshot {{ pub revision : SourceAnchorSourceSnapshotRevision , }} pub struct Relation {{ pub revision : u64 , }}"
+        );
+        let output = enforce_bounded_wire_fields(&source).expect("annotates numeric revision");
+        assert_eq!(
+            output.matches("crate::integers::deserialize_revision").count(),
+            1,
+            "numeric revision lost its decoder: {output}"
+        );
+        assert!(
+            output.contains("pub revision : SourceAnchorSourceSnapshotRevision ,"),
+            "string revision field changed: {output}"
         );
     }
 

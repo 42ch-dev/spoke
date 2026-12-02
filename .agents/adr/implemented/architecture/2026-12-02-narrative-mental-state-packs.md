@@ -1,7 +1,8 @@
 # ADR: Narrative mental state as three independently adoptable authority-domain Packs
 
-Status: proposed — Pack boundaries, slot inventory, stored versioning and manifest discovery are settled in direction; no Pack schema, handbook table or manifest member exists yet
+Status: implemented — the three Pack schemas, their independent versions, the 40-slot inventory and the Reference Bundle composition are the standing contract
 Date: 2026-12-02
+Scope: the Participant, Dyadic and Shared Pack schemas, their slot inventory and stored versioning
 
 ## Problem
 
@@ -11,14 +12,14 @@ The tempting response is one forty-slot object: a `narrative_mental_state` schem
 
 The taxonomy is also only partially supported as evidence. The paper does not isolate a relation primitive, and it reports no cost compression for the proposal. Public Mindcore at commit `6adc565a` (https://github.com/42ch-dev/mindcore/blob/6adc565a/.agents/adr/proposed/architecture/2026-11-27-spoke-knowledge-protocol-gaps.md) defines no psychometric profile, velocity tier or layered kernel record; those terms are not requirements and this record does not import them.
 
-## Proposal
+## Decision
 
 **Three Packs, three authority domains, three carriers, 25 + 10 + 5 slots.**
 
 | Pack | Slots | Carrier | Holder | Owns |
 |---|---|---|---|---|
 | Participant | 25 | `modules.mental` (existing nine fields) | User, avatar or role entry — each a separate holder | The holder's own facets |
-| Dyadic | 10 | `modules.relational` (new, `2026-12-02-relational-state-carrier.md`) | One participant of the pair | State between this holder and one named counterpart |
+| Dyadic | 10 | `modules.relational` (`2026-12-02-relational-state-carrier.md`) | One participant of the pair | State between this holder and one named counterpart |
 | Shared | 5 | `modules.shared` (new) | Group or world entry | State the group or world holds together |
 
 Each Pack owns only its authority domain. No Pack writes another Pack's carrier, and no second authority appears beside the holder modules: `MindState` remains derivative and `modules.cognition.records` remains the Belief authority.
@@ -33,21 +34,21 @@ Each Pack owns only its authority domain. No Pack writes another Pack's carrier,
 
 A container is *recognized* when it is an object containing at least one known slot key for its carrier and field group. An object with no known slot key is a **legacy object**: it stays valid, carries no Pack metadata and is never treated as a Pack container. This is what keeps every existing `modules.mental` value valid.
 
-**Reserved metadata.** A recognized container may carry reserved metadata keys that sit outside the known-slot / extension-slot partition: `pack_version` (container metadata) and, on a Participant container, the profile metadata `psychometric_profile` and `velocity_tier`. Reserved metadata is never a slot and never an extension slot. A key that is neither a known slot nor reserved metadata is an extension slot. `pack_version` is required only on a host that declares the Pack in `module_packs`; validation of reserved metadata is scoped to the host:
+**Reserved metadata.** A recognized container may carry reserved metadata keys that sit outside the known-slot / extension-slot partition: `pack_version` (container metadata) and, on a Participant container, the profile metadata `psychometric_profile` and `velocity_tier`. Reserved metadata is never a slot and never an extension slot. A key that is neither a known slot nor reserved metadata is an extension slot. `pack_version` is required only on a host that declares the Pack to its validator:
 
-- On a host that declares the Pack in `module_packs`, every recognized container of that Pack carries `pack_version` as an integer, and a missing or non-integer value is invalid. For Participant, each per-field container carries it; for Dyadic and Shared, the module-level container carries it. `psychometric_profile` and `velocity_tier` are optional open strings.
-- On a host with no `module_packs`, or one that does not list the Pack, the recognized container is preserved verbatim and `pack_version` is not validated, even when it is missing or non-integer; the same host preserves `psychometric_profile` and `velocity_tier` verbatim.
+- On a host that declares the Pack, every recognized container of that Pack carries a `pack_version` that passes the shared schema-version gate, and a missing or out-of-range value is invalid. For Participant, each per-field container carries it; for Dyadic and Shared, the module-level container carries it. `psychometric_profile` and `velocity_tier` are optional open strings.
+- On a host that does not declare the Pack, the recognized container is preserved verbatim and `pack_version` is not validated, even when it is missing or malformed; the same host preserves `psychometric_profile` and `velocity_tier` verbatim.
 - A legacy object (no known slot key) is valid regardless of any other member it carries, including members named `pack_version`, `psychometric_profile` or `velocity_tier`.
 
-**Reading by stored version.** A reader selects the schema by the container's `pack_version`, and the rule differs by what the host declares:
+**Reading by stored version.** A reader selects the schema by the container's `pack_version`; the declaration names the Pack ids and the integer versions the host serves.
 
 | Host declares | Behaviour toward a recognized container |
 |---|---|
-| The Pack in `module_packs` with the container's version | Read with that version's schema |
-| The Pack in `module_packs`, but not the container's version | Refuse with `invalid_input`, `details.reason = "unsupported_pack_version"`, `details.pack` (the Pack id) and `details.version` (the integer). Never guess a nearby version, never fall back to another version's schema, never treat the container as a legacy object, and validate no slot |
-| No `module_packs` at all, or not this Pack | Preserve the container verbatim, validate no reserved metadata, and refuse nothing on version grounds: the host interprets no Pack, so it has nothing to compare against |
+| The Pack with the container's version | Read with that version's schema |
+| The Pack, but not the container's version | Refuse with `invalid_input`, `details.reason = "unsupported_pack_version"`, `details.pack` (the Pack id) and `details.version` (the integer). Never guess a nearby version, never fall back to another version's schema, never treat the container as a legacy object, and validate no slot |
+| No Pack declaration, or not this Pack | Preserve the container verbatim, validate no reserved metadata, and refuse nothing on version grounds: the host interprets no Pack, so it has nothing to compare against |
 
-**Participant Pack: the 25 taxonomy slots over the nine existing fields.** Each of the nine fields is a *slot group*; the Pack defines which taxonomy slots a structured value in that group MAY carry. All 25 are known optional Participant slots: any holder may carry any subset, and the `user.*` (12), `avatar.*` (3) and `role.*` (10) prefixes are taxonomy vocabulary, not a closed subject-plane and not an authorization rule. Nothing is inferred about a holder from which prefixes it carries.
+**Participant Pack: the 25 taxonomy slots over the nine existing fields.** Each of the nine fields is a *slot group*; the Pack defines which taxonomy slots a structured value in that group may carry. All 25 are known optional Participant slots: any holder may carry any subset, and the `user.*` (12), `avatar.*` (3) and `role.*` (10) prefixes are taxonomy vocabulary, not a closed subject-plane and not an authorization rule. Nothing is inferred about a holder from which prefixes it carries.
 
 | Field (slot group) | Known slots |
 |---|---|
@@ -69,23 +70,15 @@ The Reference Bundle is these 40 slot names at pinned Pack versions. Slot names 
 
 **Container, slot value, item.** The container itself is not a slot item and carries no `item_key`, `provenance` or `origin`. Under a known slot key the value is a text string, a structured slot item, or an array of slot items, each under `2026-12-02-mental-slot-item-identity.md` (`item_key`, provenance-or-origin). Unknown keys inside a recognized container — keys that are neither known slots nor reserved metadata — are extension slots: they round-trip verbatim under the existing `ModuleMap` preserve rule and are not validated as known slot items.
 
-**Holders without a `subject_plane` enum.** User, avatar and role are separate holder entries; the holder's kind is expressed by `CognitionReference.kind`, the open `Subject.kind` of `.agents/specs/memory/spoke-memory.md` §6.3, and `entry_type`. The slot prefixes do not stand in for any of these.
+**Holders without a `subject_plane` enum.** User, avatar and role are separate holder entries; the holder's kind is expressed by `CognitionReference.kind`, the open `Subject.kind` of `.agents/specs/memory/spoke-memory.md`, and `entry_type`. The slot prefixes do not stand in for any of these.
 
 **Independent versioning.** Each Pack carries its own version. Additive optional slot definitions are non-breaking within a version; a semantic change to a known slot — changing what it means, its item shape or its holder — bumps the Pack version. Packs version independently; Participant may reach version 2 while Dyadic stays at 1. A slot moving between Packs is a version bump on both.
 
 **Reference Bundle.** The forty-slot topology is a *Reference Bundle*: a named composition of the three Pack schemas at pinned versions (25 + 10 + 5) that documents how the taxonomy's seven families map onto Pack slots. It is a composition, not a schema; no monolithic forty-slot object exists on the wire, and adopting the Bundle means adopting the three Packs it names at the versions it pins.
 
-**Manifest discovery.** `HostCapabilityManifest` gains an optional member:
-
-```json
-"module_packs": { "participant": [1], "dyadic": [1], "shared": [1] }
-```
-
-Keys are Pack ids; values are **integer** arrays naming the Pack versions the host serves. Each value is an integer exactly equal to a stored `pack_version` value: no string form, no conversion and no prefix match is performed when comparing a manifest version with a container's `pack_version`. `narrative-modules` remains the broad capability gate for the bag; `module_packs` says which Pack dialects and versions inside it the host interprets, and the refusal above applies only to a Pack the host lists there. The existing rule "manifest `extensions` MUST NOT duplicate `roles`, `capabilities`, or `namespaces`" (`spoke-data-model.md` lines 132–139) does not name `module_packs`; this record proposes extending that rule to cover it so Pack support is stated in one place.
-
 **Cross-Pack references are explicit and non-adoptive.** A slot item may name an item in another Pack by `(holder entry_id, pack, slot, item_key)`. A reference is data: it does not make the referencing host adopt the referenced Pack, is not resolved by the protocol, and round-trips unchanged on a host that does not serve the referenced Pack.
 
-**Profile metadata is reserved metadata.** `psychometric_profile` and `velocity_tier` are reserved profile-metadata keys on a Participant container, so they have an explicit home outside slots and extensions. They are optional open strings with product-assigned vocabulary, validated only by a host that declares the Participant Pack in `module_packs`, and preserved verbatim by every other host. They are not core enums, not protocol damping semantics, and not imported from Mindcore.
+**Profile metadata is reserved metadata.** `psychometric_profile` and `velocity_tier` are reserved profile-metadata keys on a Participant container, so they have an explicit home outside slots and extensions. They are optional open strings with product-assigned vocabulary, validated only by a host that declares the Participant Pack, and preserved verbatim by every other host. They are not core enums, not protocol damping semantics, and not imported from Mindcore.
 
 ## Alternatives considered
 
@@ -94,36 +87,23 @@ Keys are Pack ids; values are **integer** arrays naming the Pack versions the ho
 - **Participant Pack as new keys beside the nine fields.** Rejected. `MentalFieldMap` is itself an open map, so a sibling key would validate; the reasons to keep profile slots inside the existing fields are that the settled nine-field vocabulary is what hosts and the mental-state handbook already share, and `MindDelta.path` is rooted at `/modules/mental/<field>` — a slot outside any field would have no permitted pointer root.
 - **Make the whole field value a slot item.** Rejected. The field value is the container for several slots; giving it an `item_key` and provenance would pretend a group of twenty-five-or-fewer facts is one fact, and legacy objects would suddenly need item metadata to stay valid.
 - **Treat `pack_version` as just another key inside the container.** Rejected. As a known slot it would need a slot schema and item metadata; as an extension slot it would round-trip unvalidated, which is the one member a reader must be able to trust. Reserving it outside the partition is what makes it always validated on a recognized container.
-- **Infer Pack version from the manifest alone.** Rejected. A manifest says what a host serves, not what a writer meant; without a stored version a reader could apply version 2 semantics to version 1 data silently.
-- **Refuse an unserved version on a host that declares no `module_packs`.** Rejected. Such a host interprets no Pack and has nothing to compare the version against; refusing would break the bag's round-trip guarantee for a host that opted out of Packs entirely.
+- **Infer Pack version from the manifest alone.** Rejected. A declaration says what a host serves, not what a writer meant; without a stored version a reader could apply version 2 semantics to version 1 data silently.
+- **Refuse an unserved version on a host that declares no Pack.** Rejected. Such a host interprets no Pack and has nothing to compare the version against; refusing would break the bag's round-trip guarantee for a host that opted out of Packs entirely.
 - **Treat a container at an unserved version as a legacy object.** Rejected on a host that declares the Pack. It would silently skip validating known slots the host does recognise, which is the silent-fallback the family refuses everywhere else.
-- **String versions such as `"1"` or `"v1"` in the manifest.** Rejected. Stored `pack_version` is an integer; a second representation would need a conversion rule and would invite `"1"` ≠ `"01"` disagreements. Integers on both sides compare by equality.
+- **String versions such as `"1"` or `"v1"`.** Rejected. Stored `pack_version` is an integer; a second representation would need a conversion rule and would invite `"1"` ≠ `"01"` disagreements. Integers on both sides compare by equality.
 - **Put dyadic and shared state under `extensions.<product>`.** Rejected by the placement authority: a shared functional name cannot own namespace exclusivity and reads as a product id (`2026-07-30-extension-modules-placement.md`).
 - **One Pack version shared by all three.** Rejected. A semantic change to one Pack would force every host to re-negotiate all three; independent versions let a host adopt Participant 2 with Dyadic 1.
-- **Advertise Pack support as new capability flags (`narrative-participant`, …).** Rejected. `narrative-modules` already gates the bag; per-Pack flags would advertise Pack adoption twice and drift from the versioned `module_packs` member, which also carries the version a flag cannot.
+- **Advertise Pack support as new capability flags (`narrative-participant`, …).** Rejected. `narrative-modules` already gates the bag; per-Pack flags would advertise Pack adoption twice and drift from the versioned declaration, which also carries the version a flag cannot.
 - **A closed `subject_plane` enum (`user`, `avatar`, `role`, …).** Rejected. The holder kind is already expressible by open existing vocabulary; a closed enum would make every new holder kind a protocol revision.
 - **Unknown slots reject or are dropped.** Rejected. The bag's round-trip guarantee is what allows independent evolution; dropping an unknown slot silently loses another host's data.
 - **Treat Mindcore's profile, velocity and kernel terms as protocol requirements.** Rejected. They are absent from public Mindcore at `6adc565a` and unverified; presenting them as requirements would import another product's private model.
 
-## Acceptance criteria
-
-- `module_packs` is an optional manifest member whose values are integer arrays; a manifest without it validates unchanged, a manifest with a non-integer version value is rejected, and a manifest whose `extensions` repeats its Pack ids or versions is rejected by the extended no-duplication rule.
-- The Participant, Dyadic and Shared Pack schemas define exactly the 25, 10 and 5 taxonomy slots named above and no others; the Reference Bundle names all three at pinned versions and lists the same 40 slot names. Every one of the 25 Participant slots is a known slot on every holder: a holder carrying `user.*`, `avatar.*` and `role.*` slots together validates with none of them treated as extension slots.
-- A legacy `modules.mental.identity` object with no known slot key, with or without other members — including ones named `pack_version`, `psychometric_profile` or `velocity_tier` — validates unchanged and is not asked for `item_key`, `provenance`, `origin` or `pack_version`; the same holds for a legacy `modules.relational` or `modules.shared` object.
-- On a host that declares a Pack in `module_packs`: a container with at least one known slot key of that Pack and a declared `pack_version` validates; the same container without `pack_version`, or with a non-integer `pack_version`, is rejected; the same container with a `pack_version` the host does not list is refused with `invalid_input`, `details.reason = "unsupported_pack_version"`, and `details.pack` / `details.version` naming the Pack and integer, and no slot is validated or interpreted.
-- On a host with no `module_packs`, or one that does not list the Pack: the same recognized containers are preserved verbatim through the TypeScript and Rust round-trip and nothing is refused on version grounds, whatever `pack_version` they carry or lack, including a missing or non-integer value; `psychometric_profile` and `velocity_tier` on a Participant container are preserved the same way.
-- A recognized container's keys are reported by partition: each known slot key is reported as a slot; none of the reserved metadata keys (`pack_version`, `psychometric_profile`, `velocity_tier`) is reported as a slot or an extension slot; a key that is neither known nor reserved is reported as an extension slot.
-- Adding an optional slot definition to a Pack schema keeps version 1 documents valid; a changed item shape on a known slot is refused at the old version and accepted only at the bumped version.
-- A cross-Pack reference on a host that does not declare the referenced Pack round-trips unchanged and produces no error.
-- No schema, type or object named `narrative_mental_state` exists; no `subject_plane`, `psychometric_profile` enum or `velocity_tier` enum exists in core; `narrative-modules` remains the only bag flag.
-- The placement authority, data-model dialect table and mental-state handbook list `modules.relational` and `modules.shared` with their holders and the slot groups.
-
-## Risks
+## Consequences
 
 - Known-slot semantics live in Pack schemas rather than in core, so two hosts on the same Pack version can still disagree on an extension slot; convergence is a handbook duty, as it already is for `modules.*`.
 - Recognition is by known slot key, so a writer that uses only extension slots produces a legacy object that no Pack validator inspects. That is the price of keeping legacy values valid; a writer that wants Pack validation includes at least one known slot and a `pack_version`.
 - `pack_version` is per container, so a Participant holder can carry different versions on different fields. A reader validates each container on its own; a product that wants one version per holder enforces that in its write policy.
-- A host that declares no `module_packs` silently preserves containers at any version, including one with malformed known slots. It has opted out of interpreting Packs, so this is the existing open-bag trade, not a new one.
-- A Participant slot mapped to the wrong field group would be a Pack version bump to correct; the slot names themselves do not change.
+- A host that declares no Pack preserves containers at any version, including one with malformed known slots. It has opted out of interpreting Packs, so this is the existing open-bag trade, not a new one.
+- A Participant slot mapped to the wrong field group is a Pack version bump to correct; the slot names themselves do not change.
 - `psychometric_profile` and `velocity_tier` with product-assigned vocabulary are not comparable across products; a product that compares them must own that comparison.
 - The paper does not isolate the relation primitive, so the Dyadic and Shared Packs are justified by authority domain, not by a measured effect.

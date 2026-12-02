@@ -9,7 +9,7 @@ This page documents the landed wire shapes of the `spoke-cognition` family: clos
 
 ## Current state
 
-Authority and rationale: [`2026-11-07-spoke-cognition-family.md`](../../adr/implemented/architecture/2026-11-07-spoke-cognition-family.md), [`2026-12-02-cognition-supersession-and-scope.md`](../../adr/implemented/architecture/2026-12-02-cognition-supersession-and-scope.md) and [`2026-12-02-cognition-temporal-cutoff.md`](../../adr/implemented/architecture/2026-12-02-cognition-temporal-cutoff.md). Served-surface behavior: [`spoke-cognition-consumer-contract.md`](spoke-cognition-consumer-contract.md).
+Authority and rationale: [`2026-11-07-spoke-cognition-family.md`](../../adr/implemented/architecture/2026-11-07-spoke-cognition-family.md), [`2026-12-02-closed-cognition-record-lineage.md`](../../adr/implemented/architecture/2026-12-02-closed-cognition-record-lineage.md) and [`2026-12-02-cognition-temporal-cutoff.md`](../../adr/implemented/architecture/2026-12-02-cognition-temporal-cutoff.md). Served-surface behavior: [`spoke-cognition-consumer-contract.md`](spoke-cognition-consumer-contract.md).
 
 ### 1. Common wire notation
 
@@ -486,7 +486,7 @@ The family includes only the validators, predicates, projection and carrier-inte
 - Generated declarations: `packages/spoke-schemas/src/generated/data/cognition.ts`, `crates/spoke-schemas/src/generated/data/cognition.rs`; `CognitionProjection` and `CognitionProjectionItem` belong to the generated MindState, AssemblePacket and assemble-response carrier modules, not to `cognition.ts`/`cognition.rs`.
 - Validators and selection predicates: `packages/spoke-operations/src/cognition/{validate,select}.ts`, `crates/spoke-operations/src/cognition.rs`.
 - Instant identity and ordering: `packages/spoke-operations/src/timestamp.ts` (`parseStrictInstant`, `compareStrictInstants`), `crates/spoke-schemas/src/timestamp.rs` (`parse_strict`, `compare_strict`, `CognitionTimestamp`).
-- Decision records: `.agents/adr/implemented/architecture/2026-11-07-spoke-cognition-family.md` (family and authority), `2026-12-02-cognition-supersession-and-scope.md` (lineage and validity), `2026-12-02-cognition-temporal-cutoff.md` (`effective_at` cutoff).
+- Decision records: `.agents/adr/implemented/architecture/2026-11-07-spoke-cognition-family.md` (family and authority), `2026-12-02-closed-cognition-record-lineage.md` (lineage and validity), `2026-12-02-cognition-temporal-cutoff.md` (`effective_at` cutoff).
 
 ## Change obligations
 

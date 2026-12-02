@@ -8,7 +8,7 @@ This page states the served-surface conformance obligations and public library b
 
 ## Current state
 
-Data and authority rules: [`spoke-cognition-data-contract.md`](spoke-cognition-data-contract.md). Architecture decisions: [`2026-11-07-spoke-cognition-family.md`](../../adr/implemented/architecture/2026-11-07-spoke-cognition-family.md), [`2026-12-02-cognition-supersession-and-scope.md`](../../adr/implemented/architecture/2026-12-02-cognition-supersession-and-scope.md) and [`2026-12-02-cognition-temporal-cutoff.md`](../../adr/implemented/architecture/2026-12-02-cognition-temporal-cutoff.md).
+Data and authority rules: [`spoke-cognition-data-contract.md`](spoke-cognition-data-contract.md). Architecture decisions: [`2026-11-07-spoke-cognition-family.md`](../../adr/implemented/architecture/2026-11-07-spoke-cognition-family.md), [`2026-12-02-closed-cognition-record-lineage.md`](../../adr/implemented/architecture/2026-12-02-closed-cognition-record-lineage.md) and [`2026-12-02-cognition-temporal-cutoff.md`](../../adr/implemented/architecture/2026-12-02-cognition-temporal-cutoff.md).
 
 ### 1. Conformance on served surfaces
 
@@ -140,7 +140,7 @@ Generic module/extension merge and preserve helpers need no cognition branch: op
 - Connect: `crates/spoke-connect/src/core/dispatch.rs`, `crates/spoke-connect/src/remote/{responder,multi_peer_router}.rs`, `crates/spoke-connect/src/node.rs`, mirrored in `packages/spoke-connect-ts/src/core/dispatch.ts` and `packages/spoke-connect-ts/src/remote/{responder,multi-peer-router}.ts`.
 - FFI and C ABI boundary: `crates/spoke-connect/src/ffi.rs`, `crates/spoke-connect-capi/src/responder.rs` (unchanged JSON-string channels).
 - Tests: `packages/spoke-connect-ts/tests/remote/cognition.test.ts`, `packages/spoke-connect-ts/tests/core/dispatch-parity.test.ts`, `packages/spoke-operations/src/cognition/validate.test.ts`, plus the shared vectors `fixtures/cognition/{validator,selection}-vectors.json` and `fixtures/timestamp-parity-cases.json`.
-- Decision records: `.agents/adr/implemented/architecture/2026-11-07-spoke-cognition-family.md` (family and authority), `2026-12-02-cognition-supersession-and-scope.md` (lineage and validity), `2026-12-02-cognition-temporal-cutoff.md` (`effective_at` cutoff).
+- Decision records: `.agents/adr/implemented/architecture/2026-11-07-spoke-cognition-family.md` (family and authority), `2026-12-02-closed-cognition-record-lineage.md` (lineage and validity), `2026-12-02-cognition-temporal-cutoff.md` (`effective_at` cutoff).
 
 ## Change obligations
 

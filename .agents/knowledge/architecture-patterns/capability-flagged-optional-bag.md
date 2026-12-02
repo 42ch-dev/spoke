@@ -52,7 +52,7 @@ Every other array keeps generic target replacement: changed length or `item_key`
 
 The raw path promises the parsed value, not serialized member order. Rust `ModuleMap` is a `HashMap` and `serde_json` is built without `preserve_order`, so cross-language callers compare values or deterministic re-serialization, while a caller that needs original wire bytes retains them. The TypeScript shipped inventory is deeply frozen at runtime so a JavaScript consumer cannot change later omitted-inventory validation; callers who need a different inventory pass one explicitly.
 
-The generated typed path has a narrow narrative guarantee for the lineage and validity members: `supersedes_item_key`, `valid_from` and `valid_until` reject a present `null`, and the two timestamp bounds preserve their validated wire spelling through decode → encode. The generator-owned rule lives in [`spoke-codegen-pipeline.md`](spoke-codegen-pipeline.md) § Narrative wire-member normalization; it does not widen optional-field handling across other schemas.
+The generated Rust typed path has a narrow narrative guarantee for the lineage and validity members: `supersedes_item_key`, `valid_from` and `valid_until` reject a present `null`, and the two timestamp bounds preserve their validated wire spelling through decode → encode. TypeScript generated interfaces have no runtime decoder; TypeScript consumers get null rejection from `validateSlotItem`. The generator-owned rule lives in [`spoke-codegen-pipeline.md`](spoke-codegen-pipeline.md) § Narrative wire-member normalization; it does not widen optional-field handling across other schemas.
 
 ## Why This Matters
 

@@ -354,6 +354,8 @@ Deepen families (§5–§11), computable validators (§12), and body attribute r
 
 **Cognition selection rejection:** the closed selection grammar runs on the typed selection before any record matching, so a decodable but grammar-invalid filter (`{absent: false}` on a categorical or fork predicate, a `q` range with no bound, an `effective_at` bound without an exact `assessment_context.context_id`) rejects the whole call as `unsupported_cognition_requirement` with `field` at the actual request path (e.g. `scope.cognition.filter.truth.absent`, `scope.cognition.filter.effective_at`, `cognition_filter.effective_at.max`) — even when the authorized source is empty and no record could reveal it. An unavailable `recorded_at` view rejects at `<fieldPath>.view`.
 
+**Malformed carrier:** an authorized entry whose `modules.cognition` fails module validation — shape, placement or a lineage relation — rejects the whole call with `invalid_input` and `details = {reason: "invalid_cognition_record", entry_id, field: "modules.cognition"}`, never an empty cognition set and never the unsupported-requirement envelope.
+
 Ignored on KnowledgeEntry: `timeline_event_ids`, `timeline_scale`.
 
 **TimelineEvent refinements (AND when present on `scope`):**
@@ -376,7 +378,7 @@ Ignored on TimelineEvent: `entry_ids`, `entry_types`, `source_id`, `parent_fork_
 |--------|---------|--------|
 | `validateCognitionRecord` / `validate_cognition_record` | Closed Belief, epistemic or Perception record rules | Pure |
 | `validateCognitionContent` / `validate_cognition_content` | Recorded-at-time Memory `Content.cognition` placement | Pure |
-| `validateCognitionModule` / `validate_cognition_module` | Closed holder `modules.cognition` module: shape and placement, then the first lineage relation failure in `details: {reason, field}` | Pure |
+| `validateCognitionModule` / `validate_cognition_module` | Closed holder `modules.cognition` module. TypeScript returns a boolean; Rust rejects with `details: {reason, field}` for the first lineage relation failure after shape and placement | Pure |
 | `cognitionModuleProblem` | TypeScript-only first lineage `{reason, field}` or `undefined`, without a boolean verdict | Pure |
 | `validateObservationModule` / `validate_observation_module` | Event observation and open access keys | Pure |
 | `validateCognitionFilter` / `validate_cognition_filter` | Closed filter grammar | Pure |
@@ -386,7 +388,7 @@ Ignored on TimelineEvent: `entry_ids`, `entry_types`, `source_id`, `parent_fork_
 | `selectCognitionRecords` / `select_cognition_records` | Group and select matching authorized records | Pure |
 | `projectCognitionRecords` / `project_cognition_records` | Attribution-preserving projection with injected policy | Pure |
 
-`CurrentViewPolicy.select` returns one traced input record id. The packages export the projection helper-facing types derived from the generated MindState carrier; they do not create a parallel wire contract. A cutoff bound is compared as a typed instant and never re-judged as a raw timestamp string, so the supplied spelling survives typed encode and the cursor and reflection identity it feeds. The module validator names only lineage members and relations; it never rewrites a predecessor, excludes a superseded record or evaluates a validity interval. Validators perform no reference resolution, evidence judgment, probability synthesis, disagreement merging, replay, ranking, retrieval or I/O. Exact semantics: [`spoke-cognition-data-contract.md`](../cognition/spoke-cognition-data-contract.md); public surface boundaries: [`spoke-cognition-consumer-contract.md`](../cognition/spoke-cognition-consumer-contract.md).
+`CurrentViewPolicy.select` returns one traced input record id. The packages export the projection helper-facing types derived from the generated MindState carrier; they do not create a parallel wire contract. A cutoff bound is compared as a typed instant; Rust revalidates a typed filter through its original wire spelling, never a normalized UTC form, so the spelling survives typed encode and the cursor and reflection identity it feeds. The module validator names only lineage members and relations; it never rewrites a predecessor, excludes a superseded record or evaluates a validity interval. Validators perform no reference resolution, evidence judgment, probability synthesis, disagreement merging, replay, ranking, retrieval or I/O. Exact semantics: [`spoke-cognition-data-contract.md`](../cognition/spoke-cognition-data-contract.md); public surface boundaries: [`spoke-cognition-consumer-contract.md`](../cognition/spoke-cognition-consumer-contract.md).
 
 #### 9. Upsert gate — `upsert/*`
 

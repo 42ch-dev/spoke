@@ -75,13 +75,12 @@ All four operations require negotiated `spoke-history`. Without it, Connect refu
 dispatch row admits an operation, a request whose `scope.cognition` declares a requirement must
 also satisfy negotiated `spoke-cognition` before the responder probes the history port.
 
-`revision`, `from_revision`, and `to_revision` are exact integers in the closed interval
-`[0, 2^53]`. `keep` is a non-negative integer with no schema maximum. A receiver that cannot
-represent a revision value exactly refuses with `INVALID_INPUT`; it never rounds, truncates, or
-coerces it. List `limit` is an integer in `[1, 1000]`; omission resolves to 100 before the port
-call, and an out-of-range value refuses with `INVALID_INPUT` rather than being clamped. The prune
-`idempotency_key` contains 1–128 Unicode code points inclusive, not UTF-16 code units or UTF-8
-bytes.
+`revision`, `from_revision`, `to_revision`, and `keep` are exact integers in the closed interval
+`[0, 2^53]`. A receiver that cannot represent one of these values exactly refuses with
+`INVALID_INPUT`; it never rounds, truncates, or coerces it. List `limit` is an integer in
+`[1, 1000]`; omission resolves to 100 before the port call, and an out-of-range value refuses
+with `INVALID_INPUT` rather than being clamped. The prune `idempotency_key` contains 1–128 Unicode
+code points inclusive, not UTF-16 code units or UTF-8 bytes.
 
 Both Connect ends validate success values. Get responses must contain a snapshot whose envelope
 selectors match the request and whose nested entity id and revision satisfy the snapshot equality

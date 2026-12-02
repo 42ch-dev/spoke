@@ -769,7 +769,13 @@ Pointer to a source artifact span (manuscript, scene, external URI).
 | `source_id` | yes | string (opaque locator; products define grammar) |
 | `extensions` | yes | object |
 
-Optional: `span` (`{ "start": number, "end": number }`), `label`, `mime_type`.
+Optional: `span` (`{ "start": number, "end": number }`), `label`, `mime_type`, `span_digest`, `source_snapshot`.
+
+`span_digest` is a closed object with required `algorithm` and `value`. `algorithm` is the string `"sha256"`; `value` is exactly 64 lowercase hexadecimal characters. The digest covers the raw bytes of the resolved span when `span` is present, or the whole source when it is absent.
+
+`source_snapshot` is a closed object with required `revision` and optional `system`. `revision` is a non-empty immutable identifier such as a commit hash, content id, or published version. `system` is a non-empty open string naming the versioning system when known.
+
+The two members are independent: either may appear without the other. Validators check their shape; source fetching, immutability verification, and drift detection remain product responsibilities. A checker that detects drift emits a `Finding` and leaves the stored anchor unchanged.
 
 ---
 

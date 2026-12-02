@@ -65,6 +65,49 @@
       },
       "additionalProperties": false
     },
+    "ByteDigest": {
+      "type": "object",
+      "required": [
+        "algorithm",
+        "value"
+      ],
+      "properties": {
+        "algorithm": {
+          "type": "string",
+          "enum": [
+            "sha256"
+          ],
+          "description": "Named digest algorithm. Only sha256 is defined."
+        },
+        "value": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Lowercase 64-hex digest over the source's raw bytes in its own encoding."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Algorithm-tagged digest of source bytes. Never authenticates the source and grants no access."
+    },
+    "SourceSnapshot": {
+      "type": "object",
+      "required": [
+        "revision"
+      ],
+      "properties": {
+        "system": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional versioning system name (git, a document store, a product id)."
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Immutable revision identifier (commit hash, content id, published version); never a moving ref such as a branch name."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Immutable version the digest was taken at."
+    },
     "TimelineScale": {
       "type": "string",
       "description": "L5 Timeline projection tier (open string). Core vocabulary (documented, not enforced): brief, narrative, moment. Wire field name timeline_scale — not tier or projection."

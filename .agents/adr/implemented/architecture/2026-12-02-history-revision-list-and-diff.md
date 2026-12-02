@@ -1,6 +1,6 @@
 # ADR: Revision listing and diff as extensions of `spoke-history`
 
-Status: proposed — the list and diff operations are designed; `spoke-history` today serves only exact-revision get and prune
+Status: implemented — `spoke-history` serves bounded revision listing and deterministic diff alongside get and prune
 Date: 2026-12-02
 
 ## Problem
@@ -9,9 +9,9 @@ Date: 2026-12-02
 
 The decision the gap forces is where the answer lives. A second capability such as `spoke-knowledge-history` would give history two negotiation surfaces, two refusal vocabularies and two retention models for the same checkpoints, and would let a host advertise one without the other while both read the same store.
 
-## Proposal
+## Decision
 
-Extend `spoke-history` in place. No new capability, port family or dispatch family.
+`spoke-history` is extended in place. It has no second capability, port family, or dispatch family.
 
 **Operations.** Two read-only Connect operations join the existing two, gated by the same exact negotiated membership in `spoke-history`:
 
@@ -20,11 +20,11 @@ Extend `spoke-history` in place. No new capability, port family or dispatch fami
 | `history.revisions.list` | `entity_kind`, `entity_id` | `scope`, `extensions`, `limit`, `cursor` | `{ revisions: [{ revision, created_at? }], floor_revision, next_cursor? }` |
 | `history.revisions.diff` | `entity_kind`, `entity_id`, `from_revision`, `to_revision` | `scope`, `extensions` | `{ from_revision, to_revision, operations: JSON Patch operation[] }` |
 
-`HistoryPort` gains `list_history_revisions(principal, scope, entity_kind, entity_id, limit, cursor?)` and `diff_history_revisions(principal, scope, entity_kind, entity_id, from_revision, to_revision)`. The service keeps ownership of peer admission, effective-scope resolution and the `HISTORY_ENTITY_UNSUPPORTED` probe, exactly as for get.
+`HistoryPort` has `list_history_revisions(principal, scope, entity_kind, entity_id, limit, cursor?)` and `diff_history_revisions(principal, scope, entity_kind, entity_id, from_revision, to_revision)`. The service owns peer admission, effective-scope resolution and the `HISTORY_ENTITY_UNSUPPORTED` probe, exactly as for get.
 
 **List is bounded.** Every list response is one finite page:
 
-- `limit` is a positive integer with a protocol-declared maximum (proposed 1000). An omitted `limit` uses a declared default (proposed 100). A `limit` above the maximum refuses with `INVALID_INPUT`; it is never silently clamped.
+- `limit` is a positive integer with a protocol-declared maximum of 1000. An omitted `limit` uses the declared default of 100. A `limit` above the maximum refuses with `INVALID_INPUT`; it is never silently clamped.
 - `revisions` holds at most `limit` entries, ascending, each `>= floor_revision`, and only revisions the provider can reconstruct are listed; a page is never padded with unreachable revisions.
 - `cursor` is opaque and binds `(effective scope, entity_kind, entity_id, limit)` plus the last returned revision. A cursor replayed against another entity, scope or `limit` returns `INVALID_INPUT`. A cursor is a position, not a snapshot: revisions written after the page was returned appear on later pages.
 - `next_cursor` is present exactly when more reconstructable revisions exist above the last returned one; absent on the last page.
@@ -72,19 +72,16 @@ The diff is over stored data only. It never re-derives cognition or other derive
 - **Return both snapshots and let the caller diff.** Rejected. It costs two full reads per comparison, and each caller's diff would differ in operation order, so two products would present different patches for one change.
 - **Fold listing into `history.revisions.get` with a wildcard revision.** Rejected. It overloads a success shape that today is exactly one `RevisionSnapshot`, which both Connect ends validate.
 
-## Acceptance criteria
+## Consequences
 
 - A host advertising `spoke-history` for a core kind answers list and diff; a host that serves no history refuses both with `op_unsupported` or `capability_missing` before invoking the handler and without side effects.
 - For checkpoints `{1,3,5}`, `keep = 2` and a live row at revision 6, a list with `limit = 2` returns `revisions = [{2}, {3}]` (or `[{3}, {4}]` if revision 2 is a declared retention gap), `floor_revision = 2`, and a `next_cursor`; the same list with `limit = 100` returns every reconstructable revision from 2 to 5 with no `next_cursor`. A diff from 1 to 3 returns `HISTORY_TRUNCATED` with `details.floor_revision = 2`.
-- A cursor issued for `(entity A, limit 2)` returns `INVALID_INPUT` when replayed against entity B or with `limit = 3`; `limit = 0`, `limit = -1` and `limit` above the declared maximum each return `INVALID_INPUT`.
+- A cursor issued for `(entity A, limit 2)` returns `INVALID_INPUT` when replayed against entity B or with `limit = 3`; `limit = 0`, `limit = -1` and `limit` above 1000 each return `INVALID_INPUT`.
 - The generator returns exactly the operations in each row of the examples table, in the stated order, and applies cleanly to `a` to produce `b`; no emitted operation has `op` outside `add`, `remove`, `replace`.
-- Two providers return byte-identical RFC 8785 `operations[]` for the same pair of revisions across TypeScript and Rust conformance vectors, including for a change inside `modules`, a change inside `extensions`, an object key containing `/` and `~`, and an array that both shrinks and changes an element.
+- Two providers return byte-identical RFC 8785 `operations[]` for the same pair of revisions across TypeScript and Rust conformance vectors, including changes inside `modules`, `extensions`, keys containing `/` and `~`, and arrays that both shrink and change an element.
 - `from_revision == to_revision` returns `operations: []`; a reversed pair (`from > to`) returns `INVALID_INPUT`.
 - An unsupported `entity_kind` returns `HISTORY_ENTITY_UNSUPPORTED` with the exact value; a different-scope request returns `NOT_FOUND` without invoking the port.
 - No schema, capability or port named `spoke-knowledge-history` exists, and `history.revisions.get` and `prune` request and response schemas are unchanged.
-
-## Risks
-
-- Diff cost is proportional to entity size, and a KnowledgeEntry with a large `modules.cognition` or `body.attributes` yields a large patch. Index-wise array diffing turns a single insertion into a tail of `replace` operations. Providers may bound `operations[]` only by refusing explicitly, never by truncating silently.
-- A page limit caps response size, not reconstruction cost: a provider still reconstructs the revisions on the page. Derived revisions are cheap only where a provider stores them; where it must rebuild, page latency grows with the distance from the last checkpoint.
+- Diff cost is proportional to entity size. Index-wise array diffing can turn one insertion into a tail of `replace` operations; providers may bound `operations[]` only by refusing explicitly, never by truncating silently.
+- A page limit caps response size, not reconstruction cost; providers that rebuild derived revisions pay latency proportional to the distance from the retained checkpoint.
 - Without stored attribution a diff cannot say who made a change; a product needing that keeps it privately until a record justifies a write-side change.

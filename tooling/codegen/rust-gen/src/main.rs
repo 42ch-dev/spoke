@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 use typify::{TypeSpace, TypeSpaceSettings};
 
-const EXPECTED_SCHEMA_COUNT: usize = 125;
+const EXPECTED_SCHEMA_COUNT: usize = 129;
 
 // typify breaks recursion cycles by boxing the child type id it finds in its
 // active set. When the cycle reaches a recursive struct through a *shared*
@@ -230,6 +230,40 @@ fn newtype_name_len(rest: &str) -> usize {
         .unwrap_or(rest.len())
 }
 
+/// True for a transparent newtype whose inner type is `String` — typify's
+/// bounded-string output for `minLength`/`pattern`. Its `TryFrom` already
+/// enforces the bound, so no field-level integer decoder applies.
+fn is_string_newtype(tail: &str) -> bool {
+    let body = tail.split(';').next().unwrap_or_default();
+    let compact: String = body.chars().filter(|ch| !ch.is_whitespace()).collect();
+    let Some(inner) = compact
+        .strip_prefix('(')
+        .and_then(|inner| inner.strip_suffix(')'))
+    else {
+        return false;
+    };
+    let inner = inner.strip_prefix("pub").unwrap_or(inner);
+    inner.strip_prefix("::").unwrap_or(inner) == "std::string::String"
+}
+
+/// Names of the transparent `String` newtypes declared in `rust`. A scalar
+/// field named `revision` is a numeric revision-family member unless its type
+/// is one of these bounded string carriers.
+fn string_newtype_names(rust: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut rest = rust;
+    while let Some(idx) = rest.find(TRANSPARENT_ATTR) {
+        rest = &rest[idx + TRANSPARENT_ATTR.len()..];
+        let Some(end) = rest.find(';') else { break };
+        let name_len = newtype_name_len(rest);
+        if is_string_newtype(&rest[name_len..end]) {
+            names.push(rest[..name_len].to_string());
+        }
+        rest = &rest[end + 1..];
+    }
+    names
+}
+
 /// Independent count of emitted transparent newtypes whose declaration carries
 /// a `chrono::DateTime` inner type, regardless of the exact tail spelling the
 /// rewrite matches. A copy that changes its inner-type representation is still
@@ -331,8 +365,9 @@ const WIRE_OPTION_U64: &str = ":: std :: option :: Option < u64 >";
 const WIRE_DATETIME: &str = ":: chrono :: DateTime < :: chrono :: offset :: Utc >";
 const WIRE_OPTION_DATETIME: &str =
     ":: std :: option :: Option < :: chrono :: DateTime < :: chrono :: offset :: Utc > >";
+const WIRE_OPTION_JSON_VALUE: &str = ":: std :: option :: Option < :: serde_json :: Value >";
 
-const REVISION_FIELDS: [&str; 7] = [
+const REVISION_FIELDS: [&str; 9] = [
     "revision",
     "keep",
     "deleted",
@@ -340,6 +375,8 @@ const REVISION_FIELDS: [&str; 7] = [
     "source_revision",
     "expected_base_revision",
     "expected_revision",
+    "from_revision",
+    "to_revision",
 ];
 
 /// `Judgment` is the one member narrowed below the revision ceiling.
@@ -358,6 +395,16 @@ fn is_version_newtype(type_text: &str) -> bool {
 fn bounded_field_path(owner: &str, name: &str, type_text: &str) -> Option<&'static str> {
     let judgment = JUDGMENT_OWNERS.contains(&owner);
     match (name, type_text) {
+        // The diff response's `value` keeps an explicit `null` distinct from
+        // an absent member; serde's `Option` would otherwise drop it.
+        ("value", WIRE_OPTION_JSON_VALUE) if owner == "OneOfOperationsItem" => {
+            Some("crate::presence::deserialize_json_value")
+        }
+        // History list `limit`: integral float spellings decode, an explicit
+        // `null` is refused, and the service keeps the `[1, 1000]` bound.
+        ("limit", WIRE_OPTION_NONZERO_U64) if owner == "HistoryRevisionsListRequest" => {
+            Some("crate::integers::deserialize_optional_limit")
+        }
         ("revision", WIRE_NONZERO_U64) if judgment => {
             Some("crate::integers::deserialize_judgment_revision")
         }
@@ -531,7 +578,11 @@ fn chunk_field(chunk: &str) -> Option<(&str, usize, &str)> {
 }
 
 /// Annotate one field chunk. `None` when the chunk holds no gated field.
-fn annotate_wire_chunk(owner: &str, chunk: &str) -> Result<Option<String>, String> {
+fn annotate_wire_chunk(
+    owner: &str,
+    chunk: &str,
+    string_newtypes: &[String],
+) -> Result<Option<String>, String> {
     let rule = "bounded wire field";
     let Some((name, name_start, type_text)) = chunk_field(chunk) else {
         return Ok(None);
@@ -543,7 +594,9 @@ fn annotate_wire_chunk(owner: &str, chunk: &str) -> Result<Option<String>, Strin
                     "{rule}: unexpected type for {owner}::{name}: {type_text}"
                 ));
             }
-        } else if REVISION_FIELDS.contains(&name) {
+        } else if REVISION_FIELDS.contains(&name)
+            && !string_newtypes.iter().any(|newtype| newtype == type_text)
+        {
             return Err(format!(
                 "{rule}: unexpected type for {owner}::{name}: {type_text}"
             ));
@@ -602,14 +655,18 @@ fn annotate_wire_chunk(owner: &str, chunk: &str) -> Result<Option<String>, Strin
     Ok(Some(out))
 }
 
-fn annotate_wire_scope(owner: &str, body: &str) -> Result<(String, usize), String> {
+fn annotate_wire_scope(
+    owner: &str,
+    body: &str,
+    string_newtypes: &[String],
+) -> Result<(String, usize), String> {
     let mut out = String::with_capacity(body.len() + 64);
     let mut count = 0usize;
     for (index, chunk) in field_chunks(body).into_iter().enumerate() {
         if index > 0 {
             out.push(',');
         }
-        match annotate_wire_chunk(owner, chunk)? {
+        match annotate_wire_chunk(owner, chunk, string_newtypes)? {
             Some(annotated) => {
                 out.push_str(&annotated);
                 count += 1;
@@ -624,13 +681,14 @@ fn annotate_wire_scope(owner: &str, body: &str) -> Result<(String, usize), Strin
 /// public field types untouched.
 fn enforce_bounded_wire_fields(rust: &str) -> Result<String, String> {
     let scopes = wire_field_scopes(rust);
+    let string_newtypes = string_newtype_names(rust);
     let mut out = rust.to_string();
     let mut expected = 0usize;
     for (owner, start, end) in scopes.iter().rev() {
         if start >= end {
             continue;
         }
-        let (body, count) = annotate_wire_scope(owner, &rust[*start..*end])?;
+        let (body, count) = annotate_wire_scope(owner, &rust[*start..*end], &string_newtypes)?;
         out.replace_range(*start..*end, &body);
         expected += count;
     }
@@ -671,6 +729,55 @@ fn version_newtype_names(rust: &str) -> Vec<String> {
         search = at + name_len.max(1);
     }
     names
+}
+
+const DIGEST_ALGORITHM_ENUM: &str = "SourceAnchorSpanDigestAlgorithm";
+const DIGEST_ALGORITHM_DERIVE: &str = ":: serde :: Deserialize , ";
+const DIGEST_ALGORITHM_DESERIALIZE: &str = r#" impl < 'de > :: serde :: Deserialize < 'de > for SourceAnchorSpanDigestAlgorithm { fn deserialize < D > (deserializer : D) -> :: std :: result :: Result < Self , D :: Error > where D : :: serde :: Deserializer < 'de > , { let value = < :: std :: string :: String as :: serde :: Deserialize > :: deserialize (deserializer) ? ; if value == "sha256" { :: std :: result :: Result :: Ok (Self :: Sha256) } else { :: std :: result :: Result :: Err (:: serde :: de :: Error :: custom ("algorithm must be the string \"sha256\"")) } } }"#;
+
+/// The digest algorithm is a string enum on the wire. Serde's derived unit
+/// enum also accepts the externally tagged object form (`{"sha256":null}`),
+/// so the generated enum gets a string-only decoder; the public enum and its
+/// `"sha256"` spelling stay unchanged.
+fn rewrite_string_only_digest_algorithm(rust: &str) -> Result<String, String> {
+    let rule = "string-only digest algorithm";
+    let marker = format!("pub enum {DIGEST_ALGORITHM_ENUM}");
+    match rust.matches(&marker).count() {
+        0 => return Ok(rust.to_string()),
+        1 => {}
+        count => return Err(format!("{rule}: found {count} {DIGEST_ALGORITHM_ENUM} enums")),
+    }
+    let enum_at = rust
+        .find(&marker)
+        .ok_or_else(|| format!("{rule}: no {DIGEST_ALGORITHM_ENUM}"))?;
+    let derive_at = rust[..enum_at]
+        .rfind("# [derive (")
+        .ok_or_else(|| format!("{rule}: no derive attribute for {DIGEST_ALGORITHM_ENUM}"))?;
+    let derive_end = rust[derive_at..]
+        .find(")]")
+        .map(|rel| derive_at + rel + 2)
+        .ok_or_else(|| format!("{rule}: unterminated derive for {DIGEST_ALGORITHM_ENUM}"))?;
+    let derive = &rust[derive_at..derive_end];
+    let deserialize_at = derive
+        .find(DIGEST_ALGORITHM_DERIVE)
+        .ok_or_else(|| format!("{rule}: {DIGEST_ALGORITHM_ENUM} does not derive Deserialize"))?;
+    let mut without_deserialize = String::with_capacity(derive.len());
+    without_deserialize.push_str(&derive[..deserialize_at]);
+    without_deserialize.push_str(&derive[deserialize_at + DIGEST_ALGORITHM_DERIVE.len()..]);
+
+    let mut out = rust.to_string();
+    out.replace_range(derive_at..derive_end, &without_deserialize);
+    let enum_at = out
+        .find(&marker)
+        .ok_or_else(|| format!("{rule}: {DIGEST_ALGORITHM_ENUM} disappeared"))?;
+    let open = out[enum_at..]
+        .find('{')
+        .map(|rel| enum_at + rel)
+        .ok_or_else(|| format!("{rule}: no body for {DIGEST_ALGORITHM_ENUM}"))?;
+    let close = matching_brace(&out, open)
+        .ok_or_else(|| format!("{rule}: unbalanced {DIGEST_ALGORITHM_ENUM}"))?;
+    out.insert_str(close + 1, DIGEST_ALGORITHM_DESERIALIZE);
+    Ok(out)
 }
 
 /// Field names in `rust` whose declared type is exactly `name`.
@@ -2195,6 +2302,13 @@ fn generate_schema_rust(
         )
     })?;
 
+    let rust = rewrite_string_only_digest_algorithm(&rust).map_err(|err| {
+        format!(
+            "string-only digest algorithm rewrite failed for {}: {err}",
+            schema_path.display()
+        )
+    })?;
+
     if let Some(parent) = out_path.parent() {
         fs::create_dir_all(parent).map_err(|err| {
             format!(
@@ -2910,6 +3024,74 @@ mod tests {
         assert!(
             error.contains("JudgmentEvidenceRef::revision"),
             "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn digest_algorithm_enum_decodes_only_the_string_form() {
+        let source = "# [doc = \"Named digest algorithm. Only sha256 is defined.\"] # [derive (:: serde :: Deserialize , :: serde :: Serialize , Clone , Copy , Debug , Eq , Hash , Ord , PartialEq , PartialOrd)] pub enum SourceAnchorSpanDigestAlgorithm { # [serde (rename = \"sha256\")] Sha256 , } impl :: std :: fmt :: Display for SourceAnchorSpanDigestAlgorithm { fn fmt (& self , f : & mut :: std :: fmt :: Formatter < '_ >) -> :: std :: fmt :: Result { match * self { Self :: Sha256 => f . write_str (\"sha256\") , } } }";
+        let output = rewrite_string_only_digest_algorithm(source).expect("rewrites");
+        assert!(
+            !output.contains("# [derive (:: serde :: Deserialize , :: serde :: Serialize"),
+            "derived Deserialize must be replaced: {output}"
+        );
+        assert!(
+            output.contains(
+                "impl < 'de > :: serde :: Deserialize < 'de > for SourceAnchorSpanDigestAlgorithm"
+            ),
+            "string-only impl missing: {output}"
+        );
+        assert!(
+            output.contains("< :: std :: string :: String as :: serde :: Deserialize >"),
+            "decoder must read a string: {output}"
+        );
+        assert!(
+            output.contains("value == \"sha256\""),
+            "decoder must require the sha256 spelling: {output}"
+        );
+    }
+
+    #[test]
+    fn digest_algorithm_rewrite_is_a_no_op_without_the_enum() {
+        let source = "pub struct Plain { pub value : :: std :: string :: String , }";
+        assert_eq!(
+            rewrite_string_only_digest_algorithm(source).expect("no-op"),
+            source
+        );
+    }
+
+    const STRING_REVISION_NEWTYPE: &str = "# [serde (transparent)] pub struct SourceAnchorSourceSnapshotRevision (:: std :: string :: String) ;";
+
+    #[test]
+    fn string_revision_newtype_is_left_untagged() {
+        let source = format!(
+            "{STRING_REVISION_NEWTYPE} pub struct SourceAnchorSourceSnapshot {{ pub revision : SourceAnchorSourceSnapshotRevision , }}"
+        );
+        let output = enforce_bounded_wire_fields(&source).expect("string revision passes");
+        assert!(
+            output.contains("pub revision : SourceAnchorSourceSnapshotRevision ,"),
+            "string revision field changed: {output}"
+        );
+        assert!(
+            !output.contains("deserialize_with"),
+            "string revision was tagged as a numeric bound: {output}"
+        );
+    }
+
+    #[test]
+    fn numeric_revision_beside_string_newtype_still_gets_a_decoder() {
+        let source = format!(
+            "{STRING_REVISION_NEWTYPE} pub struct SourceAnchorSourceSnapshot {{ pub revision : SourceAnchorSourceSnapshotRevision , }} pub struct Relation {{ pub revision : u64 , }}"
+        );
+        let output = enforce_bounded_wire_fields(&source).expect("annotates numeric revision");
+        assert_eq!(
+            output.matches("crate::integers::deserialize_revision").count(),
+            1,
+            "numeric revision lost its decoder: {output}"
+        );
+        assert!(
+            output.contains("pub revision : SourceAnchorSourceSnapshotRevision ,"),
+            "string revision field changed: {output}"
         );
     }
 

@@ -98,4 +98,20 @@ describe("validateNarrativeModule", () => {
       expect(result.details?.item_key, vector.id).toBe(expected.item_key);
     }
   });
+
+  it("treats payload-only differences as the same accept", () => {
+    const pair = fixture.vectors.filter(
+      (vector) =>
+        vector.id === "participant-payload-foreign-reference-a" ||
+        vector.id === "participant-payload-foreign-reference-b",
+    );
+    expect(pair).toHaveLength(2);
+    const [first, second] = pair.map((vector) =>
+      validateNarrativeModule(vector.input, contextOf(vector)),
+    );
+    expect(first.ok && second.ok).toBe(true);
+    if (first.ok && second.ok) {
+      expect(second.value).toEqual(first.value);
+    }
+  });
 });

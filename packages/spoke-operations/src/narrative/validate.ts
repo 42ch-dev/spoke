@@ -323,7 +323,7 @@ function validateLineage(items: LineageItem[]): SpokeResult<void> {
     let current = entry;
     while (true) {
       if (walked.has(current)) {
-        return rejectLineage(entry.path, current.item.item_key as string);
+        return rejectLineage(entry.path, entry.item.item_key as string);
       }
       walked.add(current);
       const reference = current.item.supersedes_item_key;

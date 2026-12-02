@@ -262,7 +262,7 @@
       "scope": {
         "holder_entry_id": "kb_tw_bo",
         "module": "mental",
-        "slot": "user.goal"
+        "slot": "user.ritual"
       },
       "input": {
         "story": "false-belief-box-basket",
@@ -596,6 +596,22 @@
       }
     },
     {
+      "id": "item-equal-keys-baseline",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "shared_key",
+        "origin": "o"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
       "id": "item-equal-keys-different-slot",
       "kind": "item",
       "scope": {
@@ -729,7 +745,7 @@
       "expect": {
         "reject": {
           "reason": "duplicate_item_key",
-          "field": "[1].item_key",
+          "field": "[1]",
           "item_key": "dup"
         }
       }

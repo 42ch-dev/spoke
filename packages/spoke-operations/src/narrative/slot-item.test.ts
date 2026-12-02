@@ -85,4 +85,31 @@ describe("validateSlotItem / validateSlotItems", () => {
       expect(result.details?.item_key, vector.id).toBe(expected.item_key);
     }
   });
+
+  // JSON vectors cannot carry class instances, so the plain-record boundary
+  // for a root value and an extension namespace value is asserted here.
+  it("rejects non-plain objects", () => {
+    const scope: SlotItemScope = {
+      holder_entry_id: "kb_tw_bo",
+      module: "mental",
+      slot: "user.goal",
+    };
+
+    const dateRoot = validateSlotItem(new Date(0), scope);
+    expect(dateRoot.ok).toBe(false);
+    if (!dateRoot.ok) {
+      expect(dateRoot.details?.reason).toBe("invalid_slot_item");
+      expect(dateRoot.details?.field).toBeUndefined();
+    }
+
+    const dateNamespace = validateSlotItem(
+      { item_key: "goal_date", origin: "o", extensions: { toy: new Date(0) } },
+      scope,
+    );
+    expect(dateNamespace.ok).toBe(false);
+    if (!dateNamespace.ok) {
+      expect(dateNamespace.details?.reason).toBe("invalid_slot_item");
+      expect(dateNamespace.details?.field).toBe("extensions.toy");
+    }
+  });
 });

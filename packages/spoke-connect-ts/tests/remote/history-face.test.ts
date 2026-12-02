@@ -1690,6 +1690,9 @@ describe("history.revisions.list / diff — TypeScript face", () => {
       10n,
       [undefined],
       { nested: () => 1 },
+      new Number(Number.NaN),
+      new String("boxed"),
+      new Date(0),
       cycle,
     ]) {
       expect(

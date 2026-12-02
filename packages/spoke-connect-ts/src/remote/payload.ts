@@ -976,16 +976,26 @@ function isValidPatchValue(root: unknown): boolean {
     if (typeof value !== "object") {
       return false;
     }
-    if (seen.has(value)) {
-      return false;
-    }
-    seen.add(value);
     if (Array.isArray(value)) {
+      if (seen.has(value)) {
+        return false;
+      }
+      seen.add(value);
       for (const item of value) {
         stack.push(item);
       }
       continue;
     }
+    // Plain JSON objects only: boxed primitives, dates, maps and other
+    // non-plain instances are not decoded JSON.
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null) {
+      return false;
+    }
+    if (seen.has(value)) {
+      return false;
+    }
+    seen.add(value);
     for (const item of Object.values(value)) {
       stack.push(item);
     }

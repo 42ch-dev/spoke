@@ -445,12 +445,15 @@ function revisionPaths(
   return [];
 }
 
-type RevisionWork = {
-  value: unknown;
-  paths: readonly RevisionPath[];
-  depth: number;
-  revision: boolean;
-};
+type RevisionWork =
+  | {
+      readonly kind: "visit";
+      readonly value: unknown;
+      readonly paths: readonly RevisionPath[];
+      readonly depth: number;
+      readonly revision: boolean;
+    }
+  | { readonly kind: "leave"; readonly value: object };
 
 function assertRevisionDomain(
   root: unknown,
@@ -458,11 +461,25 @@ function assertRevisionDomain(
 ): void {
   // Iterative so a deeply nested history patch value in a signed payload
   // never exhausts the call stack; arrays stay transparent to depth.
+  // Active-ancestor tracking refuses cycles while acyclic shared references
+  // stay legal (a subtree is released when its "leave" work is reached).
   const stack: RevisionWork[] = [
-    { value: root, paths: rootPaths, depth: 0, revision: false },
+    {
+      kind: "visit",
+      value: root,
+      paths: rootPaths,
+      depth: 0,
+      revision: false,
+    },
   ];
+  const ancestors = new Set<object>();
   while (stack.length > 0) {
-    const { value, paths, depth, revision } = stack.pop()!;
+    const work = stack.pop()!;
+    if (work.kind === "leave") {
+      ancestors.delete(work.value);
+      continue;
+    }
+    const { value, paths, depth, revision } = work;
     if (typeof value === "number") {
       if (
         value >= EXACT_INTEGER_BOUND
@@ -478,13 +495,27 @@ function assertRevisionDomain(
       }
       continue;
     }
-    if (Array.isArray(value)) {
-      for (const element of value) {
-        stack.push({ value: element, paths, depth, revision: false });
-      }
+    if (typeof value !== "object" || value === null) {
       continue;
     }
-    if (typeof value !== "object" || value === null) {
+    if (ancestors.has(value)) {
+      throw new EnvelopeAuthError(
+        "envelope_auth_invalid",
+        "signed object contains a cyclic reference and is not JSON-serializable",
+      );
+    }
+    ancestors.add(value);
+    stack.push({ kind: "leave", value });
+    if (Array.isArray(value)) {
+      for (const element of value) {
+        stack.push({
+          kind: "visit",
+          value: element,
+          paths,
+          depth,
+          revision: false,
+        });
+      }
       continue;
     }
     for (const [key, member] of Object.entries(value)) {
@@ -502,6 +533,7 @@ function assertRevisionDomain(
       }
       if (terminal) {
         stack.push({
+          kind: "visit",
           value: member,
           paths: NO_REVISION_PATHS,
           depth: depth + 1,
@@ -509,6 +541,7 @@ function assertRevisionDomain(
         });
       } else if (continuations.length === 0) {
         stack.push({
+          kind: "visit",
           value: member,
           paths: NO_REVISION_PATHS,
           depth: 0,
@@ -516,6 +549,7 @@ function assertRevisionDomain(
         });
       } else {
         stack.push({
+          kind: "visit",
           value: member,
           paths: continuations,
           depth: depth + 1,

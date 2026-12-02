@@ -1069,6 +1069,55 @@ describe("signed member domain (Rust core/jcs.rs parity)", () => {
     ).resolves.toBeUndefined();
   });
 
+  it("refuses a cyclic signed payload and allows shared acyclic references", async () => {
+    const cyclic: Record<string, unknown> = {
+      from_revision: 1,
+      to_revision: 2,
+    };
+    cyclic.operations = [{ op: "add", path: "/a", value: cyclic }];
+    await expect(
+      authenticateInvokeResponse(
+        EMITTER_SEED,
+        {
+          session_id: SESSION_ID,
+          sequence: 0,
+          request_id: "req-0001",
+          payload: cyclic,
+        },
+        {},
+        "history.revisions.diff",
+      ),
+    ).rejects.toMatchObject({ kind: "envelope_auth_invalid" });
+
+    const shared = [1, 2];
+    const response = await authenticateInvokeResponse(
+      EMITTER_SEED,
+      {
+        session_id: SESSION_ID,
+        sequence: 0,
+        request_id: "req-0001",
+        payload: {
+          from_revision: 1,
+          to_revision: 2,
+          operations: [
+            { op: "add", path: "/a", value: shared },
+            { op: "add", path: "/b", value: shared },
+          ],
+        },
+      },
+      {},
+      "history.revisions.diff",
+    );
+    await expect(
+      verifyInvokeResponseAuth(
+        EMITTER_PUBKEY,
+        response,
+        SESSION_ID,
+        "history.revisions.diff",
+      ),
+    ).resolves.toBeUndefined();
+  });
+
   it("signs an unknown op whose name collides with `Object.prototype` (D-02)", async () => {
     const request = requestInput({
       op: "constructor",

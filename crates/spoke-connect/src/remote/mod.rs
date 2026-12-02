@@ -56,8 +56,8 @@ pub use serve_ports::{
     KnowledgeAdmission, MemoryAdmission, MemoryPortService, RemoteAdoptionService,
     RemoteExtractService, RemoteHistoryService, RemoteKnowledgeFace, RemoteMemoryService,
     RemoteScopedKnowledgeFace, RemoteServePorts, RemoteServePortsComposite,
-    ScopedAdoptionAdmission, ScopedHistoryAdmission, ScopedKnowledgeAdmission, HISTORY_OP_GET,
-    HISTORY_OP_PRUNE, KNOWLEDGE_OP_ADOPT,
+    ScopedAdoptionAdmission, ScopedHistoryAdmission, ScopedKnowledgeAdmission, HISTORY_OP_DIFF,
+    HISTORY_OP_GET, HISTORY_OP_LIST, HISTORY_OP_PRUNE, KNOWLEDGE_OP_ADOPT,
 };
 pub use transport::{
     loopback_transport_pair, LoopbackTransport, LoopbackTransportPair, Transport, TransportError,

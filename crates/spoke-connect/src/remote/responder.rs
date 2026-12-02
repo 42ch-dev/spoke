@@ -38,7 +38,8 @@ use crate::remote::remote_adapter::{
     RemoteErrorKind as ResponderErrorKind, RemoteIdentity, ToolHandler,
 };
 use crate::remote::serve_ports::{
-    exact_revision_u64, schema_versions_in_domain, RemoteServePorts, HISTORY_OP_GET,
+    exact_revision_u64, schema_versions_in_domain, RemoteServePorts, HISTORY_OP_DIFF,
+    HISTORY_OP_GET, HISTORY_OP_LIST,
 };
 use crate::remote::transport::Transport;
 use crate::remote::{
@@ -2125,9 +2126,9 @@ impl ConnectResponder {
     ///
     /// The serve bound matches the `memory.*` ops: a zero budget answers
     /// the plain timeout without invoking the service at all. Past
-    /// invocation the ops split by effect (`HISTORY_OP_GET` is read-only,
-    /// `history.revisions.prune` mutates): an expired budget or a dropped
-    /// result channel on a read answers the plain serve timeout /
+    /// invocation the ops split by effect (get, list and diff are
+    /// read-only, `history.revisions.prune` mutates): an expired budget or
+    /// a dropped result channel on a read answers the plain serve timeout /
     /// internal error, while on a prune it stays
     /// `OUTCOME_UNCERTAIN`/`uncertain` (§14.2/§14.3) — the admitted
     /// mutation may have committed, recoverable through the service's
@@ -2199,7 +2200,7 @@ impl ConnectResponder {
         // budget, it never cancels the provider task, and the dedup store
         // still records the settled outcome for a same-key replay to recover.
         let zero_budget = self.invoke_timeout.is_zero();
-        let is_read = op == HISTORY_OP_GET;
+        let is_read = matches!(op, HISTORY_OP_GET | HISTORY_OP_LIST | HISTORY_OP_DIFF);
         let bounded = if zero_budget {
             None
         } else {

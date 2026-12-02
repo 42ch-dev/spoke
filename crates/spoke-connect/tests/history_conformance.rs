@@ -44,11 +44,14 @@ use spoke_connect::remote::{
     HistoryDedupStore, HistoryPortService, InMemoryHistoryDedupStore,
     KnowledgeAdmission, RemoteAdapter, RemoteAdapterOptions, RemoteHistoryService,
     RemoteIdentity, RemoteKnowledgeFace, RemoteServePorts, RemoteServePortsComposite,
+    HISTORY_OP_DIFF, HISTORY_OP_LIST,
 };
 use spoke_fixture_toy_world::ToyWorldAdapter;
 use spoke_operations::{
-    jcs_sha256_hex, spoke_ok, spoke_reject, BaselinePorts, HistoryPort, KnowledgeEntryPort,
-    ScopedKnowledgePort, SpokeReject, SpokeRejectCode, SpokeResult,
+    decode_history_cursor, diff_json_values, encode_history_cursor, jcs_sha256_hex, spoke_ok,
+    spoke_reject, BaselinePorts, HistoryCursorBinding, HistoryPort, HistoryRevisionDiff,
+    HistoryRevisionList, JsonPatchOp, JsonPatchOperation, KnowledgeEntryPort, ScopedKnowledgePort,
+    SpokeReject, SpokeRejectCode, SpokeResult,
 };
 use spoke_operations::HistoryPruneResult;
 use spoke_schemas::{HostCapabilityManifest, KnowledgeEntry, Principal, RevisionSnapshot, Scope};
@@ -210,6 +213,123 @@ impl HistoryPort for ScriptedHistoryPort {
             return spoke_reject(SpokeRejectCode::NotFound, "no such entity", None);
         };
         entity.prune(keep)
+    }
+
+    async fn list_history_revisions(
+        &self,
+        _principal: &Principal,
+        scope: &Scope,
+        entity_kind: &str,
+        entity_id: &str,
+        limit: u64,
+        cursor: Option<&str>,
+    ) -> SpokeResult<HistoryRevisionList> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.call_log
+            .lock()
+            .expect("call log")
+            .push(format!("list:{entity_kind}:{entity_id}@{limit}"));
+        let binding = HistoryCursorBinding {
+            scope: scope.clone(),
+            entity_kind: entity_kind.to_string(),
+            entity_id: entity_id.to_string(),
+            limit,
+        };
+        let after = match cursor {
+            Some(cursor) => match decode_history_cursor(cursor, &binding) {
+                SpokeResult::Ok(after) => after,
+                SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
+            },
+            None => 0,
+        };
+        let entities = self.entities.lock().expect("entities lock");
+        let Some(entity) = entities.get(&(entity_kind.to_string(), entity_id.to_string())) else {
+            return spoke_reject(SpokeRejectCode::NotFound, "no such entity", None);
+        };
+        let floor = entity.floor_revision();
+        let mut revisions: Vec<u64> = entity
+            .checkpoints
+            .iter()
+            .copied()
+            .filter(|revision| *revision >= floor && *revision > after)
+            .collect();
+        let take = usize::try_from(limit).unwrap_or(usize::MAX);
+        let has_more = revisions.len() > take;
+        revisions.truncate(take);
+        let next_cursor = match (has_more, revisions.last()) {
+            (true, Some(last)) => match encode_history_cursor(&binding, *last) {
+                SpokeResult::Ok(cursor) => Some(cursor),
+                SpokeResult::Reject(_) => None,
+            },
+            _ => None,
+        };
+        spoke_ok(HistoryRevisionList {
+            revisions: revisions
+                .into_iter()
+                .map(|revision| spoke_operations::HistoryRevisionEntry {
+                    revision,
+                    created_at: None,
+                })
+                .collect(),
+            floor_revision: floor,
+            next_cursor,
+        })
+    }
+
+    async fn diff_history_revisions(
+        &self,
+        _principal: &Principal,
+        _scope: &Scope,
+        entity_kind: &str,
+        entity_id: &str,
+        from_revision: u64,
+        to_revision: u64,
+    ) -> SpokeResult<HistoryRevisionDiff> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.call_log
+            .lock()
+            .expect("call log")
+            .push(format!(
+                "diff:{entity_kind}:{entity_id}@{from_revision}..{to_revision}"
+            ));
+        let entities = self.entities.lock().expect("entities lock");
+        let Some(entity) = entities.get(&(entity_kind.to_string(), entity_id.to_string())) else {
+            return spoke_reject(SpokeRejectCode::NotFound, "no such entity", None);
+        };
+        let floor = entity.floor_revision();
+        for revision in [from_revision, to_revision] {
+            if revision < floor {
+                return spoke_reject(
+                    SpokeRejectCode::HistoryTruncated,
+                    "requested revision is below the retained floor",
+                    Some(serde_json::Map::from_iter([(
+                        "floor_revision".into(),
+                        json!(floor),
+                    )])),
+                );
+            }
+            if !entity.checkpoints.iter().any(|checkpoint| *checkpoint >= revision) {
+                return spoke_reject(
+                    SpokeRejectCode::HistoryNotRetained,
+                    "revision cannot be reconstructed from retained checkpoints",
+                    Some(serde_json::Map::from_iter([(
+                        "retention_reason".into(),
+                        Value::String("retention gap above the newest checkpoint".into()),
+                    )])),
+                );
+            }
+        }
+        let mut from = entity.stored_snapshot.clone();
+        from["revision"] = json!(from_revision);
+        from["snapshot"]["revision"] = json!(from_revision);
+        let mut to = entity.stored_snapshot.clone();
+        to["revision"] = json!(to_revision);
+        to["snapshot"]["revision"] = json!(to_revision);
+        spoke_ok(HistoryRevisionDiff {
+            from_revision,
+            to_revision,
+            operations: diff_json_values(&from, &to),
+        })
     }
 }
 
@@ -702,14 +822,18 @@ fn load_scenarios() -> Vec<Scenario> {
     files.sort();
     files
         .into_iter()
-        .map(|path| {
+        .filter_map(|path| {
             let value: Value =
                 serde_json::from_str(&fs::read_to_string(&path).expect("read vector"))
                     .expect("json");
-            Scenario {
+            // Pure-helper vector files (`vectors`, e.g. revision-list/-diff)
+            // are not scenario files; only a file declaring `cases` joins the
+            // corpus.
+            let cases = value.get("cases")?;
+            Some(Scenario {
                 id: value["id"].as_str().expect("scenario id").to_string(),
-                cases: value["cases"].as_array().cloned().unwrap_or_default(),
-            }
+                cases: cases.as_array().cloned().unwrap_or_default(),
+            })
         })
         .collect()
 }
@@ -1013,6 +1137,30 @@ async fn wrong_target_snapshot_is_transport_decode_error() {
                 floor_revision: None,
             })
         }
+
+        async fn list_history_revisions(
+            &self,
+            _principal: &Principal,
+            _scope: &Scope,
+            _kind: &str,
+            _id: &str,
+            _limit: u64,
+            _cursor: Option<&str>,
+        ) -> SpokeResult<HistoryRevisionList> {
+            unreachable!("snapshot-only fixture")
+        }
+
+        async fn diff_history_revisions(
+            &self,
+            _principal: &Principal,
+            _scope: &Scope,
+            _kind: &str,
+            _id: &str,
+            _from_revision: u64,
+            _to_revision: u64,
+        ) -> SpokeResult<HistoryRevisionDiff> {
+            unreachable!("snapshot-only fixture")
+        }
     }
 
     let port: Arc<dyn HistoryPort + Send + Sync> = Arc::new(WrongTargetPort);
@@ -1091,6 +1239,30 @@ async fn signed_prune_carries_the_exact_integer_endpoint() {
                 deleted: keep,
                 floor_revision: Some(ENDPOINT),
             })
+        }
+
+        async fn list_history_revisions(
+            &self,
+            _principal: &Principal,
+            _scope: &Scope,
+            _entity_kind: &str,
+            _entity_id: &str,
+            _limit: u64,
+            _cursor: Option<&str>,
+        ) -> SpokeResult<HistoryRevisionList> {
+            unreachable!("prune-only fixture")
+        }
+
+        async fn diff_history_revisions(
+            &self,
+            _principal: &Principal,
+            _scope: &Scope,
+            _entity_kind: &str,
+            _entity_id: &str,
+            _from_revision: u64,
+            _to_revision: u64,
+        ) -> SpokeResult<HistoryRevisionDiff> {
+            unreachable!("prune-only fixture")
         }
     }
 
@@ -1242,6 +1414,34 @@ async fn expired_serve_budget_is_outcome_uncertain_then_replay_recovers() {
                 .prune_history(principal, scope, kind, id, keep)
                 .await
         }
+
+        async fn list_history_revisions(
+            &self,
+            principal: &Principal,
+            scope: &Scope,
+            kind: &str,
+            id: &str,
+            limit: u64,
+            cursor: Option<&str>,
+        ) -> SpokeResult<HistoryRevisionList> {
+            self.inner
+                .list_history_revisions(principal, scope, kind, id, limit, cursor)
+                .await
+        }
+
+        async fn diff_history_revisions(
+            &self,
+            principal: &Principal,
+            scope: &Scope,
+            kind: &str,
+            id: &str,
+            from_revision: u64,
+            to_revision: u64,
+        ) -> SpokeResult<HistoryRevisionDiff> {
+            self.inner
+                .diff_history_revisions(principal, scope, kind, id, from_revision, to_revision)
+                .await
+        }
     }
 
     let slow: Arc<dyn HistoryPort + Send + Sync> = Arc::new(SlowPrunePort {
@@ -1328,4 +1528,607 @@ async fn tombstones_survive_record_capacity() {
         HistoryDedupLookup::Unseen,
         "a never-recorded key still answers Unseen"
     );
+}
+
+// ── `history.revisions.list` / `history.revisions.diff` ──────────────────
+
+/// One scripted entity at checkpoints `{1, 3, 5}` with revision-stable
+/// content, so list pages and diffs are fully determined by the revision
+/// stamps alone.
+fn seeded_entity(id: &str) -> Value {
+    json!({
+        "entity_kind": "knowledge_entry",
+        "entity_id": id,
+        "checkpoints": [1, 3, 5],
+        "stored_snapshot": {
+            "schema_version": 1,
+            "entity_kind": "knowledge_entry",
+            "entity_id": id,
+            "revision": 1,
+            "snapshot": {
+                "schema_version": 1,
+                "entry_id": id,
+                "entry_type": "note",
+                "canonical_name": "list-diff",
+                "status": "confirmed",
+                "revision": 1,
+                "body": {},
+                "extensions": {}
+            },
+            "extensions": {}
+        }
+    })
+}
+
+fn invalid_input_op(reject: &SpokeReject, op: &str) -> bool {
+    reject.code == SpokeRejectCode::InvalidInput
+        && reject
+            .details
+            .as_ref()
+            .and_then(|details| details.get("op"))
+            .and_then(Value::as_str)
+            == Some(op)
+}
+
+#[tokio::test]
+async fn list_decodes_the_default_limit_and_rejects_out_of_range_limits() {
+    let port = ScriptedHistoryPort::load(&[seeded_entity("ke_1")]);
+    let service = history_service(Arc::clone(&port), None);
+    let base = json!({"entity_kind": "knowledge_entry", "entity_id": "ke_1"});
+
+    let page = match service.invoke("peer-a", HISTORY_OP_LIST, base.clone()).await {
+        SpokeResult::Ok(value) => value,
+        SpokeResult::Reject(reject) => panic!("default list refuses: {reject:?}"),
+    };
+    assert_eq!(
+        page["revisions"],
+        json!([{"revision": 1}, {"revision": 3}, {"revision": 5}])
+    );
+    assert_eq!(page["floor_revision"], json!(0));
+    assert_eq!(page.get("next_cursor"), None);
+    assert_eq!(
+        port.call_log.lock().expect("call log").last().map(String::as_str),
+        Some("list:knowledge_entry:ke_1@100"),
+        "an absent limit resolves to 100 before the port call"
+    );
+
+    for limit in [
+        json!(0),
+        json!(-1),
+        json!(1001),
+        json!(1.5),
+        Value::Null,
+        json!("3"),
+        json!(9_007_199_254_740_992_u64),
+    ] {
+        let mut request = base.clone();
+        request["limit"] = limit.clone();
+        match service.invoke("peer-a", HISTORY_OP_LIST, request).await {
+            SpokeResult::Reject(reject) => {
+                assert!(invalid_input_op(&reject, HISTORY_OP_LIST), "limit {limit}: {reject:?}")
+            }
+            SpokeResult::Ok(value) => panic!("limit {limit} must refuse, served {value}"),
+        }
+    }
+    let mut empty_cursor = base.clone();
+    empty_cursor["cursor"] = json!("");
+    match service.invoke("peer-a", HISTORY_OP_LIST, empty_cursor).await {
+        SpokeResult::Reject(reject) => {
+            assert!(invalid_input_op(&reject, HISTORY_OP_LIST), "{reject:?}")
+        }
+        SpokeResult::Ok(value) => panic!("an empty cursor must refuse, served {value}"),
+    }
+    assert_eq!(port.calls(), 1, "refusals never reach the port");
+}
+
+#[tokio::test]
+async fn list_pages_with_a_cursor_bound_to_the_request() {
+    let port = ScriptedHistoryPort::load(&[seeded_entity("ke_1")]);
+    let service = history_service(Arc::clone(&port), None);
+    let first = match service
+        .invoke(
+            "peer-a",
+            HISTORY_OP_LIST,
+            json!({"entity_kind": "knowledge_entry", "entity_id": "ke_1", "limit": 2}),
+        )
+        .await
+    {
+        SpokeResult::Ok(value) => value,
+        SpokeResult::Reject(reject) => panic!("first page refuses: {reject:?}"),
+    };
+    assert_eq!(first["revisions"], json!([{"revision": 1}, {"revision": 3}]));
+    let cursor = first["next_cursor"]
+        .as_str()
+        .expect("a non-final page carries a cursor")
+        .to_string();
+
+    let second = match service
+        .invoke(
+            "peer-a",
+            HISTORY_OP_LIST,
+            json!({
+                "entity_kind": "knowledge_entry",
+                "entity_id": "ke_1",
+                "limit": 2,
+                "cursor": cursor,
+            }),
+        )
+        .await
+    {
+        SpokeResult::Ok(value) => value,
+        SpokeResult::Reject(reject) => panic!("second page refuses: {reject:?}"),
+    };
+    assert_eq!(second["revisions"], json!([{"revision": 5}]));
+    assert_eq!(second.get("next_cursor"), None);
+    assert_eq!(port.calls(), 2);
+
+    // The cursor binds the resolved limit and the entity.
+    for request in [
+        json!({
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_1",
+            "limit": 3,
+            "cursor": cursor,
+        }),
+        json!({
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_2",
+            "limit": 2,
+            "cursor": cursor,
+        }),
+    ] {
+        match service.invoke("peer-a", HISTORY_OP_LIST, request).await {
+            SpokeResult::Reject(reject) => {
+                assert!(invalid_input_op(&reject, HISTORY_OP_LIST), "{reject:?}")
+            }
+            SpokeResult::Ok(value) => panic!("a misbound cursor must refuse, served {value}"),
+        }
+    }
+    assert_eq!(port.calls(), 2, "cursor refusals run before the port");
+}
+
+#[tokio::test]
+async fn diff_rejects_reversed_ranges_and_passes_ordered_operations() {
+    let port = ScriptedHistoryPort::load(&[seeded_entity("ke_1")]);
+    let service = history_service(Arc::clone(&port), None);
+    let base = json!({
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_1",
+        "from_revision": 2,
+        "to_revision": 5,
+    });
+    let diff = match service.invoke("peer-a", HISTORY_OP_DIFF, base.clone()).await {
+        SpokeResult::Ok(value) => value,
+        SpokeResult::Reject(reject) => panic!("diff refuses: {reject:?}"),
+    };
+    assert_eq!(diff["from_revision"], json!(2));
+    assert_eq!(diff["to_revision"], json!(5));
+    assert_eq!(
+        diff["operations"],
+        json!([
+            {"op": "replace", "path": "/revision", "value": 5},
+            {"op": "replace", "path": "/snapshot/revision", "value": 5},
+        ]),
+        "the provider patch passes through unchanged"
+    );
+
+    let mut reversed = base.clone();
+    reversed["from_revision"] = json!(5);
+    reversed["to_revision"] = json!(2);
+    match service.invoke("peer-a", HISTORY_OP_DIFF, reversed).await {
+        SpokeResult::Reject(reject) => {
+            assert!(invalid_input_op(&reject, HISTORY_OP_DIFF), "{reject:?}")
+        }
+        SpokeResult::Ok(value) => panic!("a reversed range must refuse, served {value}"),
+    }
+    assert_eq!(port.calls(), 1, "the reversed range never reaches the port");
+}
+
+#[tokio::test]
+async fn diff_equal_endpoints_answer_an_empty_patch() {
+    let port = ScriptedHistoryPort::load(&[seeded_entity("ke_1")]);
+    let service = history_service(Arc::clone(&port), None);
+    let diff = match service
+        .invoke(
+            "peer-a",
+            HISTORY_OP_DIFF,
+            json!({
+                "entity_kind": "knowledge_entry",
+                "entity_id": "ke_1",
+                "from_revision": 3,
+                "to_revision": 3,
+            }),
+        )
+        .await
+    {
+        SpokeResult::Ok(value) => value,
+        SpokeResult::Reject(reject) => panic!("equal endpoints refuse: {reject:?}"),
+    };
+    assert_eq!(diff["operations"], json!([]));
+}
+
+/// A provider whose success value must be refused at the serving boundary.
+struct MalformedHistoryPort {
+    list: Option<HistoryRevisionList>,
+    diff: Option<HistoryRevisionDiff>,
+}
+
+#[async_trait]
+impl HistoryPort for MalformedHistoryPort {
+    async fn get_history_snapshot(
+        &self,
+        _principal: &Principal,
+        _scope: &Scope,
+        _kind: &str,
+        _id: &str,
+        _revision: u64,
+    ) -> SpokeResult<RevisionSnapshot> {
+        unreachable!("list/diff-only fixture")
+    }
+
+    async fn prune_history(
+        &self,
+        _principal: &Principal,
+        _scope: &Scope,
+        _kind: &str,
+        _id: &str,
+        _keep: u64,
+    ) -> SpokeResult<HistoryPruneResult> {
+        unreachable!("list/diff-only fixture")
+    }
+
+    async fn list_history_revisions(
+        &self,
+        _principal: &Principal,
+        _scope: &Scope,
+        _kind: &str,
+        _id: &str,
+        _limit: u64,
+        _cursor: Option<&str>,
+    ) -> SpokeResult<HistoryRevisionList> {
+        match &self.list {
+            Some(list) => spoke_ok(list.clone()),
+            None => spoke_reject(SpokeRejectCode::NotFound, "no such entity", None),
+        }
+    }
+
+    async fn diff_history_revisions(
+        &self,
+        _principal: &Principal,
+        _scope: &Scope,
+        _kind: &str,
+        _id: &str,
+        _from_revision: u64,
+        _to_revision: u64,
+    ) -> SpokeResult<HistoryRevisionDiff> {
+        match &self.diff {
+            Some(diff) => spoke_ok(diff.clone()),
+            None => spoke_reject(SpokeRejectCode::NotFound, "no such entity", None),
+        }
+    }
+}
+
+#[tokio::test]
+async fn malformed_provider_page_and_patch_are_transport_errors() {
+    let is_transport = |result: SpokeResult<Value>| match result {
+        SpokeResult::Reject(reject) => {
+            assert_eq!(reject.code, SpokeRejectCode::InternalError, "{reject:?}");
+            reject
+                .details
+                .as_ref()
+                .and_then(|details| details.get("kind"))
+                .and_then(Value::as_str)
+                == Some("transport")
+        }
+        SpokeResult::Ok(value) => panic!("a malformed provider success must refuse, served {value}"),
+    };
+
+    let descending = MalformedHistoryPort {
+        list: Some(HistoryRevisionList {
+            revisions: vec![
+                spoke_operations::HistoryRevisionEntry {
+                    revision: 5,
+                    created_at: None,
+                },
+                spoke_operations::HistoryRevisionEntry {
+                    revision: 2,
+                    created_at: None,
+                },
+            ],
+            floor_revision: 0,
+            next_cursor: None,
+        }),
+        diff: None,
+    };
+    let service = Arc::new(HistoryPortService::new(
+        Arc::new(descending),
+        admission(),
+    ));
+    let served = service
+        .invoke(
+            "peer-a",
+            HISTORY_OP_LIST,
+            json!({"entity_kind": "knowledge_entry", "entity_id": "ke_1", "limit": 2}),
+        )
+        .await;
+    assert!(is_transport(served), "descending revisions");
+
+    for operations in [
+        vec![JsonPatchOperation {
+            op: JsonPatchOp::Remove,
+            path: "/a".to_string(),
+            value: Some(json!(1)),
+        }],
+        vec![JsonPatchOperation {
+            op: JsonPatchOp::Add,
+            path: "/a".to_string(),
+            value: Some(json!(9_007_199_254_740_992_u64)),
+        }],
+    ] {
+        let malformed = MalformedHistoryPort {
+            list: None,
+            diff: Some(HistoryRevisionDiff {
+                from_revision: 2,
+                to_revision: 5,
+                operations,
+            }),
+        };
+        let service = Arc::new(HistoryPortService::new(Arc::new(malformed), admission()));
+        let served = service
+            .invoke(
+                "peer-a",
+                HISTORY_OP_DIFF,
+                json!({
+                    "entity_kind": "knowledge_entry",
+                    "entity_id": "ke_1",
+                    "from_revision": 2,
+                    "to_revision": 5,
+                }),
+            )
+            .await;
+        assert!(is_transport(served));
+    }
+}
+
+#[tokio::test]
+async fn wire_list_and_diff_round_trip_and_capability_gate() {
+    let port = ScriptedHistoryPort::load(&[seeded_entity("ke_1")]);
+    let service: Arc<dyn RemoteHistoryService> = history_service(Arc::clone(&port), None);
+    let host = dial_host(
+        Some(Arc::clone(&service)),
+        &HOST_CAPABILITIES,
+        &CLIENT_CAPABILITIES,
+        None,
+        None,
+        &[],
+    )
+    .await;
+    let client_peer = derive_peer_id_from_ed25519_pubkey(&pubkey_client());
+    let principal = principal(&client_peer);
+    let scope = scope(ADMITTED_SCOPE);
+
+    let page = expect_ok(
+        HistoryPort::list_history_revisions(
+            host.client.as_ref(),
+            &principal,
+            &scope,
+            "knowledge_entry",
+            "ke_1",
+            2,
+            None,
+        )
+        .await,
+    );
+    assert_eq!(
+        page.revisions
+            .iter()
+            .map(|entry| entry.revision)
+            .collect::<Vec<_>>(),
+        vec![1, 3]
+    );
+    let cursor = page.next_cursor.expect("the first page carries a cursor");
+    let second = expect_ok(
+        HistoryPort::list_history_revisions(
+            host.client.as_ref(),
+            &principal,
+            &scope,
+            "knowledge_entry",
+            "ke_1",
+            2,
+            Some(&cursor),
+        )
+        .await,
+    );
+    assert_eq!(
+        second
+            .revisions
+            .iter()
+            .map(|entry| entry.revision)
+            .collect::<Vec<_>>(),
+        vec![5]
+    );
+
+    let diff = expect_ok(
+        HistoryPort::diff_history_revisions(
+            host.client.as_ref(),
+            &principal,
+            &scope,
+            "knowledge_entry",
+            "ke_1",
+            2,
+            5,
+        )
+        .await,
+    );
+    assert_eq!(
+        serde_json::to_value(&diff.operations).expect("operations serialize"),
+        json!([
+            {"op": "replace", "path": "/revision", "value": 5},
+            {"op": "replace", "path": "/snapshot/revision", "value": 5},
+        ])
+    );
+    host.close();
+
+    // Unnegotiated `spoke-history`: the capability gate answers before the
+    // port, mapped client-side to CAPABILITY_PORT_MISSING.
+    let denied = dial_host(
+        Some(service),
+        &HOST_CAPABILITIES,
+        &["spoke-baseline"],
+        None,
+        None,
+        &[],
+    )
+    .await;
+    match HistoryPort::list_history_revisions(
+        denied.client.as_ref(),
+        &principal,
+        &scope,
+        "knowledge_entry",
+        "ke_1",
+        2,
+        None,
+    )
+    .await
+    {
+        SpokeResult::Reject(reject) => {
+            assert_eq!(reject.code, SpokeRejectCode::CapabilityPortMissing);
+            assert_eq!(
+                reject
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.get("wire_code"))
+                    .and_then(Value::as_str),
+                Some("capability_missing")
+            );
+        }
+        SpokeResult::Ok(value) => panic!("an unnegotiated read must refuse, served {value:?}"),
+    }
+    denied.close();
+}
+
+#[tokio::test]
+async fn list_and_diff_serve_budget_is_a_plain_read_timeout() {
+    /// A read provider slower than the responder's serve budget.
+    struct SlowReadPort {
+        inner: Arc<ScriptedHistoryPort>,
+    }
+    #[async_trait]
+    impl HistoryPort for SlowReadPort {
+        async fn get_history_snapshot(
+            &self,
+            principal: &Principal,
+            scope: &Scope,
+            kind: &str,
+            id: &str,
+            revision: u64,
+        ) -> SpokeResult<RevisionSnapshot> {
+            self.inner
+                .get_history_snapshot(principal, scope, kind, id, revision)
+                .await
+        }
+        async fn prune_history(
+            &self,
+            principal: &Principal,
+            scope: &Scope,
+            kind: &str,
+            id: &str,
+            keep: u64,
+        ) -> SpokeResult<HistoryPruneResult> {
+            self.inner
+                .prune_history(principal, scope, kind, id, keep)
+                .await
+        }
+        async fn list_history_revisions(
+            &self,
+            principal: &Principal,
+            scope: &Scope,
+            kind: &str,
+            id: &str,
+            limit: u64,
+            cursor: Option<&str>,
+        ) -> SpokeResult<HistoryRevisionList> {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            self.inner
+                .list_history_revisions(principal, scope, kind, id, limit, cursor)
+                .await
+        }
+        async fn diff_history_revisions(
+            &self,
+            principal: &Principal,
+            scope: &Scope,
+            kind: &str,
+            id: &str,
+            from_revision: u64,
+            to_revision: u64,
+        ) -> SpokeResult<HistoryRevisionDiff> {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            self.inner
+                .diff_history_revisions(principal, scope, kind, id, from_revision, to_revision)
+                .await
+        }
+    }
+
+    let port = ScriptedHistoryPort::load(&[seeded_entity("ke_1")]);
+    let slow: Arc<dyn HistoryPort + Send + Sync> = Arc::new(SlowReadPort {
+        inner: Arc::clone(&port),
+    });
+    let service: Arc<dyn RemoteHistoryService> =
+        Arc::new(HistoryPortService::new(slow, admission()));
+    // Responder serve budget 60ms < the 200ms port call.
+    let host = dial_host(
+        Some(service),
+        &HOST_CAPABILITIES,
+        &CLIENT_CAPABILITIES,
+        Some(60),
+        Some(5000),
+        &[],
+    )
+    .await;
+    let client_peer = derive_peer_id_from_ed25519_pubkey(&pubkey_client());
+    let principal = principal(&client_peer);
+    let scope = scope(ADMITTED_SCOPE);
+    fn assert_read_timeout<T>(result: SpokeResult<T>) {
+        match result {
+            SpokeResult::Reject(reject) => {
+                // A read cannot have committed: plain internal timeout, never
+                // the mutating OUTCOME_UNCERTAIN path.
+                assert_eq!(reject.code, SpokeRejectCode::InternalError, "{reject:?}");
+                assert_eq!(
+                    reject
+                        .details
+                        .as_ref()
+                        .and_then(|details| details.get("kind"))
+                        .and_then(Value::as_str),
+                    Some("timeout")
+                );
+            }
+            SpokeResult::Ok(_) => panic!("an expired read budget must refuse"),
+        }
+    }
+    assert_read_timeout(
+        HistoryPort::list_history_revisions(
+            host.client.as_ref(),
+            &principal,
+            &scope,
+            "knowledge_entry",
+            "ke_1",
+            2,
+            None,
+        )
+        .await,
+    );
+    assert_read_timeout(
+        HistoryPort::diff_history_revisions(
+            host.client.as_ref(),
+            &principal,
+            &scope,
+            "knowledge_entry",
+            "ke_1",
+            1,
+            2,
+        )
+        .await,
+    );
+    host.close();
 }

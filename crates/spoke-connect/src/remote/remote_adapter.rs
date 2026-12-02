@@ -33,9 +33,10 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Map, Value};
 use spoke_operations::{
     from_error_envelope, parse_tool_capability_id, spoke_ok, spoke_reject, to_error_envelope,
-    AdoptionPort, ComputablePort, FindingPort, ForkTimelineQueryPort, HistoryPort,
-    HostManifestPort, KnowledgeEntryPort, KnowledgeQueryPort, MemoryPort, RelationPort,
-    RuleQueryPort, ScopeQueryPort, SpokeReject, SpokeRejectCode, SpokeResult,
+    AdoptionPort, ComputablePort, FindingPort, ForkTimelineQueryPort, HistoryCursorBinding,
+    HistoryPort, HistoryRevisionDiff, HistoryRevisionList, HostManifestPort, KnowledgeEntryPort,
+    KnowledgeQueryPort, MemoryPort, RelationPort, RuleQueryPort, ScopeQueryPort, SpokeReject,
+    SpokeRejectCode, SpokeResult,
 };
 use spoke_schemas::connect::connect_hello::HostCapabilityManifest as ConnectHostCapabilityManifest;
 use spoke_schemas::connect::connect_invoke_request::ConnectInvokeRequest;
@@ -2072,6 +2073,91 @@ impl HistoryPort for RemoteAdapter {
     ) -> SpokeResult<spoke_operations::HistoryPruneResult> {
         self.prune_history(scope, entity_kind, entity_id, keep, None)
             .await
+    }
+
+    async fn list_history_revisions(
+        &self,
+        _principal: &Principal,
+        scope: &Scope,
+        entity_kind: &str,
+        entity_id: &str,
+        limit: u64,
+        cursor: Option<&str>,
+    ) -> SpokeResult<HistoryRevisionList> {
+        let mut request = json!({
+            "entity_kind": entity_kind,
+            "entity_id": entity_id,
+            "limit": limit,
+            "scope": scope,
+        });
+        if let Some(cursor) = cursor {
+            request["cursor"] = json!(cursor);
+        }
+        let payload = match self.invoke_op("history.revisions.list", request).await {
+            Ok(ConnectInvokeResponse::Variant0 { payload, .. }) => payload,
+            Ok(ConnectInvokeResponse::Variant1 { error, .. }) => {
+                return SpokeResult::Reject(map_error_envelope(&error));
+            }
+            Err(error) => return internal_error(error.kind.as_str(), error.message),
+        };
+        // Contract §Connect operations: the page must bind the request's
+        // selectors and resolved limit — a malformed success is a transport
+        // decode error, never `Ok`.
+        let binding = HistoryCursorBinding {
+            scope: scope.clone(),
+            entity_kind: entity_kind.to_string(),
+            entity_id: entity_id.to_string(),
+            limit,
+        };
+        if let SpokeResult::Reject(reject) =
+            crate::remote::serve_ports::validate_history_list(&payload, &binding, limit)
+        {
+            return SpokeResult::Reject(reject);
+        }
+        match serde_json::from_value(payload) {
+            Ok(list) => spoke_ok(list),
+            Err(error) => internal_error(
+                "transport",
+                format!("history.revisions.list response decode failed: {error}"),
+            ),
+        }
+    }
+
+    async fn diff_history_revisions(
+        &self,
+        _principal: &Principal,
+        scope: &Scope,
+        entity_kind: &str,
+        entity_id: &str,
+        from_revision: u64,
+        to_revision: u64,
+    ) -> SpokeResult<HistoryRevisionDiff> {
+        let request = json!({
+            "entity_kind": entity_kind,
+            "entity_id": entity_id,
+            "from_revision": from_revision,
+            "to_revision": to_revision,
+            "scope": scope,
+        });
+        let payload = match self.invoke_op("history.revisions.diff", request).await {
+            Ok(ConnectInvokeResponse::Variant0 { payload, .. }) => payload,
+            Ok(ConnectInvokeResponse::Variant1 { error, .. }) => {
+                return SpokeResult::Reject(map_error_envelope(&error));
+            }
+            Err(error) => return internal_error(error.kind.as_str(), error.message),
+        };
+        if let SpokeResult::Reject(reject) =
+            crate::remote::serve_ports::validate_history_diff(&payload, from_revision, to_revision)
+        {
+            return SpokeResult::Reject(reject);
+        }
+        match serde_json::from_value(payload) {
+            Ok(diff) => spoke_ok(diff),
+            Err(error) => internal_error(
+                "transport",
+                format!("history.revisions.diff response decode failed: {error}"),
+            ),
+        }
     }
 }
 

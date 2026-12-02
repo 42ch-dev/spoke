@@ -59,6 +59,11 @@ pub(crate) type RevisionPath = &'static [&'static str];
 /// `schemas/ops/*-request.schema.json` and the `port.*` payload shapes.
 const REQUEST_REVISION_PATHS: &[(&str, &[RevisionPath])] = &[
     ("history.revisions.get", &[&["payload", "revision"]]),
+    ("history.revisions.list", &[]),
+    (
+        "history.revisions.diff",
+        &[&["payload", "from_revision"], &["payload", "to_revision"]],
+    ),
     ("history.revisions.prune", &[&["payload", "keep"]]),
     ("knowledge.adopt", &[&["payload", "source_revision"]]),
     (
@@ -183,6 +188,20 @@ const RESPONSE_REVISION_PATHS: &[(&str, &[RevisionPath])] = &[
     (
         "history.revisions.prune",
         &[&["payload", "deleted"], &["payload", "floor_revision"]],
+    ),
+    (
+        "history.revisions.list",
+        &[
+            &["payload", "revisions", "revision"],
+            &["payload", "floor_revision"],
+        ],
+    ),
+    (
+        "history.revisions.diff",
+        &[
+            &["payload", "from_revision"],
+            &["payload", "to_revision"],
+        ],
     ),
     (
         "knowledge.adopt",
@@ -634,4 +653,72 @@ where
     let signed = serde_json::to_value(value)?;
     let (paths, extra, served) = revision_paths(&signed, response_op);
     serde_jcs::to_vec(&respell_paths_with(signed, paths, &extra, &served)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The two new history reads own the frozen revision paths: list owns no
+    /// request member, diff owns both endpoints; list owns the entry revisions
+    /// (arrays are transparent) and the floor, diff owns both endpoints.
+    #[test]
+    fn history_list_and_diff_revision_tables_match_the_frozen_contract() {
+        let request = |op: &str| {
+            let (paths, _, _) = revision_paths(&json!({ "op": op }), None);
+            paths
+        };
+        assert_eq!(request("history.revisions.list"), &[] as &[RevisionPath]);
+        assert_eq!(
+            request("history.revisions.diff"),
+            &[
+                &["payload", "from_revision"] as RevisionPath,
+                &["payload", "to_revision"] as RevisionPath,
+            ]
+        );
+
+        let response = |op: &str| {
+            let (paths, _, _) = revision_paths(&json!({ "payload": {} }), Some(op));
+            paths
+        };
+        assert_eq!(
+            response("history.revisions.list"),
+            &[
+                &["payload", "revisions", "revision"] as RevisionPath,
+                &["payload", "floor_revision"] as RevisionPath,
+            ]
+        );
+        assert_eq!(
+            response("history.revisions.diff"),
+            &[
+                &["payload", "from_revision"] as RevisionPath,
+                &["payload", "to_revision"] as RevisionPath,
+            ]
+        );
+    }
+
+    /// Only the owning endpoints take the `2^53` re-spelling; a sibling
+    /// member keeps its own token and domain.
+    #[test]
+    fn history_diff_paths_respell_only_the_owning_endpoints() {
+        let (paths, _, _) = revision_paths(&json!({ "op": "history.revisions.diff" }), None);
+        let respelled = respell_paths(
+            json!({
+                "payload": {
+                    "from_revision": 9_007_199_254_740_992_u64,
+                    "to_revision": 9_007_199_254_740_992_u64,
+                    "note": 9_007_199_254_740_992_u64,
+                }
+            }),
+            paths,
+        )
+        .expect("owning endpoints canonicalize");
+        assert!(respelled["payload"]["from_revision"].is_f64());
+        assert!(respelled["payload"]["to_revision"].is_f64());
+        assert!(
+            respelled["payload"]["note"].is_u64(),
+            "a non-owning member keeps its token"
+        );
+    }
 }

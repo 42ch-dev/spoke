@@ -21,9 +21,10 @@ use spoke_schemas::integers::SCHEMA_VERSION_MAX;
 use std::collections::{HashMap, HashSet};
 
 /// Every Pack the host serves, keyed by the contract's three Pack ids. A host
-/// must state each one, matching the TypeScript `Record`; an empty array is the
-/// explicit opt-out for that Pack.
+/// must state each one and nothing else, matching the TypeScript `Record`; an
+/// empty array is the explicit opt-out for that Pack.
 #[derive(Debug, Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NarrativeDeclaredPacks {
     pub participant: Vec<u64>,
     pub dyadic: Vec<u64>,
@@ -456,6 +457,18 @@ mod tests {
             "declared_packs": { "dyadic": [1], "shared": [1] },
         }));
         assert!(missing.is_err(), "an omitted Pack declaration must not decode");
+
+        let extra: Result<NarrativeValidationContext, _> = serde_json::from_value(json!({
+            "holder_entry_id": "kb_tw_bo",
+            "module": "mental",
+            "declared_packs": {
+                "participant": [1],
+                "dyadic": [1],
+                "shared": [1],
+                "product": [1],
+            },
+        }));
+        assert!(extra.is_err(), "an unknown Pack key must not decode");
     }
 
     #[test]

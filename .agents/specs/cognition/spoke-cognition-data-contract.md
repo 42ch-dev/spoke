@@ -9,7 +9,7 @@ This page documents the landed wire shapes of the `spoke-cognition` family: clos
 
 ## Current state
 
-Authority and rationale: [`2026-11-07-spoke-cognition-family.md`](../../adr/implemented/architecture/2026-11-07-spoke-cognition-family.md). Served-surface behavior: [`spoke-cognition-consumer-contract.md`](spoke-cognition-consumer-contract.md).
+Authority and rationale: [`2026-11-07-spoke-cognition-family.md`](../../adr/implemented/architecture/2026-11-07-spoke-cognition-family.md), [`2026-12-02-cognition-supersession-and-scope.md`](../../adr/implemented/architecture/2026-12-02-cognition-supersession-and-scope.md) and [`2026-12-02-cognition-temporal-cutoff.md`](../../adr/implemented/architecture/2026-12-02-cognition-temporal-cutoff.md). Served-surface behavior: [`spoke-cognition-consumer-contract.md`](spoke-cognition-consumer-contract.md).
 
 ### 1. Common wire notation
 
@@ -223,13 +223,46 @@ interface PerceptionRecord extends AssessmentMembers {
 
 Target carrier/episode identity agrees with `episode`. Partial, misleading, illusory and disbelieved content remain valid; correspondence is separately assessed by optional `metrics.f`.
 
+#### 3.4 Lineage and validity
+
+`modules.cognition.records` and a projection item's `assessments` carry `LineageCognitionRecord`; the Memory `Content.cognition` and retained-record element type stays the closed `CognitionRecord` union and carries none of the members below.
+
+```ts
+interface LineageMembers {
+  supersedes_record_id?: string; // non-empty; names a record_id in the same carrier
+  valid_from?: Timestamp;        // situation-interval start
+  valid_until?: Timestamp;       // situation-interval end
+}
+
+type LineageCognitionRecord =
+  | (BeliefRecord & LineageMembers)
+  | (EpistemicAssessment & LineageMembers)
+  | (PerceptionRecord & LineageMembers);
+```
+
+`supersedes_record_id` names one predecessor, never a list. `valid_from` and `valid_until` narrow when inside the existing `assessment_context` a record applies; they add no second context axis, and `effective_at` keeps its own ordering role. No member named `supersedes_item_key`, `supersedes_fact_id`, `supersedes` or `epistemic_status` exists, and `WorldFactRecord` refuses all three members.
+
+Record-level validation checks the members' shape only: one non-empty predecessor id, two strict timestamps, and `valid_from <= valid_until` (equal bounds accept, an inverted interval rejects). Relations need the whole carrier, so `validateCognitionModule` / `validate_cognition_module` decides module shape and record placement first, then reports the first lineage failure in supplied `records` order:
+
+| Reason | Rejection condition |
+|---|---|
+| `lineage_member` | `supersedes_record_id` is not one non-empty string, or a bound fails the strict timestamp grammar |
+| `lineage_interval_order` | `valid_from > valid_until` |
+| `lineage_predecessor_missing` | `supersedes_record_id` names no record of the same carrier under the same `holder`; a predecessor on another holder entry is reported here |
+| `lineage_target_mismatch` | The predecessor differs in `target.carrier`, `target.kind`, `target.target_id`, `assessment_context.context_id` or `assessment_context.fork_id` |
+| `lineage_cycle` | Following `supersedes_record_id` from a record reaches itself or a record already on the path |
+
+`field` is `records[<index>].<member>` and a reject carries `details: {reason, field}`. A malformed lineage member or an inverted interval is named even though the record would otherwise pass shape; a carrier that fails non-lineage shape reports no lineage relation at all. `record_id` is carrier-local, so lineage is validated inside one carrier and never across entries. Two successors may supersede the same predecessor.
+
+Lineage is a reference, not a mutation: writing a successor never edits the predecessor's stored bytes, attribution, `q` or view. Supersession hides nothing — no filter excludes a superseded record, no projection prefers a successor, and no helper walks a chain or evaluates whether an interval is in force at a moment. Current-view selection stays the injected product policy, which may read the members. The Memory placement rejects them, because a recorded capture is immutable and a reassessment appends a separately identified record.
+
 ### 4. Authority, WorldFact, observation and temporal derivatives
 
 #### 4.1 KnowledgeEntry modules
 
 ```ts
 interface CognitionModule {
-  records: CognitionRecord[];
+  records: LineageCognitionRecord[];
   world_facts: WorldFactRecord[];
   extensions: ExtensionMap;
 }
@@ -329,6 +362,7 @@ interface CognitionFilter {
   content_type?: CategoricalPredicate<BeliefContentType>;
   source?: CategoricalPredicate<BeliefSource>;
   belief_context?: CategoricalPredicate<BeliefContext>;
+  effective_at?: { max: Timestamp };  // inclusive bound; requires an exact context_id
 }
 
 type CognitionSelection =
@@ -336,7 +370,9 @@ type CognitionSelection =
   | { view: "recorded_at"; filter: CognitionFilter };
 ```
 
-All predicates AND on one record with the same holder/target/context. Reference comparisons use the complete tuple. `q` bounds are inclusive over declared `q.value`, including uncalibrated values. The core grammar has no OR, text similarity, ranking, default cutoff, optional-metric filter or implicit source/calibration/criterion constraint.
+All predicates AND on one record with the same holder/target/context. Reference comparisons use the complete tuple. `q` bounds are inclusive over declared `q.value`, including uncalibrated values. The core grammar has no OR, text similarity, ranking, implicit default cutoff, optional-metric filter or implicit source/calibration/criterion constraint.
+
+`effective_at.max` is an inclusive upper bound conjoined with every other predicate on the same record. It requires an explicit `assessment_context.context_id`; the omitted-`fork_id` wildcard is unchanged and no fork is required. A filter that carries the bound without an exact `context_id` rejects the whole request — `invalid_input`, `details.reason = "unsupported_cognition_requirement"`, `details.field = "effective_at"` — and a malformed bound rejects at `effective_at.max`; neither is silently ignored or narrowed away. The member has no default and no lower-bound sibling. The bound is compared as a typed instant, not as a string: offset and `Z` spellings, leap second and the following minute, and padded or truncated fractions compare by instant order; a bound is not re-judged by the raw wire grammar after it decodes, so a four-digit raw year whose UTC year is larger is accepted as supplied. On `current` the bound applies before the injected policy, so a policy sees only records at or before it; on `recorded_at` it applies to each `Content.cognition` entry like every other predicate.
 
 `assessment_context.context_id` is exact. Omitted `fork_id` is a wildcard over forked and no-fork contexts; `{eq: fork}` selects one fork and `{absent: true}` selects exactly the no-fork identity. The `eq` and `absent` arms are mutually exclusive. For optional categorical fields, `{eq}` excludes a missing field and `{absent:true}` matches only explicit absence. Required fields cannot use `absent`.
 
@@ -354,7 +390,7 @@ interface CognitionProjectionItem {
   target: CognitionTarget;
   assessment_context: CognitionContext;
   presence: "assessed" | "no_record";
-  assessments: CognitionRecord[];
+  assessments: LineageCognitionRecord[];
   selection?: {
     policy: SelectionPolicyIdentity;
     input_record_ids: string[];
@@ -373,13 +409,13 @@ Every item carries its own source `assessment_context`; there is no projection-g
 
 For current assessed items, `selection` is required and identifies the explicitly injected product policy; `selected_record_id` must be one of `input_record_ids`. All attributed disagreements remain in `assessments`. Recorded-at-time projection has no current selection. The protocol supplies no policy algorithm. One item stays self-consistent: every assessment carries the item's holder, target identity and assessment context, `input_record_ids` name exactly that item's assessments, and `selected_record_id` names one of them. `record_id` stays carrier-local, so two separate carriers may each contribute the same `record_id` to one item; ids are never compared across items or carriers.
 
-A filter exactly addresses a source key only when it supplies the complete holder and target identities, `assessment_context.context_id`, and an explicit fork predicate. Before optional `category`, `state`, `q`, `order` or Belief-dimension predicates, the authorized source is checked for the selected `view` and complete key. If absent, exactly one `no_record` item carries the addressed holder/target/context, `assessments: []` and no `selection`. If any source record exists, `no_record` is never emitted even when optional predicates exclude every record; the result is then an empty projection for that key. Wildcard or partially addressed empty results are always `items: []`. Emitted `no_record` items follow assessed items.
+A filter exactly addresses a source key only when it supplies the complete holder and target identities, `assessment_context.context_id`, and an explicit fork predicate. Before optional `category`, `state`, `q`, `order`, `effective_at` or Belief-dimension predicates, the authorized source is checked for the selected `view` and complete key. If absent, exactly one `no_record` item carries the addressed holder/target/context, `assessments: []` and no `selection`. If any source record exists, `no_record` is never emitted even when optional predicates exclude every record — a record excluded only by the cutoff bound still suppresses it; the result is then an empty projection for that key. Wildcard or partially addressed empty results are always `items: []`. Emitted `no_record` items follow assessed items.
 
 ### 6. Memory content and lifecycle
 
 #### 6.1 Recorded-at-time carrier and Content states
 
-`Content` has optional `cognition?: CognitionRecord[]`, with every entry `view = "recorded_at"`. Three wire states are distinct: absent, explicitly present `[]`, and non-empty. In the in-process TypeScript API a key present with value `undefined` is the absent state, as for every other optional member. Explicit `null` is invalid. Present `[]` is preserved and included in byte accounting, but is not cognition substance for classification and cannot keep a contentless candidate alive. Placement alone never converts raw material into completed cognition.
+`Content` has optional `cognition?: CognitionRecord[]`, with every entry `view = "recorded_at"` and no lineage member. Three wire states are distinct: absent, explicitly present `[]`, and non-empty. In the in-process TypeScript API a key present with value `undefined` is the absent state, as for every other optional member. Explicit `null` is invalid. Present `[]` is preserved and included in byte accounting, but is not cognition substance for classification and cannot keep a contentless candidate alive. Placement alone never converts raw material into completed cognition.
 
 Updates preserve original holder, assessor, criterion/policy, basis/evidence, context, `effective_at` and `assessed_at`. Reassessment appends a separately identified and attributed recorded-at-time assessment; it neither rewrites retained attribution nor mutates/synchronizes holder-side current authority.
 
@@ -420,13 +456,13 @@ For fixed principal, space, subject, selection, provenance filter, cognition fil
 2. Apply the cognition filter to each record's entries. One entry must satisfy the entire conjunction; entries never jointly satisfy different conjuncts.
 3. The resulting single authorized filtered source set feeds counts, list pages, recall and reflection. Only then apply provider ranking/tie-break, cursor offset, item limits and byte budgets.
 4. `total_authorized` counts this eligible set; returned pages/recall may be bounded subsets.
-5. Cursor identity binds canonical cognition filter with existing principal/space/subject/selection/filter/snapshot/policy identity. Selection-affecting changes invalidate reuse with `CURSOR_INVALID`; unchanged pinned pages are stable and non-overlapping.
-6. `ReflectionBasis` includes `cognition_filter`, `engine_policy_version`, provenance `filter`, `profile_revisions`, `selection` and sorted source `{record_id, revision}` entries. `source_set_digest` remains id+revision; `state_digest` changes when filter or source set changes. Content revision already changes the basis; no content-byte hash is added.
+5. Cursor identity binds the cognition filter — including `effective_at.max` — with existing principal/space/subject/selection/filter/snapshot/policy identity. The bound joins the identity exactly as supplied: identity preserves the typed spelling instead of normalizing it, so two offset-equivalent spellings of one instant are two identities. A changed predicate, bound or bound spelling invalidates reuse with `CURSOR_INVALID`; unchanged pinned pages are stable and non-overlapping.
+6. `ReflectionBasis` includes `cognition_filter`, `engine_policy_version`, provenance `filter`, `profile_revisions`, `selection` and sorted source `{record_id, revision}` entries. The pinned filter is a typed carrier value whose cutoff keeps the supplied spelling, and an absent member is never synthesized: a filter without `effective_at` serializes byte-identically to a filter that never carried the member, while a present bound changes `state_digest` without normalizing its spelling. A reflection pinned under one spelling is not listed under an offset-equivalent spelling. `source_set_digest` remains id+revision; `state_digest` changes when filter or source set changes. Content revision already changes the basis; no content-byte hash is added.
 7. If the first ranked eligible record exceeds `max_bytes`, return that whole record, set `overflow_record_id` and mark truncation under existing rules; never drop it or substitute a lower-ranked record.
 
 ### 8. Pure validation and helper boundary
 
-Pure validators enforce required/variant fields, closed/open keys, enum/range/timestamp rules, namespaces, target/order consistency, basis, assertion/metric compatibility, view/placement, filter grammar, projection trace and Memory recorded-at-time shape. Selection helpers evaluate supplied records only. They never resolve references, judge evidence sufficiency, calculate probabilities, merge disagreements, replay deltas, negotiate capabilities, rank/retrieve, access storage or perform network calls.
+Pure validators enforce required/variant fields, closed/open keys, enum/range/timestamp rules, namespaces, target/order consistency, basis, assertion/metric compatibility, view/placement, lineage shape, filter grammar, projection trace and Memory recorded-at-time shape. `validateCognitionModule` / `validate_cognition_module` decides shape and placement before the module lineage relation pass; TypeScript additionally exposes that relation pass as `cognitionModuleProblem(value)`, which returns the first `{reason, field}` or `undefined`. Selection helpers evaluate supplied records only. They never resolve references, judge evidence sufficiency, calculate probabilities, merge disagreements, replay deltas, evaluate validity intervals, walk lineage chains, negotiate capabilities, rank/retrieve, access storage or perform network calls.
 
 The family includes only the validators, predicates, projection and carrier-integration helpers required by these consumers. It adds no delta application, cognition ordering, merge, scoring, retrieval or Finding-checker helper family.
 
@@ -436,6 +472,8 @@ The family includes only the validators, predicates, projection and carrier-inte
 - `q` is mandatory for every Belief, epistemic and Perception record; its assertion together with the enclosing holder, target, assessor, basis, context, criterion, times and view forms the estimand identity, and `q` never means world truth.
 - A metric key exists only when its distinct estimate exists: Belief permits `b`/`r`, Perception `p`/`f`/`r`, epistemic permits `k`/`r`; duplicate same-estimand and category-incompatible metrics reject, and no arithmetic, complement, independence, cutoff or calibration is inferred across metrics.
 - `view = "current"` is valid only in holder-side current input/authority, `view = "recorded_at"` is required in Memory and valid for explicitly supplied historical input; a repeated `record_id` rejects within `modules.cognition.records` and within one `Content.cognition` array, and ids are never compared across carriers.
+- `modules.cognition.records` and projection `assessments` carry `LineageCognitionRecord` with the optional `supersedes_record_id`, `valid_from` and `valid_until` members; the root `CognitionRecord`, `WorldFactRecord` and `Content.cognition` carry none of them, a predecessor must exist in the same carrier under the same holder with the same target identity and assessment context, and no filter, projection or helper walks a chain or evaluates an interval.
+- `effective_at.max` is an inclusive upper bound that requires an exact `assessment_context.context_id`: without it the whole request rejects as an unsupported cognition requirement at `effective_at`, a malformed bound rejects at `effective_at.max`, and cursor and reflection identity preserve the supplied spelling instead of normalizing it.
 - WorldFact records live on the designated world-state entry with `holder.kind = "world"` and `order = 0`; they carry no `q`, `metrics`, assessor or assessment basis.
 - Unknown predicates, known-but-unimplemented views/dimensions/metric filters and unavailable source views reject the whole request with `invalid_input` and `details.reason = "unsupported_cognition_requirement"`; absent optional fields, absent observation metadata and no matching records are ordinary missing data instead.
 - A `no_record` item is emitted only for an exactly addressed holder/target/context key whose authorized selected view holds no source record before optional predicates; every projection item carries its own source context and wildcard or partially addressed empty results are always `items: []`.
@@ -447,13 +485,16 @@ The family includes only the validators, predicates, projection and carrier-inte
 - Carriers: `schemas/data/{knowledge-entry,mind-state,assemble-packet,memory-candidate,retained-record,reflection,memory-export-bundle}.schema.json`, the shared `Scope` in `schemas/common/common.schema.json`, and the five Memory query-request schemas under `schemas/ops/`.
 - Generated declarations: `packages/spoke-schemas/src/generated/data/cognition.ts`, `crates/spoke-schemas/src/generated/data/cognition.rs`; `CognitionProjection` and `CognitionProjectionItem` belong to the generated MindState, AssemblePacket and assemble-response carrier modules, not to `cognition.ts`/`cognition.rs`.
 - Validators and selection predicates: `packages/spoke-operations/src/cognition/{validate,select}.ts`, `crates/spoke-operations/src/cognition.rs`.
-- Decision record: `.agents/adr/implemented/architecture/2026-11-07-spoke-cognition-family.md`.
+- Instant identity and ordering: `packages/spoke-operations/src/timestamp.ts` (`parseStrictInstant`, `compareStrictInstants`), `crates/spoke-schemas/src/timestamp.rs` (`parse_strict`, `compare_strict`, `CognitionTimestamp`).
+- Decision records: `.agents/adr/implemented/architecture/2026-11-07-spoke-cognition-family.md` (family and authority), `2026-12-02-cognition-supersession-and-scope.md` (lineage and validity), `2026-12-02-cognition-temporal-cutoff.md` (`effective_at` cutoff).
 
 ## Change obligations
 
 - Change a cognition field, enum, closed/open key boundary or timestamp rule → `schemas/data/cognition.schema.json` and §1–§3 of this page in the same PR, then regenerate both packages (`pnpm run verify-codegen`).
 - Carry cognition on a new carrier, or change an existing carrier member → name the carrier in §4 here and update the generated declarations; generated output is never hand-edited.
+- Change the lineage members or their relation rules → §3.4 here, the `WithLineage` schema definitions, `cognitionModuleProblem` / the Rust module lineage pass, and the shared vectors in `fixtures/cognition/validator-vectors.json` in the same PR.
 - Change the filter grammar, projection grouping or `no_record` rule → §5 here plus `cognition/select.ts` and `cognition.rs`, and the affected served-surface row in the consumer contract.
+- Change the cutoff grammar, its context requirement or instant comparison → §5.1 and §7 here plus `timestamp.ts` / `timestamp.rs`, the shared `fixtures/timestamp-parity-cases.json` vectors and the shared selection vectors in `fixtures/cognition/`. A change to the typed carrier spelling preservation also touches the codegen cutoff rewrite and the Memory cursor and reflection basis.
 - Change Memory content states, reference translation or byte accounting → §6 here plus §6 and §9 of the memory page and the transfer helpers under `spoke-operations/src/memory/`.
 - Change cursor identity, the authorized source set or the reflection basis → §7 here plus anchors `MEM-R026` and `MEM-R013` in the memory page.
 - Change a validator's accepted shape → §8 here and the matching tests in `packages/spoke-operations/src/cognition/validate.test.ts`.

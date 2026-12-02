@@ -226,6 +226,37 @@
       "decode": "reject"
     },
     {
+      "id": "after-endpoint-2^53",
+      "what": "cursor position at the inclusive 2^53 endpoint encodes and decodes canonically",
+      "binding": {
+        "scope": {
+          "scope_id": "world_a"
+        },
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_mira",
+        "limit": 2
+      },
+      "after": 9007199254740992,
+      "encode": "accept",
+      "cursor": "h1.{\"after\":9007199254740992,\"entity_id\":\"ke_mira\",\"entity_kind\":\"knowledge_entry\",\"limit\":2,\"scope\":{\"scope_id\":\"world_a\"},\"v\":1}",
+      "decode": "accept"
+    },
+    {
+      "id": "after-past-endpoint",
+      "what": "cursor position above 2^53 refuses",
+      "binding": {
+        "scope": {
+          "scope_id": "world_a"
+        },
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_mira",
+        "limit": 2
+      },
+      "after": 9007199254740993,
+      "cursor": "h1.{\"after\":9007199254740993,\"entity_id\":\"ke_mira\",\"entity_kind\":\"knowledge_entry\",\"limit\":2,\"scope\":{\"scope_id\":\"world_a\"},\"v\":1}",
+      "decode": "reject"
+    },
+    {
       "id": "byte-cap-exact",
       "what": "cursor of exactly 4096 UTF-8 bytes is accepted",
       "binding": {
@@ -539,6 +570,28 @@
         "entity_id": "ke_page",
         "limit": 3,
         "cursor": "h1.{\"after\":3,\"entity_id\":\"ke_page\",\"entity_kind\":\"knowledge_entry\",\"limit\":2,\"scope\":{\"extensions\":{},\"scope_id\":\"spc_history\"},\"v\":1}"
+      },
+      "expect": {
+        "error_code": "INVALID_INPUT",
+        "details": {
+          "op": "history.revisions.list"
+        },
+        "provider_calls": 0
+      }
+    },
+    {
+      "id": "list-positional-scope-invalid-input",
+      "invariant": "§Proposal (scope) — a present scope is a JSON object",
+      "surface": "service",
+      "outcome": "identical",
+      "what": "a positional scope sequence answers INVALID_INPUT before the port",
+      "input": {},
+      "op": "history.revisions.list",
+      "request": {
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_page",
+        "limit": 2,
+        "scope": [null, [], [], null, null, "spc_history", null, [], null, null]
       },
       "expect": {
         "error_code": "INVALID_INPUT",

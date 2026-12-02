@@ -535,7 +535,7 @@ pub(crate) fn respell_paths(
     value: Value,
     paths: &[RevisionPath],
 ) -> Result<Value, serde_json::Error> {
-    respell_paths_with(value, paths, &[], &[])
+    respell_paths_with(value, paths, &[], &[], None)
 }
 
 /// The owning path sets of one object level: the root-relative sets plus the
@@ -545,16 +545,39 @@ struct Owners<'a> {
     paths: &'a [RevisionPath],
     extra: &'a [RevisionPath],
     served: &'a [RevisionPath],
+    /// The subtree is one diff response's `payload.operations` array.
+    patch_operations: bool,
+}
+
+/// The one non-revision owner a signed diff response adds: the patch value a
+/// complete stored-entity diff emits at `/revision` when the target revision
+/// is the `2^53` endpoint (owner decision D17).
+const DIFF_OPERATIONS_PATH: RevisionPath = &["payload", "operations"];
+
+/// Whether `value` is the scalar `2^53` endpoint in any numeric spelling.
+/// Integer tokens are compared exactly (`2^53 + 1` is not the endpoint) and
+/// floats by their exact `f64` identity.
+fn is_endpoint_value(value: &Value) -> bool {
+    match value {
+        Value::Number(number) => match number.as_u64() {
+            Some(integer) => integer == EXACT_INTEGER_BOUND,
+            None => number.as_f64() == Some(EXACT_INTEGER_BOUND as f64),
+        },
+        _ => false,
+    }
 }
 
 /// [`respell_paths`] over one direction-wide set plus the op-scoped paths a
 /// response owns; the extra paths only apply at the root of `value`. Served
 /// tails only apply inside the reverse-invoke wrapper `payload.result`.
+/// `diff_to_revision` names the target of a signed diff response so the one
+/// `/revision` endpoint patch value is admitted.
 fn respell_paths_with(
     value: Value,
     paths: &[RevisionPath],
     extra: &[RevisionPath],
     served: &[RevisionPath],
+    diff_to_revision: Option<u64>,
 ) -> Result<Value, serde_json::Error> {
     fn walk(
         value: Value,
@@ -562,6 +585,7 @@ fn respell_paths_with(
         depth: usize,
         revision: bool,
         in_payload: bool,
+        diff_to_revision: Option<u64>,
     ) -> Result<Value, serde_json::Error> {
         match value {
             Value::Number(number) => {
@@ -577,12 +601,40 @@ fn respell_paths_with(
             // are not wire members.
             Value::Array(items) => items
                 .into_iter()
-                .map(|item| walk(item, owners, depth, false, false))
+                .map(|item| walk(item, owners, depth, false, false, diff_to_revision))
                 .collect::<Result<Vec<_>, _>>()
                 .map(Value::Array),
             Value::Object(members) => {
+                // A diff operation at `/revision` may carry the target
+                // endpoint as its value; that one member is revision-owned,
+                // every other patch value keeps the generic bound.
+                let endpoint_value = owners.patch_operations
+                    && diff_to_revision == Some(EXACT_INTEGER_BOUND)
+                    && members
+                        .get("op")
+                        .and_then(Value::as_str)
+                        .is_some_and(|op| matches!(op, "add" | "replace"))
+                    && members.get("path").and_then(Value::as_str) == Some("/revision")
+                    && members.get("value").is_some_and(is_endpoint_value);
                 let mut walked = Vec::with_capacity(members.len());
                 for (key, member) in members {
+                    if endpoint_value && key == "value" {
+                        let member = walk(
+                            member,
+                            Owners {
+                                paths: &[],
+                                extra: &[],
+                                served: &[],
+                                patch_operations: false,
+                            },
+                            depth + 1,
+                            true,
+                            false,
+                            diff_to_revision,
+                        )?;
+                        walked.push((key, member));
+                        continue;
+                    }
                     // Carry only the paths whose prefix already matched, so a
                     // sibling path never supplies this member's component.
                     let mut continuations: Vec<RevisionPath> = Vec::new();
@@ -624,15 +676,38 @@ fn respell_paths_with(
                     } else {
                         &served_continuations
                     };
+                    let operations_entry = diff_to_revision.is_some()
+                        && DIFF_OPERATIONS_PATH.len() == depth + 1
+                        && matches!(DIFF_OPERATIONS_PATH.get(depth), Some(component) if *component == key.as_str());
                     // A member no path owns keeps no path state, but its own
                     // subtree still faces the endpoint refusal.
-                    let member = if terminal {
+                    let member = if operations_entry {
                         walk(
                             member,
-                            Owners { paths: &[], extra: &[], served: &[] },
+                            Owners {
+                                paths: &[],
+                                extra: &[],
+                                served: &[],
+                                patch_operations: true,
+                            },
+                            depth + 1,
+                            false,
+                            false,
+                            diff_to_revision,
+                        )?
+                    } else if terminal {
+                        walk(
+                            member,
+                            Owners {
+                                paths: &[],
+                                extra: &[],
+                                served: &[],
+                                patch_operations: false,
+                            },
                             depth + 1,
                             true,
                             false,
+                            diff_to_revision,
                         )?
                     } else {
                         walk(
@@ -641,10 +716,12 @@ fn respell_paths_with(
                                 paths: &continuations,
                                 extra: &[],
                                 served: child_served,
+                                patch_operations: false,
                             },
                             depth + 1,
                             false,
                             payload_entry,
+                            diff_to_revision,
                         )?
                     };
                     walked.push((key, member));
@@ -654,7 +731,19 @@ fn respell_paths_with(
             other => Ok(other),
         }
     }
-    walk(value, Owners { paths, extra, served }, 0, false, false)
+    walk(
+        value,
+        Owners {
+            paths,
+            extra,
+            served,
+            patch_operations: false,
+        },
+        0,
+        false,
+        false,
+        diff_to_revision,
+    )
 }
 
 /// JCS-canonical UTF-8 bytes with the `±2^53` revision endpoint re-spelling
@@ -684,7 +773,19 @@ where
 {
     let signed = serde_json::to_value(value)?;
     let (paths, extra, served) = revision_paths(&signed, response_op);
-    serde_jcs::to_vec(&respell_paths_with(signed, paths, &extra, &served)?)
+    // A diff response's `/revision` patch value may be the requested target
+    // endpoint (owner decision D17); every other response op owns no such
+    // exception.
+    let diff_to_revision = (response_op == Some("history.revisions.diff"))
+        .then(|| signed.pointer("/payload/to_revision").and_then(Value::as_u64))
+        .flatten();
+    serde_jcs::to_vec(&respell_paths_with(
+        signed,
+        paths,
+        &extra,
+        &served,
+        diff_to_revision,
+    )?)
 }
 
 #[cfg(test)]
@@ -779,6 +880,30 @@ mod tests {
             Some("history.revisions.diff"),
         )
         .is_ok());
+        // Owner decision D17: the complete stored-entity diff carries the
+        // endpoint at `/revision` only.
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "from_revision": ENDPOINT - 1,
+                    "to_revision": ENDPOINT,
+                    "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT}],
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_ok());
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "from_revision": ENDPOINT - 1,
+                    "to_revision": ENDPOINT,
+                    "operations": [{"op": "replace", "path": "/other", "value": ENDPOINT}],
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_err());
         // A patch value is opaque: the endpoint is out of the generic domain.
         assert!(signed(
             &json!({

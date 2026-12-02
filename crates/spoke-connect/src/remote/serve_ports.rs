@@ -638,6 +638,16 @@ fn decode_history_scope(op: &str, scope: Option<Value>) -> SpokeResult<Option<Sc
     let Some(scope) = scope else {
         return spoke_ok(None);
     };
+    // A present scope must be a JSON object: the derived `Scope` decoder also
+    // accepts positional sequences, which would slip past the responder's
+    // object-based cognition gate (QC2-01).
+    if !scope.is_object() {
+        return spoke_reject(
+            SpokeRejectCode::InvalidInput,
+            format!("invalid {op} payload: scope must be an object"),
+            history_input_details(op),
+        );
+    }
     match serde_json::from_value(scope) {
         Ok(scope) => spoke_ok(Some(scope)),
         Err(error) => spoke_reject(
@@ -1137,14 +1147,38 @@ pub(crate) fn validate_history_prune_success(value: &Value) -> SpokeResult<()> {
 /// adoption/prune exact-integer policy, which keeps its endpoint exceptions.
 const PATCH_VALUE_EXACT_BOUND: u64 = (1 << 53) - 1;
 
+/// Deepest container nesting an interoperable patch `value` may carry
+/// (TypeScript `PATCH_VALUE_MAX_DEPTH`); the signed envelope's framing is
+/// recursive, so the success gates refuse anything deeper before signing.
+const PATCH_VALUE_MAX_DEPTH: usize = 128;
+
+/// Whether `value` is the scalar inclusive endpoint (`2^53`) in any numeric
+/// spelling. A complete stored-entity diff from `2^53 - 1` to `2^53` carries
+/// exactly this value at `/revision` (owner decision D17).
+fn is_patch_value_endpoint(value: &Value) -> bool {
+    let Value::Number(number) = value else {
+        return false;
+    };
+    match number.as_u64() {
+        Some(integer) => integer == ADOPT_EXACT_INTEGER_BOUND,
+        None => number.as_f64() == Some(ADOPT_EXACT_INTEGER_BOUND as f64),
+    }
+}
+
 /// Stack-safe check over one patch `value`: every number that carries an
 /// integral identity — integer token or integral float, at any depth — must
-/// sit inside `±(2^53 - 1)`. Integral floats such as `1e20` carry one, so the
+/// sit inside `±(2^53 - 1)`, and container nesting must stay within
+/// [`PATCH_VALUE_MAX_DEPTH`]. Integral floats such as `1e20` carry one, so the
 /// value-based rule refuses them exactly as both stacks must. Iterative so a
 /// deeply nested provider value cannot exhaust the call stack.
-fn patch_value_within_exact_range(root: &Value) -> bool {
-    let mut stack = vec![root];
-    while let Some(value) = stack.pop() {
+/// `allow_revision_endpoint` admits the scalar endpoint at the diff
+/// `/revision` owner.
+fn patch_value_within_exact_range(root: &Value, allow_revision_endpoint: bool) -> bool {
+    if allow_revision_endpoint && is_patch_value_endpoint(root) {
+        return true;
+    }
+    let mut stack = vec![(root, 1usize)];
+    while let Some((value, depth)) = stack.pop() {
         match value {
             Value::Number(number) => {
                 let integral_magnitude = if let Some(integer) = number.as_u64() {
@@ -1163,8 +1197,18 @@ fn patch_value_within_exact_range(root: &Value) -> bool {
                     return false;
                 }
             }
-            Value::Array(items) => stack.extend(items.iter()),
-            Value::Object(members) => stack.extend(members.values()),
+            Value::Array(items) => {
+                if depth > PATCH_VALUE_MAX_DEPTH {
+                    return false;
+                }
+                stack.extend(items.iter().map(|item| (item, depth + 1)));
+            }
+            Value::Object(members) => {
+                if depth > PATCH_VALUE_MAX_DEPTH {
+                    return false;
+                }
+                stack.extend(members.values().map(|member| (member, depth + 1)));
+            }
             Value::Null | Value::Bool(_) | Value::String(_) => {}
         }
     }
@@ -1244,12 +1288,15 @@ fn is_json_pointer(path: &str) -> bool {
 /// are ascending revision integers at or above the floor, at most `limit`
 /// entries, `created_at` inside the schema string cap, and a present
 /// `next_cursor` that decodes against `binding` and names the last returned
-/// revision. Absence of `next_cursor` on a non-final page is a provider
-/// truthfulness obligation, not checked.
+/// revision. `after` is the decoded input position: a continuation page must
+/// carry only revisions strictly above it, so a provider that ignores its
+/// cursor cannot replay a page. Absence of `next_cursor` on a non-final page
+/// is a provider truthfulness obligation, not checked.
 pub(crate) fn validate_history_list(
     value: &Value,
     binding: &HistoryCursorBinding,
     limit: u64,
+    after: Option<u64>,
 ) -> SpokeResult<()> {
     let Some(object) = value.as_object() else {
         return history_transport_reject(
@@ -1299,9 +1346,12 @@ pub(crate) fn validate_history_list(
                 "malformed history.revisions.list success value: entry revision must be a revision integer",
             );
         };
-        if revision < floor_revision || previous.is_some_and(|previous| revision <= previous) {
+        if revision < floor_revision
+            || previous.is_some_and(|previous| revision <= previous)
+            || after.is_some_and(|after| revision <= after)
+        {
             return history_transport_reject(
-                "malformed history.revisions.list success value: revisions must be ascending and at or above the floor",
+                "malformed history.revisions.list success value: revisions must be ascending, at or above the floor, and above the request cursor",
             );
         }
         match entry.get("created_at") {
@@ -1342,8 +1392,10 @@ pub(crate) fn validate_history_list(
 /// operations): both endpoints echo the request, an equal-endpoint diff
 /// carries no operations, operations use the closed `add`/`remove`/`replace`
 /// vocabulary with absolute RFC 6901 paths, `value` is present exactly when
-/// `op != "remove"`, and every number inside a patch value is inside the
-/// exact-integer range.
+/// `op != "remove"`, every number inside a patch value is inside the
+/// exact-integer range, and container nesting stays within the transport
+/// depth cap. The single exception (owner decision D17) is an `add`/`replace`
+/// at `/revision` whose value is exactly the `2^53` target revision.
 pub(crate) fn validate_history_diff(value: &Value, from: u64, to: u64) -> SpokeResult<()> {
     let Some(object) = value.as_object() else {
         return history_transport_reject(
@@ -1411,6 +1463,9 @@ pub(crate) fn validate_history_diff(value: &Value, from: u64, to: u64) -> SpokeR
                 "malformed history.revisions.diff success value: path must be an absolute RFC 6901 pointer",
             );
         }
+        let allow_revision_endpoint = to == ADOPT_EXACT_INTEGER_BOUND
+            && matches!(op, "add" | "replace")
+            && path == "/revision";
         match (op, operation.get("value")) {
             ("remove", None) => {}
             ("remove", Some(_)) => {
@@ -1418,9 +1473,9 @@ pub(crate) fn validate_history_diff(value: &Value, from: u64, to: u64) -> SpokeR
                     "malformed history.revisions.diff success value: remove must not carry a value",
                 )
             }
-            (_, Some(value)) if !patch_value_within_exact_range(value) => {
+            (_, Some(value)) if !patch_value_within_exact_range(value, allow_revision_endpoint) => {
                 return history_transport_reject(
-                    "malformed history.revisions.diff success value: value carries a number outside the exact-integer range",
+                    "malformed history.revisions.diff success value: value carries a number outside the exact-integer range or exceeds the patch depth cap",
                 )
             }
             (_, Some(_)) => {}
@@ -1640,13 +1695,17 @@ impl RemoteHistoryService for HistoryPortService {
                 };
                 // The cursor binds the effective scope, the selectors and the
                 // resolved limit; decode it before any port call.
+                let mut after = None;
                 if let Some(cursor) = cursor.as_deref() {
-                    if let SpokeResult::Reject(mut reject) = decode_history_cursor(cursor, &binding) {
-                        reject
-                            .details
-                            .get_or_insert_with(Map::new)
-                            .insert("op".into(), Value::from(op));
-                        return SpokeResult::Reject(reject);
+                    match decode_history_cursor(cursor, &binding) {
+                        SpokeResult::Ok(position) => after = Some(position),
+                        SpokeResult::Reject(mut reject) => {
+                            reject
+                                .details
+                                .get_or_insert_with(Map::new)
+                                .insert("op".into(), Value::from(op));
+                            return SpokeResult::Reject(reject);
+                        }
                     }
                 }
                 let result = self
@@ -1662,7 +1721,7 @@ impl RemoteHistoryService for HistoryPortService {
                     .await;
                 match result {
                     SpokeResult::Ok(list) => match serde_json::to_value(&list) {
-                        Ok(value) => match validate_history_list(&value, &binding, limit) {
+                        Ok(value) => match validate_history_list(&value, &binding, limit, after) {
                             SpokeResult::Ok(()) => spoke_ok(value),
                             SpokeResult::Reject(reject) => SpokeResult::Reject(reject),
                         },
@@ -3263,7 +3322,7 @@ mod history_tests {
             "floor_revision": 0,
         });
         assert!(matches!(
-            validate_history_list(&page, &binding, 2),
+            validate_history_list(&page, &binding, 2, None),
             SpokeResult::Ok(())
         ));
         for malformed in [
@@ -3285,7 +3344,7 @@ mod history_tests {
         ] {
             assert!(
                 matches!(
-                    validate_history_list(&malformed, &binding, 2),
+                    validate_history_list(&malformed, &binding, 2, None),
                     SpokeResult::Reject(_)
                 ),
                 "{malformed}"
@@ -3307,6 +3366,7 @@ mod history_tests {
                 }),
                 &binding,
                 2,
+                None,
             ),
             SpokeResult::Ok(())
         ));
@@ -3323,8 +3383,53 @@ mod history_tests {
                 }),
                 &binding,
                 2,
+                None,
             ),
             SpokeResult::Reject(_)
+        ));
+        // A continuation must advance past the decoded input position; an
+        // empty page (or one starting above it) still passes.
+        let SpokeResult::Ok(after_two) = spoke_operations::encode_history_cursor(&binding, 2) else {
+            panic!("cursor encodes")
+        };
+        let SpokeResult::Ok(after_three) = spoke_operations::encode_history_cursor(&binding, 3)
+        else {
+            panic!("cursor encodes")
+        };
+        assert!(matches!(
+            validate_history_list(
+                &json!({
+                    "revisions": [{"revision": 3}],
+                    "floor_revision": 0,
+                    "next_cursor": after_three,
+                }),
+                &binding,
+                2,
+                Some(2),
+            ),
+            SpokeResult::Ok(())
+        ));
+        assert!(matches!(
+            validate_history_list(
+                &json!({
+                    "revisions": [{"revision": 2}],
+                    "floor_revision": 0,
+                    "next_cursor": after_two,
+                }),
+                &binding,
+                2,
+                Some(2),
+            ),
+            SpokeResult::Reject(_)
+        ));
+        assert!(matches!(
+            validate_history_list(
+                &json!({"revisions": [], "floor_revision": 5}),
+                &binding,
+                2,
+                Some(4),
+            ),
+            SpokeResult::Ok(())
         ));
     }
 
@@ -3363,6 +3468,92 @@ mod history_tests {
             ),
             SpokeResult::Ok(())
         ));
+        // Owner decision D17: only an add/replace at `/revision` whose value
+        // is exactly the `2^53` target may carry the endpoint.
+        let endpoint = 9_007_199_254_740_992_u64;
+        assert!(matches!(
+            validate_history_diff(
+                &json!({
+                    "from_revision": endpoint - 1,
+                    "to_revision": endpoint,
+                    "operations": [{"op": "replace", "path": "/revision", "value": endpoint}],
+                }),
+                endpoint - 1,
+                endpoint
+            ),
+            SpokeResult::Ok(())
+        ));
+        for (rejected_endpoint, from, to) in [
+            (
+                json!({
+                    "from_revision": endpoint - 1,
+                    "to_revision": endpoint,
+                    "operations": [{"op": "replace", "path": "/other", "value": endpoint}],
+                }),
+                endpoint - 1,
+                endpoint,
+            ),
+            (
+                json!({
+                    "from_revision": endpoint - 1,
+                    "to_revision": endpoint,
+                    "operations": [{"op": "remove", "path": "/revision", "value": endpoint}],
+                }),
+                endpoint - 1,
+                endpoint,
+            ),
+            (
+                json!({
+                    "from_revision": 2,
+                    "to_revision": 5,
+                    "operations": [{"op": "replace", "path": "/revision", "value": endpoint}],
+                }),
+                2,
+                5,
+            ),
+            (
+                json!({
+                    "from_revision": endpoint - 1,
+                    "to_revision": endpoint,
+                    "operations": [{"op": "replace", "path": "/revision", "value": endpoint + 1}],
+                }),
+                endpoint - 1,
+                endpoint,
+            ),
+        ] {
+            assert!(
+                !matches!(
+                    validate_history_diff(&rejected_endpoint, from, to),
+                    SpokeResult::Ok(())
+                ),
+                "{rejected_endpoint}"
+            );
+        }
+        // Interoperable transport depth cap: 128 nested containers pass, 129
+        // refuse before the recursive signer sees the tree.
+        fn nested(depth: usize) -> Value {
+            let mut value = Value::from(0);
+            for _ in 0..depth {
+                value = Value::Array(vec![value]);
+            }
+            value
+        }
+        for (depth, accepted) in [(128usize, true), (129, false)] {
+            let outcome = validate_history_diff(
+                &json!({
+                    "from_revision": 2,
+                    "to_revision": 5,
+                    "operations": [{"op": "add", "path": "/deep", "value": nested(depth)}],
+                }),
+                2,
+                5,
+            );
+            assert_eq!(
+                matches!(outcome, SpokeResult::Ok(())),
+                accepted,
+                "patch depth {depth}"
+            );
+        }
         // Equal endpoints carry an empty patch — and nothing else. The
         // requested endpoints match so only the equal-endpoint rule refuses.
         assert!(matches!(

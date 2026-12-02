@@ -932,6 +932,7 @@ export type HistorySuccessContext =
       readonly kind: "list";
       readonly binding: HistoryCursorBinding;
       readonly limit: number;
+      readonly after: number | undefined;
     }
   | {
       readonly kind: "diff";
@@ -939,21 +940,43 @@ export type HistorySuccessContext =
       readonly toRevision: number;
     };
 
-/** Largest integral magnitude allowed inside a patch `value` (`2^53 - 1`). */
+/** Largest integral magnitude allowed inside a generic patch `value` (`2^53 - 1`). */
 const PATCH_VALUE_EXACT_BOUND = 2 ** 53 - 1;
+/** Deepest container nesting an interoperable patch `value` may carry. */
+const PATCH_VALUE_MAX_DEPTH = 128;
+
+type PatchValueWork =
+  | { readonly kind: "visit"; readonly value: unknown; readonly depth: number }
+  | { readonly kind: "leave"; readonly value: object };
 
 /**
  * Stack-safe walk over one patch `value`: a decoded JSON tree may contain
  * only null, booleans, strings, finite numbers, arrays and objects; non-JSON
  * leaves (undefined, functions, symbols, bigints) and cyclic references are
- * refused. Integers are bounded to `[-(2^53 - 1), 2^53 - 1]` at any depth.
- * Iterative so deeply nested provider JSON cannot exhaust the call stack.
+ * refused. Integers are bounded to `[-(2^53 - 1), 2^53 - 1]` at any depth,
+ * and container nesting is capped at {@link PATCH_VALUE_MAX_DEPTH} so the
+ * signed envelope's recursive framing never sees a deeper tree. Iterative so
+ * deeply nested provider JSON cannot exhaust the call stack; active-ancestor
+ * tracking refuses back-edges while leaving acyclic shared subtrees legal.
+ * `allowRevisionEndpoint` admits the scalar `2^53` a complete stored-entity
+ * diff emits at `/revision` (owner decision D17).
  */
-function isValidPatchValue(root: unknown): boolean {
-  const stack: unknown[] = [root];
-  const seen = new Set<object>();
+function isValidPatchValue(
+  root: unknown,
+  allowRevisionEndpoint: boolean,
+): boolean {
+  if (allowRevisionEndpoint && root === 2 ** 53) {
+    return true;
+  }
+  const stack: PatchValueWork[] = [{ kind: "visit", value: root, depth: 1 }];
+  const ancestors = new Set<object>();
   while (stack.length > 0) {
-    const value = stack.pop();
+    const work = stack.pop()!;
+    if (work.kind === "leave") {
+      ancestors.delete(work.value);
+      continue;
+    }
+    const { value, depth } = work;
     if (
       value === null ||
       typeof value === "string" ||
@@ -980,25 +1003,24 @@ function isValidPatchValue(root: unknown): boolean {
     // Array subclasses, boxed primitives, dates, maps and other non-plain
     // instances are refused.
     const prototype = Object.getPrototypeOf(value);
-    if (Array.isArray(value)) {
-      if (prototype !== Array.prototype || seen.has(value)) {
-        return false;
-      }
-      seen.add(value);
-      for (const item of value) {
-        stack.push(item);
-      }
-      continue;
-    }
-    if (prototype !== Object.prototype && prototype !== null) {
+    const isArray = Array.isArray(value);
+    if (
+      isArray
+        ? prototype !== Array.prototype
+        : prototype !== Object.prototype && prototype !== null
+    ) {
       return false;
     }
-    if (seen.has(value)) {
+    if (ancestors.has(value) || depth > PATCH_VALUE_MAX_DEPTH) {
       return false;
     }
-    seen.add(value);
-    for (const item of Object.values(value)) {
-      stack.push(item);
+    ancestors.add(value);
+    stack.push({ kind: "leave", value });
+    const members: Iterable<unknown> = isArray
+      ? (value as unknown[])
+      : Object.values(value);
+    for (const item of members) {
+      stack.push({ kind: "visit", value: item, depth: depth + 1 });
     }
   }
   return true;
@@ -1034,13 +1056,16 @@ function isJsonPointer(path: string): boolean {
  * `floor_revision`, at most `limit` entries, `created_at` within the schema
  * string cap, and a present `next_cursor` that decodes against `binding`
  * and names the last returned revision (spoke-history contract §Connect
- * operations). Absence of `next_cursor` on a non-final page is a provider
- * truthfulness obligation, not checked.
+ * operations). A continuation page must carry only revisions strictly above
+ * the decoded input position `after`, so a provider that ignores its cursor
+ * cannot replay a page. Absence of `next_cursor` on a non-final page is a
+ * provider truthfulness obligation, not checked.
  */
 export function isValidHistoryListSuccess(
   value: unknown,
   binding: HistoryCursorBinding,
   limit: number,
+  after: number | undefined,
 ): boolean {
   if (!isRecord(value)) {
     return false;
@@ -1076,7 +1101,8 @@ export function isValidHistoryListSuccess(
     if (
       !isRevisionInteger(revision) ||
       revision < floorRevision ||
-      revision <= previous
+      revision <= previous ||
+      (after !== undefined && revision <= after)
     ) {
       return false;
     }
@@ -1160,7 +1186,14 @@ export function isValidHistoryDiffSuccess(
     if (op === "remove" ? hasValue : !hasValue) {
       return false;
     }
-    if (hasValue && !isValidPatchValue(operation.value)) {
+    // Owner decision D17: a complete stored-entity diff from `2^53 - 1` to
+    // `2^53` changes `/revision` to the endpoint itself; every other patch
+    // value stays inside `±(2^53 - 1)`.
+    const allowEndpoint =
+      toRevision === 2 ** 53 &&
+      (op === "add" || op === "replace") &&
+      operation.path === "/revision";
+    if (hasValue && !isValidPatchValue(operation.value, allowEndpoint)) {
       return false;
     }
   }
@@ -1191,7 +1224,7 @@ function isValidHistorySuccessPayload(
   if (op === "history.revisions.list") {
     return (
       context?.kind === "list" &&
-      isValidHistoryListSuccess(value, context.binding, context.limit)
+      isValidHistoryListSuccess(value, context.binding, context.limit, context.after)
     );
   }
   return (

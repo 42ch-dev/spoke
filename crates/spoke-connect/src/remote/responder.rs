@@ -1413,7 +1413,7 @@ impl ConnectResponder {
                     return;
                 }
             };
-            let doc: Value = match serde_json::from_slice(&bytes) {
+            let doc: Value = match crate::remote::parse_json_frame(&bytes) {
                 Ok(doc) => doc,
                 Err(error) => {
                     // Unparseable inbound: closes the connection per the

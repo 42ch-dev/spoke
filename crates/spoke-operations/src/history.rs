@@ -136,6 +136,33 @@ fn invalid_input<T>(message: impl Into<String>) -> SpokeResult<T> {
     spoke_reject(SpokeRejectCode::InvalidInput, message, None)
 }
 
+/// Canonical value of a cursor's owning integer member. `serde_jcs` refuses
+/// `2^53` as an integer token, so the inclusive endpoint is written as its
+/// equal `f64` — the same treatment the signed envelope applies, and the
+/// same bytes TypeScript's `canonicalize` emits.
+fn cursor_revision_number(value: u64) -> Value {
+    if value == MAX_REVISION {
+        Value::from(value as f64)
+    } else {
+        Value::from(value)
+    }
+}
+
+/// Re-spell only the cursor's owning integer members (`after`, `limit`) at
+/// the inclusive endpoint before canonicalization; every other member keeps
+/// its token, so a value past `2^53` still refuses.
+fn cursor_canonical_body(parsed: &Value) -> Result<String, serde_json::Error> {
+    let mut canonical = parsed.clone();
+    if let Some(members) = canonical.as_object_mut() {
+        for key in ["after", "limit"] {
+            if members.get(key).and_then(Value::as_u64) == Some(MAX_REVISION) {
+                members.insert(key.to_string(), Value::from(MAX_REVISION as f64));
+            }
+        }
+    }
+    serde_jcs::to_string(&canonical)
+}
+
 /// Encode a list cursor: `h1.` plus the RFC 8785 canonical JSON of the
 /// binding and the last returned revision. Refuses `INVALID_INPUT` when the
 /// result exceeds [`HISTORY_CURSOR_MAX_BYTES`] UTF-8 bytes.
@@ -147,10 +174,10 @@ pub fn encode_history_cursor(
         return invalid_input("cursor position must be a revision integer");
     }
     let payload = serde_json::json!({
-        "after": after,
+        "after": cursor_revision_number(after),
         "entity_id": binding.entity_id,
         "entity_kind": binding.entity_kind,
-        "limit": binding.limit,
+        "limit": cursor_revision_number(binding.limit),
         "scope": &binding.scope,
         "v": HISTORY_CURSOR_VERSION,
     });
@@ -199,7 +226,7 @@ pub fn decode_history_cursor(
     {
         return invalid_input("cursor carries an unexpected member");
     }
-    match serde_jcs::to_string(&parsed) {
+    match cursor_canonical_body(&parsed) {
         Ok(canonical) if canonical == body => {}
         Ok(_) => return invalid_input("cursor body is not canonical (RFC 8785)"),
         Err(error) => {

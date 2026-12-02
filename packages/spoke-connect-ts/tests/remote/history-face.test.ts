@@ -1479,7 +1479,7 @@ describe("history.revisions.list / diff — TypeScript face", () => {
       entityId: "ke_1",
       limit: 2,
     };
-    const encoded = encodeHistoryCursor(binding, 3);
+    const encoded = encodeHistoryCursor(binding, 2);
     expect(encoded.ok).toBe(true);
     if (!encoded.ok) return;
     const { port, calls } = countingPort({});
@@ -1623,26 +1623,41 @@ describe("history.revisions.list / diff — TypeScript face", () => {
     ).toMatchObject({ ok: false, code: "INTERNAL_ERROR" });
   });
 
-  it("walks patch values iteratively and refuses non-finite numbers", async () => {
-    let deep: unknown = 0;
-    for (let level = 0; level < 20_000; level += 1) {
-      deep = [deep];
-    }
-    const accepted = countingPort({
-      diff: async () =>
-        spokeOk({
-          from_revision: 1,
-          to_revision: 2,
-          operations: [{ op: "add", path: "/deep", value: deep }],
-        }),
-    });
-    expect(
-      await new HistoryPortService(accepted.port, admission()).invoke(
+  it("caps patch values at the transport depth and refuses deeper trees", async () => {
+    const nested = (depth: number) => {
+      let deep: unknown = 0;
+      for (let level = 0; level < depth; level += 1) {
+        deep = [deep];
+      }
+      return deep;
+    };
+    for (const [depth, accepted] of [
+      [128, true],
+      [129, false],
+    ] as const) {
+      const { port } = countingPort({
+        diff: async () =>
+          spokeOk({
+            from_revision: 1,
+            to_revision: 2,
+            operations: [{ op: "add", path: "/deep", value: nested(depth) }],
+          }),
+      });
+      const result = await new HistoryPortService(port, admission()).invoke(
         "peer-a",
         "history.revisions.diff",
         { ...listBase, from_revision: 1, to_revision: 2 },
-      ),
-    ).toMatchObject({ ok: true });
+      );
+      expect(result, `patch depth ${depth}`).toMatchObject(
+        accepted
+          ? { ok: true }
+          : {
+              ok: false,
+              code: "INTERNAL_ERROR",
+              details: { kind: "transport" },
+            },
+      );
+    }
 
     for (const value of [Number.NaN, Number.POSITIVE_INFINITY]) {
       const rejected = countingPort({
@@ -1711,6 +1726,12 @@ describe("history.revisions.list / diff — TypeScript face", () => {
     expect(await serves({ nested: [1, "two", null, true] })).toMatchObject({
       ok: true,
     });
+    // Acyclic sharing is legal: the same plain child twice has an
+    // unambiguous wire representation, and only a back-edge is a cycle.
+    const shared = { leaf: [1, 2] };
+    expect(await serves({ left: shared, right: shared })).toMatchObject({
+      ok: true,
+    });
   });
 
   it("keeps patch-value integers inside the 2^53 - 1 bound", async () => {
@@ -1736,6 +1757,54 @@ describe("history.revisions.list / diff — TypeScript face", () => {
       );
       expect(result.ok, `patch value ${value}`).toBe(accepted);
     }
+    // Owner decision D17: the `2^53` target revision is legal only as the
+    // `/revision` update of a complete stored-entity diff.
+    const endpoint = 2 ** 53;
+    const serves = (
+      operations: JsonPatchOperation[],
+      from: number,
+      to: number,
+    ) => {
+      const { port } = countingPort({
+        diff: async () =>
+          spokeOk({ from_revision: from, to_revision: to, operations }),
+      });
+      return new HistoryPortService(port, admission()).invoke(
+        "peer-a",
+        "history.revisions.diff",
+        { ...listBase, from_revision: from, to_revision: to },
+      );
+    };
+    expect(
+      await serves(
+        [{ op: "replace", path: "/revision", value: endpoint }],
+        endpoint - 1,
+        endpoint,
+      ),
+    ).toMatchObject({ ok: true });
+    for (const operations of [
+      [{ op: "replace", path: "/other", value: endpoint }],
+      [{ op: "replace", path: "/nested/revision", value: endpoint }],
+      [{ op: "add", path: "/revision", value: { value: endpoint } }],
+    ] as JsonPatchOperation[][]) {
+      expect(
+        await serves(operations, endpoint - 1, endpoint),
+        JSON.stringify(operations),
+      ).toMatchObject({
+        ok: false,
+        code: "INTERNAL_ERROR",
+        details: { kind: "transport" },
+      });
+    }
+    // The same `/revision` value is out of domain when the target is not the
+    // endpoint.
+    expect(
+      await serves([{ op: "replace", path: "/revision", value: endpoint }], 2, 5),
+    ).toMatchObject({
+      ok: false,
+      code: "INTERNAL_ERROR",
+      details: { kind: "transport" },
+    });
   });
 
   it("caps created_at at 64 characters without re-spelling", async () => {
@@ -1847,9 +1916,13 @@ describe("history.revisions.list / diff — TypeScript face", () => {
     };
     const seen: number[] = [];
     const { port } = countingPort({
-      list: async (_principal, _scope, _kind, _id, limit) => {
+      list: async (_principal, _scope, _kind, _id, limit, cursor) => {
         seen.push(limit);
-        return spokeOk(page);
+        return spokeOk(
+          cursor === undefined
+            ? page
+            : { revisions: [], floor_revision: HISTORY_LIST_DEFAULT_LIMIT + 1 },
+        );
       },
     });
     const service = new HistoryPortService(port, admission());
@@ -1858,7 +1931,10 @@ describe("history.revisions.list / diff — TypeScript face", () => {
         ...listBase,
         cursor: encoded.value,
       }),
-    ).toEqual({ ok: true, value: page });
+    ).toEqual({
+      ok: true,
+      value: { revisions: [], floor_revision: HISTORY_LIST_DEFAULT_LIMIT + 1 },
+    });
     expect(
       await service.invoke("peer-a", "history.revisions.list", listBase),
     ).toEqual({ ok: true, value: page });
@@ -2036,18 +2112,24 @@ describe("history list/diff over the loopback responder", () => {
     const encoded = encodeHistoryCursor(binding, 100);
     expect(encoded.ok).toBe(true);
     if (!encoded.ok) return;
-    const page = {
+    const firstPage = {
       revisions: Array.from({ length: 100 }, (_, index) => ({
         revision: index + 1,
       })),
       floor_revision: 1,
       next_cursor: encoded.value,
     };
+    const secondPage = {
+      revisions: Array.from({ length: 100 }, (_, index) => ({
+        revision: index + 101,
+      })),
+      floor_revision: 1,
+    };
     const seen: Array<{ limit: number; cursor: string | undefined }> = [];
     const { port } = countingPort({
       list: async (_principal, _scope, _kind, _id, limit, cursor) => {
         seen.push({ limit, cursor });
-        return spokeOk(page);
+        return spokeOk(cursor === undefined ? firstPage : secondPage);
       },
     });
     const service = new HistoryPortService(port, admission());
@@ -2062,8 +2144,8 @@ describe("history list/diff over the loopback responder", () => {
         "knowledge_entry",
         "ke_1",
       );
-      expect(first).toEqual({ ok: true, value: page });
-      const replay = await host.client.listHistoryRevisions(
+      expect(first).toEqual({ ok: true, value: firstPage });
+      const continuation = await host.client.listHistoryRevisions(
         PRINCIPAL_A,
         SCOPE_A,
         "knowledge_entry",
@@ -2071,13 +2153,197 @@ describe("history list/diff over the loopback responder", () => {
         undefined,
         encoded.value,
       );
-      expect(replay).toEqual({ ok: true, value: page });
+      expect(continuation).toEqual({ ok: true, value: secondPage });
       expect(seen).toEqual([
         { limit: HISTORY_LIST_DEFAULT_LIMIT, cursor: undefined },
         { limit: HISTORY_LIST_DEFAULT_LIMIT, cursor: encoded.value },
       ]);
     } finally {
       host.close();
+    }
+  });
+
+  it("refuses a provider page that does not advance past the cursor", async () => {
+    const binding = {
+      scope: SCOPE_A,
+      entityKind: "knowledge_entry",
+      entityId: "ke_1",
+      limit: 2,
+    };
+    const encoded = encodeHistoryCursor(binding, 2);
+    expect(encoded.ok).toBe(true);
+    if (!encoded.ok) return;
+    const repeated = {
+      revisions: [{ revision: 2 }],
+      floor_revision: 0,
+      next_cursor: encoded.value,
+    };
+    const { port } = countingPort({ list: async () => spokeOk(repeated) });
+    const service = new HistoryPortService(port, admission());
+    const host = await dialHistoryHost({
+      clientCapabilities: ["spoke-history"],
+      ports: { asHistory: () => service },
+    });
+    try {
+      expect(
+        await service.invoke("peer-a", "history.revisions.list", {
+          entity_kind: "knowledge_entry",
+          entity_id: "ke_1",
+          limit: 2,
+          cursor: encoded.value,
+        }),
+      ).toMatchObject({
+        ok: false,
+        code: "INTERNAL_ERROR",
+        details: { kind: "transport" },
+      });
+      expect(
+        await host.client.listHistoryRevisions(
+          PRINCIPAL_A,
+          SCOPE_A,
+          "knowledge_entry",
+          "ke_1",
+          2,
+          encoded.value,
+        ),
+      ).toMatchObject({
+        ok: false,
+        code: "INTERNAL_ERROR",
+        details: { kind: "transport" },
+      });
+    } finally {
+      host.close();
+    }
+  });
+
+  it("rejects response metadata outside the closed success schema", async () => {
+    const listRequest = { entity_kind: "knowledge_entry", entity_id: "ke_1", limit: 2 };
+    const diffRequest = {
+      entity_kind: "knowledge_entry",
+      entity_id: "ke_1",
+      from_revision: 2,
+      to_revision: 5,
+    };
+    const { port } = countingPort({
+      list: async () =>
+        spokeOk({ revisions: [], floor_revision: 0, extensions: {} }),
+      diff: async () =>
+        spokeOk({
+          from_revision: 2,
+          to_revision: 5,
+          operations: [],
+          extensions: {},
+        }),
+    });
+    const service = new HistoryPortService(port, admission());
+    for (const [op, request] of [
+      ["history.revisions.list", listRequest],
+      ["history.revisions.diff", diffRequest],
+    ] as const) {
+      expect(
+        await service.invoke("peer-a", op, request),
+        `service ${op}`,
+      ).toMatchObject({
+        ok: false,
+        code: "INTERNAL_ERROR",
+        details: { kind: "transport" },
+      });
+    }
+    const host = await dialHistoryHost({
+      clientCapabilities: ["spoke-history"],
+      ports: { asHistory: () => service },
+    });
+    try {
+      expect(
+        await host.client.listHistoryRevisions(
+          PRINCIPAL_A,
+          SCOPE_A,
+          "knowledge_entry",
+          "ke_1",
+          2,
+        ),
+      ).toMatchObject({
+        ok: false,
+        code: "INTERNAL_ERROR",
+        details: { kind: "transport" },
+      });
+      expect(
+        await host.client.diffHistoryRevisions(
+          PRINCIPAL_A,
+          SCOPE_A,
+          "knowledge_entry",
+          "ke_1",
+          2,
+          5,
+        ),
+      ).toMatchObject({
+        ok: false,
+        code: "INTERNAL_ERROR",
+        details: { kind: "transport" },
+      });
+    } finally {
+      host.close();
+    }
+  });
+
+  it("signs and frames a patch at the depth cap and refuses the next level", async () => {
+    const nested = (depth: number) => {
+      let deep: unknown = 0;
+      for (let level = 0; level < depth; level += 1) {
+        deep = [deep];
+      }
+      return deep;
+    };
+    const serviceFor = (depth: number) => {
+      const { port } = countingPort({
+        diff: async () =>
+          spokeOk({
+            from_revision: 2,
+            to_revision: 5,
+            operations: [{ op: "add", path: "/deep", value: nested(depth) }],
+          }),
+      });
+      return new HistoryPortService(port, admission());
+    };
+    const atCap = await dialHistoryHost({
+      clientCapabilities: ["spoke-history"],
+      ports: { asHistory: () => serviceFor(128) },
+    });
+    try {
+      expect(
+        await atCap.client.diffHistoryRevisions(
+          PRINCIPAL_A,
+          SCOPE_A,
+          "knowledge_entry",
+          "ke_1",
+          2,
+          5,
+        ),
+      ).toMatchObject({ ok: true });
+    } finally {
+      atCap.close();
+    }
+    const overCap = await dialHistoryHost({
+      clientCapabilities: ["spoke-history"],
+      ports: { asHistory: () => serviceFor(129) },
+    });
+    try {
+      expect(
+        await overCap.client.diffHistoryRevisions(
+          PRINCIPAL_A,
+          SCOPE_A,
+          "knowledge_entry",
+          "ke_1",
+          2,
+          5,
+        ),
+      ).toMatchObject({
+        ok: false,
+        code: "INTERNAL_ERROR",
+        details: { kind: "transport" },
+      });
+    } finally {
+      overCap.close();
     }
   });
 

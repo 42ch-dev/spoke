@@ -63,6 +63,60 @@ pub use transport::{
     loopback_transport_pair, LoopbackTransport, LoopbackTransportPair, Transport, TransportError,
 };
 
+/// Deepest JSON container nesting one inbound Connect frame may carry.
+/// `serde_json`'s default parse limit (128) is too small for a history diff
+/// response whose patch value sits at the shared 128-container cap plus the
+/// envelope, so frames parse with the recursion limit disabled — but only
+/// after this cheap byte-level pre-scan proves the nesting is bounded: a
+/// hostile frame must never reach recursive `Value` construction.
+const MAX_FRAME_NESTING: usize = 256;
+
+/// Byte-level JSON nesting scan: counts `{`/`[` outside strings, so the
+/// pre-scan needs no parse of its own.
+fn frame_within_nesting_bound(bytes: &[u8]) -> bool {
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for &byte in bytes {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match byte {
+            b'"' => in_string = true,
+            b'{' | b'[' => {
+                depth += 1;
+                if depth > MAX_FRAME_NESTING {
+                    return false;
+                }
+            }
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    true
+}
+
+/// Parse one inbound Connect frame under [`MAX_FRAME_NESTING`]. The error
+/// form matches `serde_json::from_slice`, so callers keep their existing
+/// transport-loss mapping.
+pub(crate) fn parse_json_frame(bytes: &[u8]) -> Result<Value, serde_json::Error> {
+    if !frame_within_nesting_bound(bytes) {
+        return Err(<serde_json::Error as serde::de::Error>::custom(
+            "frame nesting exceeds the transport bound",
+        ));
+    }
+    let mut deserializer = serde_json::Deserializer::from_slice(bytes);
+    deserializer.disable_recursion_limit();
+    Value::deserialize(&mut deserializer)
+}
+
 // ── `port.*` capability map (D4 catalogue) ────────────────────────────────
 //
 // One product map, two readers: the responder's serve gate and the router's

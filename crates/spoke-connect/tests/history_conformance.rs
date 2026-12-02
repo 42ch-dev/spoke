@@ -405,12 +405,13 @@ impl HistoryPort for ScriptedHistoryPort {
                 );
             }
         }
-        let mut from = entity.stored_snapshot.clone();
+        // The patch describes the STORED ENTITY, not the `RevisionSnapshot`
+        // envelope: paths are rooted at the entity itself (e.g.
+        // `/body/...`, `/revision`), matching a provider's diff.
+        let mut from = entity.stored_snapshot["snapshot"].clone();
         from["revision"] = json!(from_revision);
-        from["snapshot"]["revision"] = json!(from_revision);
-        let mut to = entity.stored_snapshot.clone();
+        let mut to = entity.stored_snapshot["snapshot"].clone();
         to["revision"] = json!(to_revision);
-        to["snapshot"]["revision"] = json!(to_revision);
         spoke_ok(HistoryRevisionDiff {
             from_revision,
             to_revision,
@@ -1973,10 +1974,7 @@ async fn diff_rejects_reversed_ranges_and_passes_ordered_operations() {
     assert_eq!(diff["to_revision"], json!(5));
     assert_eq!(
         diff["operations"],
-        json!([
-            {"op": "replace", "path": "/revision", "value": 5},
-            {"op": "replace", "path": "/snapshot/revision", "value": 5},
-        ]),
+        json!([{"op": "replace", "path": "/revision", "value": 5}]),
         "the provider patch passes through unchanged"
     );
 
@@ -2336,10 +2334,7 @@ async fn wire_list_and_diff_round_trip_and_capability_gate() {
     );
     assert_eq!(
         serde_json::to_value(&diff.operations).expect("operations serialize"),
-        json!([
-            {"op": "replace", "path": "/revision", "value": 5},
-            {"op": "replace", "path": "/snapshot/revision", "value": 5},
-        ])
+        json!([{"op": "replace", "path": "/revision", "value": 5}])
     );
     host.close();
 
@@ -2940,13 +2935,14 @@ async fn wire_adapter_refuses_out_of_domain_patch_numbers() {
     host.close();
 }
 
-/// Deep provider patch values are validated and assembled without recursion;
-/// a rejected deep value is dropped iteratively.
+/// Provider patch values are capped at 128 containers at the serving
+/// boundary: the cap is served, the next level is a transport refusal, and a
+/// rejected deep value is dropped iteratively.
 #[tokio::test]
-async fn deep_patch_values_cross_the_serving_boundary_without_recursion() {
-    fn deep_value() -> Value {
+async fn deep_patch_values_are_capped_before_the_signing_walk() {
+    fn nested_value(depth: usize) -> Value {
         let mut nested = Value::from(0);
-        for _ in 0..20_000 {
+        for _ in 0..depth {
             nested = Value::Array(vec![nested]);
         }
         nested
@@ -3018,28 +3014,46 @@ async fn deep_patch_values_cross_the_serving_boundary_without_recursion() {
         "to_revision": 2,
     });
 
-    // Accepted: shallow structure, deep opaque payload.
-    let accepted = Arc::new(DeepDiffPort {
+    // At the cap: 128 containers serve.
+    let at_cap = Arc::new(DeepDiffPort {
         op: JsonPatchOp::Add,
-        value: Mutex::new(Some(deep_value())),
+        value: Mutex::new(Some(nested_value(128))),
     });
-    let service = Arc::new(HistoryPortService::new(accepted, admission()));
+    let service = Arc::new(HistoryPortService::new(at_cap, admission()));
     match service.invoke("peer-a", HISTORY_OP_DIFF, request.clone()).await {
         SpokeResult::Ok(value) => {
             assert_eq!(value["operations"][0]["op"], json!("add"));
             assert!(value["operations"][0]["value"].is_array());
-            // Deep values drop recursively; leak the accepted tree so only the
-            // serving path's traversal depth is measured.
-            std::mem::forget(value);
         }
-        SpokeResult::Reject(reject) => panic!("deep valid patch must serve: {reject:?}"),
+        SpokeResult::Reject(reject) => panic!("128-level patch must serve: {reject:?}"),
     }
 
-    // Rejected: the same depth on a malformed operation must be dropped
+    // Over the cap, even a well-formed operation refuses as transport.
+    let over_cap = Arc::new(DeepDiffPort {
+        op: JsonPatchOp::Add,
+        value: Mutex::new(Some(nested_value(129))),
+    });
+    let service = Arc::new(HistoryPortService::new(over_cap, admission()));
+    match service.invoke("peer-a", HISTORY_OP_DIFF, request.clone()).await {
+        SpokeResult::Reject(reject) => {
+            assert_eq!(reject.code, SpokeRejectCode::InternalError, "{reject:?}");
+            assert_eq!(
+                reject
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.get("kind"))
+                    .and_then(Value::as_str),
+                Some("transport")
+            );
+        }
+        SpokeResult::Ok(value) => panic!("129-level patch must refuse, served {value:?}"),
+    }
+
+    // A malformed operation carrying a deep value must be dropped
     // iteratively after the transport refusal, never by recursive Drop.
     let rejected = Arc::new(DeepDiffPort {
         op: JsonPatchOp::Remove,
-        value: Mutex::new(Some(deep_value())),
+        value: Mutex::new(Some(nested_value(20_000))),
     });
     let service = Arc::new(HistoryPortService::new(rejected, admission()));
     match service.invoke("peer-a", HISTORY_OP_DIFF, request).await {
@@ -3056,4 +3070,256 @@ async fn deep_patch_values_cross_the_serving_boundary_without_recursion() {
         }
         SpokeResult::Ok(_) => panic!("remove-with-value must refuse"),
     }
+}
+
+/// The signed responder path accepts a patch at the transport depth cap and
+/// the client adapter refuses the next level as a transport error.
+#[tokio::test]
+async fn wire_patch_depth_cap_is_enforced_across_the_signed_boundary() {
+    fn nested_value(depth: usize) -> Value {
+        let mut nested = Value::from(0);
+        for _ in 0..depth {
+            nested = Value::Array(vec![nested]);
+        }
+        nested
+    }
+
+    struct DepthFace {
+        depth: usize,
+    }
+
+    #[async_trait]
+    impl RemoteHistoryService for DepthFace {
+        async fn invoke(&self, _peer: &str, op: &str, _payload: Value) -> SpokeResult<Value> {
+            assert_eq!(op, HISTORY_OP_DIFF);
+            spoke_ok(json!({
+                "from_revision": 2,
+                "to_revision": 5,
+                "operations": [{"op": "add", "path": "/deep", "value": nested_value(self.depth)}],
+            }))
+        }
+    }
+
+    for (depth, accepted) in [(128usize, true), (129usize, false)] {
+        let service: Arc<dyn RemoteHistoryService> = Arc::new(DepthFace { depth });
+        let host = dial_host(
+            Some(service),
+            &HOST_CAPABILITIES,
+            &CLIENT_CAPABILITIES,
+            None,
+            None,
+            &[],
+        )
+        .await;
+        let client_peer = derive_peer_id_from_ed25519_pubkey(&pubkey_client());
+        let result = HistoryPort::diff_history_revisions(
+            host.client.as_ref(),
+            &principal(&client_peer),
+            &scope(ADMITTED_SCOPE),
+            "knowledge_entry",
+            "ke_1",
+            2,
+            5,
+        )
+        .await;
+        match (accepted, result) {
+            (true, SpokeResult::Ok(_)) => {}
+            (false, SpokeResult::Reject(reject)) => {
+                assert_eq!(reject.code, SpokeRejectCode::InternalError, "{reject:?}");
+                assert_eq!(
+                    reject
+                        .details
+                        .as_ref()
+                        .and_then(|details| details.get("kind"))
+                        .and_then(Value::as_str),
+                    Some("transport")
+                );
+            }
+            (_, other) => panic!("patch depth {depth}: unexpected {other:?}"),
+        }
+        host.close();
+    }
+}
+
+/// The serving gate refuses a continuation that repeats its input position.
+#[tokio::test]
+async fn serving_gate_refuses_a_page_that_does_not_advance() {
+    struct RepeatingPort {
+        cursor: String,
+        calls: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl HistoryPort for RepeatingPort {
+        async fn get_history_snapshot(
+            &self,
+            _principal: &Principal,
+            _scope: &Scope,
+            _entity_kind: &str,
+            _entity_id: &str,
+            _revision: u64,
+        ) -> SpokeResult<RevisionSnapshot> {
+            unreachable!("list-only fixture")
+        }
+        async fn prune_history(
+            &self,
+            _principal: &Principal,
+            _scope: &Scope,
+            _entity_kind: &str,
+            _entity_id: &str,
+            _keep: u64,
+        ) -> SpokeResult<HistoryPruneResult> {
+            unreachable!("list-only fixture")
+        }
+        async fn list_history_revisions(
+            &self,
+            _principal: &Principal,
+            _scope: &Scope,
+            _entity_kind: &str,
+            _entity_id: &str,
+            _limit: u64,
+            _cursor: Option<&str>,
+        ) -> SpokeResult<HistoryRevisionList> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            spoke_ok(HistoryRevisionList {
+                revisions: vec![spoke_operations::HistoryRevisionEntry {
+                    revision: 2,
+                    created_at: None,
+                }],
+                floor_revision: 0,
+                next_cursor: Some(self.cursor.clone()),
+            })
+        }
+        async fn diff_history_revisions(
+            &self,
+            _principal: &Principal,
+            _scope: &Scope,
+            _entity_kind: &str,
+            _entity_id: &str,
+            _from_revision: u64,
+            _to_revision: u64,
+        ) -> SpokeResult<HistoryRevisionDiff> {
+            unreachable!("list-only fixture")
+        }
+    }
+
+    let binding = HistoryCursorBinding {
+        scope: scope(ADMITTED_SCOPE),
+        entity_kind: "knowledge_entry".to_string(),
+        entity_id: "ke_1".to_string(),
+        limit: 2,
+    };
+    let SpokeResult::Ok(cursor) = encode_history_cursor(&binding, 2) else {
+        panic!("cursor encodes")
+    };
+    let port = Arc::new(RepeatingPort {
+        cursor: cursor.clone(),
+        calls: AtomicUsize::new(0),
+    });
+    let service = Arc::new(HistoryPortService::new(port.clone(), admission()));
+    let result = service
+        .invoke(
+            "peer-a",
+            HISTORY_OP_LIST,
+            json!({
+                "entity_kind": "knowledge_entry",
+                "entity_id": "ke_1",
+                "limit": 2,
+                "cursor": cursor,
+            }),
+        )
+        .await;
+    match result {
+        SpokeResult::Reject(reject) => {
+            assert_eq!(reject.code, SpokeRejectCode::InternalError, "{reject:?}");
+            assert_eq!(
+                reject
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.get("kind"))
+                    .and_then(Value::as_str),
+                Some("transport")
+            );
+        }
+        SpokeResult::Ok(value) => panic!("repeated page must refuse, served {value:?}"),
+    }
+    assert_eq!(port.calls.load(Ordering::SeqCst), 1);
+}
+
+/// The closed success schemas carry no response metadata: `extensions` on a
+/// served success is a transport decode error at the adapter.
+#[tokio::test]
+async fn wire_adapter_refuses_history_response_metadata() {
+    struct MetadataFace;
+
+    #[async_trait]
+    impl RemoteHistoryService for MetadataFace {
+        async fn invoke(&self, _peer: &str, op: &str, _payload: Value) -> SpokeResult<Value> {
+            match op {
+                HISTORY_OP_LIST => spoke_ok(json!({
+                    "revisions": [],
+                    "floor_revision": 0,
+                    "extensions": {},
+                })),
+                HISTORY_OP_DIFF => spoke_ok(json!({
+                    "from_revision": 2,
+                    "to_revision": 5,
+                    "operations": [],
+                    "extensions": {},
+                })),
+                other => panic!("unexpected op {other}"),
+            }
+        }
+    }
+
+    let service: Arc<dyn RemoteHistoryService> = Arc::new(MetadataFace);
+    let host = dial_host(
+        Some(service),
+        &HOST_CAPABILITIES,
+        &CLIENT_CAPABILITIES,
+        None,
+        None,
+        &[],
+    )
+    .await;
+    let client_peer = derive_peer_id_from_ed25519_pubkey(&pubkey_client());
+    let list = HistoryPort::list_history_revisions(
+        host.client.as_ref(),
+        &principal(&client_peer),
+        &scope(ADMITTED_SCOPE),
+        "knowledge_entry",
+        "ke_1",
+        2,
+        None,
+    )
+    .await;
+    let diff = HistoryPort::diff_history_revisions(
+        host.client.as_ref(),
+        &principal(&client_peer),
+        &scope(ADMITTED_SCOPE),
+        "knowledge_entry",
+        "ke_1",
+        2,
+        5,
+    )
+    .await;
+    fn assert_transport<T: std::fmt::Debug>(result: SpokeResult<T>) {
+        match result {
+            SpokeResult::Reject(reject) => {
+                assert_eq!(reject.code, SpokeRejectCode::InternalError, "{reject:?}");
+                assert_eq!(
+                    reject
+                        .details
+                        .as_ref()
+                        .and_then(|details| details.get("kind"))
+                        .and_then(Value::as_str),
+                    Some("transport")
+                );
+            }
+            SpokeResult::Ok(value) => panic!("response metadata must refuse, served {value:?}"),
+        }
+    }
+    assert_transport(list);
+    assert_transport(diff);
+    host.close();
 }

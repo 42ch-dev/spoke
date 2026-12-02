@@ -532,6 +532,93 @@
         "error_code": "NOT_FOUND",
         "provider_calls": 0
       }
+    },
+    {
+      "id": "diff-endpoint-revision-patch",
+      "invariant": "§Proposal (operations) — owner decision D17",
+      "surface": "wire",
+      "outcome": "identical",
+      "what": "a complete entity diff from 2^53 - 1 to 2^53 emits and accepts /revision = 2^53",
+      "input": {
+        "entities": [
+          {
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_endpoint",
+            "checkpoints": [9007199254740991, 9007199254740992],
+            "stored_snapshot": {
+              "schema_version": 1,
+              "entity_kind": "knowledge_entry",
+              "entity_id": "ke_endpoint",
+              "revision": 9007199254740991,
+              "snapshot": {
+                "schema_version": 1,
+                "entry_id": "ke_endpoint",
+                "entry_type": "note",
+                "canonical_name": "endpoint-fixture",
+                "status": "confirmed",
+                "revision": 9007199254740991,
+                "body": {},
+                "extensions": {}
+              },
+              "extensions": {}
+            }
+          }
+        ]
+      },
+      "op": "history.revisions.diff",
+      "request": {
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_endpoint",
+        "from_revision": 9007199254740991,
+        "to_revision": 9007199254740992
+      },
+      "expect": {
+        "success": true,
+        "state": [
+          {
+            "path": "from_revision",
+            "equals": 9007199254740991
+          },
+          {
+            "path": "to_revision",
+            "equals": 9007199254740992
+          },
+          {
+            "path": "operations",
+            "equals": [
+              {
+                "op": "replace",
+                "path": "/revision",
+                "value": 9007199254740992
+              }
+            ]
+          }
+        ],
+        "provider_calls": 1
+      }
+    },
+    {
+      "id": "diff-positional-scope-invalid-input",
+      "invariant": "§Proposal (scope) — a present scope is a JSON object",
+      "surface": "service",
+      "outcome": "identical",
+      "what": "a positional scope sequence answers INVALID_INPUT before the port",
+      "input": {},
+      "op": "history.revisions.diff",
+      "request": {
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_diff",
+        "from_revision": 1,
+        "to_revision": 3,
+        "scope": [null, [], [], null, null, "scope_a", null, [], null, null]
+      },
+      "expect": {
+        "error_code": "INVALID_INPUT",
+        "details": {
+          "op": "history.revisions.diff"
+        },
+        "provider_calls": 0
+      }
     }
   ]
 }

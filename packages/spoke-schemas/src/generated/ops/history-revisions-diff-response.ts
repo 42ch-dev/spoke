@@ -39,21 +39,10 @@ export interface OneOf {
     path: string;
     value?: unknown;
   }[];
-  extensions?: ExtensionMap;
-}
-/**
- * Optional transport metadata.
- * @generated
- */
-export interface ExtensionMap {
-  [k: string]: ExtensionValue | undefined;
-}
-export interface ExtensionValue {
-  [k: string]: unknown | undefined;
 }
 export interface OneOf1 {
   error: ErrorEnvelope;
-  extensions?: ExtensionMap2;
+  extensions?: ExtensionMap1;
 }
 /**
  * Failure: shared error envelope.
@@ -71,7 +60,7 @@ export interface ErrorEnvelope {
    */
   message: string;
   details?: ErrorDetails;
-  extensions: ExtensionMap1;
+  extensions: ExtensionMap;
 }
 /**
  * Optional structured error context.
@@ -84,13 +73,16 @@ export interface ErrorDetails {
  * Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip.
  * @generated
  */
-export interface ExtensionMap1 {
+export interface ExtensionMap {
   [k: string]: ExtensionValue | undefined;
+}
+export interface ExtensionValue {
+  [k: string]: unknown | undefined;
 }
 /**
  * Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip.
  * @generated
  */
-export interface ExtensionMap2 {
+export interface ExtensionMap1 {
   [k: string]: ExtensionValue | undefined;
 }

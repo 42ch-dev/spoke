@@ -657,6 +657,7 @@ export class HistoryPortService implements RemoteHistoryService {
         entityId: call.entityId,
         limit: call.limit,
       };
+      let after: number | undefined;
       if (call.cursor !== undefined) {
         const decoded = decodeHistoryCursor(call.cursor, binding);
         if (!decoded.ok) {
@@ -665,6 +666,7 @@ export class HistoryPortService implements RemoteHistoryService {
             op,
           });
         }
+        after = decoded.value;
       }
       const result = await this.#port.listHistoryRevisions(
         principal,
@@ -677,7 +679,7 @@ export class HistoryPortService implements RemoteHistoryService {
       if (!result.ok) {
         return result;
       }
-      if (!isValidHistoryListSuccess(result.value, binding, call.limit)) {
+      if (!isValidHistoryListSuccess(result.value, binding, call.limit, after)) {
         return spokeReject(
           SpokeRejectCode.INTERNAL_ERROR,
           "provider returned a malformed HistoryRevisionList",

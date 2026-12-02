@@ -56,10 +56,6 @@
             "additionalProperties": false
           },
           "description": "Ordered operations; array tail operations are emitted so the patch applies cleanly in emitted order."
-        },
-        "extensions": {
-          "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/ExtensionMap",
-          "description": "Optional transport metadata."
         }
       },
       "additionalProperties": false,

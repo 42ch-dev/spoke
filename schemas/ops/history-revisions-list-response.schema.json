@@ -47,10 +47,6 @@
           "type": "string",
           "minLength": 1,
           "description": "Present exactly when more reconstructable revisions exist above the last returned one; absent on the last page."
-        },
-        "extensions": {
-          "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/ExtensionMap",
-          "description": "Optional transport metadata."
         }
       },
       "additionalProperties": false,

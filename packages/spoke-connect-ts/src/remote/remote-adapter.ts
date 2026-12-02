@@ -113,6 +113,7 @@ import type {
   TimelineEvent,
 } from "@42ch/spoke-schemas";
 import {
+  decodeHistoryCursor,
   fromErrorEnvelope,
   HISTORY_LIST_DEFAULT_LIMIT,
   isStrictTimestamp,
@@ -1062,18 +1063,22 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
     if (cursor !== undefined) {
       request.cursor = cursor;
     }
+    const binding = {
+      scope,
+      entityKind,
+      entityId,
+      limit: resolvedLimit,
+    };
+    const decoded =
+      cursor === undefined ? undefined : decodeHistoryCursor(cursor, binding);
     return this.#invokeMapped<HistoryRevisionList>(
       HISTORY_OPS.listHistoryRevisions,
       request,
       {
         kind: "list",
-        binding: {
-          scope,
-          entityKind,
-          entityId,
-          limit: resolvedLimit,
-        },
+        binding,
         limit: resolvedLimit,
+        after: decoded?.ok === true ? decoded.value : undefined,
       },
     );
   }

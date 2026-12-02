@@ -34,7 +34,8 @@ use serde_json::{json, Map, Value};
 use crate::remote::serve_ports::exact_revision_u64;
 use spoke_operations::{
     from_error_envelope, parse_tool_capability_id, spoke_ok, spoke_reject, to_error_envelope,
-    AdoptionPort, ComputablePort, FindingPort, ForkTimelineQueryPort, HistoryCursorBinding,
+    decode_history_cursor, AdoptionPort, ComputablePort, FindingPort, ForkTimelineQueryPort,
+    HistoryCursorBinding,
     HistoryPort, HistoryRevisionDiff, HistoryRevisionEntry, HistoryRevisionList, HostManifestPort,
     JsonPatchOperation, KnowledgeEntryPort, KnowledgeQueryPort, MemoryPort, RelationPort,
     RuleQueryPort, ScopeQueryPort, SpokeReject, SpokeRejectCode, SpokeResult,
@@ -735,7 +736,7 @@ impl RemoteAdapter {
                     return;
                 }
             };
-            let doc: Value = match serde_json::from_slice(&bytes) {
+            let doc: Value = match crate::remote::parse_json_frame(&bytes) {
                 Ok(doc) => doc,
                 Err(error) => {
                     self.close_session(&format!("transport loss: {error}"));
@@ -2159,8 +2160,12 @@ impl HistoryPort for RemoteAdapter {
             entity_id: entity_id.to_string(),
             limit,
         };
+        let after = cursor.and_then(|cursor| match decode_history_cursor(cursor, &binding) {
+            SpokeResult::Ok(position) => Some(position),
+            SpokeResult::Reject(_) => None,
+        });
         if let SpokeResult::Reject(reject) =
-            crate::remote::serve_ports::validate_history_list(&payload, &binding, limit)
+            crate::remote::serve_ports::validate_history_list(&payload, &binding, limit, after)
         {
             return SpokeResult::Reject(reject);
         }

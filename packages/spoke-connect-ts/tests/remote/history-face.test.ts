@@ -1581,8 +1581,8 @@ describe("history.revisions.list / diff — TypeScript face", () => {
         }),
       diff: async () =>
         spokeOk({
-          from_revision: 1,
-          to_revision: 2,
+          from_revision: 2,
+          to_revision: 5,
           operations: [{ op: "remove", path: "/a", value: 1 }],
         }),
     });
@@ -1663,6 +1663,47 @@ describe("history.revisions.list / diff — TypeScript face", () => {
         details: { kind: "transport" },
       });
     }
+  });
+
+  it("refuses non-JSON patch leaves and cyclic values", async () => {
+    const serves = (value: unknown) => {
+      const { port } = countingPort({
+        diff: async () =>
+          spokeOk({
+            from_revision: 2,
+            to_revision: 5,
+            operations: [{ op: "add", path: "/v", value }],
+          }),
+      });
+      return new HistoryPortService(port, admission()).invoke(
+        "peer-a",
+        "history.revisions.diff",
+        diffBase,
+      );
+    };
+    const cycle: Record<string, unknown> = {};
+    cycle.self = cycle;
+    for (const value of [
+      undefined,
+      () => 1,
+      Symbol("s"),
+      10n,
+      [undefined],
+      { nested: () => 1 },
+      cycle,
+    ]) {
+      expect(
+        await serves(value),
+        `patch value ${String(value)}`,
+      ).toMatchObject({
+        ok: false,
+        code: "INTERNAL_ERROR",
+        details: { kind: "transport" },
+      });
+    }
+    expect(await serves({ nested: [1, "two", null, true] })).toMatchObject({
+      ok: true,
+    });
   });
 
   it("keeps patch-value integers inside the 2^53 - 1 bound", async () => {
@@ -1973,6 +2014,61 @@ describe("history list/diff over the loopback responder", () => {
         code: "INTERNAL_ERROR",
         details: { kind: "transport" },
       });
+    } finally {
+      host.close();
+    }
+  });
+
+  it("omits the wire limit and binds the resolved default for a continuation", async () => {
+    const binding = {
+      scope: SCOPE_A,
+      entityKind: "knowledge_entry",
+      entityId: "ke_1",
+      limit: HISTORY_LIST_DEFAULT_LIMIT,
+    };
+    const encoded = encodeHistoryCursor(binding, 100);
+    expect(encoded.ok).toBe(true);
+    if (!encoded.ok) return;
+    const page = {
+      revisions: Array.from({ length: 100 }, (_, index) => ({
+        revision: index + 1,
+      })),
+      floor_revision: 1,
+      next_cursor: encoded.value,
+    };
+    const seen: Array<{ limit: number; cursor: string | undefined }> = [];
+    const { port } = countingPort({
+      list: async (_principal, _scope, _kind, _id, limit, cursor) => {
+        seen.push({ limit, cursor });
+        return spokeOk(page);
+      },
+    });
+    const service = new HistoryPortService(port, admission());
+    const host = await dialHistoryHost({
+      clientCapabilities: ["spoke-history"],
+      ports: { asHistory: () => service },
+    });
+    try {
+      const first = await host.client.listHistoryRevisions(
+        PRINCIPAL_A,
+        SCOPE_A,
+        "knowledge_entry",
+        "ke_1",
+      );
+      expect(first).toEqual({ ok: true, value: page });
+      const replay = await host.client.listHistoryRevisions(
+        PRINCIPAL_A,
+        SCOPE_A,
+        "knowledge_entry",
+        "ke_1",
+        undefined,
+        encoded.value,
+      );
+      expect(replay).toEqual({ ok: true, value: page });
+      expect(seen).toEqual([
+        { limit: HISTORY_LIST_DEFAULT_LIMIT, cursor: undefined },
+        { limit: HISTORY_LIST_DEFAULT_LIMIT, cursor: encoded.value },
+      ]);
     } finally {
       host.close();
     }

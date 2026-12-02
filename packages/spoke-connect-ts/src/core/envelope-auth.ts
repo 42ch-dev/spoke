@@ -445,54 +445,83 @@ function revisionPaths(
   return [];
 }
 
+type RevisionWork = {
+  value: unknown;
+  paths: readonly RevisionPath[];
+  depth: number;
+  revision: boolean;
+};
+
 function assertRevisionDomain(
-  value: unknown,
-  paths: readonly RevisionPath[],
-  depth = 0,
-  revision = false,
+  root: unknown,
+  rootPaths: readonly RevisionPath[],
 ): void {
-  if (
-    typeof value === "number" &&
-    (value >= EXACT_INTEGER_BOUND
-      ? value < 2 ** 64
-      : value <= -EXACT_INTEGER_BOUND && value >= -(2 ** 63))
-  ) {
-    if (!revision || Math.abs(value) !== EXACT_INTEGER_BOUND) {
-      throw new EnvelopeAuthError(
-        "envelope_auth_invalid",
-        `integer ${String(value)} is outside the revision member domain of the signed object`,
-      );
-    }
-    return;
-  }
-  if (Array.isArray(value)) {
-    for (const element of value) {
-      assertRevisionDomain(element, paths, depth, false);
-    }
-    return;
-  }
-  if (typeof value !== "object" || value === null) {
-    return;
-  }
-  for (const [key, member] of Object.entries(value)) {
-    const continuations: RevisionPath[] = [];
-    let terminal = false;
-    for (const path of paths) {
-      if (path[depth] !== key) {
-        continue;
+  // Iterative so a deeply nested history patch value in a signed payload
+  // never exhausts the call stack; arrays stay transparent to depth.
+  const stack: RevisionWork[] = [
+    { value: root, paths: rootPaths, depth: 0, revision: false },
+  ];
+  while (stack.length > 0) {
+    const { value, paths, depth, revision } = stack.pop()!;
+    if (typeof value === "number") {
+      if (
+        value >= EXACT_INTEGER_BOUND
+          ? value < 2 ** 64
+          : value <= -EXACT_INTEGER_BOUND && value >= -(2 ** 63)
+      ) {
+        if (!revision || Math.abs(value) !== EXACT_INTEGER_BOUND) {
+          throw new EnvelopeAuthError(
+            "envelope_auth_invalid",
+            `integer ${String(value)} is outside the revision member domain of the signed object`,
+          );
+        }
       }
-      if (path.length === depth + 1) {
-        terminal = true;
+      continue;
+    }
+    if (Array.isArray(value)) {
+      for (const element of value) {
+        stack.push({ value: element, paths, depth, revision: false });
+      }
+      continue;
+    }
+    if (typeof value !== "object" || value === null) {
+      continue;
+    }
+    for (const [key, member] of Object.entries(value)) {
+      const continuations: RevisionPath[] = [];
+      let terminal = false;
+      for (const path of paths) {
+        if (path[depth] !== key) {
+          continue;
+        }
+        if (path.length === depth + 1) {
+          terminal = true;
+        } else {
+          continuations.push(path);
+        }
+      }
+      if (terminal) {
+        stack.push({
+          value: member,
+          paths: NO_REVISION_PATHS,
+          depth: depth + 1,
+          revision: true,
+        });
+      } else if (continuations.length === 0) {
+        stack.push({
+          value: member,
+          paths: NO_REVISION_PATHS,
+          depth: 0,
+          revision: false,
+        });
       } else {
-        continuations.push(path);
+        stack.push({
+          value: member,
+          paths: continuations,
+          depth: depth + 1,
+          revision: false,
+        });
       }
-    }
-    if (terminal) {
-      assertRevisionDomain(member, NO_REVISION_PATHS, depth + 1, true);
-    } else if (continuations.length === 0) {
-      assertRevisionDomain(member, NO_REVISION_PATHS, 0, false);
-    } else {
-      assertRevisionDomain(member, continuations, depth + 1, false);
     }
   }
 }

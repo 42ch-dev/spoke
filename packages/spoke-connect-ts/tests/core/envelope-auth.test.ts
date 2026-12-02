@@ -1038,6 +1038,37 @@ describe("signed member domain (Rust core/jcs.rs parity)", () => {
     ).rejects.toMatchObject({ kind: "envelope_auth_invalid" });
   });
 
+  it("signs a deeply nested history patch value without exhausting the walk", async () => {
+    let value: unknown = 0;
+    for (let level = 0; level < 20_000; level += 1) {
+      value = [value];
+    }
+    const payload = {
+      from_revision: 1,
+      to_revision: 2,
+      operations: [{ op: "add", path: "/deep", value }],
+    };
+    const response = await authenticateInvokeResponse(
+      EMITTER_SEED,
+      {
+        session_id: SESSION_ID,
+        sequence: 0,
+        request_id: "req-0001",
+        payload,
+      },
+      {},
+      "history.revisions.diff",
+    );
+    await expect(
+      verifyInvokeResponseAuth(
+        EMITTER_PUBKEY,
+        response,
+        SESSION_ID,
+        "history.revisions.diff",
+      ),
+    ).resolves.toBeUndefined();
+  });
+
   it("signs an unknown op whose name collides with `Object.prototype` (D-02)", async () => {
     const request = requestInput({
       op: "constructor",

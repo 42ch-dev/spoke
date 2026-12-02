@@ -114,6 +114,7 @@ import type {
 } from "@42ch/spoke-schemas";
 import {
   fromErrorEnvelope,
+  HISTORY_LIST_DEFAULT_LIMIT,
   isStrictTimestamp,
   parseToolCapabilityId,
   SpokeRejectCode,
@@ -1046,15 +1047,18 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
     scope: Scope,
     entityKind: string,
     entityId: string,
-    limit: number,
+    limit?: number,
     cursor?: string,
   ): Promise<SpokeResult<HistoryRevisionList>> {
+    const resolvedLimit = limit ?? HISTORY_LIST_DEFAULT_LIMIT;
     const request: Record<string, unknown> = {
       entity_kind: entityKind,
       entity_id: entityId,
-      limit,
       scope,
     };
+    if (limit !== undefined) {
+      request.limit = limit;
+    }
     if (cursor !== undefined) {
       request.cursor = cursor;
     }
@@ -1063,8 +1067,13 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
       request,
       {
         kind: "list",
-        binding: { scope, entityKind, entityId, limit },
-        limit,
+        binding: {
+          scope,
+          entityKind,
+          entityId,
+          limit: resolvedLimit,
+        },
+        limit: resolvedLimit,
       },
     );
   }

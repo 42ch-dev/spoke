@@ -943,14 +943,24 @@ export type HistorySuccessContext =
 const PATCH_VALUE_EXACT_BOUND = 2 ** 53 - 1;
 
 /**
- * Stack-safe exact-number walk over one patch `value`: rejects non-finite
- * numbers and integers outside `[-(2^53 - 1), 2^53 - 1]` at any depth.
+ * Stack-safe walk over one patch `value`: a decoded JSON tree may contain
+ * only null, booleans, strings, finite numbers, arrays and objects; non-JSON
+ * leaves (undefined, functions, symbols, bigints) and cyclic references are
+ * refused. Integers are bounded to `[-(2^53 - 1), 2^53 - 1]` at any depth.
  * Iterative so deeply nested provider JSON cannot exhaust the call stack.
  */
 function isValidPatchValue(root: unknown): boolean {
   const stack: unknown[] = [root];
+  const seen = new Set<object>();
   while (stack.length > 0) {
     const value = stack.pop();
+    if (
+      value === null ||
+      typeof value === "string" ||
+      typeof value === "boolean"
+    ) {
+      continue;
+    }
     if (typeof value === "number") {
       if (!Number.isFinite(value)) {
         return false;
@@ -963,24 +973,49 @@ function isValidPatchValue(root: unknown): boolean {
       }
       continue;
     }
+    if (typeof value !== "object") {
+      return false;
+    }
+    if (seen.has(value)) {
+      return false;
+    }
+    seen.add(value);
     if (Array.isArray(value)) {
       for (const item of value) {
         stack.push(item);
       }
       continue;
     }
-    if (isRecord(value)) {
-      for (const item of Object.values(value)) {
-        stack.push(item);
-      }
+    for (const item of Object.values(value)) {
+      stack.push(item);
     }
   }
   return true;
 }
 
-/** RFC 6901 pointer: the empty root pointer or `/`-prefixed segments whose
- * only escape is `~0` / `~1`. */
-const JSON_POINTER_PATTERN = /^(?:\/(?:[^~]|~[01])*)*$/;
+/**
+ * Linear RFC 6901 pointer check: the empty root pointer, or `/`-prefixed
+ * segments whose only escapes are `~0` / `~1`.
+ */
+function isJsonPointer(path: string): boolean {
+  if (path === "") {
+    return true;
+  }
+  if (!path.startsWith("/")) {
+    return false;
+  }
+  for (let index = 1; index < path.length; index += 1) {
+    if (path[index] !== "~") {
+      continue;
+    }
+    const escape = path[index + 1];
+    if (escape !== "0" && escape !== "1") {
+      return false;
+    }
+    index += 1;
+  }
+  return true;
+}
 
 /**
  * Whether a provider's `history.revisions.list` success value is the exact
@@ -1106,7 +1141,7 @@ export function isValidHistoryDiffSuccess(
     }
     if (
       typeof operation.path !== "string" ||
-      !JSON_POINTER_PATTERN.test(operation.path)
+      !isJsonPointer(operation.path)
     ) {
       return false;
     }

@@ -189,6 +189,11 @@ const NO_REVISION_PATHS: readonly RevisionPath[] = [];
 
 const REQUEST_REVISION_PATHS: Readonly<Record<string, readonly RevisionPath[]>> = {
   "history.revisions.get": [["payload", "revision"]],
+  "history.revisions.diff": [
+    ["payload", "from_revision"],
+    ["payload", "to_revision"],
+  ],
+  "history.revisions.list": [],
   "history.revisions.prune": [["payload", "keep"]],
   "knowledge.adopt": [["payload", "source_revision"]],
   "memory.candidates.dismiss": [["payload", "expected_revision"]],
@@ -239,6 +244,14 @@ const RESPONSE_REVISION_PATHS: Readonly<Record<string, readonly RevisionPath[]>>
     ["payload", "snapshot", "revision"],
     ["payload", "snapshot", "snapshot", "adoption_anchor", "source_revision"],
     ["payload", "snapshot", "snapshot", "revision"],
+  ],
+  "history.revisions.list": [
+    ["payload", "revisions", "revision"],
+    ["payload", "floor_revision"],
+  ],
+  "history.revisions.diff": [
+    ["payload", "from_revision"],
+    ["payload", "to_revision"],
   ],
   "history.revisions.prune": [["payload", "deleted"], ["payload", "floor_revision"]],
   "knowledge.adopt": [

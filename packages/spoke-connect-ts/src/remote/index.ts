@@ -49,10 +49,14 @@ export {
   AdoptionPortService,
   decodeAdoptionCall,
   decodeHistoryCall,
+  HISTORY_OP_DIFF,
   HISTORY_OP_GET,
+  HISTORY_OP_LIST,
   HISTORY_OP_PRUNE,
   HistoryPortService,
   InMemoryHistoryDedupStore,
+  isValidHistoryDiffSuccess,
+  isValidHistoryListSuccess,
   KNOWLEDGE_OP_ADOPT,
 } from "./serve_ports.js";
 

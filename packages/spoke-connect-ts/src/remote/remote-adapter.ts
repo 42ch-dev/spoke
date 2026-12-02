@@ -125,6 +125,8 @@ import {
   type BaselinePorts,
   type HistoryPort,
   type HistoryPruneResult,
+  type HistoryRevisionDiff,
+  type HistoryRevisionList,
   type MemoryPort,
   type SpokeReject,
   type SpokeResult,
@@ -175,6 +177,10 @@ import {
   isValidRevisionSnapshot,
   isValidSuccessPayload,
 } from "./payload.js";
+import {
+  isValidHistoryDiffSuccess,
+  isValidHistoryListSuccess,
+} from "./serve_ports.js";
 import type { EnvelopeBytes, Transport } from "./transport.js";
 
 const DEFAULT_INVOKE_TIMEOUT_MS = 5000;
@@ -352,6 +358,8 @@ export const MEMORY_OPS = {
 export const HISTORY_OPS = {
   getHistorySnapshot: "history.revisions.get",
   pruneHistory: "history.revisions.prune",
+  listHistoryRevisions: "history.revisions.list",
+  diffHistoryRevisions: "history.revisions.diff",
 } as const;
 
 /**
@@ -1034,6 +1042,76 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
       HISTORY_OPS.pruneHistory,
       request,
     );
+  }
+
+  async listHistoryRevisions(
+    _principal: Principal,
+    scope: Scope,
+    entityKind: string,
+    entityId: string,
+    limit: number,
+    cursor?: string,
+  ): Promise<SpokeResult<HistoryRevisionList>> {
+    const request: Record<string, unknown> = {
+      entity_kind: entityKind,
+      entity_id: entityId,
+      limit,
+      scope,
+    };
+    if (cursor !== undefined) {
+      request.cursor = cursor;
+    }
+    const result = await this.#invokeMapped<Record<string, unknown>>(
+      HISTORY_OPS.listHistoryRevisions,
+      request,
+    );
+    if (!result.ok) {
+      return result;
+    }
+    if (
+      !isValidHistoryListSuccess(
+        result.value,
+        { scope, entityKind, entityId, limit },
+        limit,
+      )
+    ) {
+      return internalError(
+        "transport",
+        "history.revisions.list response does not match the request selectors",
+      );
+    }
+    return spokeOk(result.value as unknown as HistoryRevisionList);
+  }
+
+  async diffHistoryRevisions(
+    _principal: Principal,
+    scope: Scope,
+    entityKind: string,
+    entityId: string,
+    fromRevision: number,
+    toRevision: number,
+  ): Promise<SpokeResult<HistoryRevisionDiff>> {
+    const request: Record<string, unknown> = {
+      entity_kind: entityKind,
+      entity_id: entityId,
+      from_revision: fromRevision,
+      to_revision: toRevision,
+      scope,
+    };
+    const result = await this.#invokeMapped<Record<string, unknown>>(
+      HISTORY_OPS.diffHistoryRevisions,
+      request,
+    );
+    if (!result.ok) {
+      return result;
+    }
+    if (!isValidHistoryDiffSuccess(result.value, fromRevision, toRevision)) {
+      return internalError(
+        "transport",
+        "history.revisions.diff response does not match the request selectors",
+      );
+    }
+    return spokeOk(result.value as unknown as HistoryRevisionDiff);
   }
 
   async adoptKnowledgeEntry(

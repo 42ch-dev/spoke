@@ -86,7 +86,11 @@ import type {
   TimelineEvent,
 } from "@42ch/spoke-schemas";
 
-import type { HistoryPruneResult } from "../history.js";
+import type {
+  HistoryPruneResult,
+  HistoryRevisionDiff,
+  HistoryRevisionList,
+} from "../history.js";
 import type { SpokeResult } from "../result.js";
 
 /** Knowledge entry persistence — get / put by entry id. */
@@ -454,6 +458,22 @@ export interface HistoryPort {
     entityId: string,
     keep: number,
   ): Promise<SpokeResult<HistoryPruneResult>>;
+  listHistoryRevisions(
+    principal: Principal,
+    scope: Scope,
+    entityKind: string,
+    entityId: string,
+    limit: number,
+    cursor?: string,
+  ): Promise<SpokeResult<HistoryRevisionList>>;
+  diffHistoryRevisions(
+    principal: Principal,
+    scope: Scope,
+    entityKind: string,
+    entityId: string,
+    fromRevision: number,
+    toRevision: number,
+  ): Promise<SpokeResult<HistoryRevisionDiff>>;
 }
 
 /**

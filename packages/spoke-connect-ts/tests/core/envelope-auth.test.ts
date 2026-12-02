@@ -895,6 +895,88 @@ describe("signed member domain (Rust core/jcs.rs parity)", () => {
     ).resolves.toBeUndefined();
   });
 
+  it("signs history list/diff responses at their frozen revision paths", async () => {
+    for (const [op, payload] of [
+      [
+        "history.revisions.list",
+        {
+          revisions: [{ revision: ENDPOINT }, { revision: ENDPOINT }],
+          floor_revision: ENDPOINT,
+        },
+      ],
+      [
+        "history.revisions.diff",
+        {
+          from_revision: ENDPOINT,
+          to_revision: ENDPOINT,
+          operations: [{ op: "replace", path: "/a", value: 1 }],
+        },
+      ],
+    ] as const) {
+      const response = await authenticateInvokeResponse(
+        EMITTER_SEED,
+        {
+          session_id: SESSION_ID,
+          sequence: 0,
+          request_id: "req-0001",
+          payload,
+        },
+        {},
+        op,
+      );
+      await expect(
+        verifyInvokeResponseAuth(EMITTER_PUBKEY, response, SESSION_ID, op),
+      ).resolves.toBeUndefined();
+    }
+  });
+
+  it("refuses list/diff numbers past the revision domain on their frozen paths", async () => {
+    await expect(
+      authenticateInvokeResponse(
+        EMITTER_SEED,
+        {
+          session_id: SESSION_ID,
+          sequence: 0,
+          request_id: "req-0001",
+          payload: {
+            revisions: [{ revision: ENDPOINT + 2 }],
+            floor_revision: 1,
+          },
+        },
+        {},
+        "history.revisions.list",
+      ),
+    ).rejects.toMatchObject({ kind: "envelope_auth_invalid" });
+    await expect(
+      authenticateInvokeRequest(
+        EMITTER_SEED,
+        requestInput({
+          op: "history.revisions.diff",
+          payload: { from_revision: ENDPOINT, to_revision: ENDPOINT + 2 },
+        }),
+      ),
+    ).rejects.toMatchObject({ kind: "envelope_auth_invalid" });
+    // Patch values are not revision-typed: the generic exact-number bound
+    // still refuses an unrepresentable integer there.
+    await expect(
+      authenticateInvokeResponse(
+        EMITTER_SEED,
+        {
+          session_id: SESSION_ID,
+          sequence: 0,
+          request_id: "req-0001",
+          payload: {
+            from_revision: 1,
+            to_revision: 2,
+            operations: [{ op: "add", path: "/a", value: ENDPOINT + 2 }],
+          },
+        },
+        {},
+        "history.revisions.diff",
+      ),
+    ).rejects.toMatchObject({ kind: "envelope_auth_invalid" });
+  });
+
   it("signs an unknown op whose name collides with `Object.prototype` (D-02)", async () => {
     const request = requestInput({
       op: "constructor",

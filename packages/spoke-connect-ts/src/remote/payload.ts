@@ -929,12 +929,50 @@ function isValidHistorySuccessPayload(op: string, value: unknown): boolean {
       isValidRevisionSnapshot(value.snapshot)
     );
   }
+  if (op === "history.revisions.prune") {
+    return (
+      isRecord(value) &&
+      isRevisionInteger(value.deleted) &&
+      "floor_revision" in value &&
+      (value.floor_revision === null ||
+        isRevisionInteger(value.floor_revision))
+    );
+  }
+  // list/diff: the cursor binding and request revisions live at the call
+  // site, so this gate keeps the context-free shape only; the serving face
+  // and RemoteAdapter apply the full validators (`serve_ports`).
+  if (op === "history.revisions.list") {
+    return (
+      isRecord(value) &&
+      Array.isArray(value.revisions) &&
+      value.revisions.every(
+        (entry) =>
+          isRecord(entry) &&
+          isRevisionInteger(entry.revision) &&
+          (entry.created_at === undefined ||
+            typeof entry.created_at === "string") &&
+          Object.keys(entry).every(
+            (key) => key === "revision" || key === "created_at",
+          ),
+      ) &&
+      isRevisionInteger(value.floor_revision) &&
+      (value.next_cursor === undefined ||
+        typeof value.next_cursor === "string")
+    );
+  }
   return (
     isRecord(value) &&
-    isRevisionInteger(value.deleted) &&
-    "floor_revision" in value &&
-    (value.floor_revision === null ||
-      isRevisionInteger(value.floor_revision))
+    isRevisionInteger(value.from_revision) &&
+    isRevisionInteger(value.to_revision) &&
+    Array.isArray(value.operations) &&
+    value.operations.every(
+      (operation) =>
+        isRecord(operation) &&
+        (operation.op === "add" ||
+          operation.op === "remove" ||
+          operation.op === "replace") &&
+        typeof operation.path === "string",
+    )
   );
 }
 
@@ -1033,7 +1071,12 @@ export function isValidAdoptSuccessPayload(value: unknown): boolean {
 }
 
 export function isValidSuccessPayload(op: string, value: unknown): boolean {
-  if (op === "history.revisions.get" || op === "history.revisions.prune") {
+  if (
+    op === "history.revisions.get" ||
+    op === "history.revisions.prune" ||
+    op === "history.revisions.list" ||
+    op === "history.revisions.diff"
+  ) {
     return isValidHistorySuccessPayload(op, value);
   }
   const shape = SUCCESS_SHAPES[op];

@@ -4,9 +4,13 @@ import canonicalize from "canonicalize";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  encodeHistoryCursor,
+  HISTORY_LIST_DEFAULT_LIMIT,
+  HISTORY_LIST_MAX_LIMIT,
   spokeOk,
   spokeReject,
   type HistoryPort,
+  type JsonPatchOperation,
   type SpokeResult,
 } from "@42ch/spoke-operations";
 
@@ -91,6 +95,8 @@ function admission(
 function countingPort(handlers: {
   get?: HistoryPort["getHistorySnapshot"];
   prune?: HistoryPort["pruneHistory"];
+  list?: HistoryPort["listHistoryRevisions"];
+  diff?: HistoryPort["diffHistoryRevisions"];
 }): { port: HistoryPort; calls: string[] } {
   const calls: string[] = [];
   return {
@@ -107,6 +113,22 @@ function countingPort(handlers: {
         (async (principal, scope, kind, id, keep) => {
           calls.push(`prune:${id}@${keep}`);
           return spokeOk({ deleted: 1, floor_revision: 2 });
+        }),
+      listHistoryRevisions:
+        handlers.list ??
+        (async (principal, scope, kind, id, limit, cursor) => {
+          calls.push(`list:${id}@${limit}:${cursor ?? ""}`);
+          return spokeOk({ revisions: [{ revision: 3 }], floor_revision: 1 });
+        }),
+      diffHistoryRevisions:
+        handlers.diff ??
+        (async (principal, scope, kind, id, from, to) => {
+          calls.push(`diff:${id}@${from}-${to}`);
+          return spokeOk({
+            from_revision: from,
+            to_revision: to,
+            operations: [],
+          });
         }),
     },
   };
@@ -1346,6 +1368,393 @@ describe("history serving over the loopback responder", () => {
 });
 
 // ——— canonical corpus vectors over the same loopback ———
+
+describe("history.revisions.list / diff — TypeScript face", () => {
+  const listBase = { entity_kind: "knowledge_entry", entity_id: "ke_1" };
+  const diffBase = { ...listBase, from_revision: 2, to_revision: 5 };
+
+  it("decodes the default limit and leaves the cursor unset", () => {
+    expect(
+      decodeHistoryCall("history.revisions.list", listBase),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        kind: "list",
+        entityKind: "knowledge_entry",
+        entityId: "ke_1",
+        limit: HISTORY_LIST_DEFAULT_LIMIT,
+        cursor: undefined,
+      },
+    });
+  });
+
+  it("rejects a limit outside [1, 1000] and non-integer spellings", () => {
+    for (const limit of [
+      0,
+      -1,
+      HISTORY_LIST_MAX_LIMIT + 1,
+      1.5,
+      null,
+      "3",
+      2 ** 53,
+    ]) {
+      expect(
+        decodeHistoryCall("history.revisions.list", { ...listBase, limit }),
+      ).toMatchObject({ ok: false, code: "INVALID_INPUT" });
+    }
+    expect(
+      decodeHistoryCall("history.revisions.list", {
+        ...listBase,
+        limit: HISTORY_LIST_MAX_LIMIT,
+      }),
+    ).toMatchObject({ ok: true, value: { limit: HISTORY_LIST_MAX_LIMIT } });
+  });
+
+  it("rejects a non-string cursor and a reversed or out-of-domain diff range", () => {
+    expect(
+      decodeHistoryCall("history.revisions.list", { ...listBase, cursor: 7 }),
+    ).toMatchObject({ ok: false, code: "INVALID_INPUT" });
+    for (const [fromRevision, toRevision] of [
+      [5, 2],
+      [-1, 2],
+      [1.5, 2],
+      [2, 2 ** 53 + 2],
+    ]) {
+      expect(
+        decodeHistoryCall("history.revisions.diff", {
+          ...listBase,
+          from_revision: fromRevision,
+          to_revision: toRevision,
+        }),
+      ).toMatchObject({ ok: false, code: "INVALID_INPUT" });
+    }
+    expect(
+      decodeHistoryCall("history.revisions.diff", diffBase),
+    ).toMatchObject({
+      ok: true,
+      value: { kind: "diff", fromRevision: 2, toRevision: 5 },
+    });
+  });
+
+  it("passes the resolved limit to the port and returns the exact page", async () => {
+    const binding = {
+      scope: SCOPE_A,
+      entityKind: "knowledge_entry",
+      entityId: "ke_1",
+      limit: 2,
+    };
+    const encoded = encodeHistoryCursor(binding, 5);
+    expect(encoded.ok).toBe(true);
+    if (!encoded.ok) return;
+    const page = {
+      revisions: [
+        { revision: 2, created_at: "2026-07-23T06:15:00Z" },
+        { revision: 5 },
+      ],
+      floor_revision: 2,
+      next_cursor: encoded.value,
+    };
+    const seen: Array<[number, string | undefined]> = [];
+    const { port } = countingPort({
+      list: async (_principal, _scope, _kind, _id, limit, cursor) => {
+        seen.push([limit, cursor]);
+        return spokeOk(page);
+      },
+    });
+    const service = new HistoryPortService(port, admission());
+    const result = await service.invoke("peer-a", "history.revisions.list", {
+      ...listBase,
+      limit: 2,
+    });
+    expect(result).toEqual({ ok: true, value: page });
+    expect(seen).toEqual([[2, undefined]]);
+  });
+
+  it("decodes a present cursor against the effective binding before the port", async () => {
+    const binding = {
+      scope: SCOPE_A,
+      entityKind: "knowledge_entry",
+      entityId: "ke_1",
+      limit: 2,
+    };
+    const encoded = encodeHistoryCursor(binding, 3);
+    expect(encoded.ok).toBe(true);
+    if (!encoded.ok) return;
+    const { port, calls } = countingPort({});
+    const service = new HistoryPortService(port, admission());
+    const ok = await service.invoke("peer-a", "history.revisions.list", {
+      ...listBase,
+      limit: 2,
+      cursor: encoded.value,
+    });
+    expect(ok.ok).toBe(true);
+    expect(calls).toEqual([`list:ke_1@2:${encoded.value}`]);
+    const wrongLimit = await service.invoke(
+      "peer-a",
+      "history.revisions.list",
+      { ...listBase, limit: 3, cursor: encoded.value },
+    );
+    expect(wrongLimit).toMatchObject({ ok: false, code: "INVALID_INPUT" });
+    const wrongEntity = await service.invoke(
+      "peer-a",
+      "history.revisions.list",
+      { ...listBase, entity_id: "ke_2", limit: 2, cursor: encoded.value },
+    );
+    expect(wrongEntity).toMatchObject({ ok: false, code: "INVALID_INPUT" });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("returns the provider diff operations in order", async () => {
+    const operations: JsonPatchOperation[] = [
+      { op: "remove", path: "/b" },
+      { op: "add", path: "/a", value: 1 },
+      { op: "replace", path: "/c", value: null },
+    ];
+    const { port } = countingPort({
+      diff: async () =>
+        spokeOk({ from_revision: 2, to_revision: 5, operations }),
+    });
+    const service = new HistoryPortService(port, admission());
+    const result = await service.invoke(
+      "peer-a",
+      "history.revisions.diff",
+      diffBase,
+    );
+    expect(result).toEqual({
+      ok: true,
+      value: { from_revision: 2, to_revision: 5, operations },
+    });
+  });
+
+  it("passes provider truncation and retention refusals through unchanged", async () => {
+    const truncation = spokeReject(
+      "HISTORY_TRUNCATED",
+      "revision below the retained floor",
+      { floor_revision: 7 },
+    );
+    const { port } = countingPort({
+      list: async () => truncation,
+      diff: async () =>
+        spokeReject("HISTORY_NOT_RETAINED", "retention gap", {
+          retention_reason: "gap",
+        }),
+    });
+    const service = new HistoryPortService(port, admission());
+    expect(
+      await service.invoke("peer-a", "history.revisions.list", {
+        ...listBase,
+        limit: 2,
+      }),
+    ).toEqual(truncation);
+    expect(
+      await service.invoke("peer-a", "history.revisions.diff", diffBase),
+    ).toMatchObject({
+      ok: false,
+      code: "HISTORY_NOT_RETAINED",
+      details: { retention_reason: "gap" },
+    });
+  });
+
+  it("rejects malformed provider successes as transport errors", async () => {
+    const binding = {
+      scope: SCOPE_A,
+      entityKind: "knowledge_entry",
+      entityId: "ke_1",
+      limit: 2,
+    };
+    const misbound = encodeHistoryCursor({ ...binding, limit: 9 }, 2);
+    expect(misbound.ok).toBe(true);
+    if (!misbound.ok) return;
+    const { port } = countingPort({
+      list: async () =>
+        spokeOk({
+          revisions: [{ revision: 5 }, { revision: 2 }],
+          floor_revision: 1,
+        }),
+      diff: async () =>
+        spokeOk({
+          from_revision: 1,
+          to_revision: 2,
+          operations: [{ op: "remove", path: "/a", value: 1 }],
+        }),
+    });
+    const service = new HistoryPortService(port, admission());
+    expect(
+      await service.invoke("peer-a", "history.revisions.list", {
+        ...listBase,
+        limit: 2,
+      }),
+    ).toMatchObject({
+      ok: false,
+      code: "INTERNAL_ERROR",
+      details: { kind: "transport" },
+    });
+    expect(
+      await service.invoke("peer-a", "history.revisions.diff", diffBase),
+    ).toMatchObject({
+      ok: false,
+      code: "INTERNAL_ERROR",
+      details: { kind: "transport" },
+    });
+    const misboundPort = countingPort({
+      list: async () =>
+        spokeOk({
+          revisions: [{ revision: 2 }],
+          floor_revision: 1,
+          next_cursor: misbound.value,
+        }),
+    });
+    expect(
+      await new HistoryPortService(misboundPort.port, admission()).invoke(
+        "peer-a",
+        "history.revisions.list",
+        { ...listBase, limit: 2 },
+      ),
+    ).toMatchObject({ ok: false, code: "INTERNAL_ERROR" });
+  });
+
+  it("a read scope mismatch answers NOT_FOUND for list and diff", async () => {
+    const { port, calls } = countingPort({});
+    const service = new HistoryPortService(port, admission(SCOPE_A));
+    expect(
+      await service.invoke("peer-a", "history.revisions.list", {
+        ...listBase,
+        scope: SCOPE_B,
+      }),
+    ).toMatchObject({ ok: false, code: "NOT_FOUND" });
+    expect(
+      await service.invoke("peer-a", "history.revisions.diff", {
+        ...diffBase,
+        scope: SCOPE_B,
+      }),
+    ).toMatchObject({ ok: false, code: "NOT_FOUND" });
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe("history list/diff over the loopback responder", () => {
+  it("unnegotiated spoke-history denies both reads at the capability gate", async () => {
+    const { port, calls } = countingPort({});
+    const service = new HistoryPortService(port, admission());
+    const host = await dialHistoryHost({
+      clientCapabilities: ["spoke-baseline"],
+      hostCapabilities: ["spoke-baseline", "spoke-history"],
+      ports: { asHistory: () => service },
+    });
+    try {
+      const list = await host.client.listHistoryRevisions(
+        PRINCIPAL_A,
+        SCOPE_A,
+        "knowledge_entry",
+        "ke_1",
+        2,
+      );
+      expect(list).toMatchObject({
+        ok: false,
+        code: "CAPABILITY_PORT_MISSING",
+        details: { wire_code: "capability_missing" },
+      });
+      const diff = await host.client.diffHistoryRevisions(
+        PRINCIPAL_A,
+        SCOPE_A,
+        "knowledge_entry",
+        "ke_1",
+        2,
+        5,
+      );
+      expect(diff).toMatchObject({
+        ok: false,
+        code: "CAPABILITY_PORT_MISSING",
+        details: { wire_code: "capability_missing" },
+      });
+      expect(calls).toHaveLength(0);
+    } finally {
+      host.close();
+    }
+  });
+
+  it("serves the exact page and diff over the wire", async () => {
+    const binding = {
+      scope: SCOPE_A,
+      entityKind: "knowledge_entry",
+      entityId: "ke_1",
+      limit: 2,
+    };
+    const encoded = encodeHistoryCursor(binding, 4);
+    expect(encoded.ok).toBe(true);
+    if (!encoded.ok) return;
+    const page = {
+      revisions: [{ revision: 4 }],
+      floor_revision: 1,
+      next_cursor: encoded.value,
+    };
+    const operations: JsonPatchOperation[] = [
+      { op: "remove", path: "/b" },
+      { op: "add", path: "/a", value: true },
+    ];
+    const { port } = countingPort({
+      list: async () => spokeOk(page),
+      diff: async () =>
+        spokeOk({ from_revision: 2, to_revision: 4, operations }),
+    });
+    const service = new HistoryPortService(port, admission());
+    const host = await dialHistoryHost({
+      clientCapabilities: ["spoke-history"],
+      ports: { asHistory: () => service },
+    });
+    try {
+      const list = await host.client.listHistoryRevisions(
+        PRINCIPAL_A,
+        SCOPE_A,
+        "knowledge_entry",
+        "ke_1",
+        2,
+      );
+      expect(list).toEqual({ ok: true, value: page });
+      const diff = await host.client.diffHistoryRevisions(
+        PRINCIPAL_A,
+        SCOPE_A,
+        "knowledge_entry",
+        "ke_1",
+        2,
+        4,
+      );
+      expect(diff).toEqual({
+        ok: true,
+        value: { from_revision: 2, to_revision: 4, operations },
+      });
+    } finally {
+      host.close();
+    }
+  });
+
+  it("a malformed served page is a transport decode error at the adapter", async () => {
+    const malformed = {
+      invoke: async () =>
+        spokeOk({ revisions: [{ revision: 1 }], floor_revision: 5 }),
+    };
+    const host = await dialHistoryHost({
+      clientCapabilities: ["spoke-history"],
+      ports: { asHistory: () => malformed },
+    });
+    try {
+      const list = await host.client.listHistoryRevisions(
+        PRINCIPAL_A,
+        SCOPE_A,
+        "knowledge_entry",
+        "ke_1",
+        2,
+      );
+      expect(list).toMatchObject({
+        ok: false,
+        code: "INTERNAL_ERROR",
+        details: { kind: "transport" },
+      });
+    } finally {
+      host.close();
+    }
+  });
+});
 
 describe("history-conformance canonical vectors (JCS parity)", () => {
   const corpus = JSON.parse(

@@ -1698,7 +1698,10 @@ export class ConnectResponder {
       return;
     }
     const peerId = this.remotePeerId;
-    const isRead = doc.op === "history.revisions.get";
+    const isRead =
+      doc.op === "history.revisions.get" ||
+      doc.op === "history.revisions.list" ||
+      doc.op === "history.revisions.diff";
     const uncertainOnExpiry =
       isRead || this.#invokeTimeoutMs === 0
         ? undefined

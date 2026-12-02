@@ -6,7 +6,7 @@
 
 use std::borrow::Cow;
 
-use crate::narrative::KnownSlotInventory;
+use crate::narrative::{KnownSlotInventory, NARRATIVE_PACK_INVENTORY};
 use crate::result::{spoke_ok_unit, spoke_reject, SpokeRejectCode, SpokeResult};
 use serde_json::{json, Map, Value};
 use spoke_schemas::integers::SCHEMA_VERSION_MAX;
@@ -175,14 +175,15 @@ fn requires_item_key(delta: &Map<String, Value>, known_slots: &KnownSlotInventor
 /// `holder_entry_id`, `extensions`), the closed envelope (no unknown
 /// properties), `snapshot` / `deltas` types when present, RFC 6901 delta
 /// paths rooted at `/modules/mental/<field>` or
-/// `/modules/cognition/{records,world_facts}`, and, when a known-slot
-/// inventory is supplied, the `item_key` rule for insert/remove deltas on
-/// structured items. The optional derivative `cognition`
+/// `/modules/cognition/{records,world_facts}`, and the `item_key` rule for
+/// insert/remove deltas on structured items against `known_slots`, defaulting
+/// to the shipped Participant inventory. The optional derivative `cognition`
 /// CognitionProjection is validated when present.
 pub fn validate_mind_state(
     value: &Value,
     known_slots: Option<&KnownSlotInventory>,
 ) -> SpokeResult<()> {
+    let known_slots = known_slots.unwrap_or(&NARRATIVE_PACK_INVENTORY);
     let Some(state) = value.as_object() else {
         return spoke_reject(
             SpokeRejectCode::InvalidInput,
@@ -346,7 +347,7 @@ pub fn validate_mind_state(
                     }
                 }
                 None => {
-                    if known_slots.is_some_and(|known| requires_item_key(delta, known)) {
+                    if requires_item_key(delta, known_slots) {
                         return reject_delta(
                             index,
                             SpokeRejectCode::MissingRequiredField,
@@ -616,33 +617,23 @@ mod tests {
             .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
         let fixture: Value = serde_json::from_str(&raw)
             .unwrap_or_else(|error| panic!("failed to parse {}: {error}", path.display()));
-        let base_inventory = fixture["inventory"].clone();
+        // Omitted `inventory` means the shipped default; `"inventory": "empty"`
+        // is the explicit opt-out; an object is a caller-supplied inventory.
+        let empty_inventory = KnownSlotInventory::default();
 
         for vector in fixture["vectors"].as_array().expect("vectors") {
             if vector["kind"].as_str() != Some("delta") {
                 continue;
             }
             let id = vector["id"].as_str().expect("vector id");
-            let use_inventory = vector["use_inventory"].as_bool().unwrap_or(false);
-            // A vector may overlay extra mental keys (for example `records`)
-            // to prove a cognition path stays keyless with the shipped
-            // inventory shape.
-            let known_slots = if use_inventory {
-                let mut inventory = base_inventory.clone();
-                if let Some(extra) = vector.get("extra_mental").and_then(Value::as_object) {
-                    let mental = inventory["mental"]
-                        .as_object_mut()
-                        .unwrap_or_else(|| panic!("vector {id} inventory.mental"));
-                    for (field, slots) in extra {
-                        mental.insert(field.clone(), slots.clone());
-                    }
-                }
-                Some(
-                    serde_json::from_value::<KnownSlotInventory>(inventory)
-                        .unwrap_or_else(|error| panic!("vector {id} inventory: {error}")),
-                )
+            let custom_inventory = vector["inventory"].as_object().map(|_| {
+                serde_json::from_value::<KnownSlotInventory>(vector["inventory"].clone())
+                    .unwrap_or_else(|error| panic!("vector {id} inventory: {error}"))
+            });
+            let known_slots = if vector["inventory"] == "empty" {
+                Some(&empty_inventory)
             } else {
-                None
+                custom_inventory.as_ref()
             };
             let mut state = valid_mind_state();
             state
@@ -653,11 +644,27 @@ mod tests {
                 .as_bool()
                 .unwrap_or_else(|| panic!("vector {id} expect.accept"));
             assert_eq!(
-                validate_mind_state(&state, known_slots.as_ref()).is_ok(),
+                validate_mind_state(&state, known_slots).is_ok(),
                 expected_accept,
                 "vector {id}"
             );
         }
+    }
+
+    #[test]
+    fn validate_mind_state_defaults_to_the_shipped_inventory() {
+        let mut state = valid_mind_state();
+        state.as_object_mut().unwrap().insert(
+            "deltas".into(),
+            json!([{
+                "path": "/modules/mental/goals/user.goal",
+                "next": { "item_key": "goal_1", "origin": "o" }
+            }]),
+        );
+
+        assert!(validate_mind_state(&state, None).is_reject());
+        let empty = KnownSlotInventory::default();
+        assert!(validate_mind_state(&state, Some(&empty)).is_ok());
     }
 
     #[test]

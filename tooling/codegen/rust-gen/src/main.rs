@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 use typify::{TypeSpace, TypeSpaceSettings};
 
-const EXPECTED_SCHEMA_COUNT: usize = 126;
+const EXPECTED_SCHEMA_COUNT: usize = 129;
 
 // typify breaks recursion cycles by boxing the child type id it finds in its
 // active set. When the cycle reaches a recursive struct through a *shared*
@@ -59,6 +59,10 @@ const PRESENCE_SENSITIVE_SCHEMAS: &[&str] = &[
 // builder.
 const PRESENCE_SENSITIVE_MAP_SCHEMAS: &[&str] = &[
     "data/revision-snapshot.schema.json",
+    "data/narrative-slot-item.schema.json",
+    "data/narrative-dyadic-pack.schema.json",
+    "data/narrative-participant-pack.schema.json",
+    "data/narrative-shared-pack.schema.json",
     "ops/history-revisions-get-response.schema.json",
     "ops/knowledge-adopt-request.schema.json",
 ];
@@ -1969,7 +1973,7 @@ struct GeneratedModule {
     rust_mod: String,
     rel_parent: PathBuf,
     export_all: bool,
-    export_type: Option<String>,
+    export_types: Vec<String>,
 }
 
 fn repo_root() -> PathBuf {
@@ -1997,29 +2001,44 @@ fn source_schemas_dir(root: &Path) -> PathBuf {
     root.join("schemas")
 }
 
-fn export_mode_for_schema(schema_path: &Path) -> (bool, Option<String>) {
+/// Contract definitions published beside their schema title. The generator owns
+/// this list; a `definitions` rule would publish every titled auxiliary type.
+const CONTRACT_DEFINITION_EXPORTS: &[(&str, &[&str])] = &[
+    (
+        "data/narrative-slot-item.schema.json",
+        &["SlotItemProvenance"],
+    ),
+    (
+        "data/narrative-dyadic-pack.schema.json",
+        &["DyadicSlotItem"],
+    ),
+];
+
+fn export_mode_for_schema(schema_path: &Path, rel_key: &str) -> (bool, Vec<String>) {
     let content = fs::read_to_string(schema_path).expect("read source schema");
     let raw: Value = serde_json::from_str(&content).expect("parse source schema");
 
     let title = raw.get("title").and_then(Value::as_str);
+    let mut exports: Vec<String> = Vec::new();
 
-    // Mirror TS buildTypeScriptBarrelExport: single-word title wins over definitions-only
-    // (oneOf/anyOf + definitions schemas like upsert-response export the title type only).
+    // Mirror TS buildTypeScriptBarrelExport: a single-word title is the
+    // module's root type; contract definitions are added explicitly.
     if let Some(t) = title {
         if !t.contains(' ') {
-            return (false, Some(t.to_string()));
+            exports.push(t.to_string());
+        }
+    }
+    for (key, names) in CONTRACT_DEFINITION_EXPORTS {
+        if *key == rel_key {
+            exports.extend(names.iter().map(|name| (*name).to_string()));
         }
     }
 
-    let has_definitions = raw.get("definitions").is_some() || raw.get("$defs").is_some();
-    let has_object_body = raw.get("type") == Some(&Value::String("object".into()))
-        || raw.get("properties").is_some();
-
-    if has_definitions && !has_object_body {
-        return (true, None);
+    if exports.is_empty() {
+        (true, exports)
+    } else {
+        (false, exports)
     }
-
-    (true, None)
 }
 
 fn write_mod_rs(dir: &Path, child_modules: &[String], generated: &[&GeneratedModule]) {
@@ -2043,8 +2062,10 @@ fn write_mod_rs(dir: &Path, child_modules: &[String], generated: &[&GeneratedMod
     for module in generated {
         if module.export_all {
             lines.push(format!("pub use {}::*;", module.rust_mod));
-        } else if let Some(type_name) = &module.export_type {
-            lines.push(format!("pub use {}::{type_name};", module.rust_mod));
+        } else {
+            for type_name in &module.export_types {
+                lines.push(format!("pub use {}::{type_name};", module.rust_mod));
+            }
         }
     }
     lines.push(String::new());
@@ -2253,8 +2274,8 @@ fn main() {
         let out_path = out_root.join(&rel_parent).join(format!("{rust_mod}.rs"));
 
         let source_schema = source_schemas_dir.join(rel);
-        let (export_all, export_type) = export_mode_for_schema(&source_schema);
         let rel_key = rel.to_string_lossy().replace('\\', "/");
+        let (export_all, export_types) = export_mode_for_schema(&source_schema, &rel_key);
         let presence_sensitive = PRESENCE_SENSITIVE_SCHEMAS.contains(&rel_key.as_str());
         let presence_sensitive_map =
             PRESENCE_SENSITIVE_MAP_SCHEMAS.contains(&rel_key.as_str());
@@ -2276,7 +2297,7 @@ fn main() {
                     rust_mod: rust_mod.clone(),
                     rel_parent,
                     export_all,
-                    export_type,
+                    export_types,
                 });
                 println!(
                     "wrote {}",

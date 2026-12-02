@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { MindState } from "@42ch/spoke-schemas";
 import { describe, expect, it } from "vitest";
 
+import { NARRATIVE_PACK_INVENTORY } from "../narrative/packs.js";
 import type { KnownSlotInventory } from "../narrative/slot-item.js";
 import { validateMindState } from "./validate.js";
 
@@ -37,12 +38,10 @@ const narrativeVectors = JSON.parse(
     "utf8",
   ),
 ) as {
-  inventory: KnownSlotInventory;
   vectors: {
     id: string;
     kind: string;
-    use_inventory?: boolean;
-    extra_mental?: Record<string, string[]>;
+    inventory?: "empty" | KnownSlotInventory;
     delta?: unknown;
     expect: { accept: boolean };
   }[];
@@ -52,21 +51,29 @@ const deltaVectors = narrativeVectors.vectors.filter(
   (vector) => vector.kind === "delta",
 );
 
+const EMPTY_INVENTORY: KnownSlotInventory = {
+  mental: {
+    identity: [],
+    beliefs: [],
+    attention: [],
+    goals: [],
+    intentions: [],
+    emotions: [],
+    dispositions: [],
+    norms: [],
+    constraints: [],
+  },
+  dyadic: [],
+  shared: [],
+};
+
 function vectorInventory(
   vector: (typeof deltaVectors)[number],
 ): KnownSlotInventory | undefined {
-  if (!vector.use_inventory) {
-    return undefined;
+  if (vector.inventory === "empty") {
+    return EMPTY_INVENTORY;
   }
-  if (vector.extra_mental === undefined) {
-    return narrativeVectors.inventory;
-  }
-  const inventory: KnownSlotInventory = {
-    ...narrativeVectors.inventory,
-    mental: { ...narrativeVectors.inventory.mental },
-  };
-  Object.assign(inventory.mental, vector.extra_mental);
-  return inventory;
+  return vector.inventory;
 }
 
 const validState: MindState = {
@@ -226,6 +233,61 @@ describe("validateMindState", () => {
 });
 
 describe("validateMindState narrative item_key rule", () => {
+  it("defaults to the shipped inventory when none is supplied", () => {
+    const delta = {
+      path: "/modules/mental/goals/user.goal",
+      next: { item_key: "goal_1", origin: "o" },
+    };
+
+    expect(validateMindState({ ...validState, deltas: [delta] })).toBe(false);
+    expect(
+      validateMindState({ ...validState, deltas: [{ ...delta, item_key: "goal_1" }] }),
+    ).toBe(true);
+    expect(
+      validateMindState({ ...validState, deltas: [delta] }, EMPTY_INVENTORY),
+    ).toBe(true);
+  });
+
+  it("cannot be mutated through the exported inventory", () => {
+    type MutableInventory = {
+      mental: Record<string, string[]>;
+      dyadic: string[];
+      shared: string[];
+    };
+    const leaked = NARRATIVE_PACK_INVENTORY as unknown as MutableInventory;
+
+    expect(() => {
+      leaked.mental.goals = [];
+    }).toThrow(TypeError);
+    expect(() => {
+      leaked.mental.goals.push("user.extra");
+    }).toThrow(TypeError);
+    expect(() => {
+      leaked.dyadic.push("relationship.extra");
+    }).toThrow(TypeError);
+
+    const delta = {
+      path: "/modules/mental/goals/user.goal",
+      next: { item_key: "goal_1", origin: "o" },
+    };
+    expect(validateMindState({ ...validState, deltas: [delta] })).toBe(false);
+  });
+
+  it("ignores a colliding mental.records entry for a cognition path", () => {
+    const inventory = {
+      ...EMPTY_INVENTORY,
+      mental: { ...EMPTY_INVENTORY.mental, records: ["rec_1"] },
+    } as unknown as KnownSlotInventory;
+    const delta = {
+      path: "/modules/cognition/records/rec_1",
+      next: { record_id: "rec_1" },
+    };
+
+    expect(
+      validateMindState({ ...validState, deltas: [delta] }, inventory),
+    ).toBe(true);
+  });
+
   it("accepts every accepted delta in the shared narrative vectors", () => {
     for (const vector of deltaVectors) {
       if (!vector.expect.accept) {

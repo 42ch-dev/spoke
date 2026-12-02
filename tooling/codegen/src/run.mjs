@@ -47,20 +47,22 @@ function readSchemaTitle(relSchema) {
   return typeof raw.title === "string" ? raw.title : null;
 }
 
-function isDefinitionsOnlySchema(relSchema) {
-  const raw = JSON.parse(fs.readFileSync(path.join(SCHEMAS_DIR, relSchema), "utf8"));
-  const hasDefinitions = raw.definitions != null || raw.$defs != null;
-  const hasObjectBody = raw.type === "object" || raw.properties != null;
-  return hasDefinitions && !hasObjectBody;
-}
+/** Contract definitions published beside their schema title. The generator owns
+ * this list; exporting every titled `definitions` entry would leak auxiliary types. */
+const CONTRACT_DEFINITION_EXPORTS = new Map([
+  ["data/narrative-slot-item.schema.json", ["SlotItemProvenance"]],
+  ["data/narrative-dyadic-pack.schema.json", ["DyadicSlotItem"]],
+]);
 
 function buildTypeScriptBarrelExport(relSchema, baseName) {
   const title = readSchemaTitle(relSchema);
+  const names = [];
   if (title && !/\s/.test(title)) {
-    return `export type { ${title} } from './${baseName}';`;
+    names.push(title);
   }
-  if (isDefinitionsOnlySchema(relSchema)) {
-    return `export * from './${baseName}';`;
+  names.push(...(CONTRACT_DEFINITION_EXPORTS.get(relSchema) ?? []));
+  if (names.length > 0) {
+    return names.map((name) => `export type { ${name} } from './${baseName}';`).join("\n");
   }
   return `export * from './${baseName}';`;
 }

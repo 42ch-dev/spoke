@@ -1,5 +1,6 @@
 //! Extension map merge and round-trip preserve.
 
+use crate::narrative::NARRATIVE_PACK_INVENTORY;
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 
@@ -37,9 +38,52 @@ fn clone_namespace(namespace: Option<&Map<String, Value>>) -> Map<String, Value>
     })
 }
 
+fn matches_slot(slots: &[String], key: &str) -> bool {
+    slots.iter().any(|slot| slot == key)
+}
+
+fn mental_field_slots(field: &str) -> Option<&'static [String]> {
+    (*NARRATIVE_PACK_INVENTORY).mental.slots(field)
+}
+
+/// Pair known-slot item arrays: equal length and matching string `item_key` at
+/// every index. Each pair merges as a single-item slot; anything else is
+/// `None` so the caller falls back to target replacement.
+fn merge_item_arrays(base: &[Value], overlay: &[Value]) -> Option<Value> {
+    if base.len() != overlay.len() {
+        return None;
+    }
+
+    let mut merged = Vec::with_capacity(base.len());
+    for (base_item, overlay_item) in base.iter().zip(overlay) {
+        let (Some(base_object), Some(overlay_object)) =
+            (base_item.as_object(), overlay_item.as_object())
+        else {
+            return None;
+        };
+
+        match (base_object.get("item_key"), overlay_object.get("item_key")) {
+            (Some(Value::String(base_key)), Some(Value::String(overlay_key)))
+                if base_key == overlay_key => {}
+            _ => return None,
+        }
+
+        merged.push(Value::Object(deep_merge_records(
+            Some(base_object),
+            Some(overlay_object),
+            None,
+            None,
+        )));
+    }
+
+    Some(Value::Array(merged))
+}
+
 fn deep_merge_records(
     base: Option<&Map<String, Value>>,
     overlay: Option<&Map<String, Value>>,
+    slot_keys: Option<&[String]>,
+    child_slot_keys: Option<fn(&str) -> Option<&'static [String]>>,
 ) -> Map<String, Value> {
     let mut result = clone_namespace(base);
 
@@ -49,8 +93,25 @@ fn deep_merge_records(
 
     for (key, overlay_value) in overlay {
         if let Some(base_value) = result.get(key) {
+            if let (Some(slots), Value::Array(base_items), Value::Array(overlay_items)) =
+                (slot_keys, base_value, overlay_value)
+            {
+                if matches_slot(slots, key) {
+                    if let Some(merged) = merge_item_arrays(base_items, overlay_items) {
+                        result.insert(key.clone(), merged);
+                        continue;
+                    }
+                }
+            }
+
             if is_plain_object(base_value) && is_plain_object(overlay_value) {
-                let merged = deep_merge_records(base_value.as_object(), overlay_value.as_object());
+                let child_slots = child_slot_keys.and_then(|slots_for| slots_for(key));
+                let merged = deep_merge_records(
+                    base_value.as_object(),
+                    overlay_value.as_object(),
+                    child_slots,
+                    None,
+                );
                 result.insert(key.clone(), Value::Object(merged));
                 continue;
             }
@@ -70,6 +131,8 @@ fn merge_extension_maps_internal(base: &ExtensionMap, overlay: &ExtensionMap) ->
         let merged = deep_merge_records(
             base.get(namespace).map(|m| m as &Map<_, _>),
             overlay.get(namespace).map(|m| m as &Map<_, _>),
+            None,
+            None,
         );
         result.insert(namespace.clone(), merged);
     }
@@ -93,16 +156,34 @@ pub fn preserve_extension_maps(source: &ExtensionMap, target: &ExtensionMap) -> 
 /// otherwise the overlay replaces the base (arrays/scalars are not element-merged).
 /// When the overlay is absent, the base is retained. Shared primitive for the
 /// module namespace merge — the object deep-merge itself is `deep_merge_records`,
-/// single-sourced with the extension helpers.
-fn merge_json_values(base: Option<&Value>, overlay: Option<&Value>) -> Value {
-    match (base, overlay) {
-        (Some(b), Some(o)) if is_plain_object(b) && is_plain_object(o) => {
-            Value::Object(deep_merge_records(b.as_object(), o.as_object()))
+/// single-sourced with the extension helpers. Only the three narrative carriers
+/// opt into inventory slot pairing; every other namespace keeps target replacement
+/// for arrays.
+fn merge_json_values(namespace: &str, base: Option<&Value>, overlay: Option<&Value>) -> Value {
+    if let (Some(base_value), Some(overlay_value)) = (base, overlay) {
+        if is_plain_object(base_value) && is_plain_object(overlay_value) {
+            let (slot_keys, child_slot_keys): (
+                Option<&[String]>,
+                Option<fn(&str) -> Option<&'static [String]>>,
+            ) = match namespace {
+                "relational" => (Some(NARRATIVE_PACK_INVENTORY.dyadic.as_slice()), None),
+                "shared" => (Some(NARRATIVE_PACK_INVENTORY.shared.as_slice()), None),
+                "mental" => (None, Some(mental_field_slots)),
+                _ => (None, None),
+            };
+
+            return Value::Object(deep_merge_records(
+                base_value.as_object(),
+                overlay_value.as_object(),
+                slot_keys,
+                child_slot_keys,
+            ));
         }
-        (_, Some(o)) => clone_value(o),
-        (Some(b), None) => clone_value(b),
-        // Unreachable: namespace keys come from the union of both maps.
-        (None, None) => Value::Null,
+    }
+
+    match overlay {
+        Some(o) => clone_value(o),
+        None => base.map_or(Value::Null, clone_value),
     }
 }
 
@@ -111,7 +192,7 @@ fn merge_module_maps_internal(base: &ModuleMap, overlay: &ModuleMap) -> ModuleMa
     let mut result = ModuleMap::new();
 
     for namespace in namespaces {
-        let merged = merge_json_values(base.get(namespace), overlay.get(namespace));
+        let merged = merge_json_values(namespace, base.get(namespace), overlay.get(namespace));
         result.insert(namespace.clone(), merged);
     }
 
@@ -119,16 +200,19 @@ fn merge_module_maps_internal(base: &ModuleMap, overlay: &ModuleMap) -> ModuleMa
 }
 
 /// Deep-merge two module maps; object-valued namespaces are deep-merged while
-/// array-valued namespaces are replaced by the overlay. Round-trip only — no
-/// matching, activation, or scoring.
+/// array-valued namespaces are replaced by the overlay. The exception is a
+/// known narrative slot path, where matching item arrays pair per item so
+/// source-only members survive. Round-trip only — no matching, activation, or
+/// scoring.
 #[must_use]
 pub fn merge_module_maps(base: &ModuleMap, overlay: &ModuleMap) -> ModuleMap {
     merge_module_maps_internal(base, overlay)
 }
 
 /// Merge module maps for round-trip preserve: target wins on known keys; unknown
-/// namespaces/keys from source are retained. Round-trip only — no matching,
-/// activation, or scoring.
+/// namespaces/keys from source are retained. Known narrative slot item arrays
+/// pair per item, so opaque source members survive; every other array is
+/// replaced by the target. Round-trip only — no matching, activation, or scoring.
 #[must_use]
 pub fn preserve_module_maps(source: &ModuleMap, target: &ModuleMap) -> ModuleMap {
     merge_module_maps_internal(source, target)
@@ -440,5 +524,216 @@ mod tests {
             result.get("placement").unwrap(),
             &json!([{ "entry_id": "new" }])
         );
+    }
+
+    #[test]
+    fn module_pairs_known_slot_item_arrays() {
+        let source = module_map_from_json(json!({
+            "relational": {
+                "pack_version": 1,
+                "relationship.position": [
+                    {
+                        "item_key": "position_1",
+                        "counterparty_entry_id": "kb_tw_alice",
+                        "origin": "product:dyad",
+                        "extensions": {
+                            "toy": { "opaque": { "deep": [1, { "item_key": "nested" }] } }
+                        }
+                    },
+                    {
+                        "item_key": "position_2",
+                        "counterparty_entry_id": "kb_tw_bob",
+                        "origin": "product:dyad",
+                        "provenance": { "acquisition": "imported" }
+                    }
+                ]
+            },
+            "shared": {
+                "storyworld.state": [
+                    {
+                        "item_key": "state_1",
+                        "origin": "product:world",
+                        "extensions": { "world": { "kept": [true] } }
+                    }
+                ]
+            },
+            "mental": {
+                "goals": {
+                    "user.goal": [
+                        {
+                            "item_key": "goal_1",
+                            "origin": "product:toy",
+                            "extensions": { "toy": { "kept": 1 } }
+                        }
+                    ]
+                }
+            }
+        }));
+        let target = module_map_from_json(json!({
+            "relational": {
+                "pack_version": 1,
+                "relationship.position": [
+                    {
+                        "item_key": "position_1",
+                        "counterparty_entry_id": "kb_tw_alice",
+                        "origin": "product:dyad"
+                    },
+                    {
+                        "item_key": "position_2",
+                        "counterparty_entry_id": "kb_tw_bob",
+                        "origin": "product:dyad"
+                    }
+                ]
+            },
+            "shared": {
+                "storyworld.state": [
+                    { "item_key": "state_1", "origin": "product:world" }
+                ]
+            },
+            "mental": {
+                "goals": {
+                    "user.goal": [
+                        { "item_key": "goal_1", "origin": "product:toy" }
+                    ]
+                }
+            }
+        }));
+        let expected = Value::Object(source.iter().map(|(key, value)| (key.clone(), value.clone())).collect());
+
+        for result in [
+            merge_module_maps(&source, &target),
+            preserve_module_maps(&source, &target),
+        ] {
+            assert_eq!(Value::Object(result.into_iter().collect()), expected);
+        }
+    }
+
+    #[test]
+    fn module_replaces_arrays_when_slot_pairing_does_not_apply() {
+        // Different length.
+        let source = module_map_from_json(json!({
+            "relational": { "relationship.position": [
+                {
+                    "item_key": "position_1",
+                    "counterparty_entry_id": "kb_tw_alice",
+                    "origin": "source",
+                    "extensions": { "toy": { "kept": true } }
+                }
+            ] }
+        }));
+        let target = module_map_from_json(json!({
+            "relational": { "relationship.position": [
+                {
+                    "item_key": "position_1",
+                    "counterparty_entry_id": "kb_tw_alice",
+                    "origin": "target"
+                },
+                {
+                    "item_key": "position_2",
+                    "counterparty_entry_id": "kb_tw_bob",
+                    "origin": "target"
+                }
+            ] }
+        }));
+        assert_eq!(merge_module_maps(&source, &target), target);
+
+        // Different item_key sequence.
+        let source = module_map_from_json(json!({
+            "shared": { "storyworld.open_loop": [
+                {
+                    "item_key": "loop_source",
+                    "origin": "source",
+                    "extensions": { "toy": { "kept": true } }
+                }
+            ] }
+        }));
+        let target = module_map_from_json(json!({
+            "shared": { "storyworld.open_loop": [
+                { "item_key": "loop_target", "origin": "target" }
+            ] }
+        }));
+        assert_eq!(merge_module_maps(&source, &target), target);
+
+        // Slot name from another group.
+        let source = module_map_from_json(json!({
+            "shared": { "relationship.milestone": [
+                {
+                    "item_key": "milestone_1",
+                    "counterparty_entry_id": "kb_tw_alice",
+                    "origin": "source",
+                    "extensions": { "toy": { "kept": true } }
+                }
+            ] }
+        }));
+        let target = module_map_from_json(json!({
+            "shared": { "relationship.milestone": [
+                {
+                    "item_key": "milestone_1",
+                    "counterparty_entry_id": "kb_tw_alice",
+                    "origin": "target"
+                }
+            ] }
+        }));
+        assert_eq!(merge_module_maps(&source, &target), target);
+
+        // Item-shaped arrays inside extensions are payload, never paired.
+        let source = module_map_from_json(json!({
+            "relational": { "relationship.position": {
+                "item_key": "position_1",
+                "counterparty_entry_id": "kb_tw_alice",
+                "origin": "product:dyad",
+                "extensions": { "toy": {
+                    "items": [{ "item_key": "inner", "note": "source-only" }],
+                    "nested": { "items": [{ "item_key": "deep", "note": "source-only" }] }
+                } }
+            } }
+        }));
+        let target = module_map_from_json(json!({
+            "relational": { "relationship.position": {
+                "item_key": "position_1",
+                "counterparty_entry_id": "kb_tw_alice",
+                "origin": "product:dyad",
+                "extensions": { "toy": {
+                    "items": [{ "item_key": "inner" }],
+                    "nested": { "items": [{ "item_key": "deep" }] }
+                } }
+            } }
+        }));
+        assert_eq!(merge_module_maps(&source, &target), target);
+    }
+
+    #[test]
+    fn narrative_round_trip_cases_match_expected_value() {
+        // Shared cross-language contract (TypeScript `preserveModuleMaps` ↔
+        // this helper): the raw ModuleMap exchange path must return each case's
+        // expected value, defaulting to the source, after the typed target
+        // subset is merged in.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/narrative/round-trip-cases.json");
+        let raw = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
+        let fixture: serde_json::Value = serde_json::from_str(&raw)
+            .unwrap_or_else(|error| panic!("failed to parse {}: {error}", path.display()));
+
+        for case in fixture["cases"].as_array().expect("cases") {
+            let id = case["id"].as_str().expect("case id");
+            let source_value = case["source"].clone();
+            let expected_value = case
+                .get("expected")
+                .cloned()
+                .unwrap_or_else(|| source_value.clone());
+            let source = module_map_from_json(source_value);
+            let target = module_map_from_json(case["target"].clone());
+
+            let result = preserve_module_maps(&source, &target);
+            let result_value = Value::Object(result.into_iter().collect());
+
+            assert_eq!(result_value, expected_value, "case {id} value");
+            assert_eq!(
+                serde_json::to_string(&result_value).expect("result serializes"),
+                serde_json::to_string(&expected_value).expect("expected serializes"),
+                "case {id} deterministic serialization"
+            );
+        }
     }
 }

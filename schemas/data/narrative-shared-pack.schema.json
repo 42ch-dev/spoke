@@ -1,0 +1,96 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://spoke42.invalid/schemas/data/narrative-shared-pack.schema.json",
+  "title": "NarrativeSharedPack",
+  "description": "Open container for state held by a group or world entry, carried as the modules.shared value. Reserved metadata and the 5 known slots are typed; any other key is an extension slot preserved verbatim. Structured items use the closed SlotItem envelope. storyworld.open_loop is a bare-envelope slot in M1.",
+  "type": "object",
+  "additionalProperties": {},
+  "properties": {
+    "pack_version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991,
+      "description": "Reserved container metadata. Required and validated only by a host that declares the Shared Pack."
+    },
+    "memory.emotional_event": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "collective.relationship": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "storyworld.state": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "storyworld.history": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "storyworld.open_loop": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    }
+  }
+}

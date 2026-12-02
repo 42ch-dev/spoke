@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 use typify::{TypeSpace, TypeSpaceSettings};
 
-const EXPECTED_SCHEMA_COUNT: usize = 130;
+const EXPECTED_SCHEMA_COUNT: usize = 133;
 
 // typify breaks recursion cycles by boxing the child type id it finds in its
 // active set. When the cycle reaches a recursive struct through a *shared*
@@ -59,6 +59,10 @@ const PRESENCE_SENSITIVE_SCHEMAS: &[&str] = &[
 // builder.
 const PRESENCE_SENSITIVE_MAP_SCHEMAS: &[&str] = &[
     "data/revision-snapshot.schema.json",
+    "data/narrative-slot-item.schema.json",
+    "data/narrative-dyadic-pack.schema.json",
+    "data/narrative-participant-pack.schema.json",
+    "data/narrative-shared-pack.schema.json",
     "ops/history-revisions-get-response.schema.json",
     "ops/knowledge-adopt-request.schema.json",
 ];
@@ -74,6 +78,34 @@ const STORED_TIMESTAMP_SCHEMAS: &[&str] = &[
     "data/revision-snapshot.schema.json",
     "ops/history-revisions-get-response.schema.json",
 ];
+
+// Narrative item carriers publish the Plan 3 lineage and validity members on
+// the typed Pack path (`narrative-packs.md` § Generated types and lossless
+// paths). typify emits a plain `Option` for `supersedes_item_key` and
+// `Option<DateTime<Utc>>` for the two validity bounds, which collapses an
+// explicit `null` into absence and re-spells a nonzero offset or more than
+// nine fractional digits on encode. These modules type the two bounds as
+// `WireTimestamp` and decode all three members presence-sensitively instead.
+const NARRATIVE_WIRE_SCHEMAS: &[&str] = &[
+    "data/narrative-slot-item.schema.json",
+    "data/narrative-dyadic-pack.schema.json",
+    "data/narrative-participant-pack.schema.json",
+    "data/narrative-shared-pack.schema.json",
+];
+
+const NARRATIVE_VALIDITY_FIELDS: [&str; 2] = ["valid_from", "valid_until"];
+
+// Decoded members carry this attribute in a wire struct (`pub` field) and in
+// an enum's inline struct variant (private field); both decode from JSON, so
+// both get the presence-sensitive decoder.
+const PLAIN_OPTION_ATTR: &str =
+    "# [serde (skip_serializing_if = \"::std::option::Option::is_none\")] ";
+const PRESENT_OPTION_ATTR: &str = "# [serde (default , deserialize_with = \"deserialize_presence_sensitive\" , skip_serializing_if = \"::std::option::Option::is_none\")] ";
+const OPTION_DATETIME_TYPE: &str =
+    ":: std :: option :: Option < :: chrono :: DateTime < :: chrono :: offset :: Utc > >";
+const OPTION_WIRE_TYPE: &str = ":: std :: option :: Option < WireTimestamp >";
+const OPTION_BUILDER_WIRE_TYPE: &str =
+    ":: std :: option :: Option < super :: WireTimestamp >";
 
 const STORED_TIMESTAMP_FIELDS: [&str; 2] = ["created_at", "updated_at"];
 const STORED_TIMESTAMP_OWNER: &str = "RevisionSnapshotSnapshot";
@@ -1797,6 +1829,118 @@ fn normalize_stored_timestamps(rust: &str) -> Result<String, String> {
     Ok(out)
 }
 
+const PRESENCE_OPTION_HELPER: &str = r#"
+/// Presence-sensitive decode for an optional wire value: an absent member stays
+/// `None`, while an explicit `null` is invalid because the schema admits the
+/// member only with its declared type.
+fn deserialize_presence_sensitive<'de, D, T>(
+    deserializer: D,
+) -> ::std::result::Result<::std::option::Option<T>, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+    T: ::serde::Deserialize<'de>,
+{
+    ::std::result::Result::Ok(::std::option::Option::Some(T::deserialize(
+        deserializer,
+    )?))
+}
+"#;
+
+const WIRE_TIMESTAMP_IMPL: &str = r#"
+/// RFC 3339 timestamp that keeps its validated wire spelling. Decode runs the
+/// strict grammar gate and encode returns the stored string, so a typed Pack
+/// round-trip keeps a nonzero offset and fractional precision beyond
+/// `chrono`'s nanosecond resolution (`narrative-packs.md` § Generated types
+/// and lossless paths).
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(try_from = "::std::string::String", into = "::std::string::String")]
+pub struct WireTimestamp(::std::string::String);
+
+impl ::std::convert::TryFrom<&str> for WireTimestamp {
+    type Error = ::chrono::ParseError;
+
+    fn try_from(value: &str) -> ::std::result::Result<Self, Self::Error> {
+        crate::timestamp::parse_strict(value)?;
+        ::std::result::Result::Ok(Self(value.to_string()))
+    }
+}
+
+impl ::std::convert::TryFrom<::std::string::String> for WireTimestamp {
+    type Error = ::chrono::ParseError;
+
+    fn try_from(value: ::std::string::String) -> ::std::result::Result<Self, Self::Error> {
+        <Self as ::std::convert::TryFrom<&str>>::try_from(value.as_str())
+    }
+}
+
+impl ::std::convert::From<WireTimestamp> for ::std::string::String {
+    fn from(value: WireTimestamp) -> Self {
+        value.0
+    }
+}
+"#;
+
+/// Narrative wire members (`NARRATIVE_WIRE_SCHEMAS`): `supersedes_item_key`
+/// refuses an explicit `null` instead of collapsing it into absence, and the
+/// two validity bounds keep their validated wire string through
+/// `WireTimestamp`. The newtype and decoder helper are appended once.
+fn normalize_narrative_wire_members(rust: &str) -> Result<String, String> {
+    let rule = "narrative wire member";
+    if rust.contains("fn deserialize_presence_sensitive<")
+        || rust.contains("pub struct WireTimestamp")
+    {
+        return Err(format!("{rule}: narrative wire helpers already present"));
+    }
+    let mut out = rust.to_string();
+    let mut supersedes = 0usize;
+    for owner in ["pub ", ""] {
+        let from = format!(
+            "{PLAIN_OPTION_ATTR}{owner}supersedes_item_key : :: std :: option :: Option <"
+        );
+        let to = format!(
+            "{PRESENT_OPTION_ATTR}{owner}supersedes_item_key : :: std :: option :: Option <"
+        );
+        supersedes += out.matches(&from).count();
+        out = out.replace(&from, &to);
+    }
+    if supersedes == 0 {
+        return Err(format!("{rule}: no supersedes_item_key wire field"));
+    }
+    let mut validity = 0usize;
+    for name in NARRATIVE_VALIDITY_FIELDS {
+        let mut count = 0usize;
+        for owner in ["pub ", ""] {
+            let from = format!("{PLAIN_OPTION_ATTR}{owner}{name} : {OPTION_DATETIME_TYPE}");
+            let to = format!("{PRESENT_OPTION_ATTR}{owner}{name} : {OPTION_WIRE_TYPE}");
+            count += out.matches(&from).count();
+            out = out.replace(&from, &to);
+        }
+        if count == 0 {
+            return Err(format!("{rule}: no {name} wire field"));
+        }
+        validity += count;
+    }
+    // Builder struct fields and setter bounds share the same optional inner
+    // type inside `mod builder`; nothing else in these modules is a `DateTime`
+    // field by this point.
+    let builder_at = out
+        .find("pub mod builder")
+        .ok_or_else(|| format!("{rule}: no builder module"))?;
+    let tail = out[builder_at..].replace(OPTION_DATETIME_TYPE, OPTION_BUILDER_WIRE_TYPE);
+    let builder = tail.matches("super :: WireTimestamp").count();
+    out.truncate(builder_at);
+    out.push_str(&tail);
+    if out.contains(":: chrono :: DateTime <") {
+        return Err(format!("{rule}: leftover DateTime<Utc> wire type"));
+    }
+    out.push_str(PRESENCE_OPTION_HELPER);
+    out.push_str(WIRE_TIMESTAMP_IMPL);
+    eprintln!(
+        "{rule}s: {supersedes} supersedes field(s), {validity} validity field(s), {builder} builder type(s)"
+    );
+    Ok(out)
+}
+
 fn normalize_boxed_option_fields(rust: &str) -> Result<String, String> {
     let mut out = String::with_capacity(rust.len());
     let mut rest = rust;
@@ -2076,7 +2220,7 @@ struct GeneratedModule {
     rust_mod: String,
     rel_parent: PathBuf,
     export_all: bool,
-    export_type: Option<String>,
+    export_types: Vec<String>,
 }
 
 fn repo_root() -> PathBuf {
@@ -2104,29 +2248,44 @@ fn source_schemas_dir(root: &Path) -> PathBuf {
     root.join("schemas")
 }
 
-fn export_mode_for_schema(schema_path: &Path) -> (bool, Option<String>) {
+/// Contract definitions published beside their schema title. The generator owns
+/// this list; a `definitions` rule would publish every titled auxiliary type.
+const CONTRACT_DEFINITION_EXPORTS: &[(&str, &[&str])] = &[
+    (
+        "data/narrative-slot-item.schema.json",
+        &["SlotItemProvenance"],
+    ),
+    (
+        "data/narrative-dyadic-pack.schema.json",
+        &["DyadicSlotItem"],
+    ),
+];
+
+fn export_mode_for_schema(schema_path: &Path, rel_key: &str) -> (bool, Vec<String>) {
     let content = fs::read_to_string(schema_path).expect("read source schema");
     let raw: Value = serde_json::from_str(&content).expect("parse source schema");
 
     let title = raw.get("title").and_then(Value::as_str);
+    let mut exports: Vec<String> = Vec::new();
 
-    // Mirror TS buildTypeScriptBarrelExport: single-word title wins over definitions-only
-    // (oneOf/anyOf + definitions schemas like upsert-response export the title type only).
+    // Mirror TS buildTypeScriptBarrelExport: a single-word title is the
+    // module's root type; contract definitions are added explicitly.
     if let Some(t) = title {
         if !t.contains(' ') {
-            return (false, Some(t.to_string()));
+            exports.push(t.to_string());
+        }
+    }
+    for (key, names) in CONTRACT_DEFINITION_EXPORTS {
+        if *key == rel_key {
+            exports.extend(names.iter().map(|name| (*name).to_string()));
         }
     }
 
-    let has_definitions = raw.get("definitions").is_some() || raw.get("$defs").is_some();
-    let has_object_body = raw.get("type") == Some(&Value::String("object".into()))
-        || raw.get("properties").is_some();
-
-    if has_definitions && !has_object_body {
-        return (true, None);
+    if exports.is_empty() {
+        (true, exports)
+    } else {
+        (false, exports)
     }
-
-    (true, None)
 }
 
 fn write_mod_rs(dir: &Path, child_modules: &[String], generated: &[&GeneratedModule]) {
@@ -2150,8 +2309,10 @@ fn write_mod_rs(dir: &Path, child_modules: &[String], generated: &[&GeneratedMod
     for module in generated {
         if module.export_all {
             lines.push(format!("pub use {}::*;", module.rust_mod));
-        } else if let Some(type_name) = &module.export_type {
-            lines.push(format!("pub use {}::{type_name};", module.rust_mod));
+        } else {
+            for type_name in &module.export_types {
+                lines.push(format!("pub use {}::{type_name};", module.rust_mod));
+            }
         }
     }
     lines.push(String::new());
@@ -2231,7 +2392,7 @@ fn schema_defines_member(schema: &Value, name: &str, inner: Option<&str>) -> boo
 
 /// A member whose value is present must decode as that value: an explicit
 /// `null` fails decode instead of collapsing into omission.
-const PRESENT_OPTION_ATTR: &str = "# [serde (default , deserialize_with = \"crate::presence::deserialize_present_option\" , skip_serializing_if = \"::std::option::Option::is_none\")] ";
+const COGNITION_PRESENT_OPTION_ATTR: &str = "# [serde (default , deserialize_with = \"crate::presence::deserialize_present_option\" , skip_serializing_if = \"::std::option::Option::is_none\")] ";
 
 /// The plain option attribute typify emits on every optional wire member.
 const OPTION_ATTR: &str =
@@ -2254,7 +2415,7 @@ fn rewrite_cutoff_presence(rust: &str, defined: bool) -> Result<String, String> 
             );
         }
         out.truncate(out.len() - OPTION_ATTR.len());
-        out.push_str(PRESENT_OPTION_ATTR);
+        out.push_str(COGNITION_PRESENT_OPTION_ATTR);
         out.push_str(MARKER);
         rest = &rest[at + MARKER.len()..];
         members += 1;
@@ -2300,11 +2461,11 @@ fn rewrite_lineage_presence(rust: &str, schema: &Value) -> Result<String, String
             at
         };
         let head = &rest[..field_at];
-        let already_present = head.ends_with(PRESENT_OPTION_ATTR);
+        let already_present = head.ends_with(COGNITION_PRESENT_OPTION_ATTR);
         let attr = if already_present {
-            PRESENT_OPTION_ATTR
+            COGNITION_PRESENT_OPTION_ATTR
         } else if head.ends_with(OPTION_ATTR) {
-            PRESENT_OPTION_ATTR
+            COGNITION_PRESENT_OPTION_ATTR
         } else {
             return Err(format!(
                 "lineage member {member} is an optional wire field without the generated option attribute"
@@ -2312,7 +2473,7 @@ fn rewrite_lineage_presence(rust: &str, schema: &Value) -> Result<String, String
         };
         let keep_from = field_at
             - if already_present {
-                PRESENT_OPTION_ATTR.len()
+                COGNITION_PRESENT_OPTION_ATTR.len()
             } else {
                 OPTION_ATTR.len()
             };
@@ -2668,6 +2829,7 @@ fn generate_schema_rust(
     presence_sensitive_map: bool,
     about_boxed: bool,
     stored_timestamps: bool,
+    narrative_wire_members: bool,
 ) -> Result<(), String> {
     let content = fs::read_to_string(schema_path)
         .map_err(|err| format!("failed to read {}: {err}", schema_path.display()))?;
@@ -2779,6 +2941,16 @@ fn generate_schema_rust(
     } else {
         rust
     };
+    let rust = if narrative_wire_members {
+        normalize_narrative_wire_members(&rust).map_err(|err| {
+            format!(
+                "narrative wire member normalization failed for {}: {err}",
+                schema_path.display()
+            )
+        })?
+    } else {
+        rust
+    };
     // Stored timestamps are already `StoredTimestamp` newtypes by this point, so
     // the direct-field scan only sees the fields that keep `DateTime<Utc>`.
     let rust = enforce_bounded_wire_fields(&rust).map_err(|err| {
@@ -2823,13 +2995,19 @@ fn generate_schema_rust(
     // cursor binding and the typed ReflectionBasis / projection identity, and
     // a four-digit lineage bound may cross UTC year 10000. Rewrite only those
     // members and their generated builders; the shared Timestamp definition and
-    // every record timestamp stay untouched.
-    let rust = rewrite_cognition_timestamps(&rust, &schema_json).map_err(|err| {
-        format!(
-            "cognition timestamp rewrite failed for {}: {err}",
-            schema_path.display()
-        )
-    })?;
+    // every record timestamp stay untouched. A narrative wire module already
+    // carries its own presence decoder and spelling-preserving carrier for the
+    // same members, so this rule stays off them.
+    let rust = if narrative_wire_members {
+        rust
+    } else {
+        rewrite_cognition_timestamps(&rust, &schema_json).map_err(|err| {
+            format!(
+                "cognition timestamp rewrite failed for {}: {err}",
+                schema_path.display()
+            )
+        })?
+    };
 
     if let Some(parent) = out_path.parent() {
         fs::create_dir_all(parent).map_err(|err| {
@@ -2889,13 +3067,14 @@ fn main() {
         let out_path = out_root.join(&rel_parent).join(format!("{rust_mod}.rs"));
 
         let source_schema = source_schemas_dir.join(rel);
-        let (export_all, export_type) = export_mode_for_schema(&source_schema);
         let rel_key = rel.to_string_lossy().replace('\\', "/");
+        let (export_all, export_types) = export_mode_for_schema(&source_schema, &rel_key);
         let presence_sensitive = PRESENCE_SENSITIVE_SCHEMAS.contains(&rel_key.as_str());
         let presence_sensitive_map =
             PRESENCE_SENSITIVE_MAP_SCHEMAS.contains(&rel_key.as_str());
         let about_boxed = ABOUT_BOXED_SCHEMAS.contains(&rel_key.as_str());
         let stored_timestamps = STORED_TIMESTAMP_SCHEMAS.contains(&rel_key.as_str());
+        let narrative_wire_members = NARRATIVE_WIRE_SCHEMAS.contains(&rel_key.as_str());
 
         match generate_schema_rust(
             schema_path,
@@ -2905,6 +3084,7 @@ fn main() {
             presence_sensitive_map,
             about_boxed,
             stored_timestamps,
+            narrative_wire_members,
         ) {
             Ok(()) => {
                 generated_files.insert(out_path.clone());
@@ -2912,7 +3092,7 @@ fn main() {
                     rust_mod: rust_mod.clone(),
                     rel_parent,
                     export_all,
-                    export_type,
+                    export_types,
                 });
                 println!(
                     "wrote {}",
@@ -3744,7 +3924,7 @@ mod tests {
         let schema_path = dir.join("fixture.schema.json");
         fs::write(&schema_path, schema.to_string()).expect("write schema");
         let out = dir.join("fixture.rs");
-        generate_schema_rust(&schema_path, &dir, &out, false, false, false, false)
+        generate_schema_rust(&schema_path, &dir, &out, false, false, false, false, false)
             .expect("generates");
         let rust = fs::read_to_string(&out).expect("read output");
         let _ = fs::remove_dir_all(&dir);
@@ -3881,4 +4061,20 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn narrative_wire_members_reject_bare_datetime_fields() {
+        const PLAIN: &str = "# [serde (skip_serializing_if = \"::std::option::Option::is_none\")] ";
+        const OPTION_DATETIME: &str =
+            ":: std :: option :: Option < :: chrono :: DateTime < :: chrono :: offset :: Utc > >";
+        let source = format!(
+            "pub struct Item {{ {PLAIN}pub supersedes_item_key : :: std :: option :: Option < ItemKey > , \
+             {PLAIN}pub valid_from : {OPTION_DATETIME} , \
+             {PLAIN}pub valid_until : {OPTION_DATETIME} , \
+             pub observed : :: chrono :: DateTime < :: chrono :: offset :: Utc > , }} \
+             pub mod builder {{ }}"
+        );
+        let error = normalize_narrative_wire_members(&source).expect_err("bare DateTime must fail");
+        assert!(error.contains("DateTime"), "{error}");
+    }
 }

@@ -1,27 +1,4 @@
 {
-  "inventory": {
-    "mental": {
-      "identity": [],
-      "beliefs": [
-        "belief.claim"
-      ],
-      "attention": [],
-      "goals": [
-        "user.goal"
-      ],
-      "intentions": [],
-      "emotions": [],
-      "dispositions": [],
-      "norms": [],
-      "constraints": []
-    },
-    "dyadic": [
-      "relationship.promise"
-    ],
-    "shared": [
-      "world.event"
-    ]
-  },
   "vectors": [
     {
       "id": "item-valid-origin",
@@ -644,6 +621,122 @@
       }
     },
     {
+      "id": "item-relational-valid-counterparty",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "relational",
+        "slot": "relationship.position"
+      },
+      "input": {
+        "item_key": "position_1",
+        "origin": "o",
+        "counterparty_entry_id": "kb_tw_alice"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "item-relational-missing-counterparty",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "relational",
+        "slot": "relationship.position"
+      },
+      "input": {
+        "item_key": "position_1",
+        "origin": "o"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "counterparty_entry_id"
+        }
+      }
+    },
+    {
+      "id": "item-relational-empty-counterparty",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "relational",
+        "slot": "relationship.position"
+      },
+      "input": {
+        "item_key": "position_1",
+        "origin": "o",
+        "counterparty_entry_id": ""
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "counterparty_entry_id"
+        }
+      }
+    },
+    {
+      "id": "item-relational-self-counterparty",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "relational",
+        "slot": "relationship.position"
+      },
+      "input": {
+        "item_key": "position_1",
+        "origin": "o",
+        "counterparty_entry_id": "kb_tw_bo"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "counterparty_entry_id"
+        }
+      }
+    },
+    {
+      "id": "item-mental-counterparty-member",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_23",
+        "origin": "o",
+        "counterparty_entry_id": "kb_tw_alice"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "counterparty_entry_id"
+        }
+      }
+    },
+    {
+      "id": "item-shared-counterparty-member",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_group",
+        "module": "shared",
+        "slot": "storyworld.state"
+      },
+      "input": {
+        "item_key": "state_1",
+        "origin": "o",
+        "counterparty_entry_id": "kb_tw_alice"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "counterparty_entry_id"
+        }
+      }
+    },
+    {
       "id": "items-empty",
       "kind": "items",
       "scope": {
@@ -795,9 +888,112 @@
       }
     },
     {
+      "id": "item-relational-missing-provenance-and-counterparty",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "relational",
+        "slot": "relationship.position"
+      },
+      "input": {
+        "item_key": "position_2"
+      },
+      "expect": {
+        "reject": {
+          "reason": "missing_provenance_or_origin",
+          "field": null
+        }
+      }
+    },
+    {
+      "id": "items-relational-second-missing-counterparty",
+      "kind": "items",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "relational",
+        "slot": "relationship.position"
+      },
+      "input": [
+        {
+          "item_key": "position_a",
+          "origin": "o",
+          "counterparty_entry_id": "kb_tw_alice"
+        },
+        {
+          "item_key": "position_b",
+          "origin": "o"
+        }
+      ],
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "[1].counterparty_entry_id"
+        }
+      }
+    },
+    {
+      "id": "items-relational-duplicate-key-across-counterparties",
+      "kind": "items",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "relational",
+        "slot": "relationship.position"
+      },
+      "input": [
+        {
+          "item_key": "dup",
+          "origin": "o",
+          "counterparty_entry_id": "kb_tw_alice"
+        },
+        {
+          "item_key": "dup",
+          "origin": "o",
+          "counterparty_entry_id": "kb_tw_carol"
+        }
+      ],
+      "expect": {
+        "reject": {
+          "reason": "duplicate_item_key",
+          "field": "[1]",
+          "item_key": "dup"
+        }
+      }
+    },
+    {
+      "id": "items-relational-valid",
+      "kind": "items",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "relational",
+        "slot": "relationship.position"
+      },
+      "input": [
+        {
+          "item_key": "position_a",
+          "origin": "o",
+          "counterparty_entry_id": "kb_tw_alice"
+        },
+        {
+          "item_key": "position_b",
+          "provenance": {
+            "references": [
+              {
+                "kind": "principal",
+                "namespace": "kb",
+                "id": "principal_1"
+              }
+            ]
+          },
+          "counterparty_entry_id": "kb_tw_carol"
+        }
+      ],
+      "expect": {
+        "accept": true
+      }
+    },
+    {
       "id": "delta-insert-structured-with-key",
       "kind": "delta",
-      "use_inventory": true,
       "delta": {
         "path": "/modules/mental/goals/user.goal",
         "item_key": "goal_1",
@@ -813,7 +1009,6 @@
     {
       "id": "delta-insert-structured-without-key",
       "kind": "delta",
-      "use_inventory": true,
       "delta": {
         "path": "/modules/mental/goals/user.goal",
         "next": {
@@ -828,7 +1023,6 @@
     {
       "id": "delta-remove-structured-with-key",
       "kind": "delta",
-      "use_inventory": true,
       "delta": {
         "path": "/modules/mental/goals/user.goal",
         "item_key": "goal_1",
@@ -844,7 +1038,6 @@
     {
       "id": "delta-remove-structured-without-key",
       "kind": "delta",
-      "use_inventory": true,
       "delta": {
         "path": "/modules/mental/goals/user.goal",
         "previous": {
@@ -859,7 +1052,6 @@
     {
       "id": "delta-array-index-with-key",
       "kind": "delta",
-      "use_inventory": true,
       "delta": {
         "path": "/modules/mental/goals/user.goal/2",
         "item_key": "goal_1",
@@ -875,7 +1067,6 @@
     {
       "id": "delta-array-index-without-key",
       "kind": "delta",
-      "use_inventory": true,
       "delta": {
         "path": "/modules/mental/goals/user.goal/2",
         "next": {
@@ -890,7 +1081,6 @@
     {
       "id": "delta-whole-slot-array-insert",
       "kind": "delta",
-      "use_inventory": true,
       "delta": {
         "path": "/modules/mental/goals/user.goal",
         "next": [
@@ -907,7 +1097,6 @@
     {
       "id": "delta-text-value",
       "kind": "delta",
-      "use_inventory": true,
       "delta": {
         "path": "/modules/mental/goals/user.goal",
         "next": "plain text"
@@ -919,7 +1108,6 @@
     {
       "id": "delta-both-members",
       "kind": "delta",
-      "use_inventory": true,
       "delta": {
         "path": "/modules/mental/goals/user.goal",
         "previous": {
@@ -936,41 +1124,8 @@
       }
     },
     {
-      "id": "delta-previous-null-structure",
-      "kind": "delta",
-      "use_inventory": true,
-      "delta": {
-        "path": "/modules/mental/goals/user.goal",
-        "previous": null,
-        "next": {
-          "item_key": "goal_1",
-          "origin": "o"
-        }
-      },
-      "expect": {
-        "accept": true
-      }
-    },
-    {
-      "id": "delta-next-null-structure",
-      "kind": "delta",
-      "use_inventory": true,
-      "delta": {
-        "path": "/modules/mental/goals/user.goal",
-        "previous": {
-          "item_key": "goal_1",
-          "origin": "o"
-        },
-        "next": null
-      },
-      "expect": {
-        "accept": true
-      }
-    },
-    {
       "id": "delta-below-envelope-member",
       "kind": "delta",
-      "use_inventory": true,
       "delta": {
         "path": "/modules/mental/goals/user.goal/2/item_key",
         "next": "goal_1"
@@ -982,7 +1137,6 @@
     {
       "id": "delta-below-payload-member",
       "kind": "delta",
-      "use_inventory": true,
       "delta": {
         "path": "/modules/mental/goals/user.goal/2/extensions/toy/goal/statement",
         "next": "Bo wants the marble"
@@ -994,9 +1148,8 @@
     {
       "id": "delta-other-field-group-slot",
       "kind": "delta",
-      "use_inventory": true,
       "delta": {
-        "path": "/modules/mental/goals/belief.claim",
+        "path": "/modules/mental/goals/user.reality.context",
         "next": {
           "item_key": "belief_1",
           "origin": "o"
@@ -1009,7 +1162,6 @@
     {
       "id": "delta-present-empty-key",
       "kind": "delta",
-      "use_inventory": true,
       "delta": {
         "path": "/modules/mental/goals/user.goal/2",
         "item_key": "",
@@ -1025,7 +1177,6 @@
     {
       "id": "delta-present-non-string-key",
       "kind": "delta",
-      "use_inventory": true,
       "delta": {
         "path": "/modules/mental/goals/user.goal/2",
         "item_key": 5,
@@ -1041,7 +1192,6 @@
     {
       "id": "delta-legacy-index-only",
       "kind": "delta",
-      "use_inventory": true,
       "delta": {
         "path": "/modules/mental/goals/0",
         "next": {
@@ -1056,7 +1206,6 @@
     {
       "id": "delta-insert-optional-valid-key",
       "kind": "delta",
-      "use_inventory": true,
       "delta": {
         "path": "/modules/mental/goals/user.goal",
         "item_key": "goal_9",
@@ -1067,9 +1216,23 @@
       }
     },
     {
-      "id": "delta-no-inventory",
+      "id": "delta-default-inventory-refuses-unkeyed",
       "kind": "delta",
-      "use_inventory": false,
+      "delta": {
+        "path": "/modules/mental/goals/user.goal",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      }
+    },
+    {
+      "id": "delta-empty-inventory-allows-unkeyed",
+      "kind": "delta",
+      "inventory": "empty",
       "delta": {
         "path": "/modules/mental/goals/user.goal",
         "next": {
@@ -1082,9 +1245,24 @@
       }
     },
     {
+      "id": "delta-empty-inventory-present-invalid-key",
+      "kind": "delta",
+      "inventory": "empty",
+      "delta": {
+        "path": "/modules/mental/goals/user.goal/2",
+        "item_key": "",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      }
+    },
+    {
       "id": "delta-relational-root",
       "kind": "delta",
-      "use_inventory": true,
       "delta": {
         "path": "/modules/relational/relationship.promise",
         "next": {
@@ -1099,7 +1277,6 @@
     {
       "id": "delta-shared-root",
       "kind": "delta",
-      "use_inventory": true,
       "delta": {
         "path": "/modules/shared/world.event",
         "next": {
@@ -1114,7 +1291,6 @@
     {
       "id": "delta-cognition-path",
       "kind": "delta",
-      "use_inventory": true,
       "delta": {
         "path": "/modules/cognition/records/rec_1",
         "next": {
@@ -1149,7 +1325,6 @@
     {
       "id": "delta-array-index-primitive-value",
       "kind": "delta",
-      "use_inventory": true,
       "delta": {
         "path": "/modules/mental/goals/user.goal/2",
         "next": "plain text"
@@ -1159,9 +1334,8 @@
       }
     },
     {
-      "id": "delta-present-invalid-key-no-inventory",
+      "id": "delta-default-inventory-present-invalid-key",
       "kind": "delta",
-      "use_inventory": false,
       "delta": {
         "path": "/modules/mental/goals/user.goal/2",
         "item_key": "",
@@ -1175,9 +1349,8 @@
       }
     },
     {
-      "id": "delta-cognition-records-extra-inventory",
+      "id": "delta-cognition-records-path",
       "kind": "delta",
-      "use_inventory": true,
       "delta": {
         "path": "/modules/cognition/records/rec_1",
         "next": {
@@ -1186,24 +1359,41 @@
       },
       "expect": {
         "accept": true
+      }
+    },
+    {
+      "id": "delta-previous-null-structure",
+      "kind": "delta",
+      "delta": {
+        "path": "/modules/mental/goals/user.goal",
+        "previous": null,
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
       },
-      "extra_mental": {
-        "records": [
-          "rec_1"
-        ]
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "delta-next-null-structure",
+      "kind": "delta",
+      "delta": {
+        "path": "/modules/mental/goals/user.goal",
+        "previous": {
+          "item_key": "goal_1",
+          "origin": "o"
+        },
+        "next": null
+      },
+      "expect": {
+        "accept": true
       }
     },
     {
       "id": "delta-escaped-slash-object-insert-with-key",
       "kind": "delta",
-      "use_inventory": true,
-      "extra_mental": {
-        "goals": [
-          "user.goal",
-          "user/goal",
-          "user~goal"
-        ]
-      },
       "delta": {
         "path": "/modules/mental/goals/user~1goal",
         "item_key": "goal_1",
@@ -1214,19 +1404,26 @@
       },
       "expect": {
         "accept": true
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
       }
     },
     {
       "id": "delta-escaped-slash-object-insert-without-key",
       "kind": "delta",
-      "use_inventory": true,
-      "extra_mental": {
-        "goals": [
-          "user.goal",
-          "user/goal",
-          "user~goal"
-        ]
-      },
       "delta": {
         "path": "/modules/mental/goals/user~1goal",
         "next": {
@@ -1236,19 +1433,26 @@
       },
       "expect": {
         "accept": false
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
       }
     },
     {
       "id": "delta-escaped-slash-object-remove-with-key",
       "kind": "delta",
-      "use_inventory": true,
-      "extra_mental": {
-        "goals": [
-          "user.goal",
-          "user/goal",
-          "user~goal"
-        ]
-      },
       "delta": {
         "path": "/modules/mental/goals/user~1goal",
         "item_key": "goal_1",
@@ -1259,19 +1463,26 @@
       },
       "expect": {
         "accept": true
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
       }
     },
     {
       "id": "delta-escaped-slash-object-remove-without-key",
       "kind": "delta",
-      "use_inventory": true,
-      "extra_mental": {
-        "goals": [
-          "user.goal",
-          "user/goal",
-          "user~goal"
-        ]
-      },
       "delta": {
         "path": "/modules/mental/goals/user~1goal",
         "previous": {
@@ -1281,19 +1492,26 @@
       },
       "expect": {
         "accept": false
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
       }
     },
     {
       "id": "delta-escaped-slash-index-insert-with-key",
       "kind": "delta",
-      "use_inventory": true,
-      "extra_mental": {
-        "goals": [
-          "user.goal",
-          "user/goal",
-          "user~goal"
-        ]
-      },
       "delta": {
         "path": "/modules/mental/goals/user~1goal/2",
         "item_key": "goal_1",
@@ -1304,19 +1522,26 @@
       },
       "expect": {
         "accept": true
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
       }
     },
     {
       "id": "delta-escaped-slash-index-insert-without-key",
       "kind": "delta",
-      "use_inventory": true,
-      "extra_mental": {
-        "goals": [
-          "user.goal",
-          "user/goal",
-          "user~goal"
-        ]
-      },
       "delta": {
         "path": "/modules/mental/goals/user~1goal/2",
         "next": {
@@ -1326,19 +1551,26 @@
       },
       "expect": {
         "accept": false
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
       }
     },
     {
       "id": "delta-escaped-slash-index-remove-with-key",
       "kind": "delta",
-      "use_inventory": true,
-      "extra_mental": {
-        "goals": [
-          "user.goal",
-          "user/goal",
-          "user~goal"
-        ]
-      },
       "delta": {
         "path": "/modules/mental/goals/user~1goal/2",
         "item_key": "goal_1",
@@ -1349,19 +1581,26 @@
       },
       "expect": {
         "accept": true
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
       }
     },
     {
       "id": "delta-escaped-slash-index-remove-without-key",
       "kind": "delta",
-      "use_inventory": true,
-      "extra_mental": {
-        "goals": [
-          "user.goal",
-          "user/goal",
-          "user~goal"
-        ]
-      },
       "delta": {
         "path": "/modules/mental/goals/user~1goal/2",
         "previous": {
@@ -1371,19 +1610,26 @@
       },
       "expect": {
         "accept": false
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
       }
     },
     {
       "id": "delta-escaped-tilde-object-insert-with-key",
       "kind": "delta",
-      "use_inventory": true,
-      "extra_mental": {
-        "goals": [
-          "user.goal",
-          "user/goal",
-          "user~goal"
-        ]
-      },
       "delta": {
         "path": "/modules/mental/goals/user~0goal",
         "item_key": "goal_1",
@@ -1394,19 +1640,26 @@
       },
       "expect": {
         "accept": true
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
       }
     },
     {
       "id": "delta-escaped-tilde-object-insert-without-key",
       "kind": "delta",
-      "use_inventory": true,
-      "extra_mental": {
-        "goals": [
-          "user.goal",
-          "user/goal",
-          "user~goal"
-        ]
-      },
       "delta": {
         "path": "/modules/mental/goals/user~0goal",
         "next": {
@@ -1416,19 +1669,26 @@
       },
       "expect": {
         "accept": false
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
       }
     },
     {
       "id": "delta-escaped-tilde-object-remove-with-key",
       "kind": "delta",
-      "use_inventory": true,
-      "extra_mental": {
-        "goals": [
-          "user.goal",
-          "user/goal",
-          "user~goal"
-        ]
-      },
       "delta": {
         "path": "/modules/mental/goals/user~0goal",
         "item_key": "goal_1",
@@ -1439,19 +1699,26 @@
       },
       "expect": {
         "accept": true
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
       }
     },
     {
       "id": "delta-escaped-tilde-object-remove-without-key",
       "kind": "delta",
-      "use_inventory": true,
-      "extra_mental": {
-        "goals": [
-          "user.goal",
-          "user/goal",
-          "user~goal"
-        ]
-      },
       "delta": {
         "path": "/modules/mental/goals/user~0goal",
         "previous": {
@@ -1461,19 +1728,26 @@
       },
       "expect": {
         "accept": false
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
       }
     },
     {
       "id": "delta-escaped-tilde-index-insert-with-key",
       "kind": "delta",
-      "use_inventory": true,
-      "extra_mental": {
-        "goals": [
-          "user.goal",
-          "user/goal",
-          "user~goal"
-        ]
-      },
       "delta": {
         "path": "/modules/mental/goals/user~0goal/2",
         "item_key": "goal_1",
@@ -1484,19 +1758,26 @@
       },
       "expect": {
         "accept": true
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
       }
     },
     {
       "id": "delta-escaped-tilde-index-insert-without-key",
       "kind": "delta",
-      "use_inventory": true,
-      "extra_mental": {
-        "goals": [
-          "user.goal",
-          "user/goal",
-          "user~goal"
-        ]
-      },
       "delta": {
         "path": "/modules/mental/goals/user~0goal/2",
         "next": {
@@ -1506,19 +1787,26 @@
       },
       "expect": {
         "accept": false
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
       }
     },
     {
       "id": "delta-escaped-tilde-index-remove-with-key",
       "kind": "delta",
-      "use_inventory": true,
-      "extra_mental": {
-        "goals": [
-          "user.goal",
-          "user/goal",
-          "user~goal"
-        ]
-      },
       "delta": {
         "path": "/modules/mental/goals/user~0goal/2",
         "item_key": "goal_1",
@@ -1529,19 +1817,26 @@
       },
       "expect": {
         "accept": true
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
       }
     },
     {
       "id": "delta-escaped-tilde-index-remove-without-key",
       "kind": "delta",
-      "use_inventory": true,
-      "extra_mental": {
-        "goals": [
-          "user.goal",
-          "user/goal",
-          "user~goal"
-        ]
-      },
       "delta": {
         "path": "/modules/mental/goals/user~0goal/2",
         "previous": {
@@ -1551,19 +1846,279 @@
       },
       "expect": {
         "accept": false
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
+      }
+    },
+    {
+      "id": "item-valid-lineage-members",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_30",
+        "origin": "o",
+        "supersedes_item_key": "goal_29",
+        "valid_from": "2026-01-01T00:00:00Z",
+        "valid_until": "2026-06-01T00:00:00+02:00"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "item-interval-equal-bounds",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_31",
+        "origin": "o",
+        "valid_from": "2026-05-01T12:00:00Z",
+        "valid_until": "2026-05-01T12:00:00Z"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "item-interval-leap-second",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_32",
+        "origin": "o",
+        "valid_from": "2016-12-31T23:59:59Z",
+        "valid_until": "2016-12-31T23:59:60Z"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "item-interval-fraction-padding",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_33",
+        "origin": "o",
+        "valid_from": "2026-01-01T00:00:00.5Z",
+        "valid_until": "2026-01-01T00:00:00.500Z"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "item-interval-leap-second-before-midnight",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_40",
+        "origin": "o",
+        "valid_from": "2016-12-31T23:59:60.5Z",
+        "valid_until": "2017-01-01T00:00:00Z"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "item-interval-leap-second-before-midnight-inverted",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_41",
+        "origin": "o",
+        "valid_from": "2017-01-01T00:00:00Z",
+        "valid_until": "2016-12-31T23:59:60.5Z"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_validity_interval",
+          "field": "valid_until"
+        }
+      }
+    },
+    {
+      "id": "item-lineage-key-empty",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_34",
+        "origin": "o",
+        "supersedes_item_key": ""
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "supersedes_item_key"
+        }
+      }
+    },
+    {
+      "id": "item-lineage-key-wrong-kind",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_35",
+        "origin": "o",
+        "supersedes_item_key": 7
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "supersedes_item_key"
+        }
+      }
+    },
+    {
+      "id": "item-valid-from-invalid",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_36",
+        "origin": "o",
+        "valid_from": "2026-13-01T00:00:00Z"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "valid_from"
+        }
+      }
+    },
+    {
+      "id": "item-valid-until-invalid",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_37",
+        "origin": "o",
+        "valid_until": "2999-01-01"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "valid_until"
+        }
+      }
+    },
+    {
+      "id": "item-interval-inverted",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_38",
+        "origin": "o",
+        "valid_from": "2026-01-01T00:00:01Z",
+        "valid_until": "2026-01-01T00:00:00Z"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_validity_interval",
+          "field": "valid_until"
+        }
+      }
+    },
+    {
+      "id": "item-direct-supersedes-record-id",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_39",
+        "origin": "o",
+        "supersedes_record_id": "rec_1"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "supersedes_record_id"
+        }
+      }
+    },
+    {
+      "id": "item-relational-lineage-members",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "relational",
+        "slot": "relationship.gift"
+      },
+      "input": {
+        "item_key": "gift_2",
+        "counterparty_entry_id": "kb_cp",
+        "origin": "o",
+        "supersedes_item_key": "gift_1",
+        "valid_from": "2026-01-01T00:00:00Z",
+        "valid_until": "2026-01-02T00:00:00Z"
+      },
+      "expect": {
+        "accept": true
       }
     },
     {
       "id": "delta-escaped-bare-known-field-no-key",
       "kind": "delta",
-      "use_inventory": true,
-      "extra_mental": {
-        "goals": [
-          "user.goal",
-          "user/goal",
-          "user~goal"
-        ]
-      },
       "delta": {
         "path": "/modules/mental/goals",
         "next": {
@@ -1573,6 +2128,21 @@
       },
       "expect": {
         "accept": true
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
       }
     }
   ]

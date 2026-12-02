@@ -53,6 +53,19 @@ function run(vector: SlotItemVector): SpokeResult<void> {
     : validateSlotItem(vector.input, vector.scope);
 }
 
+// The Rust harness compares the complete details map, so an uncontracted key
+// must fail here too; `field` is dropped only when the fixture omits it.
+function expectedDetails(expected: RejectExpect): Record<string, unknown> {
+  const details: Record<string, unknown> = { reason: expected.reason };
+  if (expected.field !== null) {
+    details.field = expected.field;
+  }
+  if (expected.item_key !== undefined) {
+    details.item_key = expected.item_key;
+  }
+  return details;
+}
+
 describe("validateSlotItem / validateSlotItems", () => {
   it("accepts every accepted vector", () => {
     for (const vector of itemVectors) {
@@ -76,13 +89,9 @@ describe("validateSlotItem / validateSlotItems", () => {
         continue;
       }
       expect(result.code, vector.id).toBe("INVALID_INPUT");
-      expect(result.details?.reason, vector.id).toBe(expected.reason);
-      if (expected.field === null) {
-        expect(result.details?.field, vector.id).toBeUndefined();
-      } else {
-        expect(result.details?.field, vector.id).toBe(expected.field);
-      }
-      expect(result.details?.item_key, vector.id).toBe(expected.item_key);
+      expect(result.details, vector.id).toStrictEqual(
+        expectedDetails(expected),
+      );
     }
   });
 

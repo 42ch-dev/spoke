@@ -86,6 +86,22 @@ export {
   type NarrativePackId,
   type SlotItemScope,
 } from "./narrative/slot-item.js";
+export {
+  validateNarrativeModule,
+  type NarrativeContainerPartition,
+  type NarrativeModulePartition,
+  type NarrativeValidationContext,
+} from "./narrative/validate.js";
+export {
+  DYADIC_PACK_VERSION,
+  DYADIC_RESERVED_METADATA,
+  NARRATIVE_PACK_IDS,
+  NARRATIVE_PACK_INVENTORY,
+  PARTICIPANT_PACK_VERSION,
+  PARTICIPANT_RESERVED_METADATA,
+  SHARED_PACK_VERSION,
+  SHARED_RESERVED_METADATA,
+} from "./narrative/packs.js";
 export { isValidSourceAnchor } from "./source-anchor/validate.js";
 export { isStrictTimestamp } from "./timestamp.js";
 export {

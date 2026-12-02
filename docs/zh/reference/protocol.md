@@ -10,7 +10,7 @@ SPOKE 是面向叙事产品的共享**线上方言（wire dialect）**：一套�
 
 | 列 | 内容 |
 |----|------|
-| **数据线上（Data wire）** | 十五个数据对象：KnowledgeEntry、Relation、SourceAnchor、Finding、AssemblePacket、HostCapabilityManifest、Rule、TimelineEvent、CognitionRecord、MindState、ToolDescriptor、RevisionSnapshot、AdoptionAnchor、Judgment、SlotItem（[`schemas/data/`](https://github.com/42ch-dev/spoke/tree/main/schemas/data)），共享定义在 [`schemas/common/`](https://github.com/42ch-dev/spoke/tree/main/schemas/common)；可选 `spoke-memory` 族在同一编写规则下增加十三个记忆模型 |
+| **数据线上（Data wire）** | 十八个数据对象：KnowledgeEntry、Relation、SourceAnchor、Finding、AssemblePacket、HostCapabilityManifest、Rule、TimelineEvent、CognitionRecord、MindState、ToolDescriptor、RevisionSnapshot、AdoptionAnchor、Judgment、SlotItem、NarrativeParticipantPack、NarrativeDyadicPack、NarrativeSharedPack（[`schemas/data/`](https://github.com/42ch-dev/spoke/tree/main/schemas/data)），共享定义在 [`schemas/common/`](https://github.com/42ch-dev/spoke/tree/main/schemas/common)；可选 `spoke-memory` 族在同一编写规则下增加十三个记忆模型 |
 | **操作线上（Ops wire）** | 五个基线操作族 —— upsert、extract→promote、relate、check、assemble —— 以传输无关的请求/响应信封承载（[`schemas/ops/`](https://github.com/42ch-dev/spoke/tree/main/schemas/ops)），`l2-computable` 下另有可选 `project` / `compute`，`ke-extraction` 下另有可选 `extract`，以及 34 个操作的 `spoke-memory` 族 |
 | **操作库（Operations library）** | 在生成的线上类型之上的手写行为层：纯函数生命周期辅助、按能力切片的 adapter ports 与注入式编排（TypeScript `@42ch/spoke-operations`；Rust `spoke-operations`，锁步 SemVer） |
 
@@ -20,7 +20,7 @@ SPOKE 是面向叙事产品的共享**线上方言（wire dialect）**：一套�
 
 ## Schema 清单与代码生成姿态
 
-线上清单为 **130 个已提交的 `*.schema.json`**：2 common + 27 data + 94 ops + 6 connect 信封 + 1 个叙事数据模型。可选 `spoke-memory` 族贡献其中 81 个（13 个数据模型 + 34 组请求/响应配对）。基线集成方使用其中的 **21** 个 schema 文件（2 common + 9 data + 10 基线 ops）：九个基线数据 schema 包含 `ToolDescriptor`，而 `CognitionRecord`、`MindState`、`RevisionSnapshot`、`AdoptionAnchor`、`Judgment` 与叙事 `SlotItem` 是六个可选的非记忆数据文件。`schemas/` 是唯一手写线上真源；生成的 TypeScript（`@42ch/spoke-schemas`）与 Rust（`spoke-schemas`）输出提交入库并镜像 schema 树。`pnpm run verify-codegen` 校验已提交的生成树：schema 数量、opaque JSON 类型契约、TypeScript typecheck 与 `cargo check --workspace`；schema 变更与重新生成输出落在同一提交。
+线上清单为 **133 个已提交的 `*.schema.json`**：2 common + 27 data + 94 ops + 6 connect 信封 + 4 个叙事数据模型。可选 `spoke-memory` 族贡献其中 81 个（13 个数据模型 + 34 组请求/响应配对）。基线集成方使用其中的 **21** 个 schema 文件（2 common + 9 data + 10 基线 ops）：九个基线数据 schema 包含 `ToolDescriptor`，而 `CognitionRecord`、`MindState`、`RevisionSnapshot`、`AdoptionAnchor`、`Judgment`、叙事 `SlotItem` 以及三个 Pack 模型（`NarrativeParticipantPack`、`NarrativeDyadicPack`、`NarrativeSharedPack`）是九个可选的非记忆数据文件。`schemas/` 是唯一手写线上真源；生成的 TypeScript（`@42ch/spoke-schemas`）与 Rust（`spoke-schemas`）输出提交入库并镜像 schema 树。`pnpm run verify-codegen` 校验已提交的生成树：schema 数量、opaque JSON 类型契约、TypeScript typecheck 与 `cargo check --workspace`；schema 变更与重新生成输出落在同一提交。
 
 ## 扩展契约
 
@@ -66,7 +66,7 @@ schema 解码后，未知谓词、已知但未实现的视图/维度/指标过�
 
 ## 相关页面
 
-- [数据模型参考](/zh/reference/data-model) —— 27 个数据 schema 的字段表。
+- [数据模型参考](/zh/reference/data-model) —— 基线数据模型字段表；叙事模型记录在各自的 domain profile 中。
 - [操作线上参考（Ops wire）](/zh/reference/ops) —— 请求/响应信封、`Scope`、`ErrorEnvelope`。
 - [connect 参考](/zh/reference/connect) —— 可选信封族。
 - [认知记录](/zh/reference/data-model#cognition-spoke-cognition) —— `q`、可选指标、过滤语法与投影。

@@ -1,6 +1,7 @@
 import type { MindState } from "@42ch/spoke-schemas";
 
 import { validateCognitionProjection } from "../cognition/validate.js";
+import { NARRATIVE_PACK_INVENTORY } from "../narrative/packs.js";
 import type { KnownSlotInventory } from "../narrative/slot-item.js";
 import { isValidSourceAnchor } from "../source-anchor/validate.js";
 import { isStrictTimestamp } from "../timestamp.js";
@@ -141,14 +142,14 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * `holder_entry_id`, `extensions`), the closed envelope (no unknown
  * properties), `snapshot` / `deltas` types when present, RFC 6901 delta
  * paths rooted at `/modules/mental/<field>` or
- * `/modules/cognition/{records,world_facts}`, and, when a known-slot inventory
- * is supplied, the D17 `item_key` rule for insert/remove deltas on structured
- * items. Pure wire-shape validation only — mental
+ * `/modules/cognition/{records,world_facts}`, and the D17 `item_key` rule for
+ * insert/remove deltas on structured items against `knownSlots`, defaulting to
+ * the shipped Participant inventory. Pure wire-shape validation only — mental
  * transition and ToM inference stay product-owned.
  */
 export function validateMindState(
   state: unknown,
-  knownSlots?: KnownSlotInventory,
+  knownSlots: KnownSlotInventory = NARRATIVE_PACK_INVENTORY,
 ): state is MindState {
   if (!isPlainObject(state)) {
     return false;

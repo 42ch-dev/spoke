@@ -1,0 +1,225 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://spoke42.invalid/schemas/data/narrative-dyadic-pack.schema.json",
+  "title": "NarrativeDyadicPack",
+  "description": "Open container for one participant's narrative state toward one named counterpart, carried as the modules.relational value. Reserved metadata and the 10 known slots are typed; any other key is an extension slot preserved verbatim. Structured items use the closed DyadicSlotItem envelope, which adds the required counterparty_entry_id to SlotItem's members. relationship.open_loop is a bare-envelope slot in M1.",
+  "type": "object",
+  "additionalProperties": {},
+  "properties": {
+    "pack_version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991,
+      "description": "Reserved container metadata. Required and validated only by a host that declares the Dyadic Pack."
+    },
+    "relationship.position": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/definitions/DyadicSlotItem"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DyadicSlotItem"
+          }
+        }
+      ]
+    },
+    "relationship.stage": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/definitions/DyadicSlotItem"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DyadicSlotItem"
+          }
+        }
+      ]
+    },
+    "relationship.state": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/definitions/DyadicSlotItem"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DyadicSlotItem"
+          }
+        }
+      ]
+    },
+    "relationship.framework": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/definitions/DyadicSlotItem"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DyadicSlotItem"
+          }
+        }
+      ]
+    },
+    "relationship.turning_point": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/definitions/DyadicSlotItem"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DyadicSlotItem"
+          }
+        }
+      ]
+    },
+    "relationship.milestone": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/definitions/DyadicSlotItem"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DyadicSlotItem"
+          }
+        }
+      ]
+    },
+    "relationship.significant_contribution": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/definitions/DyadicSlotItem"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DyadicSlotItem"
+          }
+        }
+      ]
+    },
+    "relationship.gift": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/definitions/DyadicSlotItem"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DyadicSlotItem"
+          }
+        }
+      ]
+    },
+    "relationship.emotional_residue": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/definitions/DyadicSlotItem"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DyadicSlotItem"
+          }
+        }
+      ]
+    },
+    "relationship.open_loop": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/definitions/DyadicSlotItem"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DyadicSlotItem"
+          }
+        }
+      ]
+    }
+  },
+  "definitions": {
+    "DyadicSlotItem": {
+      "title": "DyadicSlotItem",
+      "description": "Closed protocol envelope for a structured Dyadic slot item: SlotItem's members plus the required counterparty_entry_id. Never composed with allOf, because draft-07 additionalProperties: false is not widened by a sibling allOf branch.",
+      "type": "object",
+      "required": [
+        "item_key",
+        "counterparty_entry_id"
+      ],
+      "properties": {
+        "item_key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Opaque item identity. No trimming and no grammar; uniqueness is scoped by (holder entry, module namespace, slot)."
+        },
+        "provenance": {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json#/definitions/SlotItemProvenance"
+        },
+        "origin": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Declared origin label for an item whose provenance is not referenced."
+        },
+        "extensions": {
+          "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/ExtensionMap",
+          "description": "Product payload bag keyed by namespace. No core validator interprets payload content; adapters round-trip unknown namespaces verbatim."
+        },
+        "counterparty_entry_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Non-empty and different from the holder entry id. Required on every structured Dyadic item and absent from Participant and Shared items."
+        },
+        "supersedes_item_key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Opaque item_key of the predecessor in the same (holder entry, module namespace, slot). Lineage is acyclic and never mutates the predecessor."
+        },
+        "valid_from": {
+          "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/Timestamp",
+          "description": "Optional start of this item's validity interval; must not be later than valid_until."
+        },
+        "valid_until": {
+          "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/Timestamp",
+          "description": "Optional end of this item's validity interval; must not be earlier than valid_from."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

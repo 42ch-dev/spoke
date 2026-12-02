@@ -1,0 +1,1342 @@
+{
+  "vectors": [
+    {
+      "id": "participant-legacy-no-known-slot",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": { "identity": { "mood": "calm", "pack_version": 1 } },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "identity",
+              "recognized": false,
+              "known_slots": [],
+              "reserved_metadata": [],
+              "extension_slots": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "participant-undeclared-preserves-partitions",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": "not-an-integer",
+          "user.goal": "text",
+          "user.custom": "x"
+        }
+      },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "goals",
+              "recognized": true,
+              "known_slots": ["user.goal"],
+              "reserved_metadata": ["pack_version"],
+              "extension_slots": ["user.custom"]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "participant-served-version",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": { "goals": { "pack_version": 1, "user.goal": "text" } },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "goals",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["user.goal"],
+              "reserved_metadata": ["pack_version"],
+              "extension_slots": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "participant-integral-float-version",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": { "goals": { "pack_version": 1.0, "user.goal": "text" } },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "goals",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["user.goal"],
+              "reserved_metadata": ["pack_version"],
+              "extension_slots": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "participant-missing-version",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": { "goals": { "user.goal": "text" } },
+      "expect": {
+        "reject": {
+          "reason": "invalid_pack_version",
+          "field": "goals.pack_version",
+          "pack": "participant"
+        }
+      }
+    },
+    {
+      "id": "participant-non-integer-version",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": { "goals": { "pack_version": 1.5, "user.goal": "text" } },
+      "expect": {
+        "reject": {
+          "reason": "invalid_pack_version",
+          "field": "goals.pack_version",
+          "pack": "participant"
+        }
+      }
+    },
+    {
+      "id": "participant-unsupported-version",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [2], "dyadic": [1], "shared": [1] },
+      "input": { "goals": { "pack_version": 1, "user.goal": "text" } },
+      "expect": {
+        "reject": {
+          "reason": "unsupported_pack_version",
+          "field": "goals.pack_version",
+          "pack": "participant",
+          "version": 1
+        }
+      }
+    },
+    {
+      "id": "participant-reserved-psychometric-type",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": "text",
+          "psychometric_profile": 0
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_reserved_metadata",
+          "field": "goals.psychometric_profile",
+          "pack": "participant"
+        }
+      }
+    },
+    {
+      "id": "participant-reserved-velocity-empty",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": { "pack_version": 1, "user.goal": "text", "velocity_tier": "" }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_reserved_metadata",
+          "field": "goals.velocity_tier",
+          "pack": "participant"
+        }
+      }
+    },
+    {
+      "id": "participant-cross-field-group-slot-is-extension",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "identity": {
+          "pack_version": 1,
+          "user.self.view": "text",
+          "user.goal": "text"
+        }
+      },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "identity",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["user.self.view"],
+              "reserved_metadata": ["pack_version"],
+              "extension_slots": ["user.goal"]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "participant-cross-field-group-slot-does-not-recognize",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": { "identity": { "user.goal": "text" } },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "identity",
+              "recognized": false,
+              "known_slots": [],
+              "reserved_metadata": [],
+              "extension_slots": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "participant-reserved-and-extension-partition",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "psychometric_profile": "p",
+          "velocity_tier": "t",
+          "user.goal": "text",
+          "tone": "warm",
+          "zeta": "z"
+        }
+      },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "goals",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["user.goal"],
+              "reserved_metadata": [
+                "pack_version",
+                "psychometric_profile",
+                "velocity_tier"
+              ],
+              "extension_slots": ["tone", "zeta"]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "participant-nine-field-order",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "constraints": { "pack_version": 1, "role.background": "text" },
+        "goals": { "pack_version": 1, "user.goal": "text" },
+        "identity": { "pack_version": 1, "user.self.view": "text" }
+      },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "identity",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["user.self.view"],
+              "reserved_metadata": ["pack_version"],
+              "extension_slots": []
+            },
+            {
+              "container": "goals",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["user.goal"],
+              "reserved_metadata": ["pack_version"],
+              "extension_slots": []
+            },
+            {
+              "container": "constraints",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["role.background"],
+              "reserved_metadata": ["pack_version"],
+              "extension_slots": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "participant-empty-module",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {},
+      "expect": { "accept": { "containers": [] } }
+    },
+    {
+      "id": "participant-non-object-module",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": "opaque",
+      "expect": { "accept": { "containers": [] } }
+    },
+    {
+      "id": "participant-first-failure-in-field-order",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "constraints": { "role.background": "text" },
+        "beliefs": { "user.reality.context": "text" }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_pack_version",
+          "field": "beliefs.pack_version",
+          "pack": "participant"
+        }
+      }
+    },
+    {
+      "id": "participant-duplicate-item-key",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": [
+            { "item_key": "a", "origin": "o" },
+            { "item_key": "a", "origin": "o" }
+          ]
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "duplicate_item_key",
+          "field": "goals[\"user.goal\"][1]",
+          "item_key": "a"
+        }
+      }
+    },
+    {
+      "id": "participant-opaque-payload-members",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": {
+            "item_key": "a",
+            "origin": "o",
+            "extensions": {
+              "toy": {
+                "item_key": "x",
+                "supersedes_item_key": "y",
+                "valid_until": "not-a-timestamp",
+                "supersedes_record_id": "z"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "goals",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["user.goal"],
+              "reserved_metadata": ["pack_version"],
+              "extension_slots": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "participant-opaque-payload-differs",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": [
+            { "item_key": "a", "origin": "o", "extensions": { "toy": { "x": 1 } } },
+            { "item_key": "b", "origin": "o", "extensions": { "toy": { "x": 2 } } }
+          ]
+        }
+      },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "goals",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["user.goal"],
+              "reserved_metadata": ["pack_version"],
+              "extension_slots": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "participant-direct-unknown-member",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": {
+            "item_key": "a",
+            "origin": "o",
+            "supersedes_record_id": "r"
+          }
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "goals[\"user.goal\"].supersedes_record_id"
+        }
+      }
+    },
+    {
+      "id": "participant-malformed-extensions-bag",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": {
+            "item_key": "a",
+            "origin": "o",
+            "extensions": { "toy": "not-an-object" }
+          }
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "goals[\"user.goal\"].extensions.toy"
+        }
+      }
+    },
+    {
+      "id": "participant-valid-lineage",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": [
+            { "item_key": "a", "origin": "o" },
+            { "item_key": "b", "origin": "o", "supersedes_item_key": "a" }
+          ]
+        }
+      },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "goals",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["user.goal"],
+              "reserved_metadata": ["pack_version"],
+              "extension_slots": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "participant-multiple-successors",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": [
+            { "item_key": "a", "origin": "o" },
+            { "item_key": "b", "origin": "o", "supersedes_item_key": "a" },
+            { "item_key": "c", "origin": "o", "supersedes_item_key": "a" }
+          ]
+        }
+      },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "goals",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["user.goal"],
+              "reserved_metadata": ["pack_version"],
+              "extension_slots": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "participant-missing-predecessor",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": [
+            { "item_key": "a", "origin": "o" },
+            { "item_key": "b", "origin": "o", "supersedes_item_key": "ghost" }
+          ]
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_lineage",
+          "field": "goals[\"user.goal\"][1].supersedes_item_key",
+          "item_key": "ghost"
+        }
+      }
+    },
+    {
+      "id": "participant-cross-slot-predecessor",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "avatar.goal": [{ "item_key": "x", "origin": "o" }],
+          "role.goal": [
+            { "item_key": "y", "origin": "o", "supersedes_item_key": "x" }
+          ]
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_lineage",
+          "field": "goals[\"role.goal\"][0].supersedes_item_key",
+          "item_key": "x"
+        }
+      }
+    },
+    {
+      "id": "participant-cycle",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": [
+            { "item_key": "a", "origin": "o", "supersedes_item_key": "c" },
+            { "item_key": "b", "origin": "o", "supersedes_item_key": "a" },
+            { "item_key": "c", "origin": "o", "supersedes_item_key": "b" }
+          ]
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_lineage",
+          "field": "goals[\"user.goal\"][0].supersedes_item_key",
+          "item_key": "a"
+        }
+      }
+    },
+    {
+      "id": "participant-self-reference",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": [
+            { "item_key": "a", "origin": "o", "supersedes_item_key": "a" }
+          ]
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_lineage",
+          "field": "goals[\"user.goal\"][0].supersedes_item_key",
+          "item_key": "a"
+        }
+      }
+    },
+    {
+      "id": "participant-wrong-kind-lineage-member",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": [
+            { "item_key": "a", "origin": "o", "supersedes_item_key": 7 }
+          ]
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "goals[\"user.goal\"][0].supersedes_item_key"
+        }
+      }
+    },
+    {
+      "id": "participant-empty-slot-array",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": { "goals": { "pack_version": 1, "user.goal": [] } },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "goals",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["user.goal"],
+              "reserved_metadata": ["pack_version"],
+              "extension_slots": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "participant-interval-equal-bounds",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": {
+            "item_key": "a",
+            "origin": "o",
+            "valid_from": "2026-05-01T12:00:00Z",
+            "valid_until": "2026-05-01T12:00:00Z"
+          }
+        }
+      },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "goals",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["user.goal"],
+              "reserved_metadata": ["pack_version"],
+              "extension_slots": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "participant-interval-ordered-offsets",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": {
+            "item_key": "a",
+            "origin": "o",
+            "valid_from": "2026-01-01T00:00:00+02:00",
+            "valid_until": "2026-01-01T00:00:00Z"
+          }
+        }
+      },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "goals",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["user.goal"],
+              "reserved_metadata": ["pack_version"],
+              "extension_slots": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "participant-interval-inverted",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": {
+            "item_key": "a",
+            "origin": "o",
+            "valid_from": "2026-01-01T00:00:01Z",
+            "valid_until": "2026-01-01T00:00:00Z"
+          }
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_validity_interval",
+          "field": "goals[\"user.goal\"].valid_until"
+        }
+      }
+    },
+    {
+      "id": "participant-interval-invalid-timestamp",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": {
+            "item_key": "a",
+            "origin": "o",
+            "valid_from": "2026-01-01"
+          }
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "goals[\"user.goal\"].valid_from"
+        }
+      }
+    },
+    {
+      "id": "participant-interval-leap-second",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": {
+            "item_key": "a",
+            "origin": "o",
+            "valid_from": "2016-12-31T23:59:59Z",
+            "valid_until": "2016-12-31T23:59:60Z"
+          }
+        }
+      },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "goals",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["user.goal"],
+              "reserved_metadata": ["pack_version"],
+              "extension_slots": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "participant-interval-fraction-padding",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": {
+            "item_key": "a",
+            "origin": "o",
+            "valid_from": "2026-01-01T00:00:00.5Z",
+            "valid_until": "2026-01-01T00:00:00.500Z"
+          }
+        }
+      },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "goals",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["user.goal"],
+              "reserved_metadata": ["pack_version"],
+              "extension_slots": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "participant-interval-z-offset-equal",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": {
+            "item_key": "a",
+            "origin": "o",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": "2026-01-01T00:00:00+00:00"
+          }
+        }
+      },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "goals",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["user.goal"],
+              "reserved_metadata": ["pack_version"],
+              "extension_slots": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "participant-interval-lowercase-z",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": {
+            "item_key": "a",
+            "origin": "o",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": "2026-01-01T00:00:00z"
+          }
+        }
+      },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "goals",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["user.goal"],
+              "reserved_metadata": ["pack_version"],
+              "extension_slots": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "dyadic-served-container",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "relational",
+      "declared_packs": { "participant": [], "dyadic": [1], "shared": [] },
+      "input": {
+        "pack_version": 1,
+        "relationship.gift": "ring",
+        "note": "n"
+      },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["relationship.gift"],
+              "reserved_metadata": ["pack_version"],
+              "extension_slots": ["note"]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "dyadic-non-object-module",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "relational",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": ["x"],
+      "expect": { "accept": { "containers": [] } }
+    },
+    {
+      "id": "dyadic-missing-predecessor",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "relational",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "pack_version": 1,
+        "relationship.gift": [
+          {
+            "item_key": "a",
+            "counterparty_entry_id": "kb_cp",
+            "origin": "o"
+          },
+          {
+            "item_key": "b",
+            "counterparty_entry_id": "kb_cp",
+            "origin": "o",
+            "supersedes_item_key": "ghost"
+          }
+        ]
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_lineage",
+          "field": "[\"relationship.gift\"][1].supersedes_item_key",
+          "item_key": "ghost"
+        }
+      }
+    },
+    {
+      "id": "shared-legacy-container",
+      "holder_entry_id": "kb_grp",
+      "module": "shared",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": { "note": "x", "pack_version": "weird" },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "",
+              "recognized": false,
+              "known_slots": [],
+              "reserved_metadata": [],
+              "extension_slots": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "shared-served-container",
+      "holder_entry_id": "kb_grp",
+      "module": "shared",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": { "pack_version": 1, "storyworld.state": "s" },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["storyworld.state"],
+              "reserved_metadata": ["pack_version"],
+              "extension_slots": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "participant-prefixed-cycle",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": [
+            { "item_key": "tail", "origin": "o", "supersedes_item_key": "a" },
+            { "item_key": "a", "origin": "o", "supersedes_item_key": "b" },
+            { "item_key": "b", "origin": "o", "supersedes_item_key": "a" }
+          ]
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_lineage",
+          "field": "goals[\"user.goal\"][0].supersedes_item_key",
+          "item_key": "tail"
+        }
+      }
+    },
+    {
+      "id": "participant-item-root-missing-provenance",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": { "goals": { "pack_version": 1, "user.goal": { "item_key": "a" } } },
+      "expect": {
+        "reject": {
+          "reason": "missing_provenance_or_origin",
+          "field": "goals[\"user.goal\"]"
+        }
+      }
+    },
+    {
+      "id": "participant-array-element-root-invalid",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": { "goals": { "pack_version": 1, "user.goal": [null] } },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "goals[\"user.goal\"][0]"
+        }
+      }
+    },
+    {
+      "id": "participant-payload-foreign-reference-a",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": {
+            "item_key": "a",
+            "origin": "o",
+            "extensions": { "toy": { "note": "one" } }
+          }
+        }
+      },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "goals",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["user.goal"],
+              "reserved_metadata": ["pack_version"],
+              "extension_slots": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "participant-payload-foreign-reference-b",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": {
+            "item_key": "a",
+            "origin": "o",
+            "extensions": {
+              "toy": {
+                "note": "two",
+                "foreign": {
+                  "holder_entry_id": "kb_other",
+                  "module": "relational",
+                  "pack": "dyadic",
+                  "slot": "relationship.gift",
+                  "item_key": "gift_1"
+                }
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "goals",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["user.goal"],
+              "reserved_metadata": ["pack_version"],
+              "extension_slots": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "participant-foreign-reference-predecessor-absent",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": {
+            "item_key": "b",
+            "origin": "o",
+            "supersedes_item_key": "gift_1",
+            "extensions": {
+              "toy": {
+                "foreign": {
+                  "holder_entry_id": "kb_other",
+                  "slot": "relationship.gift",
+                  "item_key": "gift_1"
+                }
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_lineage",
+          "field": "goals[\"user.goal\"].supersedes_item_key",
+          "item_key": "gift_1"
+        }
+      }
+    },
+    {
+      "id": "participant-version-before-later-slot-error",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "beliefs": { "user.reality.context": [null] }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_pack_version",
+          "field": "beliefs.pack_version",
+          "pack": "participant"
+        }
+      }
+    },
+    {
+      "id": "participant-unsupported-version-before-later-slot-error",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "beliefs": { "pack_version": 5, "user.reality.context": [null] }
+      },
+      "expect": {
+        "reject": {
+          "reason": "unsupported_pack_version",
+          "field": "beliefs.pack_version",
+          "pack": "participant",
+          "version": 5
+        }
+      }
+    },
+    {
+      "id": "participant-reserved-metadata-before-later-slot-error",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "beliefs": {
+          "pack_version": 1,
+          "psychometric_profile": 5,
+          "user.reality.context": [null]
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_reserved_metadata",
+          "field": "beliefs.psychometric_profile",
+          "pack": "participant"
+        }
+      }
+    },
+    {
+      "id": "participant-slot-shape-before-earlier-slot-lineage",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "avatar.goal": [
+            { "item_key": "x", "origin": "o", "supersedes_item_key": "ghost" }
+          ],
+          "role.goal": [null]
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "goals[\"role.goal\"][0]"
+        }
+      }
+    },
+    {
+      "id": "participant-extension-key-utf16-order",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "\ud83d\ude00": "b",
+          "user.goal": "text",
+          "velocity_tier": "t",
+          "pack_version": 1,
+          "\ue000": "a",
+          "zeta": "c",
+          "alpha": "d",
+          "psychometric_profile": "p"
+        }
+      },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "goals",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["user.goal"],
+              "reserved_metadata": [
+                "pack_version",
+                "psychometric_profile",
+                "velocity_tier"
+              ],
+              "extension_slots": ["alpha", "zeta", "\ud83d\ude00", "\ue000"]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "participant-interval-instant-forward-local-backward",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": {
+            "item_key": "a",
+            "origin": "o",
+            "valid_from": "2026-01-01T00:30:00+02:00",
+            "valid_until": "2025-12-31T23:00:00Z"
+          }
+        }
+      },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "goals",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["user.goal"],
+              "reserved_metadata": ["pack_version"],
+              "extension_slots": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "participant-interval-leap-second-inverted",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": {
+            "item_key": "a",
+            "origin": "o",
+            "valid_from": "2016-12-31T23:59:60Z",
+            "valid_until": "2016-12-31T23:59:59Z"
+          }
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_validity_interval",
+          "field": "goals[\"user.goal\"].valid_until"
+        }
+      }
+    },
+    {
+      "id": "participant-interval-fraction-reverse-padding",
+      "holder_entry_id": "kb_tw_bo",
+      "module": "mental",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "input": {
+        "goals": {
+          "pack_version": 1,
+          "user.goal": {
+            "item_key": "a",
+            "origin": "o",
+            "valid_from": "2026-01-01T00:00:00.500Z",
+            "valid_until": "2026-01-01T00:00:00.5Z"
+          }
+        }
+      },
+      "expect": {
+        "accept": {
+          "containers": [
+            {
+              "container": "goals",
+              "recognized": true,
+              "pack_version": 1,
+              "known_slots": ["user.goal"],
+              "reserved_metadata": ["pack_version"],
+              "extension_slots": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "shared-unsupported-version",
+      "holder_entry_id": "kb_grp",
+      "module": "shared",
+      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [2] },
+      "input": { "pack_version": 1, "storyworld.state": "s" },
+      "expect": {
+        "reject": {
+          "reason": "unsupported_pack_version",
+          "field": "pack_version",
+          "pack": "shared",
+          "version": 1
+        }
+      }
+    }
+  ]
+}

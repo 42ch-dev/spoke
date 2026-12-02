@@ -26,19 +26,25 @@ Mindcore's public gap record at commit `6adc565a` defines a set-valued view-leve
 **Wire shape.** A capability-gated entry union replaces the bare entry on view responses:
 
 ```ts
-interface HydrationHandle { entry_id: string; revision: integer; section_id: string; byte_size: integer;
-                            byte_range?: { start: number; end: number }; digest?: { algorithm: "sha256"; value: string } }
+interface HydrationHandle { entry_id: string; revision: integer; section_id: string; label: string;
+                            byte_size: integer;
+                            byte_range?: { start: number; end: number };
+                            digest?: { algorithm: "sha256"; value: string } }
 
 interface KnowledgeViewEntry {                 // L0
   entry_id: string; entry_type: string; canonical_name: string; revision: integer; summary?: string;
   layers: ("l0" | "l1")[];                     // layers this item fulfils
-  outline?: HydrationHandle[];                 // present iff "l1" ∈ layers
+  outline?: HydrationHandle[];                 // present iff "l1" ∈ layers; [] when the entry has no sections
 }
 ```
 
+`label` is required on every handle so an L1 outline carries its own navigation text without a further read.
+
 Knowledge list/get responses under the flag return `KnowledgeViewEntry[]` instead of full KnowledgeEntries. `AssembleRequest.knowledge_view` is honoured on `assemble` by optional members on each `AssembleEntry` — `revision?`, `summary?`, `layers?`, `outline?` — present only under the flag and with the same meanings as above; an assemble delivers L0 and L1 only. Without `knowledge_view`, every request and response is byte-identical to today's. L2 is never returned by a list, get or assemble; it is returned only by hydration.
 
-**Handle identity.** A handle is `{ entry_id, revision, section_id, byte_range?, digest? }`. It is *pinned*: hydration returns the bytes of that `revision` or not found; it never answers with a newer revision and never reports "stale". A handle is data, not a credential — anyone may construct one, and it grants nothing. A `digest` follows the algorithm-tagged shape of `2026-12-02-source-anchor-content-addressing.md` so a hydrated span can be verified.
+**Section-less entries.** An entry that has no sections and is requested at L1 returns `outline: []`. The request is served, not refused: an empty outline is a fact about the entry, and missing optional data is not an unsupported feature.
+
+**Handle identity.** A handle is `{ entry_id, revision, section_id, label, byte_size, byte_range?, digest? }`. It is *pinned*: hydration returns the bytes of that `revision` or not found; it never answers with a newer revision and never reports "stale". A handle is data, not a credential — anyone may construct one, and it grants nothing. A `digest` follows the algorithm-tagged shape of `2026-12-02-source-anchor-content-addressing.md` so a hydrated span can be verified.
 
 **Hydration.** One new read-only operation, `knowledge.hydrate`, takes `{ handles: HydrationHandle[] }` and returns `{ spans: [{ handle, text }] }` or a generic absence for any handle it cannot serve. It is gated on `spoke-knowledge-view`.
 
@@ -46,7 +52,14 @@ Knowledge list/get responses under the flag return `KnowledgeViewEntry[]` instea
 
 **No implicit traversal.** A request that names an entry or container returns that node's requested layers only. Children and sections are listed in an L1 outline; obtaining their content requires a separate hydration request with their handles.
 
-**Unsupported layers refuse by name.** A layer the host does not serve for the requested node — L2 requested on a list, get or assemble, a layer outside `l0`/`l1`/`l2`, an L1 outline on an entry that has no sections — refuses the whole request through the existing envelope: `invalid_input`, `details.reason = "unsupported_view_layer"`, `details.layer` naming the refused layer. No layer is silently dropped, substituted or widened, and there is no flat full-entry fallback.
+**Two refusals, two envelopes.**
+
+| Request | Outcome |
+|---|---|
+| A `layers` string outside `l0` / `l1` / `l2`, or an empty set | Ordinary schema decoding failure: `INVALID_INPUT`. It is a malformed request, not an unsupported feature. |
+| `l2` in a list, get or assemble request | Schema-valid but receiver-unsupported: `invalid_input`, `details.reason = "unsupported_view_layer"`, `details.layer = "l2"`. L2 exists only through `knowledge.hydrate`. |
+
+No layer is silently dropped, substituted or widened, and there is no flat full-entry fallback.
 
 **Product-local, untouched.** `snapshot_state`, `dirty_overlay`, `base_snapshot_ref`, KV-cache state, token budgeting and packet caching are host-internal. None crosses the wire; a host may implement a layer over any of them.
 
@@ -56,6 +69,8 @@ Knowledge list/get responses under the flag return `KnowledgeViewEntry[]` instea
 - **Deliver views by reusing `AssembleEntry` unchanged.** Rejected. It has no `revision`, `summary` or handle member, so an L0 card or L1 outline could not be expressed, and a consumer could not tell a card from a trimmed entry.
 - **Return full KnowledgeEntries and let the caller trim.** Rejected. It reads the whole entry to return a card and makes the layer label a lie.
 - **A single `view_level` scalar instead of a set.** Rejected. A caller wanting cards *and* outlines would need two round trips; a set is one request and a scalar is a one-element set.
+- **Refuse L1 for a section-less entry as unsupported.** Rejected. "This entry has no sections" is an answer; refusing it would make a caller treat an ordinary leaf as a failed view and would contradict the family rule that missing optional data is not an unsupported feature.
+- **Use `unsupported_view_layer` for unknown layer strings too.** Rejected. An unknown string is a schema violation and belongs to ordinary decoding; reserving the named refusal for a known layer the receiver cannot serve keeps the two causes distinguishable.
 - **Reuse `max_entries` as a depth hint.** Rejected. It is a non-binding entry-count hint (`spoke-ops.md` § Per-operation contract, `assemble`); overloading it with layer meaning would change its reading for every existing caller.
 - **Unpinned handles that resolve to the current revision.** Rejected. An outline and its hydration could then disagree after a write, and the caller would have no way to detect it. Pinning makes "that version's bytes or not found" the only outcomes.
 - **Authorize at outline time and trust the handle afterwards.** Rejected. Disclosure can change between outline and hydration; a handle would become a bearer token the protocol never issued.
@@ -66,9 +81,11 @@ Knowledge list/get responses under the flag return `KnowledgeViewEntry[]` instea
 
 ## Acceptance criteria
 
-- A list requesting `layers: ["l0"]` returns `KnowledgeViewEntry` items with `layers: ["l0"]` and no `outline`; `["l0", "l1"]` returns items with `layers: ["l0", "l1"]` and one handle per listed section; no response item carries section text.
+- A list requesting `layers: ["l0"]` returns `KnowledgeViewEntry` items with `layers: ["l0"]` and no `outline`; `["l0", "l1"]` returns items with `layers: ["l0", "l1"]` and one handle per listed section, every handle carrying a non-empty `label`; no response item carries section text.
+- A section-less entry requested at `["l0", "l1"]` returns `layers: ["l0", "l1"]` and `outline: []`, and the request succeeds.
 - `knowledge.hydrate` with those handles returns spans whose bytes hash to the handle `digest` when one is present; a write between outline and hydration leaves the hydrated bytes at the pinned `revision`; a handle whose `revision` is pruned below the history floor answers with the generic absence, never a newer revision.
-- A request for `l2` on list, get or assemble, or for an unlisted layer string, refuses with `details.reason = "unsupported_view_layer"` and `details.layer`; the response carries no entry and no fallback body.
+- A request with a `layers` string outside the three values, or an empty `layers`, fails schema decoding with `INVALID_INPUT` and carries no `details.reason`.
+- A request with `l2` in a list, get or assemble is schema-valid and refuses with `details.reason = "unsupported_view_layer"` and `details.layer = "l2"`; the response carries no entry and no fallback body.
 - A handle whose entry has become non-disclosable to the caller answers with the generic absence and reads no bytes; a handle to an entry outside the admitted scope answers the same.
 - A request naming a container returns only that node's requested layers and no descendant bodies.
 - An `AssembleRequest` with `knowledge_view: { layers: ["l0", "l1"] }` returns `AssembleEntry` items carrying `revision`, `layers` and `outline`; the same request without `knowledge_view` returns `AssembleEntry` items with none of those members, byte-identical to today's packet.
@@ -79,5 +96,5 @@ Knowledge list/get responses under the flag return `KnowledgeViewEntry[]` instea
 
 - Pinned handles and retention interact: a handle outlives the revision it names once that revision is pruned. The caller gets not found and must re-open the outline; providers that promise long-lived handles must retain accordingly.
 - Re-authorizing every handle costs a disclosure check per span. A bulk hydration amortizes it per entry, not per span; providers must not cache a grant across requests.
-- The optional `AssembleEntry` members extend the packet under the flag, so a consumer that assumed an `AssembleEntry` never carries `revision` or `outline` must ignore unknown members when it did not ask for a view; a packet produced without `knowledge_view` is unchanged.
+- The optional `AssembleEntry` members extend the packet under the flag, so a consumer that assumed an `AssembleEntry` never carries `revision` or `outline` must ignore unknown members when it did not ask for a view; a packet produced without `knowledge_view` is unchanged. `2026-12-02-assemble-injected-entry-exclusion.md` adds `revision` to the same entry under its own capability, and a host serving both sets the member once.
 - The flag name, the `knowledge.hydrate` operation and the `KnowledgeViewEntry` name are proposals; a future record may rename them when implemented, and this record's layer semantics, not its names, are the decision.

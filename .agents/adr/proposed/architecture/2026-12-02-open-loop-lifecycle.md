@@ -42,7 +42,7 @@ interface OpenLoop extends SlotItem {
 
 **Recall priority is product policy.** Whether, when and with what weight a loop enters an assembled context is a product decision. The protocol carries status so that a product *can* make recall conditional; it defines no recall rule, ranking or threshold, and `assemble` keeps its wire-only boundary (`spoke-ops.md` § `assemble` wire-only boundary).
 
-**Resolution reference follows provenance.** `resolution` is consistent with the item's provenance-or-origin rule: a loop with `provenance` resolves to a `CognitionReference` drawn from records that share the provenance namespace; a loop with only `origin` resolves to inline text. A validator rejects a resolution reference on an origin-only loop and a text resolution on a provenance loop. `resolution` is permitted only on `resolved` loops; `cancelled` and `invalidated` loops carry none.
+**Resolution reference follows provenance.** `resolution` is consistent with the item's provenance-or-origin rule: a loop with `provenance` resolves to a `CognitionReference` drawn from records that share the provenance namespace; a loop with only `origin` resolves to inline text. A validator rejects a resolution reference on an origin-only loop and a text resolution on a provenance loop. `resolution` is permitted only on `resolved` loops; `open`, `cancelled` and `invalidated` loops carry none.
 
 ## Alternatives considered
 
@@ -57,7 +57,7 @@ interface OpenLoop extends SlotItem {
 
 ## Acceptance criteria
 
-- A pure validator accepts an `OpenLoop` in each of the four statuses and rejects: a missing `scope_kind`, a status outside the four values, a `scope_kind` whose `ns` fails `^[a-z][a-z0-9_-]*$`, a terminal loop without `closed_at`, an `open` loop with `closed_at`, a `resolution` on a `cancelled` or `invalidated` loop, a record carrying any member named `loop_id`, and each provenance/resolution mismatch.
+- A pure validator accepts an `OpenLoop` in each of the four statuses and rejects: a missing `scope_kind`, a status outside the four values, a `scope_kind` whose `ns` fails `^[a-z][a-z0-9_-]*$`, a terminal loop without `closed_at`, an `open` loop with `closed_at`, a `resolution` on an `open`, `cancelled` or `invalidated` loop, a record carrying any member named `loop_id`, and each provenance/resolution mismatch.
 - `isOpenLoopStatusTransition` returns `true` for exactly the three `open → …` edges and `false` for the other thirteen ordered pairs; `transitionOpenLoopStatus` leaves the input unchanged in memory, sets `status` and `closed_at` on the result, and returns an error for each refused edge, including every terminal → terminal and terminal → `open` pair.
 - A host without the owning Pack round-trips the loop verbatim through the module preserve helpers.
 - No `check` response, `Finding.kind`, `Relation.relation_type` or assemble ranking field is introduced for loops, and no helper decides that a loop is closed.

@@ -9,11 +9,19 @@ Date: 2026-12-02
 
 Index-based addressing already exists and already shows the limit: `MindDelta.path` is an RFC 6901 JSON Pointer rooted at `/modules/mental/<field>` (data contract lines 282–288), so a delta means "position 2 of `goals` changed". Insert one goal and every later pointer names a different item.
 
-The structured mental state described by the research baseline is built from items, with text slots and structured slots side by side. Text slots need no identity beyond their field. Structured slots do, and the identity must live on the holder's module, because `MindState` is derivative and never authority (`2026-11-07-spoke-cognition-family.md` § Authority and ownership).
+The structured mental state described by the research baseline is built from items, with text slots and structured slots side by side (`https://arxiv.org/abs/2611.16223v3`). Text slots need no identity beyond their field. Structured slots do, and the identity must live on the holder's module, because `MindState` is derivative and never authority (`2026-11-07-spoke-cognition-family.md` § Authority and ownership).
 
 ## Proposal
 
-A **structured slot item** is an object value inside a `modules.mental`, `modules.relational` or `modules.shared` field. Every structured slot item carries:
+**Three levels, one rule per level.** Pack profiles put a *profile container* around several slots (`2026-12-02-narrative-mental-state-packs.md`), so identity has to be said about the right level:
+
+| Level | What it is | Carries item metadata? |
+|---|---|---|
+| Profile container | An object with at least one known slot key for its carrier/field group (plus its `pack_version`) | No. It is not a slot item and needs no `item_key`, `provenance` or `origin` |
+| Slot value | The value under a known slot key | A text slot value is a string and needs nothing. A structured slot value **is** a slot item and must satisfy the rules below |
+| Legacy object | An object with no known slot key | No. It stays valid as it is today |
+
+A **structured slot item** is therefore an object value under a known slot key inside a `modules.mental`, `modules.relational` or `modules.shared` profile container. Every structured slot item carries:
 
 ```ts
 interface SlotItem {
@@ -24,7 +32,7 @@ interface SlotItem {
 }
 ```
 
-Scalar, string and unkeyed array values stay valid exactly as today. Text slots remain free text; nothing forces an author-authored note to acquire an `item_key`.
+Scalar, string, array and unkeyed legacy object values stay valid exactly as today. Nothing forces an author-authored note or a pre-Pack object to acquire an `item_key`.
 
 **Uniqueness scope.** `item_key` is unique within `(holder entry, module namespace, slot)`. It is not unique across slots, holders or packs, and it is never compared across entries. A full item reference is therefore `(holder entry_id, pack, slot, item_key)`.
 
@@ -36,6 +44,8 @@ Scalar, string and unkeyed array values stay valid exactly as today. Text slots 
 
 Which member is present decides how the item may be *resolved*: an item with `provenance` resolves to a `CognitionReference` drawn from its own `provenance.references`; an item with only `origin` resolves by an inline resolution value, never by a fabricated reference. `2026-12-02-open-loop-lifecycle.md` applies this rule to open-loop resolution.
 
+**Unknown keys are not items.** A key inside a recognized container that is not a known slot is an extension slot. It round-trips verbatim, and the validator neither demands item metadata of it nor interprets an object there as a slot item.
+
 **Authority.** Items are authority on the holder's module. `MindState.snapshot` and `MindDelta` remain derivative: a `MindState` may copy or reference an item by `item_key`, but a `MindState` write never changes the item and no `item_key` is minted on `MindState`.
 
 **Coexistence with index-based pointers.** `MindDelta.path` keeps its current grammar and roots; nothing in the pointer changes. Two additions make deltas stable without a second pointer grammar:
@@ -46,17 +56,21 @@ Which member is present decides how the item may be *resolved*: an item with `pr
 ## Alternatives considered
 
 - **Keep index-only addressing.** Rejected. Insertion invalidates every later pointer and two hosts cannot agree on which item a delta means; the existing root grammar was written for scalar fields and does not cover structured items.
+- **Treat the whole profile container as the slot item.** Rejected. A container groups several slots; one `item_key` for all of them would make every slot change a change to "the same item", and every legacy field object would need item metadata to stay valid.
 - **Use `record_id` as the item identity.** Rejected. `record_id` is the identity of a closed cognition record with mandatory `q` and an estimand (data contract lines 145–163); reusing it would make every goal and norm look like an assessment and invite validators to demand `q`.
 - **Make `item_key` a namespaced `CognitionReference`.** Rejected for identity. The holder and slot already scope the key; a namespace on every item would duplicate the holder and make hand-authored data heavier without adding discrimination. Namespaced references remain the right shape for *provenance*.
 - **Require `provenance` on every item.** Rejected. Authored items have no source reference, so authors would invent placeholder references and provenance would stop meaning anything.
 - **Make `origin` a closed enum (`author`, `system`, `importer`, …).** Rejected for the same reason `entry_type` stays open: products have authoring sources the protocol does not know, and closure waits for evidence of stability (`spoke-data-model.md` § Open vocabulary).
+- **Validate extension-slot objects as items.** Rejected. A key the host does not know has no slot schema to validate against; demanding `item_key` there would reject another host's valid extension data.
 - **Mint `item_key` on `MindState`.** Rejected. `MindState` is derivative; an identity minted on a derivative could outlive or diverge from the authority it presents.
 
 ## Acceptance criteria
 
-- A pure validator accepts a structured item with `item_key` and either member, and rejects: a missing `item_key`, an empty `item_key`, two items with one `item_key` in one `(entry, module, slot)`, an item with neither `provenance` nor `origin`, and a `provenance.references` entry that is not a complete `CognitionReference`.
+- A pure validator accepts a structured slot value with `item_key` and either member, and rejects: a missing `item_key`, an empty `item_key`, two items with one `item_key` in one `(entry, module, slot)`, an item with neither `provenance` nor `origin`, and a `provenance.references` entry that is not a complete `CognitionReference`.
+- A recognized profile container with no `item_key`, `provenance` or `origin` of its own is accepted; a legacy `modules.mental.identity` object with no known slot key is accepted without item metadata; a string under a known slot key is accepted without item metadata.
+- An object under an unknown key inside a recognized container is accepted without item metadata and is preserved verbatim on round-trip.
 - Two items with the same `item_key` in different slots or on different holders are both valid.
-- Existing `modules.mental` values without any structured item validate unchanged, and an unkeyed text field never fails for lacking `item_key`.
+- Existing `modules.mental` values without any structured slot value validate unchanged, and an unkeyed text field never fails for lacking `item_key`.
 - A `MindDelta` that inserts a structured item without `item_key` is rejected by `validateMindState` / `validate_mind_state`; a delta carrying both `path` and `item_key` validates against the existing pointer roots.
 - No validator resolves a provenance reference, reads storage or performs I/O.
 

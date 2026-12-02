@@ -855,6 +855,8 @@ Shared JSON Schema fragment: `common.schema.json#/definitions/ExtensionMap`.
   "placement": [ ],
   "cognition": { },
   "mental": { },
+  "relational": { },
+  "shared": { },
   "observation": { }
 }
 ```
@@ -863,7 +865,7 @@ Shared JSON Schema fragment: `common.schema.json#/definitions/ExtensionMap`.
 |------|-------------|
 | Presence | Optional on KnowledgeEntry + AssemblePacket + TimelineEvent; **not** required; absent and empty valid |
 | Capability | Bag opt-in via `narrative-modules`; closed cognition and observation semantics additionally require `spoke-cognition` |
-| Namespace keys | Functional-dialect ids — `^[a-z][a-z0-9_-]*$` (e.g. `activation`, `pack`, `placement`, `activation_trace`, `cognition`, `mental`, `observation`) |
+| Namespace keys | Functional-dialect ids — `^[a-z][a-z0-9_-]*$` (e.g. `activation`, `pack`, `placement`, `activation_trace`, `cognition`, `mental`, `relational`, `shared`, `observation`) |
 | Values | Structured JSON — object **or** array (`ModuleMap` `anyOf`); open dialect inner shapes stay handbook-defined, while `modules.cognition` is the closed cognition module |
 | Unknown namespaces | Adapters MUST preserve on round-trip |
 | Merge / preserve semantics | [`spoke-operations.md`](spoke-operations.md) (`mergeModuleMaps`, `preserveModuleMaps`) |
@@ -881,6 +883,17 @@ Shared JSON Schema fragment: `common.schema.json#/definitions/ModuleMap`.
 
 Exact record/filter/projection shapes: [`spoke-cognition-data-contract.md`](../cognition/spoke-cognition-data-contract.md). Ownership boundary: [`2026-11-07-spoke-cognition-family.md`](../../adr/implemented/architecture/2026-11-07-spoke-cognition-family.md).
 
+#### Narrative Pack dialects
+
+| Dialect | Home | Capability | Role |
+|---------|------|------------|------|
+| `modules.mental` (Participant Pack) | holder KnowledgeEntry | `narrative-modules` | 25 participant slots over the nine fields; legacy and unknown values stay valid |
+| `modules.relational` (Dyadic Pack) | holder KnowledgeEntry | `narrative-modules` | One holder's half of a dyad; 10 slots; every structured item names `counterparty_entry_id` |
+| `modules.shared` (Shared Pack) | group or world KnowledgeEntry | `narrative-modules` | 5 collective slots |
+
+A container is recognized by at least one known slot key for its Pack and field group. `pack_version` is reserved container metadata, Participant containers may also carry reserved `psychometric_profile` / `velocity_tier`, and every non-reserved unknown key is an extension slot that round-trips verbatim. A host that declares a Pack reads its containers with the stored `pack_version` schema and refuses an unserved version; a host that does not preserves them without version validation.
+
+Carriers, inventory and versioning: [`narrative-pack-reference-bundle.md`](../domain-profiles/narrative-pack-reference-bundle.md). Item envelope: [`domain-profile-narrative-slot-item.md`](../domain-profiles/domain-profile-narrative-slot-item.md). Container validation: [`domain-profile-narrative-pack-validation.md`](../domain-profiles/domain-profile-narrative-pack-validation.md).
 
 Bag placement for product `extensions` vs cross-product `modules.*`: [`spoke-extension-modules.md`](../extensions/spoke-extension-modules.md).
 
@@ -1033,6 +1046,9 @@ Normative mirror of the Spoke Protocol Research canvas `TYPE_MAP`. Integrators c
 | [`domain-profile-narrative-structure.md`](../domain-profiles/domain-profile-narrative-structure.md) | Narrative-structure Domain Profile — Beat mapping |
 | [`domain-profile-lore-activation.md`](../domain-profiles/domain-profile-lore-activation.md) | Lore-activation Domain Profile — `modules.activation` |
 | [`domain-profile-mental-state.md`](../domain-profiles/domain-profile-mental-state.md) | Mental-state Domain Profile — `modules.cognition` / `modules.mental` / `modules.observation` + derivative MindState |
+| [`domain-profile-narrative-slot-item.md`](../domain-profiles/domain-profile-narrative-slot-item.md) | Slot-item identity, closed envelope and `MindDelta.item_key` |
+| [`narrative-pack-reference-bundle.md`](../domain-profiles/narrative-pack-reference-bundle.md) | Narrative Pack carriers, 25/10/5 inventory, schema contract and versioning |
+| [`domain-profile-narrative-pack-validation.md`](../domain-profiles/domain-profile-narrative-pack-validation.md) | Pack-container recognition, version selection, partition and lineage validation |
 | [`2026-11-07-spoke-cognition-family.md`](../../adr/implemented/architecture/2026-11-07-spoke-cognition-family.md) | Cognition family authority, ownership and derivative boundary |
 | [`2026-09-17-ke-ownership-disclosure.md`](../../adr/implemented/feature/2026-09-17-ke-ownership-disclosure.md) | `ke-ownership` flag; `owner` / `disclosure` placement, `Scope.viewpoint` semantics, core visibility boundary; rejected alternatives |
 | [`spoke-ops.md`](spoke-ops.md) | Ops that consume these data shapes (`check`, `assemble`, …) |
@@ -1065,6 +1081,8 @@ Normative mirror of the Spoke Protocol Research canvas `TYPE_MAP`. Integrators c
 | `schemas/data/rule.schema.json`, `schemas/data/timeline-event.schema.json` | L6 Rule, L5 TimelineEvent |
 | `schemas/data/tool-descriptor.schema.json` | ToolDescriptor ABIs |
 | `schemas/data/cognition.schema.json`, `schemas/data/mind-state.schema.json` | Optional `spoke-cognition` records and derivative MindState |
+| `schemas/data/narrative-slot-item.schema.json` | Closed slot-item envelope and `SlotItemProvenance` |
+| `schemas/data/narrative-participant-pack.schema.json`, `schemas/data/narrative-dyadic-pack.schema.json`, `schemas/data/narrative-shared-pack.schema.json` | Narrative Pack containers for the 25/10/5 slot inventories |
 | `schemas/common/common.schema.json` | `SchemaVersion`, `Timestamp`, `ExtensionMap`, `ModuleMap`, `OpaqueJson`, `BodyAttribute`, `ComputableFieldMap`, `ComputableLogEntry`, `TimelineScale`, `ForkId`, `MentalFieldMap`, `MindDelta` |
 | `CONCEPTS.md` | Vocabulary boundaries (KnowledgeEntry vs product stores) |
 

@@ -9,7 +9,7 @@
 
 ## Scope
 
-Narrative hosts exchange what an actor or group believes, attends to, wants, intends, feels, is disposed toward, regards as normatively binding and is constrained by, without sharing an inference engine. This page covers that open nine-field `modules.mental` vocabulary, the closed standard Belief / WorldFact / Perception placement, `TimelineEvent.modules.observation`, the `MindState` / `MindDelta` presentation layer, and the product-checker Finding output patterns. Belief revision, theory-of-mind inference, observation rendering, branch evaluation, and transition simulation stay product-local and are out of scope.
+Narrative hosts exchange what an actor or group believes, attends to, wants, intends, feels, is disposed toward, regards as normatively binding and is constrained by, without sharing an inference engine. This page covers that open nine-field `modules.mental` vocabulary, the holder-owned `modules.relational` and `modules.shared` carriers, the closed standard Belief / WorldFact / Perception placement, `TimelineEvent.modules.observation`, the `MindState` / `MindDelta` presentation layer, the structured slot-item envelope and Pack-container validation, and the product-checker Finding output patterns. Belief revision, theory-of-mind inference, observation rendering, branch evaluation, transition simulation and product payload semantics stay product-local and are out of scope.
 
 ## Current state
 
@@ -26,6 +26,8 @@ The normative family and data contracts are [`2026-11-07-spoke-cognition-family.
 | Standard Belief, epistemic assessment and actual Perception | Holder KnowledgeEntry `modules.cognition.records` | Closed, attributable current records with mandatory `q` |
 | Narrated-world facts | Designated world-state KnowledgeEntry `modules.cognition.world_facts` | Separate order-0 WorldFact records without `q` |
 | Other mental facets | Holder KnowledgeEntry `modules.mental` | Open nine-field vocabulary |
+| Dyadic state | Holder KnowledgeEntry `modules.relational` | One holder's half of a pair; 10-slot Dyadic Pack with `counterparty_entry_id` |
+| Collective state | Group or world KnowledgeEntry `modules.shared` | State held together; 5-slot Shared Pack |
 | Could-perceive metadata | `TimelineEvent.modules.observation` | Observer/access metadata, not actual-capture proof |
 | Temporal presentation | Standalone `MindState` | Derivative snapshot, projection and deltas; never authority |
 | Product-private state | `extensions.<product>` | Product-owned data outside the shared dialect |
@@ -47,6 +49,21 @@ All nine fields are optional. Individual and group holders reuse the same shapes
 | `dispositions` | scalar, array or object | Preferences and traits |
 | `norms` | string/object array | Rules the holder regards as binding; no authorization effect |
 | `constraints` | string/object array | Obligations and prohibitions; no governance side effect |
+
+### `modules.relational` and `modules.shared`
+
+| Carrier | Holder | Slots | Authority |
+|---|---|---|---|
+| `modules.relational` | One participant of a pair | 10 (`relationship.position`, `stage`, `state`, `framework`, `turning_point`, `milestone`, `significant_contribution`, `gift`, `emotional_residue`, `open_loop`) | This holder's state toward one named counterpart |
+| `modules.shared` | Group or world entry | 5 (`memory.emotional_event`, `collective.relationship`, `storyworld.state`, `storyworld.history`, `storyworld.open_loop`) | State held by the group or world |
+
+Each participant owns its own dyadic half; the protocol never merges, averages or requires agreement. Collective state lives on the group or world holder, `Relation` remains the graph edge, and Belief authority remains in `modules.cognition.records`. Every structured Dyadic item carries `counterparty_entry_id`, non-empty and different from the holder entry id. Slot topology, reserved metadata and versioning: [`narrative-pack-reference-bundle.md`](narrative-pack-reference-bundle.md).
+
+### SlotItem and Pack containers
+
+A structured item under a known slot is a closed protocol envelope: `item_key` (opaque, non-empty, unique within `(holder entry, module, slot)`), optional `provenance` (complete `CognitionReference[]` plus optional `AcquisitionPath`) or required alternative `origin`, a namespaced `extensions` payload bag, `counterparty_entry_id` only under `modules.relational`, and optional `supersedes_item_key` / `valid_from` / `valid_until`. At least one of `provenance` or `origin` is present; a new shared typed member is a Pack version bump. Item envelope and `MindDelta.item_key`: [`domain-profile-narrative-slot-item.md`](domain-profile-narrative-slot-item.md).
+
+A Pack container is recognized by at least one known slot key for its Pack and field group; an object with no known slot key stays a legacy value. `pack_version` is reserved metadata, Participant containers may also carry reserved `psychometric_profile` / `velocity_tier`, and other unknown keys are extension slots that round-trip verbatim. A host that declares a Pack validates a recognized container with the stored `pack_version` schema, refuses a missing or unserved version, and reports known / reserved / extension partitions; a host that declares no Pack preserves the container without version validation. Validation order, lineage, diagnostics and TypeScript/Rust parity: [`domain-profile-narrative-pack-validation.md`](domain-profile-narrative-pack-validation.md).
 
 ### Standard Belief and WorldFact
 
@@ -106,6 +123,7 @@ Findings never mutate the authority records. Their `kind`, target, severity, des
 5. Use MindState only for derivative temporal presentation and valid JSON Pointer paths.
 6. Keep inference, revision, selection policy and Finding generation product-local.
 7. Advertise `spoke-cognition` only for served surfaces that satisfy the consumer contract.
+8. Preserve `modules.relational` and `modules.shared` for undeclared hosts, validate Pack containers with the caller-declared versions, and keep product payload opaque inside a slot item's `extensions` bag.
 
 ### See also
 
@@ -117,6 +135,9 @@ Findings never mutate the authority records. Their `kind`, target, severity, des
 | [`spoke-extension-modules.md`](../extensions/spoke-extension-modules.md) | Core/modules/extensions placement |
 | [`spoke-data-model.md`](../protocol/spoke-data-model.md) | KnowledgeEntry, TimelineEvent and MindState wire models |
 | [`spoke-protocol-layers.md`](../protocol/spoke-protocol-layers.md) | Layer and optional-capability model |
+| [`domain-profile-narrative-slot-item.md`](domain-profile-narrative-slot-item.md) | Slot-item envelope, identity scope and `MindDelta.item_key` |
+| [`narrative-pack-reference-bundle.md`](narrative-pack-reference-bundle.md) | Relational/shared carriers, 25/10/5 inventory and versioning |
+| [`domain-profile-narrative-pack-validation.md`](domain-profile-narrative-pack-validation.md) | Container recognition, version selection, lineage and diagnostics |
 | [`CONCEPTS.md`](../../../CONCEPTS.md) | Shared protocol vocabulary |
 
 ## Invariants
@@ -129,6 +150,9 @@ Findings never mutate the authority records. Their `kind`, target, severity, des
 - `MindState` is a derivative L5 snapshot, projection, and delta carrier — never authority; every projection item retains its own source `assessment_context` and there is no projection-global effective context.
 - `MindDelta.path` is an RFC 6901 JSON Pointer rooted at `/modules/mental/<field>`, `/modules/cognition/records`, or `/modules/cognition/world_facts`; the record supplies no delta application, replay, ordering, or history engine.
 - Findings never mutate the authority records, and unknown module / extension namespaces round-trip under the existing bag contract.
+- A structured slot item is a closed envelope with `item_key` and at least one of `provenance` or `origin`; `counterparty_entry_id` is required only under `modules.relational`, and product payload never becomes a direct item member.
+- A Pack container is recognized by at least one known slot key; `pack_version` and the two Participant profile labels are reserved metadata, every other unknown key is an extension slot, and an undeclared Pack is preserved verbatim.
+- Lineage is scoped to `(holder entry, module, slot)` and validity bounds are shape-checked only; the protocol selects no current view and excludes no superseded item from a source set.
 
 ## Where it lives
 
@@ -141,6 +165,9 @@ Findings never mutate the authority records. Their `kind`, target, severity, des
 | Cognition family authority and ownership | `.agents/adr/implemented/architecture/2026-11-07-spoke-cognition-family.md` |
 | Exact cognition records, metrics, filters, projections | `.agents/specs/cognition/spoke-cognition-data-contract.md` |
 | Served-surface and library conformance | `.agents/specs/cognition/spoke-cognition-consumer-contract.md` |
+| Narrative slot-item envelope and identity | `.agents/specs/domain-profiles/domain-profile-narrative-slot-item.md` |
+| Narrative Pack carriers, inventory and versioning | `.agents/specs/domain-profiles/narrative-pack-reference-bundle.md` |
+| Narrative Pack container validation | `.agents/specs/domain-profiles/domain-profile-narrative-pack-validation.md` |
 | Shared protocol vocabulary | `CONCEPTS.md` |
 
 ## Change obligations
@@ -149,3 +176,4 @@ Findings never mutate the authority records. Their `kind`, target, severity, des
 - Changing the `spoke-cognition` capability's advertised surface or conformance rules → update §Current state here and `.agents/specs/cognition/spoke-cognition-consumer-contract.md` in the same PR.
 - Changing a Finding `kind` or its inputs → update the product-checker table here; a closed Finding field or schema change also updates `schemas/` and `.agents/specs/protocol/spoke-data-model.md` same PR.
 - Changing a `MindDelta` pointer root or projection context rule → update this page in the same PR as the data contract change.
+- Changing a Narrative Pack carrier, slot inventory or item-envelope member → update this page plus the owning Narrative profile and schema in the same PR.

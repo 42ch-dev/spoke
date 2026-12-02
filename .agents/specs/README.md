@@ -26,6 +26,9 @@ Wire authority stays in root [`schemas/`](../../schemas/); these pages describe 
 | [`domain-profiles/domain-profile-narrative-structure.md`](domain-profiles/domain-profile-narrative-structure.md) | Narrative-structure profile: Beat senses, `precedes`, `structural_role` |
 | [`domain-profiles/domain-profile-lore-activation.md`](domain-profiles/domain-profile-lore-activation.md) | Lore activation under `modules.activation` |
 | [`domain-profiles/domain-profile-mental-state.md`](domain-profiles/domain-profile-mental-state.md) | Mental-state vocabulary: `modules.mental`, `modules.observation`, MindState |
+| [`domain-profiles/domain-profile-narrative-slot-item.md`](domain-profiles/domain-profile-narrative-slot-item.md) | Slot-item identity: closed envelope, `item_key` scope, provenance-or-origin, `MindDelta.item_key` |
+| [`domain-profiles/narrative-pack-reference-bundle.md`](domain-profiles/narrative-pack-reference-bundle.md) | Narrative Pack carriers, schema inventory, versioning and the 40-slot Reference Bundle |
+| [`domain-profiles/domain-profile-narrative-pack-validation.md`](domain-profiles/domain-profile-narrative-pack-validation.md) | Pure Pack/container validation: context, partitions, version selection, lineage, diagnostics, TS/Rust parity |
 | [`domain-profiles/domain-profile-narrative-knowledge-pack.md`](domain-profiles/domain-profile-narrative-knowledge-pack.md) | Narrative Knowledge Pack interchange pattern |
 | [`domain-profiles/assemble-module-recipes.md`](domain-profiles/assemble-module-recipes.md) | AssemblePacket `modules.placement` / `modules.activation_trace` recipes |
 | [`extensions/spoke-extension-modules.md`](extensions/spoke-extension-modules.md) | Core / `modules.*` / `extensions.<product>` placement triad |

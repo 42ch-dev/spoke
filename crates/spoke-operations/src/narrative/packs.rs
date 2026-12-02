@@ -2,7 +2,7 @@
 //!
 //! Mirrors `packages/spoke-operations/src/narrative/packs.ts`: Pack ids,
 //! independently versioned wire versions, reserved container metadata and the
-//! known-slot topology frozen by `specs/narrative-packs.md` § Runtime inventory.
+//! known-slot topology frozen by `.agents/specs/domain-profiles/narrative-pack-reference-bundle.md` § Runtime inventory.
 //! Pure data — the Pack-aware validator consumes it later.
 
 use crate::narrative::slot_item::{KnownMentalSlots, KnownSlotInventory, NarrativePackId};

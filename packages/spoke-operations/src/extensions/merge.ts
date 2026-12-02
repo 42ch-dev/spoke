@@ -56,17 +56,31 @@ function mergeNamespaceMaps(
   base: Record<string, unknown>,
   overlay: Record<string, unknown>,
 ): Record<string, unknown> {
-  const namespaces = new Set([
-    ...Object.keys(base),
-    ...Object.keys(overlay),
-  ]);
-  const result: Record<string, unknown> = {};
+  // Own entries only: an inherited member such as `constructor` must never
+  // stand in for a namespace either side omits.
+  const namespaces = new Map<
+    string,
+    { base?: unknown; overlay?: unknown }
+  >();
 
-  for (const namespace of namespaces) {
-    result[namespace] = mergeJsonValues(base[namespace], overlay[namespace]);
+  for (const [namespace, value] of Object.entries(base)) {
+    namespaces.set(namespace, { base: value });
+  }
+  for (const [namespace, value] of Object.entries(overlay)) {
+    const entry = namespaces.get(namespace);
+    if (entry === undefined) {
+      namespaces.set(namespace, { overlay: value });
+    } else {
+      entry.overlay = value;
+    }
   }
 
-  return result;
+  const result = new Map<string, unknown>();
+  for (const [namespace, entry] of namespaces) {
+    result.set(namespace, mergeJsonValues(entry.base, entry.overlay));
+  }
+
+  return Object.fromEntries(result);
 }
 
 /**

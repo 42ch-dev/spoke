@@ -179,6 +179,31 @@
           }
         }
       }
+    },
+    {
+      "id": "relational-source-only-constructor-namespace",
+      "source": {
+        "relational": {
+          "constructor": {
+            "item_key": "custom_ctor",
+            "extensions": { "toy": { "kept": true } }
+          },
+          "relationship.position": {
+            "item_key": "position_ctor",
+            "counterparty_entry_id": "kb_tw_alice",
+            "origin": "o"
+          }
+        }
+      },
+      "target": {
+        "relational": {
+          "relationship.position": {
+            "item_key": "position_ctor",
+            "counterparty_entry_id": "kb_tw_alice",
+            "origin": "o"
+          }
+        }
+      }
     }
   ]
 }

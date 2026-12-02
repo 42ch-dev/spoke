@@ -4,7 +4,7 @@
   "title": "NarrativeParticipantPack",
   "description": "Open container for a holder's own narrative facets, carried at one of the nine modules.mental fields. Reserved metadata and the 25 known slots are typed; any other key is an extension slot preserved verbatim. Structured items use the closed SlotItem envelope. The protocol freezes slot names only, never slot content.",
   "type": "object",
-  "additionalProperties": true,
+  "additionalProperties": {},
   "properties": {
     "pack_version": {
       "type": "integer",

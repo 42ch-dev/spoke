@@ -4,7 +4,7 @@
   "title": "NarrativeSharedPack",
   "description": "Open container for state held by a group or world entry, carried as the modules.shared value. Reserved metadata and the 5 known slots are typed; any other key is an extension slot preserved verbatim. Structured items use the closed SlotItem envelope. storyworld.open_loop is a bare-envelope slot in M1.",
   "type": "object",
-  "additionalProperties": true,
+  "additionalProperties": {},
   "properties": {
     "pack_version": {
       "type": "integer",

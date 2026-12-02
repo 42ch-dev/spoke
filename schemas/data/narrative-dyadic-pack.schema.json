@@ -4,7 +4,7 @@
   "title": "NarrativeDyadicPack",
   "description": "Open container for one participant's narrative state toward one named counterpart, carried as the modules.relational value. Reserved metadata and the 10 known slots are typed; any other key is an extension slot preserved verbatim. Structured items use the closed DyadicSlotItem envelope, which adds the required counterparty_entry_id to SlotItem's members. relationship.open_loop is a bare-envelope slot in M1.",
   "type": "object",
-  "additionalProperties": true,
+  "additionalProperties": {},
   "properties": {
     "pack_version": {
       "type": "integer",

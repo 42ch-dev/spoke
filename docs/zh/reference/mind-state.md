@@ -53,6 +53,14 @@ title: MindState
 
 每个 `MindDelta.path` 都是 RFC 6901 JSON Pointer，根为 `/modules/mental/<field>`（九个字段之一）、`/modules/cognition/records/...` 或 `/modules/cognition/world_facts/...`。增量仅用于呈现。
 
+## 关系与共享载体
+
+持有者条目上的 `modules.relational` 承载该持有者对一个具名对手方（`counterparty_entry_id`，非空且不同于持有者）的关系半边；另一方各自保有自己的半边，协议从不合并、取平均或要求一致。群组或世界条目上的 `modules.shared` 承载该群组或世界共同持有的状态：Dyadic Pack 在第一个载体上定义 10 个槽位，Shared Pack 在第二个载体上定义 5 个。两者都是 `narrative-modules` 方言；未声明相应 Pack 的主机原样保留。持有者条目仍是权威，`MindState` 仍为派生。槽位拓扑见[参考包（Reference Bundle）](https://github.com/42ch-dev/spoke/blob/main/.agents/specs/domain-profiles/narrative-pack-reference-bundle.md)。
+
+## 槽位条目与 Pack 校验
+
+已知 Pack 槽位下的结构化值是一个封闭槽位条目：`item_key`（不透明，在持有者/模块/槽位内唯一），以及 `provenance` 或 `origin` 至少其一；另含命名空间化的 `extensions` 载荷袋、Dyadic 条目上必填且其他条目上禁止的 `counterparty_entry_id`，以及可选的 `supersedes_item_key` / `valid_from` / `valid_until`。Pack 容器由属于该 Pack（Participant 容器则为该字段槽位组）的至少一个已知槽位键识别；`pack_version` 为保留元数据，Participant 容器还可携带保留的 `psychometric_profile` / `velocity_tier`。声明该 Pack 的主机校验存储版本并报告已知 / 保留 / 扩展分区；lineage 限定在同一 `(holder entry, module, slot)` 内，且协议不选择当前视图。原始 `ModuleMap` 合并是值等价的，已知槽位的条目数组在 `item_key` 序列一致时逐项合并，生成类型中显式 `extensions: {}` 与缺失袋保持可区分。校验契约见 [Pack 校验画像](https://github.com/42ch-dev/spoke/blob/main/.agents/specs/domain-profiles/domain-profile-narrative-pack-validation.md)。
+
 ## `spoke-cognition` 能力
 
 `spoke-cognition` 是单一可选能力标志，无子标志。在该表面上，主机实现 `MindState` 时间记录、持有者 KnowledgeEntry 上的 `modules.cognition`、`TimelineEvent.modules` 上的 `modules.observation`，以及带归因保真投影的 `Scope.cognition` 选择。同时提供记忆的主机还实现记录时点 `Content.cognition` 校验与 `cognition_filter` 读取。声明只覆盖主机实际提供的表面，manifest 字符串本身不是合规证据；协商复用签名握手的交集，不受支持的要求会以 `details.reason: "unsupported_cognition_requirement"` 拒绝整个请求。心智引擎（信念修订、ToM 推理、观察渲染）归产品所有。见 [协议参考 —— 认知协商与拒绝](/zh/reference/protocol#cognition-negotiation-and-rejection)。
@@ -68,6 +76,9 @@ title: MindState
 - [数据模型参考 —— 认知](/zh/reference/data-model#cognition-spoke-cognition) —— 记录形状、`q` 与可选指标、过滤语法与投影规则。
 - [数据模型字段表 —— §MindState](https://github.com/42ch-dev/spoke/blob/main/.agents/specs/protocol/spoke-data-model.md) —— 必填 / 可选字段与共享 `MentalFieldMap` / `MindDelta` 定义。
 - [心智状态领域画像](https://github.com/42ch-dev/spoke/blob/main/.agents/specs/domain-profiles/domain-profile-mental-state.md) —— `modules.mental` 九字段词汇、`modules.observation`、MindState 记录草图。
+- [槽位条目画像](https://github.com/42ch-dev/spoke/blob/main/.agents/specs/domain-profiles/domain-profile-narrative-slot-item.md) —— 封闭条目信封、`item_key` 作用域、provenance-or-origin 与 `MindDelta.item_key`。
+- [叙事 Pack 参考包](https://github.com/42ch-dev/spoke/blob/main/.agents/specs/domain-profiles/narrative-pack-reference-bundle.md) —— 载体、25/10/5 槽位清单、schema 契约与版本化。
+- [叙事 Pack 校验画像](https://github.com/42ch-dev/spoke/blob/main/.agents/specs/domain-profiles/domain-profile-narrative-pack-validation.md) —— 识别、版本选择、分区、lineage 与诊断。
 - [MindState schema](https://github.com/42ch-dev/spoke/blob/main/schemas/data/mind-state.schema.json) —— 已提交的线上 schema。
 
 ## 相关页面

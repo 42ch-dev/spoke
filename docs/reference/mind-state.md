@@ -53,6 +53,14 @@ Use `MindState` when the temporal course of a mental state is itself the interch
 
 Every `MindDelta.path` is an RFC 6901 JSON Pointer rooted at `/modules/mental/<field>` (any of the nine fields), `/modules/cognition/records/...` or `/modules/cognition/world_facts/...`. Deltas are presentation only.
 
+## Relational and shared carriers
+
+`modules.relational` on a holder entry carries that holder's half of a dyad toward one named counterpart (`counterparty_entry_id`, non-empty and different from the holder). The other participant keeps its own half, and the protocol never merges, averages or requires agreement. `modules.shared` on a group or world entry carries state the group or world holds together: the Dyadic Pack defines 10 slots over the first carrier and the Shared Pack 5 over the second. Both are `narrative-modules` dialects; a host that declares no Pack preserves them verbatim. The holder entry remains the authority and `MindState` stays derivative. Slot topology: [Reference Bundle](https://github.com/42ch-dev/spoke/blob/main/.agents/specs/domain-profiles/narrative-pack-reference-bundle.md).
+
+## Slot items and Pack validation
+
+A structured value under a known Pack slot is a closed slot item with `item_key` (opaque, unique within holder/module/slot) and at least one of `provenance` or `origin`, plus a namespaced `extensions` payload bag, `counterparty_entry_id` required on Dyadic items and forbidden on every other item, and optional `supersedes_item_key` / `valid_from` / `valid_until`. A Pack container is recognized by at least one known slot key for its Pack and, for a Participant container, of that field's slot group; `pack_version` is reserved metadata, and a Participant container may also carry reserved `psychometric_profile` / `velocity_tier`. A declaring host validates the stored version and reports known / reserved / extension partitions; lineage stays scoped to `(holder entry, module, slot)` and no current view is selected. Raw `ModuleMap` merge is value-identical, a known slot's item array merges item by item when the `item_key` sequence matches, and a present `extensions: {}` stays distinct from an absent bag in generated types. Validation contract: [Pack validation profile](https://github.com/42ch-dev/spoke/blob/main/.agents/specs/domain-profiles/domain-profile-narrative-pack-validation.md).
+
 ## Capability: `spoke-cognition`
 
 `spoke-cognition` is one optional capability flag, with no subflags. On this surface a host implements the `MindState` temporal record, `modules.cognition` on the holder KnowledgeEntry, `modules.observation` on `TimelineEvent.modules`, and `Scope.cognition` selection with attribution-preserving projection. A host that also serves Memory implements recorded-at-time `Content.cognition` validation and the `cognition_filter` reads. Advertisement covers only the surfaces a host actually serves, and the manifest string alone is not conformance evidence; negotiation reuses the signed-hello intersection, and an unsupported requirement rejects the whole request with `details.reason: "unsupported_cognition_requirement"`. Mental-state engines (belief revision, ToM inference, observation rendering) are product-owned. See [Protocol reference — Cognition negotiation and rejection](/reference/protocol#cognition-negotiation-and-rejection).
@@ -68,6 +76,9 @@ Field-level detail lives on the reference and spec surfaces:
 - [Data model reference — Cognition](/reference/data-model#cognition-spoke-cognition) — record shapes, `q` and optional metrics, filter grammar and projection rules.
 - [Data-model field tables — §MindState](https://github.com/42ch-dev/spoke/blob/main/.agents/specs/protocol/spoke-data-model.md) — required / optional fields and shared `MentalFieldMap` / `MindDelta` definitions.
 - [Mental-state Domain Profile](https://github.com/42ch-dev/spoke/blob/main/.agents/specs/domain-profiles/domain-profile-mental-state.md) — `modules.mental` nine-field vocabulary, `modules.observation`, MindState record sketch.
+- [Narrative slot-item profile](https://github.com/42ch-dev/spoke/blob/main/.agents/specs/domain-profiles/domain-profile-narrative-slot-item.md) — closed item envelope, `item_key` scope, provenance-or-origin and `MindDelta.item_key`.
+- [Narrative Pack Reference Bundle](https://github.com/42ch-dev/spoke/blob/main/.agents/specs/domain-profiles/narrative-pack-reference-bundle.md) — carriers, 25/10/5 slot inventory, schema contract and versioning.
+- [Narrative Pack validation profile](https://github.com/42ch-dev/spoke/blob/main/.agents/specs/domain-profiles/domain-profile-narrative-pack-validation.md) — recognition, version selection, partitions, lineage and diagnostics.
 - [MindState schema](https://github.com/42ch-dev/spoke/blob/main/schemas/data/mind-state.schema.json) — the committed wire schema.
 
 ## Related

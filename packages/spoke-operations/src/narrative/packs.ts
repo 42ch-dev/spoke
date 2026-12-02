@@ -1,7 +1,7 @@
 import type { KnownSlotInventory, NarrativePackId } from "./slot-item.js";
 
 /**
- * Pack ids in frozen order (`specs/narrative-packs.md` § Runtime inventory).
+ * Pack ids in frozen order (`.agents/specs/domain-profiles/narrative-pack-reference-bundle.md` § Runtime inventory).
  */
 export const NARRATIVE_PACK_IDS: readonly NarrativePackId[] = [
   "participant",
@@ -43,7 +43,7 @@ function freezeInventory(inventory: KnownSlotInventory): KnownSlotInventory {
 /**
  * Shipped known-slot inventory: 25 Participant slots across the nine mental
  * fields plus 10 Dyadic and 5 Shared slots. Arrays are sorted in UTF-16
- * code-unit order (`specs/narrative-packs.md` § Runtime inventory).
+ * code-unit order (`.agents/specs/domain-profiles/narrative-pack-reference-bundle.md` § Runtime inventory).
  */
 export const NARRATIVE_PACK_INVENTORY: KnownSlotInventory = freezeInventory({
   mental: {

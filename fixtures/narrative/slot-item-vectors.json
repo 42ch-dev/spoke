@@ -936,6 +936,38 @@
       }
     },
     {
+      "id": "delta-previous-null-structure",
+      "kind": "delta",
+      "use_inventory": true,
+      "delta": {
+        "path": "/modules/mental/goals/user.goal",
+        "previous": null,
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "delta-next-null-structure",
+      "kind": "delta",
+      "use_inventory": true,
+      "delta": {
+        "path": "/modules/mental/goals/user.goal",
+        "previous": {
+          "item_key": "goal_1",
+          "origin": "o"
+        },
+        "next": null
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
       "id": "delta-below-envelope-member",
       "kind": "delta",
       "use_inventory": true,

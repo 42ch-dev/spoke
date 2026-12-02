@@ -18,6 +18,7 @@ export type { MemoryGrant } from './memory-grant';
 export type { MemoryReceipt } from './memory-receipt';
 export type { MemorySpace } from './memory-space';
 export type { MindState } from './mind-state';
+export type { SlotItem } from './narrative-slot-item';
 export type { Principal } from './principal';
 export type { ProfileDocument } from './profile-document';
 export type { ProvenanceFilter } from './provenance-filter';

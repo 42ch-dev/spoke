@@ -1170,11 +1170,10 @@ fn is_patch_value_endpoint(value: &Value) -> bool {
 /// signer/framer clone and serialize the whole value, not only patch values.
 const HISTORY_SUCCESS_MAX_DEPTH: usize = 256;
 
-/// Whether `root` stays within `max_depth` containers (the root counted as
-/// one). Iterative and allocation-free beyond the work stack; a
+/// Whether the stack of `(value, depth)` entries stays within `max_depth`
+/// containers. Iterative and allocation-free beyond the work stack; a
 /// `serde_json::Value` cannot be cyclic.
-fn json_within_depth_cap(root: &Value, max_depth: usize) -> bool {
-    let mut stack = vec![(root, 1usize)];
+fn json_stack_within_depth_cap(mut stack: Vec<(&Value, usize)>, max_depth: usize) -> bool {
     while let Some((value, depth)) = stack.pop() {
         match value {
             Value::Array(items) => {
@@ -1193,6 +1192,21 @@ fn json_within_depth_cap(root: &Value, max_depth: usize) -> bool {
         }
     }
     true
+}
+
+/// Whether `root` stays within `max_depth` containers (the root counted as
+/// one).
+fn json_within_depth_cap(root: &Value, max_depth: usize) -> bool {
+    json_stack_within_depth_cap(vec![(root, 1)], max_depth)
+}
+
+/// Whole-value depth cap for a reject `details` map (the map is one container
+/// at depth 1), before it crosses the oneshot or is recursively signed.
+pub(crate) fn reject_details_within_depth_cap(details: &Map<String, Value>) -> bool {
+    json_stack_within_depth_cap(
+        details.values().map(|value| (value, 2)).collect(),
+        HISTORY_SUCCESS_MAX_DEPTH,
+    )
 }
 
 /// Whole-value depth cap for a raw history success before the responder signs

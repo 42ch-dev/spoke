@@ -3375,17 +3375,300 @@ async fn late_over_cap_raw_history_result_is_disposed_before_the_oneshot_send() 
     host.close();
 }
 
+/// A 20 000-level reject `details` map for the depth regressions. Built by
+/// hand because `json!` would serialize the deep value recursively.
+fn deep_reject_details() -> serde_json::Map<String, Value> {
+    let mut nested = Value::from(0);
+    for _ in 0..20_000 {
+        nested = Value::Array(vec![nested]);
+    }
+    let mut details = serde_json::Map::new();
+    details.insert("deep".into(), nested);
+    details
+}
+
+/// An ordinary raw reject carrying over-deep diagnostics is replaced with the
+/// shallow transport refusal before it crosses the oneshot.
+#[tokio::test]
+async fn raw_history_reject_over_deep_details_is_bound_and_disposed() {
+    struct DeepRejectFace;
+
+    #[async_trait]
+    impl RemoteHistoryService for DeepRejectFace {
+        async fn invoke(&self, _peer: &str, op: &str, _payload: Value) -> SpokeResult<Value> {
+            assert_eq!(op, HISTORY_OP_DIFF);
+            spoke_reject(
+                SpokeRejectCode::HistoryNotRetained,
+                "retention gap",
+                Some(deep_reject_details()),
+            )
+        }
+    }
+
+    let service: Arc<dyn RemoteHistoryService> = Arc::new(DeepRejectFace);
+    let host = dial_host(
+        Some(service),
+        &HOST_CAPABILITIES,
+        &CLIENT_CAPABILITIES,
+        None,
+        None,
+        &[],
+    )
+    .await;
+    let client_peer = derive_peer_id_from_ed25519_pubkey(&pubkey_client());
+    match HistoryPort::diff_history_revisions(
+        host.client.as_ref(),
+        &principal(&client_peer),
+        &scope(ADMITTED_SCOPE),
+        "knowledge_entry",
+        "ke_1",
+        2,
+        5,
+    )
+    .await
+    {
+        SpokeResult::Reject(reject) => {
+            assert_eq!(reject.code, SpokeRejectCode::InternalError, "{reject:?}");
+            assert_eq!(
+                reject
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.get("kind"))
+                    .and_then(Value::as_str),
+                Some("transport")
+            );
+        }
+        SpokeResult::Ok(value) => panic!("over-deep reject details must refuse, served {value:?}"),
+    }
+    host.close();
+}
+
+/// In-bound reject details pass through unchanged (no over-broad rewrite).
+#[tokio::test]
+async fn raw_history_reject_normal_details_pass_through() {
+    struct NormalRejectFace;
+
+    #[async_trait]
+    impl RemoteHistoryService for NormalRejectFace {
+        async fn invoke(&self, _peer: &str, op: &str, _payload: Value) -> SpokeResult<Value> {
+            assert_eq!(op, HISTORY_OP_DIFF);
+            spoke_reject(
+                SpokeRejectCode::HistoryNotRetained,
+                "retention gap",
+                Some(serde_json::Map::from_iter([(
+                    "retention_reason".into(),
+                    Value::from("gap"),
+                )])),
+            )
+        }
+    }
+
+    let service: Arc<dyn RemoteHistoryService> = Arc::new(NormalRejectFace);
+    let host = dial_host(
+        Some(service),
+        &HOST_CAPABILITIES,
+        &CLIENT_CAPABILITIES,
+        None,
+        None,
+        &[],
+    )
+    .await;
+    let client_peer = derive_peer_id_from_ed25519_pubkey(&pubkey_client());
+    match HistoryPort::diff_history_revisions(
+        host.client.as_ref(),
+        &principal(&client_peer),
+        &scope(ADMITTED_SCOPE),
+        "knowledge_entry",
+        "ke_1",
+        2,
+        5,
+    )
+    .await
+    {
+        SpokeResult::Reject(reject) => {
+            assert_eq!(reject.code, SpokeRejectCode::HistoryNotRetained, "{reject:?}");
+            assert_eq!(
+                reject.details,
+                Some(serde_json::Map::from_iter([(
+                    "retention_reason".into(),
+                    Value::from("gap")
+                )]))
+            );
+        }
+        SpokeResult::Ok(value) => panic!("the reject must pass through, served {value:?}"),
+    }
+    host.close();
+}
+
+/// A late over-deep reject settles after the serve timeout; the detached task
+/// must dispose of its details before the failed oneshot send.
+#[tokio::test]
+async fn late_over_deep_reject_details_are_disposed_after_a_timeout() {
+    struct LateDeepRejectFace {
+        calls: Arc<AtomicUsize>,
+        started: Arc<tokio::sync::Notify>,
+        settled: Arc<tokio::sync::Notify>,
+    }
+
+    #[async_trait]
+    impl RemoteHistoryService for LateDeepRejectFace {
+        async fn invoke(&self, _peer: &str, op: &str, _payload: Value) -> SpokeResult<Value> {
+            assert_eq!(op, HISTORY_OP_DIFF);
+            self.started.notify_one();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let details = deep_reject_details();
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.settled.notify_one();
+            spoke_reject(
+                SpokeRejectCode::HistoryNotRetained,
+                "retention gap",
+                Some(details),
+            )
+        }
+    }
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let started = Arc::new(tokio::sync::Notify::new());
+    let settled = Arc::new(tokio::sync::Notify::new());
+    let service: Arc<dyn RemoteHistoryService> = Arc::new(LateDeepRejectFace {
+        calls: Arc::clone(&calls),
+        started: Arc::clone(&started),
+        settled: Arc::clone(&settled),
+    });
+    let host = dial_host(
+        Some(service),
+        &HOST_CAPABILITIES,
+        &CLIENT_CAPABILITIES,
+        Some(60),
+        Some(5000),
+        &[],
+    )
+    .await;
+    let client_peer = derive_peer_id_from_ed25519_pubkey(&pubkey_client());
+    match HistoryPort::diff_history_revisions(
+        host.client.as_ref(),
+        &principal(&client_peer),
+        &scope(ADMITTED_SCOPE),
+        "knowledge_entry",
+        "ke_1",
+        2,
+        5,
+    )
+    .await
+    {
+        SpokeResult::Reject(reject) => {
+            assert_eq!(reject.code, SpokeRejectCode::InternalError, "{reject:?}");
+            assert_eq!(
+                reject
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.get("kind"))
+                    .and_then(Value::as_str),
+                Some("timeout")
+            );
+        }
+        SpokeResult::Ok(value) => panic!("an expired read budget must refuse, served {value:?}"),
+    }
+    tokio::time::timeout(Duration::from_secs(5), settled.notified())
+        .await
+        .expect("the provider ran and settled");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    // Let the settled result cross the failed send: unchecked deep details
+    // would be dropped recursively here.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    host.close();
+}
+
+/// The same disposal covers a closed receiver with late over-deep reject
+/// details; the settle signal proves the provider ran before the assertions.
+#[tokio::test]
+async fn closed_receiver_disposes_the_late_over_deep_reject() {
+    struct LateDeepRejectFace {
+        calls: Arc<AtomicUsize>,
+        started: Arc<tokio::sync::Notify>,
+        settled: Arc<tokio::sync::Notify>,
+    }
+
+    #[async_trait]
+    impl RemoteHistoryService for LateDeepRejectFace {
+        async fn invoke(&self, _peer: &str, op: &str, _payload: Value) -> SpokeResult<Value> {
+            assert_eq!(op, HISTORY_OP_DIFF);
+            self.started.notify_one();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let details = deep_reject_details();
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.settled.notify_one();
+            spoke_reject(
+                SpokeRejectCode::HistoryNotRetained,
+                "retention gap",
+                Some(details),
+            )
+        }
+    }
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let started = Arc::new(tokio::sync::Notify::new());
+    let settled = Arc::new(tokio::sync::Notify::new());
+    let service: Arc<dyn RemoteHistoryService> = Arc::new(LateDeepRejectFace {
+        calls: Arc::clone(&calls),
+        started: Arc::clone(&started),
+        settled: Arc::clone(&settled),
+    });
+    let host = dial_host(
+        Some(service),
+        &HOST_CAPABILITIES,
+        &CLIENT_CAPABILITIES,
+        None,
+        Some(5000),
+        &[],
+    )
+    .await;
+    let client_peer = derive_peer_id_from_ed25519_pubkey(&pubkey_client());
+    let principal = principal(&client_peer);
+    let scope = scope(ADMITTED_SCOPE);
+    let client = Arc::clone(&host.client);
+    let caller = tokio::spawn(async move {
+        HistoryPort::diff_history_revisions(
+            client.as_ref(),
+            &principal,
+            &scope,
+            "knowledge_entry",
+            "ke_1",
+            2,
+            5,
+        )
+        .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .expect("the provider started before shutdown");
+    host.responder.close();
+    let _ = caller.await;
+    tokio::time::timeout(Duration::from_secs(5), settled.notified())
+        .await
+        .expect("the provider ran and settled");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    host.client.close();
+}
+
 /// The same detached-task normalization covers a closed receiver: shutdown
 /// drops the pending dispatch (and its oneshot receiver) while the provider is
 /// still running; the late over-cap result is disposed of inside the task.
+/// The settle signal and call counter prove the provider really ran.
 #[tokio::test]
 async fn closed_receiver_disposes_the_late_over_cap_result() {
-    struct LateDeepFace;
+    struct LateDeepFace {
+        calls: Arc<AtomicUsize>,
+        started: Arc<tokio::sync::Notify>,
+        settled: Arc<tokio::sync::Notify>,
+    }
 
     #[async_trait]
     impl RemoteHistoryService for LateDeepFace {
         async fn invoke(&self, _peer: &str, op: &str, _payload: Value) -> SpokeResult<Value> {
             assert_eq!(op, HISTORY_OP_DIFF);
+            self.started.notify_one();
             tokio::time::sleep(Duration::from_millis(200)).await;
             let mut nested = Value::from(0);
             for _ in 0..20_000 {
@@ -3395,11 +3678,20 @@ async fn closed_receiver_disposes_the_late_over_cap_result() {
             payload.insert("from_revision".into(), Value::from(2u64));
             payload.insert("to_revision".into(), Value::from(5u64));
             payload.insert("padding".into(), nested);
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.settled.notify_one();
             spoke_ok(Value::Object(payload))
         }
     }
 
-    let service: Arc<dyn RemoteHistoryService> = Arc::new(LateDeepFace);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let started = Arc::new(tokio::sync::Notify::new());
+    let settled = Arc::new(tokio::sync::Notify::new());
+    let service: Arc<dyn RemoteHistoryService> = Arc::new(LateDeepFace {
+        calls: Arc::clone(&calls),
+        started: Arc::clone(&started),
+        settled: Arc::clone(&settled),
+    });
     let host = dial_host(
         Some(service),
         &HOST_CAPABILITIES,
@@ -3426,11 +3718,19 @@ async fn closed_receiver_disposes_the_late_over_cap_result() {
         .await
     });
     // Close while the provider is still sleeping, then let it settle: its
-    // send must fail owning only the shallow transport rejection.
-    tokio::time::sleep(Duration::from_millis(20)).await;
+    // send must fail owning only the shallow transport rejection. The
+    // started/settled signals make a scheduler delay a failure rather than a
+    // vacuous pass.
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .expect("the provider started before shutdown");
     host.responder.close();
     let _ = caller.await;
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    tokio::time::timeout(Duration::from_secs(5), settled.notified())
+        .await
+        .expect("the provider ran and settled");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    tokio::time::sleep(Duration::from_millis(100)).await;
     host.client.close();
 }
 

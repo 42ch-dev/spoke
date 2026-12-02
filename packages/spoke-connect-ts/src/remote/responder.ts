@@ -1735,6 +1735,24 @@ export class ConnectResponder {
       return;
     }
     if (!result.ok) {
+      // Defense in depth: a raw face may return over-deep diagnostic
+      // `details`; bound them before recursive error construction.
+      if (
+        result.details !== undefined &&
+        !isHistorySuccessWithinDepthCap(result.details)
+      ) {
+        await this.#sendReverseErrorEnvelope(
+          doc,
+          toErrorEnvelope(
+            spokeReject(
+              SpokeRejectCode.INTERNAL_ERROR,
+              "history rejection details exceed the transport depth cap",
+              { kind: "transport" },
+            ),
+          ),
+        );
+        return;
+      }
       await this.#sendReverseErrorEnvelope(doc, toErrorEnvelope(result));
       return;
     }

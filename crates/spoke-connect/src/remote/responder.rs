@@ -944,23 +944,40 @@ fn history_panic_uncertain_reject() -> SpokeReject {
     }
 }
 
+/// The shallow transport refusal substituted for an over-depth raw history
+/// result (success value or reject details).
+fn history_depth_transport_reject() -> SpokeReject {
+    let mut details = Map::new();
+    details.insert("kind".into(), Value::String("transport".into()));
+    SpokeReject {
+        code: SpokeRejectCode::InternalError,
+        message: "history response exceeds the transport depth cap".to_string(),
+        details: Some(details),
+    }
+}
+
 /// Bound one settled raw history result before it crosses the oneshot
-/// channel: an over-cap success is disposed of iteratively inside the
-/// provider task, so a dropped receiver (serve timeout or shutdown) can never
-/// own a deep tree, and the responder receives a transport rejection.
+/// channel: an over-cap success or reject `details` map is disposed of
+/// iteratively inside the provider task, so a dropped receiver (serve timeout
+/// or shutdown) can never own a deep tree, and the responder receives a
+/// shallow transport rejection. In-bound rejections pass through unchanged.
 fn bound_history_result_depth(result: SpokeResult<Value>) -> SpokeResult<Value> {
     match result {
         SpokeResult::Ok(value)
             if !crate::remote::serve_ports::history_success_within_depth_cap(&value) =>
         {
             crate::remote::serve_ports::drop_json_iteratively(value);
-            let mut details = Map::new();
-            details.insert("kind".into(), Value::String("transport".into()));
-            SpokeResult::Reject(SpokeReject {
-                code: SpokeRejectCode::InternalError,
-                message: "history response exceeds the transport depth cap".to_string(),
-                details: Some(details),
-            })
+            SpokeResult::Reject(history_depth_transport_reject())
+        }
+        SpokeResult::Reject(mut reject)
+            if reject.details.as_ref().is_some_and(|details| {
+                !crate::remote::serve_ports::reject_details_within_depth_cap(details)
+            }) =>
+        {
+            if let Some(details) = reject.details.take() {
+                crate::remote::serve_ports::drop_json_iteratively(Value::Object(details));
+            }
+            SpokeResult::Reject(history_depth_transport_reject())
         }
         other => other,
     }
@@ -2301,7 +2318,19 @@ impl ConnectResponder {
                     self.send_ok_response(doc, value).await?;
                 }
             }
-            SpokeResult::Reject(reject) => {
+            SpokeResult::Reject(mut reject) => {
+                // Defense in depth for a raw face (or a zero-budget path with
+                // no detached task): the same whole-map bound before recursive
+                // error construction, disposing of over-depth details
+                // iteratively.
+                if reject.details.as_ref().is_some_and(|details| {
+                    !crate::remote::serve_ports::reject_details_within_depth_cap(details)
+                }) {
+                    if let Some(details) = reject.details.take() {
+                        crate::remote::serve_ports::drop_json_iteratively(Value::Object(details));
+                    }
+                    reject = history_depth_transport_reject();
+                }
                 self.send_reverse_error_envelope(
                     doc,
                     reject.code.as_str(),

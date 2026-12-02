@@ -2449,6 +2449,79 @@ describe("history list/diff over the loopback responder", () => {
     }
   });
 
+  it("bounds a raw history face's over-deep reject details", async () => {
+    const nested = (depth: number) => {
+      let deep: unknown = 0;
+      for (let level = 0; level < depth; level += 1) {
+        deep = [deep];
+      }
+      return deep;
+    };
+    const deepFace = {
+      invoke: async (_peer: string, op: string) => {
+        expect(op).toBe("history.revisions.diff");
+        return spokeReject("HISTORY_NOT_RETAINED", "retention gap", {
+          deep: nested(20_000),
+        });
+      },
+    };
+    const deepHost = await dialHistoryHost({
+      clientCapabilities: ["spoke-history"],
+      ports: { asHistory: () => deepFace },
+    });
+    try {
+      expect(
+        await deepHost.client.diffHistoryRevisions(
+          PRINCIPAL_A,
+          SCOPE_A,
+          "knowledge_entry",
+          "ke_1",
+          2,
+          5,
+        ),
+      ).toMatchObject({
+        ok: false,
+        code: "INTERNAL_ERROR",
+        details: { kind: "transport" },
+      });
+    } finally {
+      deepHost.close();
+    }
+
+    // In-bound details pass through unchanged.
+    const shallowFace = {
+      invoke: async (_peer: string, op: string) => {
+        expect(op).toBe("history.revisions.diff");
+        return spokeReject("HISTORY_NOT_RETAINED", "retention gap", {
+          retention_reason: "gap",
+        });
+      },
+    };
+    const shallowHost = await dialHistoryHost({
+      clientCapabilities: ["spoke-history"],
+      ports: { asHistory: () => shallowFace },
+    });
+    try {
+      expect(
+        await shallowHost.client.diffHistoryRevisions(
+          PRINCIPAL_A,
+          SCOPE_A,
+          "knowledge_entry",
+          "ke_1",
+          2,
+          5,
+        ),
+      ).toEqual({
+        ok: false,
+        code: "HISTORY_NOT_RETAINED",
+        message: "retention gap",
+        details: { retention_reason: "gap" },
+      });
+    } finally {
+      shallowHost.close();
+    }
+  });
+
   it("preserves a HISTORY_TRUNCATED floor at the endpoint over the wire", async () => {
     const floor = 2 ** 53;
     const { port } = countingPort({

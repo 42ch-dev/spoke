@@ -204,6 +204,33 @@
           }
         }
       }
+    },
+    {
+      "id": "module-map-source-only-constructor-namespace",
+      "source": {
+        "relational": {
+          "relationship.position": {
+            "item_key": "position_top",
+            "counterparty_entry_id": "kb_tw_alice",
+            "origin": "o"
+          }
+        },
+        "constructor": {
+          "item_key": "top_ctor",
+          "extensions": {
+            "toy": { "kept": [1, { "deep": true }] }
+          }
+        }
+      },
+      "target": {
+        "relational": {
+          "relationship.position": {
+            "item_key": "position_top",
+            "counterparty_entry_id": "kb_tw_alice",
+            "origin": "o"
+          }
+        }
+      }
     }
   ]
 }

@@ -3209,6 +3209,231 @@ async fn wire_responder_refuses_a_raw_over_cap_diff_without_recursing() {
     host.close();
 }
 
+/// The responder bounds the ENTIRE raw history success, not only patch
+/// values: a deep non-patch member, an absent `operations`, or a non-array
+/// `operations` is refused before signing.
+#[tokio::test]
+async fn wire_responder_refuses_raw_history_success_over_the_overall_depth_cap() {
+    fn nested_arrays(depth: usize) -> Value {
+        let mut nested = Value::from(0);
+        for _ in 0..depth {
+            nested = Value::Array(vec![nested]);
+        }
+        nested
+    }
+
+    struct DeepShapeFace {
+        shape: usize,
+    }
+
+    #[async_trait]
+    impl RemoteHistoryService for DeepShapeFace {
+        async fn invoke(&self, _peer: &str, op: &str, _payload: Value) -> SpokeResult<Value> {
+            assert_eq!(op, HISTORY_OP_DIFF);
+            let deep = nested_arrays(257);
+            let mut payload = serde_json::Map::new();
+            payload.insert("from_revision".into(), Value::from(2u64));
+            payload.insert("to_revision".into(), Value::from(5u64));
+            match self.shape {
+                0 => {
+                    // Deep member beside a well-formed operation value.
+                    let mut operation = serde_json::Map::new();
+                    operation.insert("op".into(), Value::from("add"));
+                    operation.insert("path".into(), Value::from("/a"));
+                    operation.insert("value".into(), Value::from(1u64));
+                    operation.insert("extra".into(), deep);
+                    payload.insert(
+                        "operations".into(),
+                        Value::Array(vec![Value::Object(operation)]),
+                    );
+                }
+                1 => {
+                    // No `operations` member at all.
+                    payload.insert("padding".into(), deep);
+                }
+                _ => {
+                    // `operations` is not an array.
+                    payload.insert("operations".into(), deep);
+                }
+            }
+            spoke_ok(Value::Object(payload))
+        }
+    }
+
+    for shape in 0..3 {
+        let service: Arc<dyn RemoteHistoryService> = Arc::new(DeepShapeFace { shape });
+        let host = dial_host(
+            Some(service),
+            &HOST_CAPABILITIES,
+            &CLIENT_CAPABILITIES,
+            None,
+            None,
+            &[],
+        )
+        .await;
+        let client_peer = derive_peer_id_from_ed25519_pubkey(&pubkey_client());
+        let result = HistoryPort::diff_history_revisions(
+            host.client.as_ref(),
+            &principal(&client_peer),
+            &scope(ADMITTED_SCOPE),
+            "knowledge_entry",
+            "ke_1",
+            2,
+            5,
+        )
+        .await;
+        host.close();
+        match result {
+            SpokeResult::Reject(reject) => {
+                assert_eq!(
+                    reject.code,
+                    SpokeRejectCode::InternalError,
+                    "shape {shape}: {reject:?}"
+                );
+                assert_eq!(
+                    reject
+                        .details
+                        .as_ref()
+                        .and_then(|details| details.get("kind"))
+                        .and_then(Value::as_str),
+                    Some("transport"),
+                    "shape {shape}: the responder answers a signed transport refusal"
+                );
+            }
+            SpokeResult::Ok(value) => {
+                panic!("shape {shape}: over-depth raw history success must refuse, served {value:?}")
+            }
+        }
+    }
+}
+
+/// A late over-cap raw result is bounded and disposed of inside the detached
+/// provider task: the serve timeout drops the receiver, so the task's failed
+/// send must own only the shallow transport rejection.
+#[tokio::test]
+async fn late_over_cap_raw_history_result_is_disposed_before_the_oneshot_send() {
+    struct LateDeepFace;
+
+    #[async_trait]
+    impl RemoteHistoryService for LateDeepFace {
+        async fn invoke(&self, _peer: &str, op: &str, _payload: Value) -> SpokeResult<Value> {
+            assert_eq!(op, HISTORY_OP_DIFF);
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let mut nested = Value::from(0);
+            for _ in 0..20_000 {
+                nested = Value::Array(vec![nested]);
+            }
+            // Build by hand: `json!` would serialize the deep value.
+            let mut payload = serde_json::Map::new();
+            payload.insert("from_revision".into(), Value::from(2u64));
+            payload.insert("to_revision".into(), Value::from(5u64));
+            payload.insert("padding".into(), nested);
+            spoke_ok(Value::Object(payload))
+        }
+    }
+
+    let service: Arc<dyn RemoteHistoryService> = Arc::new(LateDeepFace);
+    // Responder budget 60ms < the 200ms provider sleep: the receiver is
+    // dropped on timeout and the detached task settles afterwards.
+    let host = dial_host(
+        Some(service),
+        &HOST_CAPABILITIES,
+        &CLIENT_CAPABILITIES,
+        Some(60),
+        Some(5000),
+        &[],
+    )
+    .await;
+    let client_peer = derive_peer_id_from_ed25519_pubkey(&pubkey_client());
+    match HistoryPort::diff_history_revisions(
+        host.client.as_ref(),
+        &principal(&client_peer),
+        &scope(ADMITTED_SCOPE),
+        "knowledge_entry",
+        "ke_1",
+        2,
+        5,
+    )
+    .await
+    {
+        SpokeResult::Reject(reject) => {
+            assert_eq!(reject.code, SpokeRejectCode::InternalError, "{reject:?}");
+            assert_eq!(
+                reject
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.get("kind"))
+                    .and_then(Value::as_str),
+                Some("timeout")
+            );
+        }
+        SpokeResult::Ok(value) => panic!("an expired read budget must refuse, served {value:?}"),
+    }
+    // Let the detached task settle and attempt its send into the dropped
+    // receiver: an unchecked deep result would be dropped recursively here.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    host.close();
+}
+
+/// The same detached-task normalization covers a closed receiver: shutdown
+/// drops the pending dispatch (and its oneshot receiver) while the provider is
+/// still running; the late over-cap result is disposed of inside the task.
+#[tokio::test]
+async fn closed_receiver_disposes_the_late_over_cap_result() {
+    struct LateDeepFace;
+
+    #[async_trait]
+    impl RemoteHistoryService for LateDeepFace {
+        async fn invoke(&self, _peer: &str, op: &str, _payload: Value) -> SpokeResult<Value> {
+            assert_eq!(op, HISTORY_OP_DIFF);
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let mut nested = Value::from(0);
+            for _ in 0..20_000 {
+                nested = Value::Array(vec![nested]);
+            }
+            let mut payload = serde_json::Map::new();
+            payload.insert("from_revision".into(), Value::from(2u64));
+            payload.insert("to_revision".into(), Value::from(5u64));
+            payload.insert("padding".into(), nested);
+            spoke_ok(Value::Object(payload))
+        }
+    }
+
+    let service: Arc<dyn RemoteHistoryService> = Arc::new(LateDeepFace);
+    let host = dial_host(
+        Some(service),
+        &HOST_CAPABILITIES,
+        &CLIENT_CAPABILITIES,
+        None,
+        Some(5000),
+        &[],
+    )
+    .await;
+    let client_peer = derive_peer_id_from_ed25519_pubkey(&pubkey_client());
+    let principal = principal(&client_peer);
+    let scope = scope(ADMITTED_SCOPE);
+    let client = Arc::clone(&host.client);
+    let caller = tokio::spawn(async move {
+        HistoryPort::diff_history_revisions(
+            client.as_ref(),
+            &principal,
+            &scope,
+            "knowledge_entry",
+            "ke_1",
+            2,
+            5,
+        )
+        .await
+    });
+    // Close while the provider is still sleeping, then let it settle: its
+    // send must fail owning only the shallow transport rejection.
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    host.responder.close();
+    let _ = caller.await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    host.client.close();
+}
+
 /// An integral-float spelling of the `2^53` target is the same D17 endpoint:
 /// the responder signs it and the client verifies and decodes it.
 #[tokio::test]

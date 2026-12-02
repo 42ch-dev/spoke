@@ -1165,22 +1165,26 @@ fn is_patch_value_endpoint(value: &Value) -> bool {
     }
 }
 
-/// Whether one patch `value` stays within the shared transport depth cap
-/// ([`PATCH_VALUE_MAX_DEPTH`] containers, the root counted as one). Iterative
-/// and allocation-free beyond the work stack; a `serde_json::Value` cannot be
-/// cyclic.
-pub(crate) fn patch_value_within_depth_cap(root: &Value) -> bool {
+/// Maximum container depth of an entire raw history success value accepted by
+/// the responder (TypeScript `HISTORY_SUCCESS_MAX_DEPTH`): the recursive
+/// signer/framer clone and serialize the whole value, not only patch values.
+const HISTORY_SUCCESS_MAX_DEPTH: usize = 256;
+
+/// Whether `root` stays within `max_depth` containers (the root counted as
+/// one). Iterative and allocation-free beyond the work stack; a
+/// `serde_json::Value` cannot be cyclic.
+fn json_within_depth_cap(root: &Value, max_depth: usize) -> bool {
     let mut stack = vec![(root, 1usize)];
     while let Some((value, depth)) = stack.pop() {
         match value {
             Value::Array(items) => {
-                if depth > PATCH_VALUE_MAX_DEPTH {
+                if depth > max_depth {
                     return false;
                 }
                 stack.extend(items.iter().map(|item| (item, depth + 1)));
             }
             Value::Object(members) => {
-                if depth > PATCH_VALUE_MAX_DEPTH {
+                if depth > max_depth {
                     return false;
                 }
                 stack.extend(members.values().map(|member| (member, depth + 1)));
@@ -1189,6 +1193,18 @@ pub(crate) fn patch_value_within_depth_cap(root: &Value) -> bool {
         }
     }
     true
+}
+
+/// Whole-value depth cap for a raw history success before the responder signs
+/// or frames it (a raw `RemoteHistoryService` bypasses the typed gates).
+pub(crate) fn history_success_within_depth_cap(value: &Value) -> bool {
+    json_within_depth_cap(value, HISTORY_SUCCESS_MAX_DEPTH)
+}
+
+/// Whether one patch `value` stays within the shared transport depth cap
+/// ([`PATCH_VALUE_MAX_DEPTH`] containers, the root counted as one).
+pub(crate) fn patch_value_within_depth_cap(root: &Value) -> bool {
+    json_within_depth_cap(root, PATCH_VALUE_MAX_DEPTH)
 }
 
 /// Enforce the transport patch-depth cap on a raw `history.revisions.diff`

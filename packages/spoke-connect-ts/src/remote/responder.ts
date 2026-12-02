@@ -71,6 +71,7 @@ import {
 } from "./guards.js";
 import {
   isHistoryDiffOutputWithinDepthCap,
+  isHistorySuccessWithinDepthCap,
   isValidKnowledgeEntryDeep,
   isValidSuccessPayload,
   isRevisionInteger,
@@ -1738,18 +1739,19 @@ export class ConnectResponder {
       return;
     }
     // The raw `RemoteHistoryService` face bypasses the typed service gate:
-    // enforce the shared patch-depth cap before the recursive signer/framer
-    // sees the value.
+    // enforce the whole-value depth cap (and the narrower diff patch cap)
+    // before the recursive signer/framer sees the value.
     if (
-      doc.op === "history.revisions.diff" &&
-      !isHistoryDiffOutputWithinDepthCap(result.value)
+      !isHistorySuccessWithinDepthCap(result.value) ||
+      (doc.op === "history.revisions.diff" &&
+        !isHistoryDiffOutputWithinDepthCap(result.value))
     ) {
       await this.#sendReverseErrorEnvelope(
         doc,
         toErrorEnvelope(
           spokeReject(
             SpokeRejectCode.INTERNAL_ERROR,
-            "history.revisions.diff response exceeds the transport patch-depth cap",
+            "history response exceeds the transport depth cap",
             { kind: "transport" },
           ),
         ),

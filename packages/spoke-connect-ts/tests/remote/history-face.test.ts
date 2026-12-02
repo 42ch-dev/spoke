@@ -2399,6 +2399,56 @@ describe("history list/diff over the loopback responder", () => {
     }
   });
 
+  it("refuses a raw history face's over-deep non-patch success", async () => {
+    const nested = (depth: number) => {
+      let deep: unknown = 0;
+      for (let level = 0; level < depth; level += 1) {
+        deep = [deep];
+      }
+      return deep;
+    };
+    const payloads = [
+      {
+        from_revision: 2,
+        to_revision: 5,
+        operations: [{ op: "add", path: "/a", value: 1, extra: nested(257) }],
+      },
+      { from_revision: 2, to_revision: 5, padding: nested(257) },
+      { from_revision: 2, to_revision: 5, operations: nested(257) },
+    ];
+    for (const [index, payload] of payloads.entries()) {
+      const face = {
+        invoke: async (_peer: string, op: string) => {
+          expect(op).toBe("history.revisions.diff");
+          return spokeOk(payload);
+        },
+      };
+      const host = await dialHistoryHost({
+        clientCapabilities: ["spoke-history"],
+        ports: { asHistory: () => face },
+      });
+      try {
+        expect(
+          await host.client.diffHistoryRevisions(
+            PRINCIPAL_A,
+            SCOPE_A,
+            "knowledge_entry",
+            "ke_1",
+            2,
+            5,
+          ),
+          `raw success shape ${index}`,
+        ).toMatchObject({
+          ok: false,
+          code: "INTERNAL_ERROR",
+          details: { kind: "transport" },
+        });
+      } finally {
+        host.close();
+      }
+    }
+  });
+
   it("preserves a HISTORY_TRUNCATED floor at the endpoint over the wire", async () => {
     const floor = 2 ** 53;
     const { port } = countingPort({

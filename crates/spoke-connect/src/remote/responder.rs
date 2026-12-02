@@ -944,6 +944,28 @@ fn history_panic_uncertain_reject() -> SpokeReject {
     }
 }
 
+/// Bound one settled raw history result before it crosses the oneshot
+/// channel: an over-cap success is disposed of iteratively inside the
+/// provider task, so a dropped receiver (serve timeout or shutdown) can never
+/// own a deep tree, and the responder receives a transport rejection.
+fn bound_history_result_depth(result: SpokeResult<Value>) -> SpokeResult<Value> {
+    match result {
+        SpokeResult::Ok(value)
+            if !crate::remote::serve_ports::history_success_within_depth_cap(&value) =>
+        {
+            crate::remote::serve_ports::drop_json_iteratively(value);
+            let mut details = Map::new();
+            details.insert("kind".into(), Value::String("transport".into()));
+            SpokeResult::Reject(SpokeReject {
+                code: SpokeRejectCode::InternalError,
+                message: "history response exceeds the transport depth cap".to_string(),
+                details: Some(details),
+            })
+        }
+        other => other,
+    }
+}
+
 /// §14.2/§14.3, adoption face: the serve budget expired AFTER the
 /// adoption service was invoked, so the transport has no evidence that
 /// nothing committed — an adoption may have written its destination copy.
@@ -2209,7 +2231,8 @@ impl ConnectResponder {
             let op = op.to_string();
             let (tx, rx) = tokio::sync::oneshot::channel();
             tokio::spawn(async move {
-                let _ = tx.send(service.invoke(&peer_id, &op, payload).await);
+                let result = service.invoke(&peer_id, &op, payload).await;
+                let _ = tx.send(bound_history_result_depth(result));
             });
             match tokio::time::timeout(self.invoke_timeout, rx).await {
                 Ok(Ok(result)) => Some(result),
@@ -2254,11 +2277,15 @@ impl ConnectResponder {
         match result {
             SpokeResult::Ok(value) => {
                 // The raw `RemoteHistoryService` face bypasses the typed
-                // service gate: enforce the shared patch-depth cap before the
-                // recursive signer/framer sees the value, and dispose of an
-                // over-deep tree iteratively.
-                if op == HISTORY_OP_DIFF
-                    && !crate::remote::serve_ports::history_diff_output_within_depth_cap(&value)
+                // service gate: enforce the whole-value depth cap (and the
+                // narrower diff patch cap) before the recursive signer/framer
+                // sees the value, and dispose of an over-deep tree
+                // iteratively.
+                if !crate::remote::serve_ports::history_success_within_depth_cap(&value)
+                    || (op == HISTORY_OP_DIFF
+                        && !crate::remote::serve_ports::history_diff_output_within_depth_cap(
+                            &value,
+                        ))
                 {
                     crate::remote::serve_ports::drop_json_iteratively(value);
                     let mut details = Map::new();
@@ -2266,7 +2293,7 @@ impl ConnectResponder {
                     self.send_reverse_error_envelope(
                         doc,
                         SpokeRejectCode::InternalError.as_str(),
-                        "history.revisions.diff response exceeds the transport patch-depth cap",
+                        "history response exceeds the transport depth cap",
                         Some(&details),
                     )
                     .await?;

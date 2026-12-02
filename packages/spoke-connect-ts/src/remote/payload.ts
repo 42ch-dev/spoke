@@ -1026,14 +1026,15 @@ function isValidPatchValue(
   return true;
 }
 
+/** Maximum container depth of an entire raw history success value (256). */
+const HISTORY_SUCCESS_MAX_DEPTH = 256;
+
 /**
- * Container-depth-only view of one patch `value`: the responder applies this
- * to raw `history.revisions.diff` output before signing/framing, because a
- * raw `RemoteHistoryService` bypasses the typed success validator. Acyclic
- * shared subtrees are legal (active ancestors are released on leaving); a
- * cyclic value is refused so the walk always terminates.
+ * Container-depth walk over a decoded value with the root counted as one
+ * container. Iterative; active ancestors are released on leaving so acyclic
+ * shared subtrees are legal, and a cycle is refused so the walk terminates.
  */
-export function isPatchValueWithinDepthCap(root: unknown): boolean {
+function jsonWithinDepthCap(root: unknown, maxDepth: number): boolean {
   const stack: PatchValueWork[] = [{ kind: "visit", value: root, depth: 1 }];
   const ancestors = new Set<object>();
   while (stack.length > 0) {
@@ -1046,7 +1047,7 @@ export function isPatchValueWithinDepthCap(root: unknown): boolean {
     if (typeof value !== "object" || value === null) {
       continue;
     }
-    if (ancestors.has(value) || depth > PATCH_VALUE_MAX_DEPTH) {
+    if (ancestors.has(value) || depth > maxDepth) {
       return false;
     }
     ancestors.add(value);
@@ -1059,6 +1060,24 @@ export function isPatchValueWithinDepthCap(root: unknown): boolean {
     }
   }
   return true;
+}
+
+/**
+ * Container-depth-only view of one patch `value`: the responder applies this
+ * to raw `history.revisions.diff` output before signing/framing, because a
+ * raw `RemoteHistoryService` bypasses the typed success validator.
+ */
+export function isPatchValueWithinDepthCap(root: unknown): boolean {
+  return jsonWithinDepthCap(root, PATCH_VALUE_MAX_DEPTH);
+}
+
+/**
+ * Whole-value depth cap for any raw history success before the responder
+ * signs or frames it: the recursive signer clones and serializes the entire
+ * value, not only patch values.
+ */
+export function isHistorySuccessWithinDepthCap(value: unknown): boolean {
+  return jsonWithinDepthCap(value, HISTORY_SUCCESS_MAX_DEPTH);
 }
 
 /**

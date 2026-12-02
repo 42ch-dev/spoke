@@ -46,7 +46,7 @@ Normative chapter: [`spoke-protocol-layers.md`](spoke-protocol-layers.md). Integ
 
 | Inventory | Count | Breakdown |
 |-----------|-------|-----------|
-| **Committed `*.schema.json` files** | **130** | 2 common + 27 data (9 baseline + 1 `cognition` + 1 optional `spoke-cognition` `mind-state` + 13 optional `spoke-memory` models + 1 `spoke-history` `revision-snapshot` + 1 `spoke-knowledge-adoption` `adoption-anchor` + 1 `spoke-judgment` `judgment` + 1 narrative `SlotItem` (`narrative-slot-item`)) + 94 ops (10 baseline + 4 optional `l2-computable` `project` / `compute` + 2 optional `ke-extraction` `extract` + 68 optional `spoke-memory` files (34 pairs) + 8 `spoke-history` files (four pairs) + 2 `spoke-knowledge-adoption` `knowledge.adopt` files (one pair)) + 6 connect (opt-in `spoke-connect`) |
+| **Committed `*.schema.json` files** | **130** | 2 common + 28 data (9 baseline + 1 `cognition` + 1 optional `spoke-cognition` `mind-state` + 13 optional `spoke-memory` models + 1 `spoke-history` `revision-snapshot` + 1 `spoke-knowledge-adoption` `adoption-anchor` + 1 `spoke-judgment` `judgment` + 1 narrative `SlotItem` (`narrative-slot-item`)) + 94 ops (10 baseline + 4 optional `l2-computable` `project` / `compute` + 2 optional `ke-extraction` `extract` + 68 optional `spoke-memory` files (34 pairs) + 8 `spoke-history` files (four pairs) + 2 `spoke-knowledge-adoption` `knowledge.adopt` files (one pair)) + 6 connect (opt-in `spoke-connect`) |
 
 Protocol wire inventory is **130** files. `schemas/README.md`, `EXPECTED_SCHEMA_COUNT`, and generated output must match in the same commit as schema changes.
 

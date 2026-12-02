@@ -8,6 +8,7 @@
 
 use chrono::{DateTime, ParseError, Utc};
 use serde::de::{Deserializer, Error as DeError, Visitor};
+use std::cmp::Ordering;
 use std::fmt;
 
 /// Parse one RFC 3339 `date-time` with an explicit offset (`Z` or `±hh:mm`).
@@ -20,6 +21,11 @@ pub fn parse_strict(value: &str) -> Result<DateTime<Utc>, ParseError> {
         return Err(DateTime::parse_from_rfc3339("").unwrap_err());
     }
     DateTime::parse_from_rfc3339(value).map(|parsed| parsed.with_timezone(&Utc))
+}
+
+/// Order two strict timestamps by the shared D12 instant model.
+pub fn compare_strict(a: &str, b: &str) -> Result<Ordering, ParseError> {
+    Ok(parse_strict(a)?.cmp(&parse_strict(b)?))
 }
 
 struct StrictVisitor;
@@ -150,7 +156,18 @@ fn offset(bytes: &[u8], i: &mut usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_strict;
+    use super::{compare_strict, parse_strict};
+    use std::cmp::Ordering;
+    use std::path::Path;
+
+    fn parity_cases() -> serde_json::Value {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/timestamp-parity-cases.json");
+        let raw = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
+        serde_json::from_str(&raw)
+            .unwrap_or_else(|error| panic!("failed to parse {}: {error}", path.display()))
+    }
 
     #[test]
     fn accepts_the_wire_grammar() {
@@ -194,6 +211,54 @@ mod tests {
             "2026-07-23T09:00:00+08",
         ] {
             assert!(parse_strict(value).is_err(), "expected {value} to refuse");
+        }
+    }
+
+    #[test]
+    fn orders_the_shared_ordered_groups() {
+        let cases = parity_cases();
+        let mut previous: Option<String> = None;
+        for group in cases["ordered"].as_array().expect("ordered list") {
+            let members: Vec<&str> = match group {
+                serde_json::Value::String(value) => vec![value.as_str()],
+                other => other
+                    .as_array()
+                    .expect("ordered group")
+                    .iter()
+                    .map(|value| value.as_str().expect("ordered member"))
+                    .collect(),
+            };
+            assert!(!members.is_empty(), "ordered group must not be empty");
+            for member in &members {
+                assert_eq!(
+                    compare_strict(members[0], member).expect("compare"),
+                    Ordering::Equal,
+                    "{member} should equal {}",
+                    members[0]
+                );
+            }
+            if let Some(previous) = &previous {
+                assert_eq!(
+                    compare_strict(previous, members[0]).expect("compare"),
+                    Ordering::Less,
+                    "{} should sort before {}",
+                    previous,
+                    members[0]
+                );
+            }
+            previous = Some(members[0].to_string());
+        }
+    }
+
+    #[test]
+    fn refuses_the_shared_reject_set() {
+        let cases = parity_cases();
+        for value in cases["reject"].as_array().expect("reject list") {
+            let value = value.as_str().expect("reject member");
+            assert!(
+                compare_strict(value, "2026-07-23T09:00:00Z").is_err(),
+                "expected {value} to have no instant order"
+            );
         }
     }
 }

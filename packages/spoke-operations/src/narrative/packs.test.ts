@@ -81,6 +81,15 @@ function inventorySlots(): string[] {
   ].sort();
 }
 
+/** The wire alternatives every known slot must offer, in order. */
+function expectedSlotEnvelopes(envelopeRef: string): JsonObject[] {
+  return [
+    { type: "string" },
+    { $ref: envelopeRef },
+    { type: "array", items: { $ref: envelopeRef } },
+  ];
+}
+
 describe("narrative pack constants", () => {
   it("matches the frozen ids and versions", () => {
     expect(NARRATIVE_PACK_IDS).toEqual(["participant", "dyadic", "shared"]);
@@ -126,6 +135,16 @@ describe("narrative pack constants", () => {
       expect(values).toEqual([...values].sort());
     }
   });
+
+  it("freezes the root, mental object and every slot array", () => {
+    expect(Object.isFrozen(NARRATIVE_PACK_INVENTORY)).toBe(true);
+    expect(Object.isFrozen(NARRATIVE_PACK_INVENTORY.mental)).toBe(true);
+    for (const slots of Object.values(NARRATIVE_PACK_INVENTORY.mental)) {
+      expect(Object.isFrozen(slots)).toBe(true);
+    }
+    expect(Object.isFrozen(NARRATIVE_PACK_INVENTORY.dyadic)).toBe(true);
+    expect(Object.isFrozen(NARRATIVE_PACK_INVENTORY.shared)).toBe(true);
+  });
 });
 
 describe("pack schema / inventory parity", () => {
@@ -165,6 +184,51 @@ describe("pack schema / inventory parity", () => {
   it("keeps the whole inventory free of duplicates", () => {
     const slots = inventorySlots();
     expect(new Set(slots).size).toBe(slots.length);
+  });
+});
+
+describe("pack slot envelope refs", () => {
+  const slotItem = readJson(
+    fixture.schema_dir,
+    fixture.envelope.slot_item_schema,
+  );
+  const slotItemRef = slotItem.$id as string;
+  const dyadicRef = `#/${fixture.packs.dyadic.item_definition.join("/")}`;
+
+  function expectEnvelopes(
+    packSchema: JsonObject,
+    slots: readonly string[],
+    envelopeRef: string,
+  ): void {
+    const properties = packSchema.properties as Record<string, JsonObject>;
+    const expected = expectedSlotEnvelopes(envelopeRef);
+    for (const slot of slots) {
+      expect(properties[slot]?.anyOf, slot).toEqual(expected);
+    }
+  }
+
+  it("points every Participant slot at the absolute SlotItem envelope", () => {
+    expectEnvelopes(
+      schema(fixture.packs.participant.schema),
+      Object.values(fixture.packs.participant.mental_slots).flat(),
+      slotItemRef,
+    );
+  });
+
+  it("points every Dyadic slot at DyadicSlotItem", () => {
+    expectEnvelopes(
+      schema(fixture.packs.dyadic.schema),
+      fixture.packs.dyadic.slots,
+      dyadicRef,
+    );
+  });
+
+  it("points every Shared slot at the absolute SlotItem envelope", () => {
+    expectEnvelopes(
+      schema(fixture.packs.shared.schema),
+      fixture.packs.shared.slots,
+      slotItemRef,
+    );
   });
 });
 
@@ -211,5 +275,12 @@ describe("DyadicSlotItem / SlotItem envelope parity", () => {
   it("keeps both envelopes closed", () => {
     expect(slotItem.additionalProperties).toBe(false);
     expect(dyadicItem.additionalProperties).toBe(false);
+  });
+
+  it("requires a non-empty counterparty_entry_id string", () => {
+    const extraSchema = dyadicItemProperties[extra] as JsonObject;
+
+    expect(extraSchema.type).toBe("string");
+    expect(extraSchema.minLength).toBe(1);
   });
 });

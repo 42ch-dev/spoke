@@ -86,7 +86,7 @@ fn strings(values: &[&str]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value;
+    use serde_json::{json, Value};
     use std::path::{Path, PathBuf};
 
     const MENTAL_FIELDS: [&str; 9] = [
@@ -151,6 +151,22 @@ mod tests {
             .iter()
             .map(|slot| slot.as_str().expect("fixture slot").to_string())
             .collect()
+    }
+
+    /// The wire alternatives every known slot must offer, in order.
+    fn expected_slot_any_of(envelope_ref: &str) -> Value {
+        json!([
+            { "type": "string" },
+            { "$ref": envelope_ref },
+            { "type": "array", "items": { "$ref": envelope_ref } }
+        ])
+    }
+
+    fn assert_slot_envelopes(pack: &Value, slots: &[String], envelope_ref: &str) {
+        let expected = expected_slot_any_of(envelope_ref);
+        for slot in slots {
+            assert_eq!(&pack["properties"][slot]["anyOf"], &expected, "slot {slot}");
+        }
     }
 
     #[test]
@@ -261,6 +277,46 @@ mod tests {
     }
 
     #[test]
+    fn every_known_slot_references_its_pack_envelope() {
+        let fixture = fixture();
+        let packs = &fixture["packs"];
+        let slot_item = schema(
+            &fixture,
+            fixture["envelope"]["slot_item_schema"].as_str().unwrap(),
+        );
+        let slot_item_ref = slot_item["$id"].as_str().expect("slot item $id");
+        let definition = fixture["packs"]["dyadic"]["item_definition"]
+            .as_array()
+            .expect("item_definition");
+        let dyadic_ref = format!(
+            "#/{}/{}",
+            definition[0].as_str().expect("definition section"),
+            definition[1].as_str().expect("definition name")
+        );
+
+        let participant = schema(&fixture, packs["participant"]["schema"].as_str().unwrap());
+        let participant_slots: Vec<String> = packs["participant"]["mental_slots"]
+            .as_object()
+            .expect("mental slots")
+            .values()
+            .flat_map(fixture_strings)
+            .collect();
+        assert_slot_envelopes(&participant, &participant_slots, slot_item_ref);
+
+        assert_slot_envelopes(
+            &schema(&fixture, packs["dyadic"]["schema"].as_str().unwrap()),
+            &fixture_strings(&packs["dyadic"]["slots"]),
+            &dyadic_ref,
+        );
+
+        assert_slot_envelopes(
+            &schema(&fixture, packs["shared"]["schema"].as_str().unwrap()),
+            &fixture_strings(&packs["shared"]["slots"]),
+            slot_item_ref,
+        );
+    }
+
+    #[test]
     fn dyadic_slot_item_envelope_matches_slot_item() {
         let fixture = fixture();
         let envelope = &fixture["envelope"];
@@ -316,5 +372,11 @@ mod tests {
 
         assert_eq!(slot_item["additionalProperties"], Value::Bool(false));
         assert_eq!(dyadic_item["additionalProperties"], Value::Bool(false));
+
+        let counterparty = dyadic_properties
+            .get(extra)
+            .unwrap_or_else(|| panic!("missing {extra}"));
+        assert_eq!(counterparty["type"], json!("string"));
+        assert_eq!(counterparty["minLength"], json!(1));
     }
 }

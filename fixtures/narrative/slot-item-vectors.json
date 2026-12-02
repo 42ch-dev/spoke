@@ -888,6 +888,110 @@
       }
     },
     {
+      "id": "item-relational-missing-provenance-and-counterparty",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "relational",
+        "slot": "relationship.position"
+      },
+      "input": {
+        "item_key": "position_2"
+      },
+      "expect": {
+        "reject": {
+          "reason": "missing_provenance_or_origin",
+          "field": null
+        }
+      }
+    },
+    {
+      "id": "items-relational-second-missing-counterparty",
+      "kind": "items",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "relational",
+        "slot": "relationship.position"
+      },
+      "input": [
+        {
+          "item_key": "position_a",
+          "origin": "o",
+          "counterparty_entry_id": "kb_tw_alice"
+        },
+        {
+          "item_key": "position_b",
+          "origin": "o"
+        }
+      ],
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "[1].counterparty_entry_id"
+        }
+      }
+    },
+    {
+      "id": "items-relational-duplicate-key-across-counterparties",
+      "kind": "items",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "relational",
+        "slot": "relationship.position"
+      },
+      "input": [
+        {
+          "item_key": "dup",
+          "origin": "o",
+          "counterparty_entry_id": "kb_tw_alice"
+        },
+        {
+          "item_key": "dup",
+          "origin": "o",
+          "counterparty_entry_id": "kb_tw_carol"
+        }
+      ],
+      "expect": {
+        "reject": {
+          "reason": "duplicate_item_key",
+          "field": "[1]",
+          "item_key": "dup"
+        }
+      }
+    },
+    {
+      "id": "items-relational-valid",
+      "kind": "items",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "relational",
+        "slot": "relationship.position"
+      },
+      "input": [
+        {
+          "item_key": "position_a",
+          "origin": "o",
+          "counterparty_entry_id": "kb_tw_alice"
+        },
+        {
+          "item_key": "position_b",
+          "provenance": {
+            "references": [
+              {
+                "kind": "principal",
+                "namespace": "kb",
+                "id": "principal_1"
+              }
+            ]
+          },
+          "counterparty_entry_id": "kb_tw_carol"
+        }
+      ],
+      "expect": {
+        "accept": true
+      }
+    },
+    {
       "id": "delta-insert-structured-with-key",
       "kind": "delta",
       "delta": {

@@ -677,6 +677,121 @@ describe("spoke-cognition served boundary (actual responder/RemoteAdapter round 
     );
   });
 
+  it("refuses a cutoff without an exact context on the Memory carrier", async () => {
+    const testCase: ServedCase = {
+      id: "memory_cutoff_without_context",
+      kind: "served",
+      host: "combined_cognition_rejection_probe",
+      client: "combined_cognition_rejection_probe",
+      op: MEMORY_LIST_OP,
+      payload: {
+        space_id: "spc_tw_harbor",
+        subject_id: "toy:character:mira",
+        selection: { mode: "shared_only" },
+        cognition_filter: { effective_at: { max: "2026-07-23T06:00:00Z" } },
+        limit: 1,
+      },
+      expect: { status: "reject" },
+      expect_provider_calls: 0,
+    };
+    const served = await serveCase(testCase);
+    expect(served.calls.memoryInvokes, testCase.id).toBe(0);
+    expect(served.result.ok).toBe(false);
+    if (!served.result.ok) {
+      expect(served.result.code).toBe(SpokeRejectCode.INVALID_INPUT);
+    }
+    const error = wireError(served.frames, testCase.id);
+    expect(error.code).toBe("invalid_input");
+    const details = error.details as Record<string, unknown>;
+    expect(details.reason).toBe("unsupported_cognition_requirement");
+    expect(details.field).toBe("cognition_filter.effective_at");
+  });
+
+  it("refuses a history cutoff on the raw scope before the service probe", async () => {
+    for (const op of ["history.revisions.get", "history.revisions.prune"]) {
+      const hostSeed = new Uint8Array(32).fill(0xb1);
+      const clientSeed = new Uint8Array(32).fill(0x21);
+      const hostPubkey = getPublicKeyEd25519(hostSeed);
+      const clientPubkey = getPublicKeyEd25519(clientSeed);
+      const hostPeerId = derivePeerIdFromEd25519Pubkey(hostPubkey);
+      const clientPeerId = derivePeerIdFromEd25519Pubkey(clientPubkey);
+      const pair = loopbackTransportPair();
+      const host = await connectResponder({
+        transport: pair.server,
+        identity: { seed: hostSeed },
+        manifest: manifestFor("history-host", {
+          capabilities: ["spoke-history", CAPABILITY_SPOKE_COGNITION],
+          note: "",
+        }),
+        allowlist: [clientPeerId],
+        peerKeys: { [clientPeerId]: clientPubkey },
+        // No history face: the cognition gate must answer ahead of the probe.
+      });
+      try {
+        const nonce = generateNonce();
+        const clientManifest = manifestFor("history-client", {
+          capabilities: ["spoke-history", CAPABILITY_SPOKE_COGNITION],
+          note: "",
+        });
+        await pair.client.send(
+          textEncoder.encode(
+            encodeJsonMessage(
+              await signHelloEd25519(clientSeed, nonce, clientManifest),
+            ),
+          ),
+        );
+        const responderHello = decodeJsonMessage(
+          await pair.client.recv(),
+        ) as ConnectHello;
+        await verifyHelloEd25519(
+          hostPubkey,
+          hostPeerId,
+          responderHello,
+          nonce,
+        );
+        const snapshot = decodeJsonMessage(await pair.client.recv()) as {
+          session_id: string;
+        };
+        const request = await authenticateInvokeRequest(clientSeed, {
+          session_id: snapshot.session_id,
+          sequence: 0,
+          request_id: `history-cutoff-${op}`,
+          op,
+          payload: {
+            scope: {
+              scope_id: "scope_1",
+              cognition: {
+                view: "current",
+                filter: { effective_at: { max: "2026-07-23T06:00:00Z" } },
+              },
+            },
+          },
+        });
+        await pair.client.send(textEncoder.encode(encodeJsonMessage(request)));
+        const response = decodeJsonMessage(
+          await pair.client.recv(),
+        ) as ConnectInvokeResponse;
+        expect("error" in response, `${op}: rejected before the probe`).toBe(true);
+        if ("error" in response) {
+          const error = response.error as unknown as {
+            code: string;
+            details?: Record<string, unknown>;
+          };
+          expect(error.code, op).toBe("invalid_input");
+          expect(error.details?.reason, op).toBe(
+            "unsupported_cognition_requirement",
+          );
+          expect(error.details?.field, op).toBe(
+            "scope.cognition.filter.effective_at",
+          );
+        }
+      } finally {
+        host.close();
+        pair.client.close?.();
+      }
+    }
+  });
+
   it("rejects before the provider for every denied case", () => {
     const denied = SERVED_CASES.filter(
       (testCase) => testCase.expect.status === "reject",

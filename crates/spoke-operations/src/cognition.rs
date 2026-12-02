@@ -10,30 +10,30 @@
 //! perform I/O. Timestamps use the shared strict RFC 3339 gate
 //! (`spoke_schemas::timestamp`): leap seconds are accepted on any date.
 
-use crate::result::{spoke_ok_unit, spoke_reject, SpokeRejectCode, SpokeResult};
+use crate::result::{spoke_ok_unit, spoke_reject, SpokeReject, SpokeRejectCode, SpokeResult};
 use serde_json::{json, Map, Value};
 use spoke_schemas::data::cognition::{
     AcquisitionPath, BeliefAccess, BeliefAccessPredicate, BeliefContentType,
     BeliefContentTypePredicate, BeliefContext, BeliefContextPredicate, BeliefSourcePredicate,
     CognitionContext, CognitionFilter, CognitionFilterCategory, CognitionProjection,
-    CognitionProjectionItem, CognitionProjectionItemAssessmentsItem,
-    CognitionProjectionItemPresence, CognitionProjectionItemSelection,
+    CognitionProjectionItem, CognitionProjectionItemPresence, CognitionProjectionItemSelection,
     CognitionProjectionItemSelectionSelectedRecordId, CognitionReference, CognitionSelection,
-    CognitionTarget, CognitiveView, ForkIdPredicate, Representation, RepresentationPredicate,
-    Shared1, Truth, TruthPredicate,
+    CognitionTarget, CognitiveView, ForkIdPredicate, LineageCognitionRecord, Representation,
+    RepresentationPredicate, Shared0, Shared1, Truth, TruthPredicate,
 };
-use spoke_schemas::CognitionRecord;
-use spoke_schemas::timestamp::parse_strict;
-use std::collections::HashMap;
+use spoke_schemas::timestamp::{compare_strict, parse_strict};
+use std::collections::{HashMap, HashSet};
 
 /// Placement of a standard record: holder-side current authority
-/// (`view = "current"`) or recorded-at-time Memory content
-/// (`view = "recorded_at"`). `None` means placement-agnostic shape
-/// validation (both views are enum-valid).
+/// (`view = "current"`), recorded-at-time Memory content (`view =
+/// "recorded_at"`, lineage refused) or a projection of explicitly supplied
+/// historical records (`view = "recorded_at"`, lineage accepted). `None`
+/// means placement-agnostic shape validation (both views are enum-valid).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Placement {
     Authority,
     Memory,
+    RecordedAt,
 }
 
 // Closed vocabularies (cognition.schema.json).
@@ -162,6 +162,9 @@ const BELIEF_KEYS: &[&str] = &[
     "content_type",
     "source",
     "context",
+    "supersedes_record_id",
+    "valid_from",
+    "valid_until",
 ];
 const EPISTEMIC_KEYS: &[&str] = &[
     "kind",
@@ -181,6 +184,9 @@ const EPISTEMIC_KEYS: &[&str] = &[
     "q",
     "metrics",
     "extensions",
+    "supersedes_record_id",
+    "valid_from",
+    "valid_until",
 ];
 const PERCEPTION_KEYS: &[&str] = &[
     "kind",
@@ -201,6 +207,9 @@ const PERCEPTION_KEYS: &[&str] = &[
     "q",
     "metrics",
     "extensions",
+    "supersedes_record_id",
+    "valid_from",
+    "valid_until",
 ];
 const WORLD_FACT_KEYS: &[&str] = &[
     "fact_id",
@@ -234,9 +243,11 @@ const FILTER_KEYS: &[&str] = &[
     "content_type",
     "source",
     "belief_context",
+    "effective_at",
 ];
 const TARGET_PREDICATE_KEYS: &[&str] = &["carrier", "target_id", "kind"];
 const CONTEXT_PREDICATE_KEYS: &[&str] = &["context_id", "fork_id"];
+const EFFECTIVE_AT_KEYS: &[&str] = &["max"];
 const QRANGE_KEYS: &[&str] = &["min", "max"];
 const POLICY_KEYS: &[&str] = &["policy_id", "policy_version"];
 const SELECTION_TRACE_KEYS: &[&str] = &["policy", "input_record_ids", "selected_record_id"];
@@ -582,6 +593,48 @@ fn is_timestamp(value: &Value) -> bool {
     value.as_str().is_some_and(|timestamp| parse_strict(timestamp).is_ok())
 }
 
+/// Shape of the optional lineage members, in the fixed order the module pass
+/// reports them; an inverted interval names its end bound.
+enum LineageShape {
+    Member(&'static str),
+    IntervalOrder,
+}
+
+fn lineage_shape(record: &Map<String, Value>) -> Option<LineageShape> {
+    if record
+        .get("supersedes_record_id")
+        .is_some_and(|supersedes| {
+            !supersedes
+                .as_str()
+                .is_some_and(|record_id| !record_id.is_empty())
+        })
+    {
+        return Some(LineageShape::Member("supersedes_record_id"));
+    }
+    if record
+        .get("valid_from")
+        .is_some_and(|bound| !is_timestamp(bound))
+    {
+        return Some(LineageShape::Member("valid_from"));
+    }
+    if record
+        .get("valid_until")
+        .is_some_and(|bound| !is_timestamp(bound))
+    {
+        return Some(LineageShape::Member("valid_until"));
+    }
+    let from = record.get("valid_from").and_then(Value::as_str);
+    let until = record.get("valid_until").and_then(Value::as_str);
+    match (from, until) {
+        (Some(from), Some(until))
+            if matches!(compare_strict(from, until), Ok(ordering) if ordering.is_gt()) =>
+        {
+            Some(LineageShape::IntervalOrder)
+        }
+        _ => None,
+    }
+}
+
 // A single metric whose estimand is fixed by its enclosing metrics key.
 fn is_cognition_metric(value: &Value, estimand: &str) -> bool {
     let Some(metric) = value.as_object() else {
@@ -803,11 +856,19 @@ fn is_assessment_members(
         Some(view) if VIEWS.contains(&view) => match placement {
             None => true,
             Some(Placement::Authority) => view == "current",
-            Some(Placement::Memory) => view == "recorded_at",
+            Some(Placement::Memory | Placement::RecordedAt) => view == "recorded_at",
         },
         _ => false,
     };
     if !view_ok {
+        return false;
+    }
+    // Lineage is decided by source: only the Memory content placement refuses it.
+    if placement == Some(Placement::Memory)
+        && ["supersedes_record_id", "valid_from", "valid_until"]
+            .iter()
+            .any(|key| value.contains_key(*key))
+    {
         return false;
     }
     if let Some(criterion) = value.get("criterion") {
@@ -826,7 +887,9 @@ fn is_assessment_members(
             return false;
         }
     }
-    !duplicate_estimate(value, category) && is_extension_map(value.get("extensions").unwrap_or(&Value::Null))
+    lineage_shape(value).is_none()
+        && !duplicate_estimate(value, category)
+        && is_extension_map(value.get("extensions").unwrap_or(&Value::Null))
 }
 
 fn is_declared_probability(value: &Value, assertion: &str) -> bool {
@@ -1072,13 +1135,11 @@ fn all_distinct(mut ids: Vec<&str>) -> bool {
 }
 
 // One carrier's record list: every entry is a placed record of that carrier's
-// view and the ids are distinct, so the selection trace can name one record.
-fn carrier_records_valid(records: &[Value], view: &str) -> bool {
+// placement and the ids are distinct, so the selection trace can name one record.
+fn carrier_records_valid(records: &[Value], placement: Placement) -> bool {
     let mut ids = Vec::with_capacity(records.len());
     for record in records {
-        if !validate_placed_record(record, None)
-            || record.get("view").and_then(Value::as_str) != Some(view)
-        {
+        if !validate_placed_record(record, Some(placement)) {
             return false;
         }
         let Some(record_id) = record.get("record_id").and_then(Value::as_str) else {
@@ -1090,9 +1151,9 @@ fn carrier_records_valid(records: &[Value], view: &str) -> bool {
 }
 
 /// Wire-shape gate over Content-like values: when `cognition` is present,
-/// every entry must be a valid `CognitionRecord` with `view = "recorded_at"`
-/// and a distinct `record_id` within this carrier; when absent the guard
-/// accepts. No byte measurement, no persistence.
+/// every entry must be a valid lineage-free `CognitionRecord` with
+/// `view = "recorded_at"` and a distinct `record_id` within this carrier; when
+/// absent the guard accepts. No byte measurement, no persistence.
 pub fn validate_cognition_content(value: &Value) -> SpokeResult<()> {
     let Some(content) = value.as_object() else {
         return gate(false, "Content must be a non-null plain object");
@@ -1101,7 +1162,7 @@ pub fn validate_cognition_content(value: &Value) -> SpokeResult<()> {
         None => true,
         Some(records) => records
             .as_array()
-            .is_some_and(|records| carrier_records_valid(records, "recorded_at")),
+            .is_some_and(|records| carrier_records_valid(records, Placement::Memory)),
     };
     gate(ok, "Content cognition entries must be recorded-at-time records")
 }
@@ -1170,9 +1231,147 @@ fn is_world_fact_record(value: &Value) -> bool {
     target_chain_length(target) <= 3
 }
 
+fn lineage_target_part<'a>(
+    record: &'a Map<String, Value>,
+    key: &str,
+) -> Option<&'a Value> {
+    record
+        .get("target")
+        .and_then(Value::as_object)
+        .and_then(|target| target.get(key))
+}
+
+/// The five parts one lineage link must hold in common (D11).
+fn same_lineage_identity(a: &Map<String, Value>, b: &Map<String, Value>) -> bool {
+    lineage_target_part(a, "carrier") == lineage_target_part(b, "carrier")
+        && lineage_target_part(a, "kind") == lineage_target_part(b, "kind")
+        && lineage_target_part(a, "target_id") == lineage_target_part(b, "target_id")
+        && a.get("assessment_context") == b.get("assessment_context")
+}
+
+fn lineage_cycle(
+    length: usize,
+    index: &HashMap<&str, &Map<String, Value>>,
+    start: &Map<String, Value>,
+) -> bool {
+    let Some(start_id) = start.get("record_id").and_then(Value::as_str) else {
+        return false;
+    };
+    let mut current = start;
+    let mut seen: HashSet<&str> = HashSet::new();
+    for _ in 0..length {
+        let Some(next_id) = current
+            .get("supersedes_record_id")
+            .and_then(Value::as_str)
+        else {
+            return false;
+        };
+        if next_id == start_id || !seen.insert(next_id) {
+            return true;
+        }
+        let Some(next) = index.get(next_id).copied() else {
+            return false;
+        };
+        current = next;
+    }
+    false
+}
+
+/// First lineage failure of a `modules.cognition` carrier in supplied
+/// `records` order: shape, then the predecessor exists under the same holder,
+/// then the five-part identity, then the supersedes chain is acyclic.
+fn module_lineage_problem(records: &[Value]) -> Option<(&'static str, String)> {
+    let mut index: HashMap<&str, &Map<String, Value>> = HashMap::new();
+    for record in records {
+        let Some(object) = record.as_object() else {
+            continue;
+        };
+        if let Some(record_id) = object.get("record_id").and_then(Value::as_str) {
+            index.entry(record_id).or_insert(object);
+        }
+    }
+    for (position, record) in records.iter().enumerate() {
+        let Some(object) = record.as_object() else {
+            continue;
+        };
+        if let Some(shape) = lineage_shape(object) {
+            let (reason, member) = match shape {
+                LineageShape::Member(member) => ("lineage_member", member),
+                LineageShape::IntervalOrder => ("lineage_interval_order", "valid_until"),
+            };
+            return Some((reason, format!("records[{position}].{member}")));
+        }
+        let Some(supersedes) = object.get("supersedes_record_id").and_then(Value::as_str)
+        else {
+            continue;
+        };
+        let field = format!("records[{position}].supersedes_record_id");
+        // A predecessor on another holder entry is not this carrier's predecessor.
+        let Some(predecessor) = index.get(supersedes).copied() else {
+            return Some(("lineage_predecessor_missing", field));
+        };
+        if object.get("holder") != predecessor.get("holder") {
+            return Some(("lineage_predecessor_missing", field));
+        }
+        if !same_lineage_identity(object, predecessor) {
+            return Some(("lineage_target_mismatch", field));
+        }
+        if lineage_cycle(records.len(), &index, object) {
+            return Some(("lineage_cycle", field));
+        }
+    }
+    None
+}
+
+/// A module record passes when it is authority-placed and otherwise well
+/// shaped. A malformed lineage member is left to the lineage pass, which names
+/// the failing member instead of reducing it to a shape reject.
+fn module_record_shape_ok(record: &Value) -> bool {
+    if validate_placed_record(record, Some(Placement::Authority)) {
+        return true;
+    }
+    let Some(object) = record.as_object() else {
+        return false;
+    };
+    if lineage_shape(object).is_none() {
+        return false;
+    }
+    let mut stripped = object.clone();
+    for key in ["supersedes_record_id", "valid_from", "valid_until"] {
+        stripped.remove(key);
+    }
+    validate_placed_record(&Value::Object(stripped), Some(Placement::Authority))
+}
+
+/// Module wire shape and record placement, independent of lineage relations.
+fn module_shape_ok(module: &Map<String, Value>) -> bool {
+    let Some(records) = module.get("records").and_then(Value::as_array) else {
+        return false;
+    };
+    let mut ids = Vec::with_capacity(records.len());
+    for record in records {
+        if !module_record_shape_ok(record) {
+            return false;
+        }
+        let Some(record_id) = record.get("record_id").and_then(Value::as_str) else {
+            return false;
+        };
+        ids.push(record_id);
+    }
+    all_distinct(ids)
+        && module
+            .get("world_facts")
+            .and_then(Value::as_array)
+            .is_some_and(|facts| facts.iter().all(is_world_fact_record))
+        && is_extension_map(module.get("extensions").unwrap_or(&Value::Null))
+}
+
 /// Wire-shape gate for the KnowledgeEntry `modules.cognition` carrier: closed
 /// `{records, world_facts, extensions}` with distinct-id current-view actor
-/// records and order-0 world facts whose holder is kind = "world".
+/// records and order-0 world facts whose holder is kind = "world". Shape and
+/// placement are decided before the module lineage pass, whose first failure
+/// becomes `details: {reason, field}`; a module that fails shape reports no
+/// relation at all.
 pub fn validate_cognition_module(value: &Value) -> SpokeResult<()> {
     let Some(module) = value.as_object() else {
         return gate(false, "cognition module must be a non-null plain object");
@@ -1180,18 +1379,24 @@ pub fn validate_cognition_module(value: &Value) -> SpokeResult<()> {
     if !has_only_keys(module, &MODULE_KEYS) {
         return gate(false, "cognition module has unknown property");
     }
-    let records_ok = module
+    if !module_shape_ok(module) {
+        return gate(false, "cognition module failed wire-shape validation");
+    }
+    let Some((reason, field)) = module
         .get("records")
         .and_then(Value::as_array)
-        .is_some_and(|records| carrier_records_valid(records, "current"));
-    let world_facts_ok = module
-        .get("world_facts")
-        .and_then(Value::as_array)
-        .is_some_and(|facts| facts.iter().all(is_world_fact_record));
-    let ok = records_ok
-        && world_facts_ok
-        && is_extension_map(module.get("extensions").unwrap_or(&Value::Null));
-    gate(ok, "cognition module failed wire-shape validation")
+        .and_then(|records| module_lineage_problem(records))
+    else {
+        return spoke_ok_unit();
+    };
+    let mut details = Map::new();
+    details.insert("reason".to_owned(), Value::from(reason));
+    details.insert("field".to_owned(), Value::from(field));
+    spoke_reject(
+        SpokeRejectCode::InvalidInput,
+        "cognition module failed lineage validation",
+        Some(details),
+    )
 }
 
 /// Wire-shape gate for the TimelineEvent `modules.observation` carrier.
@@ -1355,6 +1560,22 @@ fn context_predicate_problem(value: &Value) -> Option<Problem> {
     child_problem(context, "fork_id", fork_id_predicate_problem)
 }
 
+// Inclusive upper bound on the record effective_at; `max` is the only
+// accepted member and must pass the shared strict timestamp gate.
+fn effective_at_problem(value: &Value) -> Option<Problem> {
+    let Some(effective_at) = value.as_object() else {
+        return Some(Problem::Here);
+    };
+    if let Some(unknown) = first_unknown_key(effective_at, EFFECTIVE_AT_KEYS) {
+        return Some(Problem::At(member_path(unknown)));
+    }
+    if effective_at.get("max").is_some_and(is_timestamp) {
+        None
+    } else {
+        Some(at("max"))
+    }
+}
+
 fn cognition_filter_problem(value: &Value) -> Option<Problem> {
     let Some(filter) = value.as_object() else {
         return Some(Problem::Here);
@@ -1370,6 +1591,18 @@ fn cognition_filter_problem(value: &Value) -> Option<Problem> {
     }
     if let Some(problem) = child_problem(filter, "assessment_context", context_predicate_problem) {
         return Some(problem);
+    }
+    if let Some(problem) = child_problem(filter, "effective_at", effective_at_problem) {
+        return Some(problem);
+    }
+    if filter.contains_key("effective_at")
+        && !filter
+            .get("assessment_context")
+            .and_then(Value::as_object)
+            .and_then(|context| context.get("context_id"))
+            .is_some_and(|context_id| context_id.as_str().is_some_and(|id| !id.is_empty()))
+    {
+        return Some(at("effective_at"));
     }
     if filter
         .get("category")
@@ -1655,7 +1888,7 @@ pub fn validate_cognition_projection(value: &Value) -> SpokeResult<()> {
     let placement = if view == "current" {
         Placement::Authority
     } else {
-        Placement::Memory
+        Placement::RecordedAt
     };
     let ok = items.iter().all(|item| {
         let with_selection = view == "current"
@@ -1681,11 +1914,11 @@ fn gate(ok: bool, message: &str) -> SpokeResult<()> {
 /// The library supplies no policy algorithm: it verifies only that the
 /// returned id is one of the traced input record ids.
 pub trait CurrentViewPolicy {
-    fn select(&self, assessments: &[&CognitionRecord]) -> Option<String>;
+    fn select(&self, assessments: &[&LineageCognitionRecord]) -> Option<String>;
 }
 
 fn record_parts(
-    record: &CognitionRecord,
+    record: &LineageCognitionRecord,
 ) -> (
     &'static str,
     &CognitionReference,
@@ -1695,7 +1928,7 @@ fn record_parts(
     &str,
 ) {
     match record {
-        CognitionRecord::BeliefRecord(record) => (
+        LineageCognitionRecord::BeliefRecordWithLineage(record) => (
             "belief",
             &record.holder,
             &record.target,
@@ -1703,7 +1936,7 @@ fn record_parts(
             record.q.value,
             record.record_id.as_str(),
         ),
-        CognitionRecord::EpistemicAssessment(record) => (
+        LineageCognitionRecord::EpistemicAssessmentWithLineage(record) => (
             "epistemic",
             &record.holder,
             &record.target,
@@ -1711,7 +1944,7 @@ fn record_parts(
             record.q.value,
             record.record_id.as_str(),
         ),
-        CognitionRecord::PerceptionRecord(record) => (
+        LineageCognitionRecord::PerceptionRecordWithLineage(record) => (
             "perception",
             &record.holder,
             &record.target,
@@ -1722,11 +1955,19 @@ fn record_parts(
     }
 }
 
-fn record_view(record: &CognitionRecord) -> &CognitiveView {
+fn record_view(record: &LineageCognitionRecord) -> &CognitiveView {
     match record {
-        CognitionRecord::BeliefRecord(record) => &record.view,
-        CognitionRecord::EpistemicAssessment(record) => &record.view,
-        CognitionRecord::PerceptionRecord(record) => &record.view,
+        LineageCognitionRecord::BeliefRecordWithLineage(record) => &record.view,
+        LineageCognitionRecord::EpistemicAssessmentWithLineage(record) => &record.view,
+        LineageCognitionRecord::PerceptionRecordWithLineage(record) => &record.view,
+    }
+}
+
+fn record_effective_at(record: &LineageCognitionRecord) -> &Shared0 {
+    match record {
+        LineageCognitionRecord::BeliefRecordWithLineage(record) => &record.effective_at,
+        LineageCognitionRecord::EpistemicAssessmentWithLineage(record) => &record.effective_at,
+        LineageCognitionRecord::PerceptionRecordWithLineage(record) => &record.effective_at,
     }
 }
 
@@ -1775,7 +2016,7 @@ fn category_str(category: &CognitionFilterCategory) -> &'static str {
 /// One-record conjunction over the closed CognitionFilter grammar. Every
 /// supplied predicate must hold on the same record; predicates never join
 /// across records or targets.
-pub fn cognition_record_matches_filter(record: &CognitionRecord, filter: &CognitionFilter) -> bool {
+pub fn cognition_record_matches_filter(record: &LineageCognitionRecord, filter: &CognitionFilter) -> bool {
     let (kind, holder, target, context, q, _record_id) = record_parts(record);
     if let Some(expected) = &filter.holder {
         if !same_reference(holder, expected) {
@@ -1822,6 +2063,14 @@ pub fn cognition_record_matches_filter(record: &CognitionRecord, filter: &Cognit
             }
         }
     }
+    // Inclusive upper bound: the typed carrier caches the strict-parsed
+    // instant and keeps the caller's spelling for identity, so the comparison
+    // is the same instant order as the TS D12 comparator.
+    if let Some(effective_at) = &filter.effective_at {
+        if record_effective_at(record).0 > effective_at.max.instant() {
+            return false;
+        }
+    }
     if let Some(category) = &filter.category {
         if kind != category_str(category) {
             return false;
@@ -1829,13 +2078,13 @@ pub fn cognition_record_matches_filter(record: &CognitionRecord, filter: &Cognit
     }
     if let Some(state) = &filter.state {
         match record {
-            CognitionRecord::EpistemicAssessment(record) if &record.state == state => {}
+            LineageCognitionRecord::EpistemicAssessmentWithLineage(record) if &record.state == state => {}
             _ => return false,
         }
     }
     if let Some(order) = &filter.order {
         match record {
-            CognitionRecord::BeliefRecord(record) if *record.order == **order => {}
+            LineageCognitionRecord::BeliefRecordWithLineage(record) if *record.order == **order => {}
             _ => return false,
         }
     }
@@ -1857,7 +2106,7 @@ pub fn cognition_record_matches_filter(record: &CognitionRecord, filter: &Cognit
     // Perception record has no absent Belief field, and its own `access` is
     // an ObservationAccess, never BeliefAccess.
     let belief = match record {
-        CognitionRecord::BeliefRecord(record) => Some(record),
+        LineageCognitionRecord::BeliefRecordWithLineage(record) => Some(record),
         _ => None,
     };
     if belief.is_none()
@@ -1904,35 +2153,41 @@ pub fn cognition_record_matches_filter(record: &CognitionRecord, filter: &Cognit
 }
 
 /// Kept separate from `scope::unsupported_cognition_requirement` even though both emit the same
-/// `reason: "unsupported_cognition_requirement"` wire contract: these gates return a generic
-/// result with a caller-supplied message and no `field`, not a raw reject carrying a `field` path.
-fn unsupported_requirement<T>(message: &str) -> SpokeResult<T> {
-    let mut details = Map::new();
+/// `reason: "unsupported_cognition_requirement"` wire contract: select/project map a grammar
+/// rejection into that envelope, preserving the rejection's `details.field` for TS parity.
+fn unsupported_requirement_reject<T>(reject: SpokeReject) -> SpokeResult<T> {
+    let mut details = reject.details.unwrap_or_default();
     details.insert(
         "reason".to_owned(),
         Value::from("unsupported_cognition_requirement"),
     );
-    spoke_reject(SpokeRejectCode::InvalidInput, message, Some(details))
+    spoke_reject(reject.code, reject.message, Some(details))
 }
 
-fn filter_is_valid(filter: &CognitionFilter) -> bool {
-    serde_json::to_value(filter)
-        .map(|value| cognition_filter_problem(&value).is_none())
-        .unwrap_or(false)
+/// Re-checks a typed carrier's closed grammar. The cutoff bound serializes
+/// its original wire spelling, so the raw four-digit grammar accepts the same
+/// text that was decoded (including a four-digit year crossing UTC 10000) —
+/// no masking or normalized-instant restoration is needed.
+fn filter_grammar(filter: &CognitionFilter) -> SpokeResult<()> {
+    match serde_json::to_value(filter) {
+        Ok(wire) => validate_cognition_filter(&wire),
+        Err(_) => spoke_reject(
+            SpokeRejectCode::InvalidInput,
+            "cognition filter failed wire-shape validation",
+            None,
+        ),
+    }
 }
 
-fn selection_is_valid(selection: &CognitionSelection) -> bool {
-    let (filter, policy) = match selection {
-        CognitionSelection::Current {
-            filter,
-            selection_policy,
-        } => (filter, Some(selection_policy)),
-        CognitionSelection::RecordedAt { filter } => (filter, None),
-    };
-    filter_is_valid(filter)
-        && policy.is_none_or(|policy| {
-            !policy.policy_id.is_empty() && !policy.policy_version.is_empty()
-        })
+fn selection_grammar(selection: &CognitionSelection) -> SpokeResult<()> {
+    match serde_json::to_value(selection) {
+        Ok(wire) => validate_cognition_selection(&wire),
+        Err(_) => spoke_reject(
+            SpokeRejectCode::InvalidInput,
+            "cognition selection failed wire-shape validation",
+            None,
+        ),
+    }
 }
 
 /// Filters an authorized source record set by the closed filter grammar.
@@ -1941,11 +2196,11 @@ fn selection_is_valid(selection: &CognitionSelection) -> bool {
 /// whole request as an unsupported cognition requirement — nothing is
 /// stripped.
 pub fn select_cognition_records<'a>(
-    records: &'a [CognitionRecord],
+    records: &'a [LineageCognitionRecord],
     filter: &CognitionFilter,
-) -> SpokeResult<Vec<&'a CognitionRecord>> {
-    if !filter_is_valid(filter) {
-        return unsupported_requirement("cognition filter failed wire-shape validation");
+) -> SpokeResult<Vec<&'a LineageCognitionRecord>> {
+    if let SpokeResult::Reject(reject) = filter_grammar(filter) {
+        return unsupported_requirement_reject(reject);
     }
     SpokeResult::Ok(records
         .iter()
@@ -1963,7 +2218,7 @@ fn reference_wire(reference: &CognitionReference) -> Value {
 
 // Compound item identity: holder tuple + target identity (carrier tuple,
 // kind, target_id — never text) + assessment context identity.
-fn group_key(record: &CognitionRecord) -> String {
+fn group_key(record: &LineageCognitionRecord) -> String {
     let (_, holder, target, context, _, _) = record_parts(record);
     serde_json::to_string(&json!([
         reference_wire(holder),
@@ -2012,20 +2267,6 @@ fn exact_source_context(filter: &CognitionFilter) -> Option<CognitionContext> {
     })
 }
 
-fn assessment_item(record: &CognitionRecord) -> CognitionProjectionItemAssessmentsItem {
-    match record {
-        CognitionRecord::BeliefRecord(record) => {
-            CognitionProjectionItemAssessmentsItem::BeliefRecord(record.clone())
-        }
-        CognitionRecord::EpistemicAssessment(record) => {
-            CognitionProjectionItemAssessmentsItem::EpistemicAssessment(record.clone())
-        }
-        CognitionRecord::PerceptionRecord(record) => {
-            CognitionProjectionItemAssessmentsItem::PerceptionRecord(record.clone())
-        }
-    }
-}
-
 /// Attribution-preserving projection (§5.3). Context selection comes only
 /// from the filter: matching records from every requested context are
 /// grouped by compound item identity in input order, and each item keeps its
@@ -2039,12 +2280,12 @@ fn assessment_item(record: &CognitionRecord) -> CognitionProjectionItemAssessmen
 /// compound key before optional predicates. A wildcard or partially addressed
 /// empty result is an ordinary empty projection.
 pub fn project_cognition_records(
-    records: &[CognitionRecord],
+    records: &[LineageCognitionRecord],
     selection: &CognitionSelection,
     current_view_policy: Option<&dyn CurrentViewPolicy>,
 ) -> SpokeResult<CognitionProjection> {
-    if !selection_is_valid(selection) {
-        return unsupported_requirement("cognition selection failed wire-shape validation");
+    if let SpokeResult::Reject(reject) = selection_grammar(selection) {
+        return unsupported_requirement_reject(reject);
     }
     let (view, filter, policy_identity) = match selection {
         CognitionSelection::Current {
@@ -2053,14 +2294,14 @@ pub fn project_cognition_records(
         } => (CognitiveView::Current, filter, Some(selection_policy)),
         CognitionSelection::RecordedAt { filter } => (CognitiveView::RecordedAt, filter, None),
     };
-    let matched: Vec<&CognitionRecord> = records
+    let matched: Vec<&LineageCognitionRecord> = records
         .iter()
         .filter(|record| {
             record_view(record) == &view && cognition_record_matches_filter(record, filter)
         })
         .collect();
     let mut group_order: Vec<String> = Vec::new();
-    let mut groups: HashMap<String, Vec<&CognitionRecord>> = HashMap::new();
+    let mut groups: HashMap<String, Vec<&LineageCognitionRecord>> = HashMap::new();
     for record in matched {
         let key = group_key(record);
         match groups.get_mut(&key) {
@@ -2078,7 +2319,7 @@ pub fn project_cognition_records(
         let (_, holder, target, context, _, _) = record_parts(first);
         let mut item = CognitionProjectionItem {
             assessment_context: context.clone(),
-            assessments: group.iter().map(|record| assessment_item(record)).collect(),
+            assessments: group.iter().map(|record| (*record).clone()).collect(),
             holder: holder.clone(),
             presence: CognitionProjectionItemPresence::Assessed,
             selection: None,
@@ -2239,7 +2480,24 @@ mod tests {
         match vector.get("shape").and_then(Value::as_str).expect("vector shape") {
             "cognition-content" => validate_cognition_content(input).is_ok(),
             "cognition-record" => validate_cognition_record(input).is_ok(),
-            "cognition-module" => validate_cognition_module(input).is_ok(),
+            "cognition-module" => {
+                let validation = validate_cognition_module(input);
+                // `problem` pins the first lineage failure a module reject
+                // reports; a case without it must reject without details.
+                let details = match &validation {
+                    SpokeResult::Ok(()) => None,
+                    SpokeResult::Reject(reject) => {
+                        reject.details.clone().map(Value::Object)
+                    }
+                };
+                assert_eq!(
+                    details.as_ref(),
+                    vector.get("problem"),
+                    "vector {:?} problem mismatch",
+                    vector.get("id")
+                );
+                validation.is_ok()
+            }
             "observation-module" => validate_observation_module(input).is_ok(),
             "cognition-filter" => validate_cognition_filter(input).is_ok(),
             "cognition-selection" => validate_cognition_selection(input).is_ok(),
@@ -2299,6 +2557,44 @@ mod tests {
         assert_eq!(
             relative_field(validate_cognition_filter(&json!({ "q_min": 0.5 }))),
             Some("q_min".to_owned())
+        );
+        // `effective_at.max` is well-formed only with an exact context_id.
+        assert_eq!(
+            relative_field(validate_cognition_filter(&json!({
+                "assessment_context": { "context_id": "ctx_main" },
+                "effective_at": { "max": "2026-07-23T09:00:00Z" },
+            }))),
+            None
+        );
+        assert_eq!(
+            relative_field(validate_cognition_filter(&json!({
+                "effective_at": { "max": "2026-07-23T09:00:00Z" },
+            }))),
+            Some("effective_at".to_owned())
+        );
+        assert_eq!(
+            relative_field(validate_cognition_filter(&json!({
+                "assessment_context": { "fork_id": { "eq": "fork_alpha" } },
+                "effective_at": { "max": "2026-07-23T09:00:00Z" },
+            }))),
+            Some("effective_at".to_owned())
+        );
+        assert_eq!(
+            relative_field(validate_cognition_filter(&json!({
+                "assessment_context": { "context_id": "ctx_main" },
+                "effective_at": { "max": "2026-07-23T09:00:00" },
+            }))),
+            Some("effective_at.max".to_owned())
+        );
+        assert_eq!(
+            relative_field(validate_cognition_filter(&json!({
+                "assessment_context": { "context_id": "ctx_main" },
+                "effective_at": {
+                    "max": "2026-07-23T09:00:00Z",
+                    "min": "2026-07-23T08:00:00Z",
+                },
+            }))),
+            Some("effective_at.min".to_owned())
         );
         assert_eq!(
             relative_field(validate_cognition_filter(&json!({
@@ -2426,7 +2722,7 @@ mod select_tests {
     }
 
     impl CurrentViewPolicy for StubPolicy {
-        fn select(&self, assessments: &[&CognitionRecord]) -> Option<String> {
+        fn select(&self, assessments: &[&LineageCognitionRecord]) -> Option<String> {
             match self {
                 Self::Fixed(selected) => selected.clone(),
                 Self::FirstInput => {
@@ -2454,7 +2750,7 @@ mod select_tests {
     // carrier passes its own public guard before its records reach the
     // projector, so a shared id proves carrier-local identity rather than one
     // carrier's duplicate.
-    fn vector_records(vector: &Value) -> Vec<CognitionRecord> {
+    fn vector_records(vector: &Value) -> Vec<LineageCognitionRecord> {
         if let Some(carriers) = vector.get("carriers").and_then(Value::as_array) {
             let id = vector.get("id").and_then(Value::as_str).expect("vector id");
             let mut records = Vec::new();
@@ -2483,8 +2779,8 @@ mod select_tests {
                     panic!("vector {id} {shape} carrier must carry a record array")
                 });
                 records.extend(list.iter().map(|record| {
-                    serde_json::from_value::<CognitionRecord>(record.clone())
-                        .expect("carrier record must deserialize as CognitionRecord")
+                    serde_json::from_value::<LineageCognitionRecord>(record.clone())
+                        .expect("carrier record must deserialize as LineageCognitionRecord")
                 }));
             }
             return records;
@@ -2495,10 +2791,46 @@ mod select_tests {
             .expect("selection vector must carry a records array")
             .iter()
             .map(|record| {
-                serde_json::from_value::<CognitionRecord>(record.clone())
-                    .expect("selection vector record must deserialize as CognitionRecord")
+                serde_json::from_value::<LineageCognitionRecord>(record.clone())
+                    .expect("selection vector record must deserialize as LineageCognitionRecord")
             })
             .collect()
+    }
+
+    // A rejecting gate must be encoded in the vector. Successful typed decode
+    // is not enough: the raw pre-dispatch grammar may reject a value the typed
+    // carrier accepts, and that case still needs expected.error.
+    fn assert_expected_reject(id: &str, reject: &SpokeReject, expected: &Value, gate: &str) {
+        let code = expected
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or_else(|| panic!("vector {id} {gate} rejected without expected.error"));
+        assert_eq!(
+            reject.code.as_str(),
+            code,
+            "vector {id} {gate} reject code mismatch"
+        );
+        if let Some(field) = expected.get("field").and_then(Value::as_str) {
+            assert_eq!(
+                reject
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.get("field"))
+                    .and_then(Value::as_str),
+                Some(field),
+                "vector {id} {gate} reject field mismatch"
+            );
+        }
+    }
+
+    // A typed decode failure means the generated carrier cannot represent the
+    // raw value; the raw pre-dispatch grammar is then the gate that must
+    // reject it. Assert that gate's code and carrier-relative field too.
+    fn assert_raw_grammar_matches(id: &str, validation: SpokeResult<()>, expected: &Value) {
+        let SpokeResult::Reject(reject) = validation else {
+            panic!("vector {id} typed decode failed but the raw grammar accepted the value");
+        };
+        assert_expected_reject(id, &reject, expected, "raw grammar");
     }
 
     fn run_select_vector(vector: &Value) {
@@ -2508,26 +2840,23 @@ mod select_tests {
         let Some(filter_value) = vector.get("filter").cloned() else {
             panic!("vector {id} must carry a filter");
         };
-        let Ok(filter) = serde_json::from_value::<CognitionFilter>(filter_value) else {
+        let Ok(filter) = serde_json::from_value::<CognitionFilter>(filter_value.clone()) else {
             // A filter outside the closed grammar cannot be constructed;
             // both languages reject the whole request as an unsupported
             // cognition requirement.
-            assert_eq!(
-                expected.get("error").and_then(Value::as_str),
-                Some("INVALID_INPUT"),
-                "vector {id} filter must fail deserialization only for error vectors"
-            );
+            assert_raw_grammar_matches(id, validate_cognition_filter(&filter_value), expected);
             return;
         };
+        if let SpokeResult::Reject(reject) = validate_cognition_filter(&filter_value) {
+            assert_expected_reject(id, &reject, expected, "raw grammar");
+        }
         let result = select_cognition_records(&records, &filter);
-        if let Some(code) = expected.get("error").and_then(Value::as_str) {
+        if expected.get("error").is_some() {
             match result {
-                SpokeResult::Reject(reject) => assert_eq!(
-                    reject.code.as_str(),
-                    code,
-                    "vector {id} reject code mismatch"
-                ),
-                SpokeResult::Ok(_) => panic!("vector {id} must reject with {code}"),
+                SpokeResult::Reject(reject) => {
+                    assert_expected_reject(id, &reject, expected, "select")
+                }
+                SpokeResult::Ok(_) => panic!("vector {id} must reject"),
             }
             return;
         }
@@ -2569,9 +2898,9 @@ mod select_tests {
                             item.assessment_context.fork_id.as_ref().map(|fork_id| fork_id.as_str()),
                         ],
                         "assessments": item.assessments.iter().map(|assessment| match assessment {
-                            CognitionProjectionItemAssessmentsItem::BeliefRecord(record) => record.record_id.as_str(),
-                            CognitionProjectionItemAssessmentsItem::EpistemicAssessment(record) => record.record_id.as_str(),
-                            CognitionProjectionItemAssessmentsItem::PerceptionRecord(record) => record.record_id.as_str(),
+                            LineageCognitionRecord::BeliefRecordWithLineage(record) => record.record_id.as_str(),
+                            LineageCognitionRecord::EpistemicAssessmentWithLineage(record) => record.record_id.as_str(),
+                            LineageCognitionRecord::PerceptionRecordWithLineage(record) => record.record_id.as_str(),
                         }).collect::<Vec<_>>(),
                         "selected": item.selection.as_ref().map(|selection| selection.selected_record_id.as_str()),
                         "policy": item.selection.as_ref().map(|selection| json!([
@@ -2600,27 +2929,27 @@ mod select_tests {
             .get("policy_selected_record_id")
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let Ok(selection) = serde_json::from_value::<CognitionSelection>(selection_value) else {
-            assert_eq!(
-                expected.get("error").and_then(Value::as_str),
-                Some("INVALID_INPUT"),
-                "vector {id} selection must fail deserialization only for error vectors"
-            );
+        let Ok(selection) = serde_json::from_value::<CognitionSelection>(selection_value.clone())
+        else {
+            // A selection outside the closed grammar cannot be constructed;
+            // the raw pre-dispatch grammar is the rejecting gate.
+            assert_raw_grammar_matches(id, validate_cognition_selection(&selection_value), expected);
             return;
         };
+        if let SpokeResult::Reject(reject) = validate_cognition_selection(&selection_value) {
+            assert_expected_reject(id, &reject, expected, "raw grammar");
+        }
         let policy = match vector.get("policy_selects").and_then(Value::as_str) {
             Some("first_input") => StubPolicy::FirstInput,
             _ => StubPolicy::Fixed(policy_id),
         };
         let result = project_cognition_records(&records, &selection, Some(&policy));
-        if let Some(code) = expected.get("error").and_then(Value::as_str) {
+        if expected.get("error").is_some() {
             match result {
-                SpokeResult::Reject(reject) => assert_eq!(
-                    reject.code.as_str(),
-                    code,
-                    "vector {id} reject code mismatch"
-                ),
-                SpokeResult::Ok(_) => panic!("vector {id} must reject with {code}"),
+                SpokeResult::Reject(reject) => {
+                    assert_expected_reject(id, &reject, expected, "project")
+                }
+                SpokeResult::Ok(_) => panic!("vector {id} must reject"),
             }
             return;
         }
@@ -2672,6 +3001,60 @@ mod select_tests {
             executed.len(),
             vectors.len(),
             "every shared selection vector id must be executed exactly once"
+        );
+    }
+
+    #[test]
+    fn cognition_select_and_project_keep_the_cutoff_field() {
+        fn field_of(result: SpokeResult<impl Sized>) -> Option<String> {
+            match result {
+                SpokeResult::Ok(_) => None,
+                SpokeResult::Reject(reject) => {
+                    if reject.details.as_ref().and_then(|details| details.get("reason"))
+                        != Some(&Value::from("unsupported_cognition_requirement"))
+                    {
+                        return None;
+                    }
+                    reject
+                        .details
+                        .and_then(|details| details.get("field").cloned())
+                        .and_then(|field| field.as_str().map(str::to_owned))
+                }
+            }
+        }
+
+        let filter: CognitionFilter = serde_json::from_value(json!({
+            "effective_at": { "max": "2026-07-23T09:00:00Z" },
+        }))
+        .expect("cutoff filter decodes");
+        // QC1-F001: a present null cutoff is a malformed filter, never an
+        // omitted one, so the typed selector/projector never sees it.
+        assert!(
+            serde_json::from_value::<CognitionFilter>(json!({ "effective_at": null })).is_err(),
+            "null cutoff must fail typed decode instead of becoming omission"
+        );
+        assert!(
+            serde_json::from_value::<CognitionSelection>(json!({
+                "view": "current",
+                "filter": { "effective_at": null },
+                "selection_policy": { "policy_id": "p", "policy_version": "v1" },
+            }))
+            .is_err(),
+            "null cutoff must fail typed selection decode"
+        );
+        assert_eq!(
+            field_of(select_cognition_records(&[], &filter)),
+            Some("effective_at".to_owned())
+        );
+        let selection: CognitionSelection = serde_json::from_value(json!({
+            "view": "current",
+            "filter": { "effective_at": { "max": "2026-07-23T09:00:00Z" } },
+            "selection_policy": { "policy_id": "p", "policy_version": "v1" },
+        }))
+        .expect("cutoff selection decodes");
+        assert_eq!(
+            field_of(project_cognition_records(&[], &selection, None)),
+            Some("filter.effective_at".to_owned())
         );
     }
 }

@@ -1136,17 +1136,17 @@ impl<'de> ::serde::Deserialize<'de> for Kind {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(untagged)]
 pub enum MemoryCandidate {
-    Shared60(Shared60),
     Shared61(Shared61),
-}
-impl ::std::convert::From<Shared60> for MemoryCandidate {
-    fn from(value: Shared60) -> Self {
-        Self::Shared60(value)
-    }
+    Shared62(Shared62),
 }
 impl ::std::convert::From<Shared61> for MemoryCandidate {
     fn from(value: Shared61) -> Self {
         Self::Shared61(value)
+    }
+}
+impl ::std::convert::From<Shared62> for MemoryCandidate {
+    fn from(value: Shared62) -> Self {
+        Self::Shared62(value)
     }
 }
 #[doc = "Stage one export chunk, in strict ordinal order; accumulation is durable across provider crashes and staged data stays invisible to non-transfer ops. Out-of-order chunks fail INVALID_INPUT. Final-chunk verification failures reject IMPORT_CONFLICT with details.errors[] and stage nothing. Grant: transfer plus admin on the target space. Mutating op: requires idempotency_key (§7.0.5) and returns a MemoryReceipt whose result is a content-free summary (§7.0.2)."]
@@ -1446,7 +1446,7 @@ impl<'de> ::serde::Deserialize<'de> for PrincipalRef {
 pub struct ProfileDocument {
     pub created_at: Shared2,
     #[doc = "Trusted author-maintained content (§10)."]
-    pub document: Shared59,
+    pub document: Shared60,
     pub extensions: Shared0,
     #[doc = "Open vocabulary of authored content kinds. Core (documented, not enforced): personality, preferences (§4.2)."]
     pub profile_kind: ProfileDocumentProfileKind,
@@ -1665,7 +1665,7 @@ impl<'de> ::serde::Deserialize<'de> for ProfileDocumentUpdatedBy {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Proposed {
-    pub content: Shared57,
+    pub content: Shared58,
     pub kind: Kind,
 }
 impl Proposed {
@@ -1887,10 +1887,10 @@ impl ReferenceTranslation {
 pub struct Reflection {
     pub basis: ReflectionBasis,
     #[doc = "Derived content; trusted only as to its pinned basis and generator."]
-    pub body: Shared59,
+    pub body: Shared60,
     #[doc = "Pinned cognition filter; absent = none. Included in the ReflectionBasis digest object (state_digest changes when it or the source set changes); composes with selection and provenance filter by AND."]
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub cognition_filter: ::std::option::Option<Shared54>,
+    pub cognition_filter: ::std::option::Option<Shared55>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub cost: ::std::option::Option<ReflectionCost>,
     pub created_at: Shared2,
@@ -3718,7 +3718,7 @@ impl<'de> ::serde::Deserialize<'de> for Shared29Method {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Shared3 {
-    pub content: Shared57,
+    pub content: Shared58,
     pub created_at: Shared2,
     pub extensions: Shared0,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
@@ -3728,7 +3728,7 @@ pub struct Shared3 {
     #[doc = "Optional: when the underlying event or datum occurred, persisted from memory.capture.occurred_at; review-created records inherit it."]
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub occurred_at: ::std::option::Option<Shared2>,
-    pub provenance: Shared58,
+    pub provenance: Shared59,
     #[doc = "Provider-assigned."]
     pub record_id: RecordId,
     #[doc = "Per-object optimistic-concurrency counter (MEM-R007)."]
@@ -4276,7 +4276,7 @@ impl Shared4 {
         Default::default()
     }
 }
-#[doc = "`Shared40`"]
+#[doc = "BeliefRecord plus optional record lineage. Accepted in modules.cognition.records and projection assessments; Memory.Content.cognition refuses lineage members."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Shared40 {
@@ -4312,10 +4312,19 @@ pub struct Shared40 {
     #[doc = "Acquisition label, not actual-perception proof."]
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub source: ::std::option::Option<Shared16>,
+    #[doc = "Record id this record supersedes; must exist in the same carrier with the same five-part target identity."]
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub supersedes_record_id: ::std::option::Option<Shared40SupersedesRecordId>,
     #[doc = "Proposition or higher-order proposition target. For order = 1, target.about is absent; for order 2 or 3, about is present and the chain depth is consistent with order (chain never exceeds 3; enforced by validators)."]
     pub target: Shared27,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub truth: ::std::option::Option<Shared32>,
+    #[doc = "Inclusive start of the validity interval."]
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub valid_from: ::std::option::Option<crate::timestamp::CognitionTimestamp>,
+    #[doc = "Inclusive end of the validity interval; never earlier than valid_from."]
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub valid_until: ::std::option::Option<crate::timestamp::CognitionTimestamp>,
     pub view: Shared28,
 }
 impl Shared40 {
@@ -4372,7 +4381,56 @@ impl<'de> ::serde::Deserialize<'de> for Shared40RecordId {
             })
     }
 }
-#[doc = "`Shared41`"]
+#[doc = "Record id this record supersedes; must exist in the same carrier with the same five-part target identity."]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct Shared40SupersedesRecordId(::std::string::String);
+impl ::std::ops::Deref for Shared40SupersedesRecordId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<Shared40SupersedesRecordId> for ::std::string::String {
+    fn from(value: Shared40SupersedesRecordId) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for Shared40SupersedesRecordId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for Shared40SupersedesRecordId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for Shared40SupersedesRecordId {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for Shared40SupersedesRecordId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "EpistemicAssessment plus optional record lineage. Accepted in modules.cognition.records and projection assessments; Memory.Content.cognition refuses lineage members."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Shared41 {
@@ -4396,8 +4454,17 @@ pub struct Shared41 {
     #[doc = "Non-empty; unique within its carrier."]
     pub record_id: Shared41RecordId,
     pub state: Shared37,
+    #[doc = "Record id this record supersedes; must exist in the same carrier with the same five-part target identity."]
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub supersedes_record_id: ::std::option::Option<Shared41SupersedesRecordId>,
     #[doc = "Proposition or question."]
     pub target: Shared27,
+    #[doc = "Inclusive start of the validity interval."]
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub valid_from: ::std::option::Option<crate::timestamp::CognitionTimestamp>,
+    #[doc = "Inclusive end of the validity interval; never earlier than valid_from."]
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub valid_until: ::std::option::Option<crate::timestamp::CognitionTimestamp>,
     pub view: Shared28,
 }
 impl Shared41 {
@@ -4564,7 +4631,56 @@ impl<'de> ::serde::Deserialize<'de> for Shared41RecordId {
             })
     }
 }
-#[doc = "Perception is actual capture, separate from access metadata and optional correspondence. Event access alone never creates a Perception record or default p/q."]
+#[doc = "Record id this record supersedes; must exist in the same carrier with the same five-part target identity."]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct Shared41SupersedesRecordId(::std::string::String);
+impl ::std::ops::Deref for Shared41SupersedesRecordId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<Shared41SupersedesRecordId> for ::std::string::String {
+    fn from(value: Shared41SupersedesRecordId) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for Shared41SupersedesRecordId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for Shared41SupersedesRecordId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for Shared41SupersedesRecordId {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for Shared41SupersedesRecordId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "PerceptionRecord plus optional record lineage. Accepted in modules.cognition.records and projection assessments; Memory.Content.cognition refuses lineage members."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Shared42 {
@@ -4594,8 +4710,17 @@ pub struct Shared42 {
     pub q: Shared29,
     #[doc = "Non-empty; unique within its carrier."]
     pub record_id: Shared42RecordId,
+    #[doc = "Record id this record supersedes; must exist in the same carrier with the same five-part target identity."]
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub supersedes_record_id: ::std::option::Option<Shared42SupersedesRecordId>,
     #[doc = "Perceived_content or episode; target carrier/episode identity must agree with `episode` (enforced by validators)."]
     pub target: Shared27,
+    #[doc = "Inclusive start of the validity interval."]
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub valid_from: ::std::option::Option<crate::timestamp::CognitionTimestamp>,
+    #[doc = "Inclusive end of the validity interval; never earlier than valid_from."]
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub valid_until: ::std::option::Option<crate::timestamp::CognitionTimestamp>,
     pub view: Shared28,
 }
 impl Shared42 {
@@ -4652,10 +4777,82 @@ impl<'de> ::serde::Deserialize<'de> for Shared42RecordId {
             })
     }
 }
+#[doc = "Record id this record supersedes; must exist in the same carrier with the same five-part target identity."]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct Shared42SupersedesRecordId(::std::string::String);
+impl ::std::ops::Deref for Shared42SupersedesRecordId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<Shared42SupersedesRecordId> for ::std::string::String {
+    fn from(value: Shared42SupersedesRecordId) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for Shared42SupersedesRecordId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for Shared42SupersedesRecordId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for Shared42SupersedesRecordId {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for Shared42SupersedesRecordId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "Lineage-capable closed cognition record shared by modules.cognition.records and projection assessments. The root CognitionRecord union stays the Memory.Content.cognition element type."]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+#[serde(untagged)]
+pub enum Shared43 {
+    Shared40(Shared40),
+    Shared41(Shared41),
+    Shared42(Shared42),
+}
+impl ::std::convert::From<Shared40> for Shared43 {
+    fn from(value: Shared40) -> Self {
+        Self::Shared40(value)
+    }
+}
+impl ::std::convert::From<Shared41> for Shared43 {
+    fn from(value: Shared41) -> Self {
+        Self::Shared41(value)
+    }
+}
+impl ::std::convert::From<Shared42> for Shared43 {
+    fn from(value: Shared42) -> Self {
+        Self::Shared42(value)
+    }
+}
 #[doc = "Narrated order-0 world facts; live on the designated world-state KnowledgeEntry and may be co-located only where the existing world-fact contract permits. holder still disambiguates."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
-pub struct Shared43 {
+pub struct Shared44 {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub access: ::std::option::Option<Shared33>,
     pub assessment_context: Shared24,
@@ -4665,7 +4862,7 @@ pub struct Shared43 {
     pub context: ::std::option::Option<Shared36>,
     pub effective_at: Shared2,
     pub extensions: Shared0,
-    pub fact_id: Shared43FactId,
+    pub fact_id: Shared44FactId,
     #[doc = "kind = world; the designated narrated-world authority, never an actor holder."]
     pub holder: Shared11,
     pub order: i64,
@@ -4679,33 +4876,33 @@ pub struct Shared43 {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub truth: ::std::option::Option<Shared32>,
 }
-impl Shared43 {
-    pub fn builder() -> builder::Shared43 {
+impl Shared44 {
+    pub fn builder() -> builder::Shared44 {
         Default::default()
     }
 }
-#[doc = "`Shared43FactId`"]
+#[doc = "`Shared44FactId`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
-pub struct Shared43FactId(::std::string::String);
-impl ::std::ops::Deref for Shared43FactId {
+pub struct Shared44FactId(::std::string::String);
+impl ::std::ops::Deref for Shared44FactId {
     type Target = ::std::string::String;
     fn deref(&self) -> &::std::string::String {
         &self.0
     }
 }
-impl ::std::convert::From<Shared43FactId> for ::std::string::String {
-    fn from(value: Shared43FactId) -> Self {
+impl ::std::convert::From<Shared44FactId> for ::std::string::String {
+    fn from(value: Shared44FactId) -> Self {
         value.0
     }
 }
-impl ::std::str::FromStr for Shared43FactId {
+impl ::std::str::FromStr for Shared44FactId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value)
     }
 }
-impl ::std::convert::TryFrom<&str> for Shared43FactId {
+impl ::std::convert::TryFrom<&str> for Shared44FactId {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         if value.chars().count() < 1usize {
@@ -4714,7 +4911,7 @@ impl ::std::convert::TryFrom<&str> for Shared43FactId {
         Ok(Self(value.to_string()))
     }
 }
-impl ::std::convert::TryFrom<::std::string::String> for Shared43FactId {
+impl ::std::convert::TryFrom<::std::string::String> for Shared44FactId {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -4722,7 +4919,7 @@ impl ::std::convert::TryFrom<::std::string::String> for Shared43FactId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl<'de> ::serde::Deserialize<'de> for Shared43FactId {
+impl<'de> ::serde::Deserialize<'de> for Shared44FactId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -4735,44 +4932,44 @@ impl<'de> ::serde::Deserialize<'de> for Shared43FactId {
 }
 #[doc = "Closed fork predicate: {eq: fork} addresses one fork identity; {absent: true} addresses the context identity whose stored fork_id is absent. An omitted fork_id is a wildcard over forked and no-fork contexts and is never an exact no-fork address."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-pub enum Shared44 {
+pub enum Shared45 {
     #[serde(rename = "eq")]
-    Eq(Shared44Eq),
+    Eq(Shared45Eq),
     #[serde(rename = "absent")]
     Absent(bool),
 }
-impl ::std::convert::From<Shared44Eq> for Shared44 {
-    fn from(value: Shared44Eq) -> Self {
+impl ::std::convert::From<Shared45Eq> for Shared45 {
+    fn from(value: Shared45Eq) -> Self {
         Self::Eq(value)
     }
 }
-impl ::std::convert::From<bool> for Shared44 {
+impl ::std::convert::From<bool> for Shared45 {
     fn from(value: bool) -> Self {
         Self::Absent(value)
     }
 }
-#[doc = "`Shared44Eq`"]
+#[doc = "`Shared45Eq`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
-pub struct Shared44Eq(::std::string::String);
-impl ::std::ops::Deref for Shared44Eq {
+pub struct Shared45Eq(::std::string::String);
+impl ::std::ops::Deref for Shared45Eq {
     type Target = ::std::string::String;
     fn deref(&self) -> &::std::string::String {
         &self.0
     }
 }
-impl ::std::convert::From<Shared44Eq> for ::std::string::String {
-    fn from(value: Shared44Eq) -> Self {
+impl ::std::convert::From<Shared45Eq> for ::std::string::String {
+    fn from(value: Shared45Eq) -> Self {
         value.0
     }
 }
-impl ::std::str::FromStr for Shared44Eq {
+impl ::std::str::FromStr for Shared45Eq {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value)
     }
 }
-impl ::std::convert::TryFrom<&str> for Shared44Eq {
+impl ::std::convert::TryFrom<&str> for Shared45Eq {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         if value.chars().count() < 1usize {
@@ -4781,7 +4978,7 @@ impl ::std::convert::TryFrom<&str> for Shared44Eq {
         Ok(Self(value.to_string()))
     }
 }
-impl ::std::convert::TryFrom<::std::string::String> for Shared44Eq {
+impl ::std::convert::TryFrom<::std::string::String> for Shared45Eq {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -4789,72 +4986,7 @@ impl ::std::convert::TryFrom<::std::string::String> for Shared44Eq {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl<'de> ::serde::Deserialize<'de> for Shared44Eq {
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
-            .map_err(|e: self::error::ConversionError| {
-                <D::Error as ::serde::de::Error>::custom(e.to_string())
-            })
-    }
-}
-#[doc = "`Shared45`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default)]
-#[serde(deny_unknown_fields)]
-pub struct Shared45 {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub carrier: ::std::option::Option<Shared11>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub kind: ::std::option::Option<Shared12>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub target_id: ::std::option::Option<Shared45TargetId>,
-}
-impl Shared45 {
-    pub fn builder() -> builder::Shared45 {
-        Default::default()
-    }
-}
-#[doc = "`Shared45TargetId`"]
-#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(transparent)]
-pub struct Shared45TargetId(::std::string::String);
-impl ::std::ops::Deref for Shared45TargetId {
-    type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
-        &self.0
-    }
-}
-impl ::std::convert::From<Shared45TargetId> for ::std::string::String {
-    fn from(value: Shared45TargetId) -> Self {
-        value.0
-    }
-}
-impl ::std::str::FromStr for Shared45TargetId {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared45TargetId {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() < 1usize {
-            return Err("shorter than 1 characters".into());
-        }
-        Ok(Self(value.to_string()))
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared45TargetId {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value.as_str())
-    }
-}
-impl<'de> ::serde::Deserialize<'de> for Shared45TargetId {
+impl<'de> ::serde::Deserialize<'de> for Shared45Eq {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -4870,37 +5002,39 @@ impl<'de> ::serde::Deserialize<'de> for Shared45TargetId {
 #[serde(deny_unknown_fields)]
 pub struct Shared46 {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub context_id: ::std::option::Option<Shared46ContextId>,
+    pub carrier: ::std::option::Option<Shared11>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub fork_id: ::std::option::Option<Shared44>,
+    pub kind: ::std::option::Option<Shared12>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub target_id: ::std::option::Option<Shared46TargetId>,
 }
 impl Shared46 {
     pub fn builder() -> builder::Shared46 {
         Default::default()
     }
 }
-#[doc = "`Shared46ContextId`"]
+#[doc = "`Shared46TargetId`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
-pub struct Shared46ContextId(::std::string::String);
-impl ::std::ops::Deref for Shared46ContextId {
+pub struct Shared46TargetId(::std::string::String);
+impl ::std::ops::Deref for Shared46TargetId {
     type Target = ::std::string::String;
     fn deref(&self) -> &::std::string::String {
         &self.0
     }
 }
-impl ::std::convert::From<Shared46ContextId> for ::std::string::String {
-    fn from(value: Shared46ContextId) -> Self {
+impl ::std::convert::From<Shared46TargetId> for ::std::string::String {
+    fn from(value: Shared46TargetId) -> Self {
         value.0
     }
 }
-impl ::std::str::FromStr for Shared46ContextId {
+impl ::std::str::FromStr for Shared46TargetId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value)
     }
 }
-impl ::std::convert::TryFrom<&str> for Shared46ContextId {
+impl ::std::convert::TryFrom<&str> for Shared46TargetId {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         if value.chars().count() < 1usize {
@@ -4909,7 +5043,7 @@ impl ::std::convert::TryFrom<&str> for Shared46ContextId {
         Ok(Self(value.to_string()))
     }
 }
-impl ::std::convert::TryFrom<::std::string::String> for Shared46ContextId {
+impl ::std::convert::TryFrom<::std::string::String> for Shared46TargetId {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -4917,7 +5051,70 @@ impl ::std::convert::TryFrom<::std::string::String> for Shared46ContextId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl<'de> ::serde::Deserialize<'de> for Shared46ContextId {
+impl<'de> ::serde::Deserialize<'de> for Shared46TargetId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`Shared47`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Shared47 {
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub context_id: ::std::option::Option<Shared47ContextId>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub fork_id: ::std::option::Option<Shared45>,
+}
+impl Shared47 {
+    pub fn builder() -> builder::Shared47 {
+        Default::default()
+    }
+}
+#[doc = "`Shared47ContextId`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct Shared47ContextId(::std::string::String);
+impl ::std::ops::Deref for Shared47ContextId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<Shared47ContextId> for ::std::string::String {
+    fn from(value: Shared47ContextId) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for Shared47ContextId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for Shared47ContextId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for Shared47ContextId {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for Shared47ContextId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -4931,7 +5128,7 @@ impl<'de> ::serde::Deserialize<'de> for Shared46ContextId {
 #[doc = "Inclusive comparisons over the declared foundational q.value; uncalibrated but declared values participate identically. At least one of min/max required (minProperties 1); min <= max is enforced by validators."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default)]
 #[serde(deny_unknown_fields)]
-pub struct Shared47 {
+pub struct Shared48 {
     #[doc = "Finite 0..1, inclusive; min <= max (enforced by validators)."]
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub max: ::std::option::Option<f64>,
@@ -4939,39 +5136,21 @@ pub struct Shared47 {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub min: ::std::option::Option<f64>,
 }
-impl Shared47 {
-    pub fn builder() -> builder::Shared47 {
+impl Shared48 {
+    pub fn builder() -> builder::Shared48 {
         Default::default()
     }
 }
 #[doc = "Categorical predicate: {eq} matches only a present value; {absent: true} matches only an explicitly absent optional field. A required field cannot use the absent form."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-pub enum Shared48 {
+pub enum Shared49 {
     #[serde(rename = "eq")]
     Eq(Shared32),
     #[serde(rename = "absent")]
     Absent(bool),
 }
-impl ::std::convert::From<Shared32> for Shared48 {
+impl ::std::convert::From<Shared32> for Shared49 {
     fn from(value: Shared32) -> Self {
-        Self::Eq(value)
-    }
-}
-impl ::std::convert::From<bool> for Shared48 {
-    fn from(value: bool) -> Self {
-        Self::Absent(value)
-    }
-}
-#[doc = "`Shared49`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-pub enum Shared49 {
-    #[serde(rename = "eq")]
-    Eq(Shared33),
-    #[serde(rename = "absent")]
-    Absent(bool),
-}
-impl ::std::convert::From<Shared33> for Shared49 {
-    fn from(value: Shared33) -> Self {
         Self::Eq(value)
     }
 }
@@ -4999,12 +5178,12 @@ impl ::std::convert::From<ContextId> for Shared5 {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub enum Shared50 {
     #[serde(rename = "eq")]
-    Eq(Shared34),
+    Eq(Shared33),
     #[serde(rename = "absent")]
     Absent(bool),
 }
-impl ::std::convert::From<Shared34> for Shared50 {
-    fn from(value: Shared34) -> Self {
+impl ::std::convert::From<Shared33> for Shared50 {
+    fn from(value: Shared33) -> Self {
         Self::Eq(value)
     }
 }
@@ -5017,12 +5196,12 @@ impl ::std::convert::From<bool> for Shared50 {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub enum Shared51 {
     #[serde(rename = "eq")]
-    Eq(Shared35),
+    Eq(Shared34),
     #[serde(rename = "absent")]
     Absent(bool),
 }
-impl ::std::convert::From<Shared35> for Shared51 {
-    fn from(value: Shared35) -> Self {
+impl ::std::convert::From<Shared34> for Shared51 {
+    fn from(value: Shared34) -> Self {
         Self::Eq(value)
     }
 }
@@ -5035,12 +5214,12 @@ impl ::std::convert::From<bool> for Shared51 {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub enum Shared52 {
     #[serde(rename = "eq")]
-    Eq(Shared16),
+    Eq(Shared35),
     #[serde(rename = "absent")]
     Absent(bool),
 }
-impl ::std::convert::From<Shared16> for Shared52 {
-    fn from(value: Shared16) -> Self {
+impl ::std::convert::From<Shared35> for Shared52 {
+    fn from(value: Shared35) -> Self {
         Self::Eq(value)
     }
 }
@@ -5053,12 +5232,12 @@ impl ::std::convert::From<bool> for Shared52 {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub enum Shared53 {
     #[serde(rename = "eq")]
-    Eq(Shared36),
+    Eq(Shared16),
     #[serde(rename = "absent")]
     Absent(bool),
 }
-impl ::std::convert::From<Shared36> for Shared53 {
-    fn from(value: Shared36) -> Self {
+impl ::std::convert::From<Shared16> for Shared53 {
+    fn from(value: Shared16) -> Self {
         Self::Eq(value)
     }
 }
@@ -5067,43 +5246,67 @@ impl ::std::convert::From<bool> for Shared53 {
         Self::Absent(value)
     }
 }
+#[doc = "`Shared54`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+pub enum Shared54 {
+    #[serde(rename = "eq")]
+    Eq(Shared36),
+    #[serde(rename = "absent")]
+    Absent(bool),
+}
+impl ::std::convert::From<Shared36> for Shared54 {
+    fn from(value: Shared36) -> Self {
+        Self::Eq(value)
+    }
+}
+impl ::std::convert::From<bool> for Shared54 {
+    fn from(value: bool) -> Self {
+        Self::Absent(value)
+    }
+}
 #[doc = "All supplied predicates are ANDed on one record with the same holder/target/assessment context; predicates never join across different targets or records. Reference predicates compare the complete (kind, namespace, id) tuple; id predicates never compare bare strings across namespaces. There is no OR, text similarity, ranking, cutoff default, optional-metric filter, or implicit source/calibration/criterion constraint in the core grammar; schema-unknown predicates and unimplemented dimensions fail the whole request as unsupported_cognition_requirement (P2 behavior)."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default)]
 #[serde(deny_unknown_fields)]
-pub struct Shared54 {
+pub struct Shared55 {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub access: ::std::option::Option<Shared49>,
+    pub access: ::std::option::Option<Shared50>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub assessment_context: ::std::option::Option<Shared46>,
+    pub assessment_context: ::std::option::Option<Shared47>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub belief_context: ::std::option::Option<Shared53>,
+    pub belief_context: ::std::option::Option<Shared54>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub category: ::std::option::Option<Shared54Category>,
+    pub category: ::std::option::Option<Shared55Category>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub content_type: ::std::option::Option<Shared51>,
+    pub content_type: ::std::option::Option<Shared52>,
+    #[serde(
+        default,
+        deserialize_with = "crate::presence::deserialize_present_option",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub effective_at: ::std::option::Option<Shared55EffectiveAt>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub holder: ::std::option::Option<Shared11>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub order: ::std::option::Option<Shared31>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub q: ::std::option::Option<Shared47>,
+    pub q: ::std::option::Option<Shared48>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub representation: ::std::option::Option<Shared50>,
+    pub representation: ::std::option::Option<Shared51>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub source: ::std::option::Option<Shared52>,
+    pub source: ::std::option::Option<Shared53>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub state: ::std::option::Option<Shared37>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub target: ::std::option::Option<Shared45>,
+    pub target: ::std::option::Option<Shared46>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub truth: ::std::option::Option<Shared48>,
+    pub truth: ::std::option::Option<Shared49>,
 }
-impl Shared54 {
-    pub fn builder() -> builder::Shared54 {
+impl Shared55 {
+    pub fn builder() -> builder::Shared55 {
         Default::default()
     }
 }
-#[doc = "`Shared54Category`"]
+#[doc = "`Shared55Category`"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -5116,7 +5319,7 @@ impl Shared54 {
     PartialEq,
     PartialOrd,
 )]
-pub enum Shared54Category {
+pub enum Shared55Category {
     #[serde(rename = "epistemic")]
     Epistemic,
     #[serde(rename = "perception")]
@@ -5124,7 +5327,7 @@ pub enum Shared54Category {
     #[serde(rename = "belief")]
     Belief,
 }
-impl ::std::fmt::Display for Shared54Category {
+impl ::std::fmt::Display for Shared55Category {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
             Self::Epistemic => f.write_str("epistemic"),
@@ -5133,7 +5336,7 @@ impl ::std::fmt::Display for Shared54Category {
         }
     }
 }
-impl ::std::str::FromStr for Shared54Category {
+impl ::std::str::FromStr for Shared55Category {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
@@ -5144,13 +5347,13 @@ impl ::std::str::FromStr for Shared54Category {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for Shared54Category {
+impl ::std::convert::TryFrom<&str> for Shared55Category {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
     }
 }
-impl ::std::convert::TryFrom<::std::string::String> for Shared54Category {
+impl ::std::convert::TryFrom<::std::string::String> for Shared55Category {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -5158,156 +5361,144 @@ impl ::std::convert::TryFrom<::std::string::String> for Shared54Category {
         value.parse()
     }
 }
-#[doc = "`Shared55`"]
+#[doc = "Inclusive upper bound on the record effective_at, ANDed with every other predicate. Requires an exact assessment_context.context_id."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
-pub struct Shared55 {
-    pub policy_id: Shared55PolicyId,
-    pub policy_version: Shared55PolicyVersion,
+pub struct Shared55EffectiveAt {
+    pub max: crate::timestamp::CognitionTimestamp,
 }
-impl Shared55 {
-    pub fn builder() -> builder::Shared55 {
+impl Shared55EffectiveAt {
+    pub fn builder() -> builder::Shared55EffectiveAt {
         Default::default()
-    }
-}
-#[doc = "`Shared55PolicyId`"]
-#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(transparent)]
-pub struct Shared55PolicyId(::std::string::String);
-impl ::std::ops::Deref for Shared55PolicyId {
-    type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
-        &self.0
-    }
-}
-impl ::std::convert::From<Shared55PolicyId> for ::std::string::String {
-    fn from(value: Shared55PolicyId) -> Self {
-        value.0
-    }
-}
-impl ::std::str::FromStr for Shared55PolicyId {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared55PolicyId {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() < 1usize {
-            return Err("shorter than 1 characters".into());
-        }
-        Ok(Self(value.to_string()))
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared55PolicyId {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value.as_str())
-    }
-}
-impl<'de> ::serde::Deserialize<'de> for Shared55PolicyId {
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
-            .map_err(|e: self::error::ConversionError| {
-                <D::Error as ::serde::de::Error>::custom(e.to_string())
-            })
-    }
-}
-#[doc = "`Shared55PolicyVersion`"]
-#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(transparent)]
-pub struct Shared55PolicyVersion(::std::string::String);
-impl ::std::ops::Deref for Shared55PolicyVersion {
-    type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
-        &self.0
-    }
-}
-impl ::std::convert::From<Shared55PolicyVersion> for ::std::string::String {
-    fn from(value: Shared55PolicyVersion) -> Self {
-        value.0
-    }
-}
-impl ::std::str::FromStr for Shared55PolicyVersion {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared55PolicyVersion {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() < 1usize {
-            return Err("shorter than 1 characters".into());
-        }
-        Ok(Self(value.to_string()))
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared55PolicyVersion {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value.as_str())
-    }
-}
-impl<'de> ::serde::Deserialize<'de> for Shared55PolicyVersion {
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
-            .map_err(|e: self::error::ConversionError| {
-                <D::Error as ::serde::de::Error>::custom(e.to_string())
-            })
     }
 }
 #[doc = "`Shared56`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Shared56 {
-    pub assessment_context: Shared24,
-    #[doc = "All retained authorized matching assessments; disagreements remain and selection does not overwrite or merge them."]
-    pub assessments: ::std::vec::Vec<Shared56AssessmentsItem>,
-    pub holder: Shared11,
-    #[doc = "A no_record item is emitted only when the filter exactly addresses holder + complete target identity + assessment context_id + an explicit fork predicate (eq or absent), and the authorized source has no record for that compound key before optional category/dimension/q predicates. An omitted fork_id is a wildcard and never produces no_record."]
-    pub presence: Shared56Presence,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub selection: ::std::option::Option<Shared56Selection>,
-    pub target: Shared27,
+    pub policy_id: Shared56PolicyId,
+    pub policy_version: Shared56PolicyVersion,
 }
 impl Shared56 {
     pub fn builder() -> builder::Shared56 {
         Default::default()
     }
 }
-#[doc = "`Shared56AssessmentsItem`"]
+#[doc = "`Shared56PolicyId`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct Shared56PolicyId(::std::string::String);
+impl ::std::ops::Deref for Shared56PolicyId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<Shared56PolicyId> for ::std::string::String {
+    fn from(value: Shared56PolicyId) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for Shared56PolicyId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for Shared56PolicyId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for Shared56PolicyId {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for Shared56PolicyId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`Shared56PolicyVersion`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct Shared56PolicyVersion(::std::string::String);
+impl ::std::ops::Deref for Shared56PolicyVersion {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<Shared56PolicyVersion> for ::std::string::String {
+    fn from(value: Shared56PolicyVersion) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for Shared56PolicyVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for Shared56PolicyVersion {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for Shared56PolicyVersion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for Shared56PolicyVersion {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`Shared57`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-#[serde(untagged)]
-pub enum Shared56AssessmentsItem {
-    Shared40(Shared40),
-    Shared41(Shared41),
-    Shared42(Shared42),
+#[serde(deny_unknown_fields)]
+pub struct Shared57 {
+    pub assessment_context: Shared24,
+    #[doc = "All retained authorized matching assessments; disagreements remain and selection does not overwrite or merge them."]
+    pub assessments: ::std::vec::Vec<Shared43>,
+    pub holder: Shared11,
+    #[doc = "A no_record item is emitted only when the filter exactly addresses holder + complete target identity + assessment context_id + an explicit fork predicate (eq or absent), and the authorized source has no record for that compound key before optional category/dimension/q predicates. An omitted fork_id is a wildcard and never produces no_record."]
+    pub presence: Shared57Presence,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub selection: ::std::option::Option<Shared57Selection>,
+    pub target: Shared27,
 }
-impl ::std::convert::From<Shared40> for Shared56AssessmentsItem {
-    fn from(value: Shared40) -> Self {
-        Self::Shared40(value)
-    }
-}
-impl ::std::convert::From<Shared41> for Shared56AssessmentsItem {
-    fn from(value: Shared41) -> Self {
-        Self::Shared41(value)
-    }
-}
-impl ::std::convert::From<Shared42> for Shared56AssessmentsItem {
-    fn from(value: Shared42) -> Self {
-        Self::Shared42(value)
+impl Shared57 {
+    pub fn builder() -> builder::Shared57 {
+        Default::default()
     }
 }
 #[doc = "A no_record item is emitted only when the filter exactly addresses holder + complete target identity + assessment context_id + an explicit fork predicate (eq or absent), and the authorized source has no record for that compound key before optional category/dimension/q predicates. An omitted fork_id is a wildcard and never produces no_record."]
@@ -5323,13 +5514,13 @@ impl ::std::convert::From<Shared42> for Shared56AssessmentsItem {
     PartialEq,
     PartialOrd,
 )]
-pub enum Shared56Presence {
+pub enum Shared57Presence {
     #[serde(rename = "assessed")]
     Assessed,
     #[serde(rename = "no_record")]
     NoRecord,
 }
-impl ::std::fmt::Display for Shared56Presence {
+impl ::std::fmt::Display for Shared57Presence {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
             Self::Assessed => f.write_str("assessed"),
@@ -5337,7 +5528,7 @@ impl ::std::fmt::Display for Shared56Presence {
         }
     }
 }
-impl ::std::str::FromStr for Shared56Presence {
+impl ::std::str::FromStr for Shared57Presence {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
@@ -5347,13 +5538,13 @@ impl ::std::str::FromStr for Shared56Presence {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for Shared56Presence {
+impl ::std::convert::TryFrom<&str> for Shared57Presence {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
     }
 }
-impl ::std::convert::TryFrom<::std::string::String> for Shared56Presence {
+impl ::std::convert::TryFrom<::std::string::String> for Shared57Presence {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -5364,39 +5555,39 @@ impl ::std::convert::TryFrom<::std::string::String> for Shared56Presence {
 #[doc = "Required iff view = current and presence = assessed; recorded-at-time projection has no current selection."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
-pub struct Shared56Selection {
+pub struct Shared57Selection {
     pub input_record_ids: ::std::vec::Vec<::std::string::String>,
-    pub policy: Shared55,
+    pub policy: Shared56,
     #[doc = "Must be one of input_record_ids."]
-    pub selected_record_id: Shared56SelectionSelectedRecordId,
+    pub selected_record_id: Shared57SelectionSelectedRecordId,
 }
-impl Shared56Selection {
-    pub fn builder() -> builder::Shared56Selection {
+impl Shared57Selection {
+    pub fn builder() -> builder::Shared57Selection {
         Default::default()
     }
 }
 #[doc = "Must be one of input_record_ids."]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
-pub struct Shared56SelectionSelectedRecordId(::std::string::String);
-impl ::std::ops::Deref for Shared56SelectionSelectedRecordId {
+pub struct Shared57SelectionSelectedRecordId(::std::string::String);
+impl ::std::ops::Deref for Shared57SelectionSelectedRecordId {
     type Target = ::std::string::String;
     fn deref(&self) -> &::std::string::String {
         &self.0
     }
 }
-impl ::std::convert::From<Shared56SelectionSelectedRecordId> for ::std::string::String {
-    fn from(value: Shared56SelectionSelectedRecordId) -> Self {
+impl ::std::convert::From<Shared57SelectionSelectedRecordId> for ::std::string::String {
+    fn from(value: Shared57SelectionSelectedRecordId) -> Self {
         value.0
     }
 }
-impl ::std::str::FromStr for Shared56SelectionSelectedRecordId {
+impl ::std::str::FromStr for Shared57SelectionSelectedRecordId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value)
     }
 }
-impl ::std::convert::TryFrom<&str> for Shared56SelectionSelectedRecordId {
+impl ::std::convert::TryFrom<&str> for Shared57SelectionSelectedRecordId {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         if value.chars().count() < 1usize {
@@ -5405,7 +5596,7 @@ impl ::std::convert::TryFrom<&str> for Shared56SelectionSelectedRecordId {
         Ok(Self(value.to_string()))
     }
 }
-impl ::std::convert::TryFrom<::std::string::String> for Shared56SelectionSelectedRecordId {
+impl ::std::convert::TryFrom<::std::string::String> for Shared57SelectionSelectedRecordId {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -5413,7 +5604,7 @@ impl ::std::convert::TryFrom<::std::string::String> for Shared56SelectionSelecte
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl<'de> ::serde::Deserialize<'de> for Shared56SelectionSelectedRecordId {
+impl<'de> ::serde::Deserialize<'de> for Shared57SelectionSelectedRecordId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -5424,10 +5615,10 @@ impl<'de> ::serde::Deserialize<'de> for Shared56SelectionSelectedRecordId {
             })
     }
 }
-#[doc = "`Shared57`"]
+#[doc = "`Shared58`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
-pub struct Shared57 {
+pub struct Shared58 {
     #[doc = "Optional recorded-at-time standard cognition (every entry has view = \"recorded_at\"); absent when no standard cognition was recorded — absent is never serialized as an empty array. Raw text/structured/candidate material is not promoted to completed standard cognition by placement alone. Tombstoned Content remains {text: \"\"} only, with no structured or cognition."]
     #[serde(
         default,
@@ -5441,23 +5632,6 @@ pub struct Shared57 {
     #[doc = "Natural-language content; untrusted (§10)."]
     pub text: ::std::string::String,
 }
-impl Shared57 {
-    pub fn builder() -> builder::Shared57 {
-        Default::default()
-    }
-}
-#[doc = "`Shared58`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-#[serde(deny_unknown_fields)]
-pub struct Shared58 {
-    #[doc = "Client-claimed source anchors; may be empty."]
-    pub anchors: ::std::vec::Vec<SourceAnchor>,
-    pub captured_at: Shared2,
-    #[doc = "principal_id; always provider-populated."]
-    pub captured_by: CapturedBy,
-    #[doc = "Client-claimed provenance source context ids; may be empty. Independent of placement."]
-    pub source_context_ids: ::std::vec::Vec<::std::string::String>,
-}
 impl Shared58 {
     pub fn builder() -> builder::Shared58 {
         Default::default()
@@ -5467,63 +5641,17 @@ impl Shared58 {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Shared59 {
-    pub body: ::std::string::String,
-    pub format: Shared59Format,
+    #[doc = "Client-claimed source anchors; may be empty."]
+    pub anchors: ::std::vec::Vec<SourceAnchor>,
+    pub captured_at: Shared2,
+    #[doc = "principal_id; always provider-populated."]
+    pub captured_by: CapturedBy,
+    #[doc = "Client-claimed provenance source context ids; may be empty. Independent of placement."]
+    pub source_context_ids: ::std::vec::Vec<::std::string::String>,
 }
 impl Shared59 {
     pub fn builder() -> builder::Shared59 {
         Default::default()
-    }
-}
-#[doc = "`Shared59Format`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum Shared59Format {
-    #[serde(rename = "markdown")]
-    Markdown,
-    #[serde(rename = "json")]
-    Json,
-}
-impl ::std::fmt::Display for Shared59Format {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::Markdown => f.write_str("markdown"),
-            Self::Json => f.write_str("json"),
-        }
-    }
-}
-impl ::std::str::FromStr for Shared59Format {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "markdown" => Ok(Self::Markdown),
-            "json" => Ok(Self::Json),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared59Format {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared59Format {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 #[doc = "`Shared6`"]
@@ -5543,10 +5671,73 @@ impl Shared6 {
         Default::default()
     }
 }
-#[doc = "Pending candidate awaiting review. consumed_by / content_digest are deliberately absent: a pending candidate cannot carry consumption data."]
+#[doc = "`Shared60`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Shared60 {
+    pub body: ::std::string::String,
+    pub format: Shared60Format,
+}
+impl Shared60 {
+    pub fn builder() -> builder::Shared60 {
+        Default::default()
+    }
+}
+#[doc = "`Shared60Format`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum Shared60Format {
+    #[serde(rename = "markdown")]
+    Markdown,
+    #[serde(rename = "json")]
+    Json,
+}
+impl ::std::fmt::Display for Shared60Format {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Markdown => f.write_str("markdown"),
+            Self::Json => f.write_str("json"),
+        }
+    }
+}
+impl ::std::str::FromStr for Shared60Format {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "markdown" => Ok(Self::Markdown),
+            "json" => Ok(Self::Json),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for Shared60Format {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for Shared60Format {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+#[doc = "Pending candidate awaiting review. consumed_by / content_digest are deliberately absent: a pending candidate cannot carry consumption data."]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Shared61 {
     #[doc = "Provider-assigned."]
     pub candidate_id: CandidateId,
     #[doc = "Immutable admitted placement from memory.capture; the authorization fence for review outcomes."]
@@ -5561,7 +5752,7 @@ pub struct Shared60 {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub occurred_at: ::std::option::Option<Shared2>,
     pub proposed: Proposed,
-    pub provenance: Shared58,
+    pub provenance: Shared59,
     #[doc = "Per-object optimistic-concurrency counter (MEM-R007)."]
     #[serde(deserialize_with = "crate::integers::deserialize_positive_revision")]
     pub revision: ::std::num::NonZeroU64,
@@ -5570,15 +5761,15 @@ pub struct Shared60 {
     pub status: ::std::string::String,
     pub subject_id: SubjectId,
 }
-impl Shared60 {
-    pub fn builder() -> builder::Shared60 {
+impl Shared61 {
+    pub fn builder() -> builder::Shared61 {
         Default::default()
     }
 }
 #[doc = "Consumed audit shell: content scrubbed, outcome and digest retained (§6.7). expires_at is deliberately absent: it applies only to pending candidates."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
-pub struct Shared61 {
+pub struct Shared62 {
     #[doc = "Provider-assigned."]
     pub candidate_id: CandidateId,
     #[doc = "Immutable admitted placement from memory.capture."]
@@ -5593,7 +5784,7 @@ pub struct Shared61 {
     pub occurred_at: ::std::option::Option<Shared2>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub proposed: ::std::option::Option<ConsumedProposed>,
-    pub provenance: Shared58,
+    pub provenance: Shared59,
     #[doc = "Per-object optimistic-concurrency counter (MEM-R007)."]
     #[serde(deserialize_with = "crate::integers::deserialize_positive_revision")]
     pub revision: ::std::num::NonZeroU64,
@@ -5602,15 +5793,15 @@ pub struct Shared61 {
     pub status: ::std::string::String,
     pub subject_id: SubjectId,
 }
-impl Shared61 {
-    pub fn builder() -> builder::Shared61 {
+impl Shared62 {
+    pub fn builder() -> builder::Shared62 {
         Default::default()
     }
 }
 #[doc = "Memory subject identified by a product-chosen stable id, with lifecycle status and context fences (§8.3, MEM-R024). Subjects stay flat: there is no about_subject_ids[]."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
-pub struct Shared62 {
+pub struct Shared63 {
     pub created_at: Shared2,
     #[doc = "Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip."]
     pub extensions: ::std::collections::HashMap<
@@ -5620,57 +5811,57 @@ pub struct Shared62 {
     #[doc = "Currently context-fenced placement IDs (may be empty; MEM-R024)."]
     pub fenced_contexts: ::std::vec::Vec<::std::string::String>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub kind: ::std::option::Option<Shared62Kind>,
+    pub kind: ::std::option::Option<Shared63Kind>,
     #[doc = "Per-object optimistic-concurrency counter (MEM-R007). Bumped by any fence/unfence/archive transition."]
     #[serde(deserialize_with = "crate::integers::deserialize_positive_revision")]
     pub revision: ::std::num::NonZeroU64,
     pub schema_version: Shared1,
-    pub space_id: Shared62SpaceId,
+    pub space_id: Shared63SpaceId,
     #[doc = "archived is terminal decommission; products with reversible archive semantics map them to fence/unfence."]
-    pub status: Shared62Status,
+    pub status: Shared63Status,
     #[doc = "Product-chosen stable opaque ID."]
-    pub subject_id: Shared62SubjectId,
+    pub subject_id: Shared63SubjectId,
 }
-impl Shared62 {
-    pub fn builder() -> builder::Shared62 {
+impl Shared63 {
+    pub fn builder() -> builder::Shared63 {
         Default::default()
     }
 }
 #[doc = "Optional namespaced kind metadata. Absence = kind unspecified. Never a closed enum; never authorization input."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
-pub struct Shared62Kind {
-    pub id: Shared62KindId,
+pub struct Shared63Kind {
+    pub id: Shared63KindId,
     #[doc = "Namespace key in ExtensionMap key form."]
-    pub ns: Shared62KindNs,
+    pub ns: Shared63KindNs,
 }
-impl Shared62Kind {
-    pub fn builder() -> builder::Shared62Kind {
+impl Shared63Kind {
+    pub fn builder() -> builder::Shared63Kind {
         Default::default()
     }
 }
-#[doc = "`Shared62KindId`"]
+#[doc = "`Shared63KindId`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
-pub struct Shared62KindId(::std::string::String);
-impl ::std::ops::Deref for Shared62KindId {
+pub struct Shared63KindId(::std::string::String);
+impl ::std::ops::Deref for Shared63KindId {
     type Target = ::std::string::String;
     fn deref(&self) -> &::std::string::String {
         &self.0
     }
 }
-impl ::std::convert::From<Shared62KindId> for ::std::string::String {
-    fn from(value: Shared62KindId) -> Self {
+impl ::std::convert::From<Shared63KindId> for ::std::string::String {
+    fn from(value: Shared63KindId) -> Self {
         value.0
     }
 }
-impl ::std::str::FromStr for Shared62KindId {
+impl ::std::str::FromStr for Shared63KindId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value)
     }
 }
-impl ::std::convert::TryFrom<&str> for Shared62KindId {
+impl ::std::convert::TryFrom<&str> for Shared63KindId {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         if value.chars().count() < 1usize {
@@ -5679,7 +5870,7 @@ impl ::std::convert::TryFrom<&str> for Shared62KindId {
         Ok(Self(value.to_string()))
     }
 }
-impl ::std::convert::TryFrom<::std::string::String> for Shared62KindId {
+impl ::std::convert::TryFrom<::std::string::String> for Shared63KindId {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -5687,7 +5878,7 @@ impl ::std::convert::TryFrom<::std::string::String> for Shared62KindId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl<'de> ::serde::Deserialize<'de> for Shared62KindId {
+impl<'de> ::serde::Deserialize<'de> for Shared63KindId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -5701,25 +5892,25 @@ impl<'de> ::serde::Deserialize<'de> for Shared62KindId {
 #[doc = "Namespace key in ExtensionMap key form."]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
-pub struct Shared62KindNs(::std::string::String);
-impl ::std::ops::Deref for Shared62KindNs {
+pub struct Shared63KindNs(::std::string::String);
+impl ::std::ops::Deref for Shared63KindNs {
     type Target = ::std::string::String;
     fn deref(&self) -> &::std::string::String {
         &self.0
     }
 }
-impl ::std::convert::From<Shared62KindNs> for ::std::string::String {
-    fn from(value: Shared62KindNs) -> Self {
+impl ::std::convert::From<Shared63KindNs> for ::std::string::String {
+    fn from(value: Shared63KindNs) -> Self {
         value.0
     }
 }
-impl ::std::str::FromStr for Shared62KindNs {
+impl ::std::str::FromStr for Shared63KindNs {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value)
     }
 }
-impl ::std::convert::TryFrom<&str> for Shared62KindNs {
+impl ::std::convert::TryFrom<&str> for Shared63KindNs {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
@@ -5732,7 +5923,7 @@ impl ::std::convert::TryFrom<&str> for Shared62KindNs {
         Ok(Self(value.to_string()))
     }
 }
-impl ::std::convert::TryFrom<::std::string::String> for Shared62KindNs {
+impl ::std::convert::TryFrom<::std::string::String> for Shared63KindNs {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -5740,7 +5931,7 @@ impl ::std::convert::TryFrom<::std::string::String> for Shared62KindNs {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl<'de> ::serde::Deserialize<'de> for Shared62KindNs {
+impl<'de> ::serde::Deserialize<'de> for Shared63KindNs {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -5751,28 +5942,28 @@ impl<'de> ::serde::Deserialize<'de> for Shared62KindNs {
             })
     }
 }
-#[doc = "`Shared62SpaceId`"]
+#[doc = "`Shared63SpaceId`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
-pub struct Shared62SpaceId(::std::string::String);
-impl ::std::ops::Deref for Shared62SpaceId {
+pub struct Shared63SpaceId(::std::string::String);
+impl ::std::ops::Deref for Shared63SpaceId {
     type Target = ::std::string::String;
     fn deref(&self) -> &::std::string::String {
         &self.0
     }
 }
-impl ::std::convert::From<Shared62SpaceId> for ::std::string::String {
-    fn from(value: Shared62SpaceId) -> Self {
+impl ::std::convert::From<Shared63SpaceId> for ::std::string::String {
+    fn from(value: Shared63SpaceId) -> Self {
         value.0
     }
 }
-impl ::std::str::FromStr for Shared62SpaceId {
+impl ::std::str::FromStr for Shared63SpaceId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value)
     }
 }
-impl ::std::convert::TryFrom<&str> for Shared62SpaceId {
+impl ::std::convert::TryFrom<&str> for Shared63SpaceId {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         if value.chars().count() < 1usize {
@@ -5781,7 +5972,7 @@ impl ::std::convert::TryFrom<&str> for Shared62SpaceId {
         Ok(Self(value.to_string()))
     }
 }
-impl ::std::convert::TryFrom<::std::string::String> for Shared62SpaceId {
+impl ::std::convert::TryFrom<::std::string::String> for Shared63SpaceId {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -5789,7 +5980,7 @@ impl ::std::convert::TryFrom<::std::string::String> for Shared62SpaceId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl<'de> ::serde::Deserialize<'de> for Shared62SpaceId {
+impl<'de> ::serde::Deserialize<'de> for Shared63SpaceId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -5813,7 +6004,7 @@ impl<'de> ::serde::Deserialize<'de> for Shared62SpaceId {
     PartialEq,
     PartialOrd,
 )]
-pub enum Shared62Status {
+pub enum Shared63Status {
     #[serde(rename = "active")]
     Active,
     #[serde(rename = "fenced")]
@@ -5821,7 +6012,7 @@ pub enum Shared62Status {
     #[serde(rename = "archived")]
     Archived,
 }
-impl ::std::fmt::Display for Shared62Status {
+impl ::std::fmt::Display for Shared63Status {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
             Self::Active => f.write_str("active"),
@@ -5830,7 +6021,7 @@ impl ::std::fmt::Display for Shared62Status {
         }
     }
 }
-impl ::std::str::FromStr for Shared62Status {
+impl ::std::str::FromStr for Shared63Status {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
@@ -5841,13 +6032,13 @@ impl ::std::str::FromStr for Shared62Status {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for Shared62Status {
+impl ::std::convert::TryFrom<&str> for Shared63Status {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
     }
 }
-impl ::std::convert::TryFrom<::std::string::String> for Shared62Status {
+impl ::std::convert::TryFrom<::std::string::String> for Shared63Status {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -5858,25 +6049,25 @@ impl ::std::convert::TryFrom<::std::string::String> for Shared62Status {
 #[doc = "Product-chosen stable opaque ID."]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
-pub struct Shared62SubjectId(::std::string::String);
-impl ::std::ops::Deref for Shared62SubjectId {
+pub struct Shared63SubjectId(::std::string::String);
+impl ::std::ops::Deref for Shared63SubjectId {
     type Target = ::std::string::String;
     fn deref(&self) -> &::std::string::String {
         &self.0
     }
 }
-impl ::std::convert::From<Shared62SubjectId> for ::std::string::String {
-    fn from(value: Shared62SubjectId) -> Self {
+impl ::std::convert::From<Shared63SubjectId> for ::std::string::String {
+    fn from(value: Shared63SubjectId) -> Self {
         value.0
     }
 }
-impl ::std::str::FromStr for Shared62SubjectId {
+impl ::std::str::FromStr for Shared63SubjectId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value)
     }
 }
-impl ::std::convert::TryFrom<&str> for Shared62SubjectId {
+impl ::std::convert::TryFrom<&str> for Shared63SubjectId {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         if value.chars().count() < 1usize {
@@ -5885,7 +6076,7 @@ impl ::std::convert::TryFrom<&str> for Shared62SubjectId {
         Ok(Self(value.to_string()))
     }
 }
-impl ::std::convert::TryFrom<::std::string::String> for Shared62SubjectId {
+impl ::std::convert::TryFrom<::std::string::String> for Shared63SubjectId {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -5893,7 +6084,7 @@ impl ::std::convert::TryFrom<::std::string::String> for Shared62SubjectId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl<'de> ::serde::Deserialize<'de> for Shared62SubjectId {
+impl<'de> ::serde::Deserialize<'de> for Shared63SubjectId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -5907,16 +6098,16 @@ impl<'de> ::serde::Deserialize<'de> for Shared62SubjectId {
 #[doc = "Durable memory record: untrusted content, write placement outside the content, and provenance independent of placement (§6.6). Defines the shared Content / PlacementScope / Provenance shapes reused by MemoryCandidate. Expressed as closed live/tombstoned variants because draft-07 conditionals (if/then/else) are not derivable by the codegen toolchain; the variant shapes encode the §6.6 conditional requirements exactly (context_id iff visibility = context; a tombstoned record carries empty text and no structured value, MEM-R014)."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(untagged)]
-pub enum Shared63 {
+pub enum Shared64 {
     Shared3(Shared3),
     Shared4(Shared4),
 }
-impl ::std::convert::From<Shared3> for Shared63 {
+impl ::std::convert::From<Shared3> for Shared64 {
     fn from(value: Shared3) -> Self {
         Self::Shared3(value)
     }
 }
-impl ::std::convert::From<Shared4> for Shared63 {
+impl ::std::convert::From<Shared4> for Shared64 {
     fn from(value: Shared4) -> Self {
         Self::Shared4(value)
     }
@@ -5924,417 +6115,50 @@ impl ::std::convert::From<Shared4> for Shared63 {
 #[doc = "Trusted, author-maintained subject document, unique per (space, subject, profile_kind) (§6.8). Defines the shared Document shape reused by Reflection."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
-pub struct Shared64 {
+pub struct Shared65 {
     pub created_at: Shared2,
     #[doc = "Trusted author-maintained content (§10)."]
-    pub document: Shared59,
+    pub document: Shared60,
     pub extensions: Shared0,
     #[doc = "Open vocabulary of authored content kinds. Core (documented, not enforced): personality, preferences (§4.2)."]
-    pub profile_kind: Shared64ProfileKind,
+    pub profile_kind: Shared65ProfileKind,
     #[doc = "Per-object optimistic-concurrency counter (MEM-R007)."]
     #[serde(deserialize_with = "crate::integers::deserialize_positive_revision")]
     pub revision: ::std::num::NonZeroU64,
     pub schema_version: Shared1,
-    pub space_id: Shared64SpaceId,
-    pub subject_id: Shared64SubjectId,
+    pub space_id: Shared65SpaceId,
+    pub subject_id: Shared65SubjectId,
     pub updated_at: Shared2,
     #[doc = "principal_id; provider-populated from the authenticated context."]
-    pub updated_by: Shared64UpdatedBy,
-}
-impl Shared64 {
-    pub fn builder() -> builder::Shared64 {
-        Default::default()
-    }
-}
-#[doc = "Open vocabulary of authored content kinds. Core (documented, not enforced): personality, preferences (§4.2)."]
-#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(transparent)]
-pub struct Shared64ProfileKind(::std::string::String);
-impl ::std::ops::Deref for Shared64ProfileKind {
-    type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
-        &self.0
-    }
-}
-impl ::std::convert::From<Shared64ProfileKind> for ::std::string::String {
-    fn from(value: Shared64ProfileKind) -> Self {
-        value.0
-    }
-}
-impl ::std::str::FromStr for Shared64ProfileKind {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared64ProfileKind {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() < 1usize {
-            return Err("shorter than 1 characters".into());
-        }
-        Ok(Self(value.to_string()))
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared64ProfileKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value.as_str())
-    }
-}
-impl<'de> ::serde::Deserialize<'de> for Shared64ProfileKind {
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
-            .map_err(|e: self::error::ConversionError| {
-                <D::Error as ::serde::de::Error>::custom(e.to_string())
-            })
-    }
-}
-#[doc = "`Shared64SpaceId`"]
-#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(transparent)]
-pub struct Shared64SpaceId(::std::string::String);
-impl ::std::ops::Deref for Shared64SpaceId {
-    type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
-        &self.0
-    }
-}
-impl ::std::convert::From<Shared64SpaceId> for ::std::string::String {
-    fn from(value: Shared64SpaceId) -> Self {
-        value.0
-    }
-}
-impl ::std::str::FromStr for Shared64SpaceId {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared64SpaceId {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() < 1usize {
-            return Err("shorter than 1 characters".into());
-        }
-        Ok(Self(value.to_string()))
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared64SpaceId {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value.as_str())
-    }
-}
-impl<'de> ::serde::Deserialize<'de> for Shared64SpaceId {
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
-            .map_err(|e: self::error::ConversionError| {
-                <D::Error as ::serde::de::Error>::custom(e.to_string())
-            })
-    }
-}
-#[doc = "`Shared64SubjectId`"]
-#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(transparent)]
-pub struct Shared64SubjectId(::std::string::String);
-impl ::std::ops::Deref for Shared64SubjectId {
-    type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
-        &self.0
-    }
-}
-impl ::std::convert::From<Shared64SubjectId> for ::std::string::String {
-    fn from(value: Shared64SubjectId) -> Self {
-        value.0
-    }
-}
-impl ::std::str::FromStr for Shared64SubjectId {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared64SubjectId {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() < 1usize {
-            return Err("shorter than 1 characters".into());
-        }
-        Ok(Self(value.to_string()))
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared64SubjectId {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value.as_str())
-    }
-}
-impl<'de> ::serde::Deserialize<'de> for Shared64SubjectId {
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
-            .map_err(|e: self::error::ConversionError| {
-                <D::Error as ::serde::de::Error>::custom(e.to_string())
-            })
-    }
-}
-#[doc = "principal_id; provider-populated from the authenticated context."]
-#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(transparent)]
-pub struct Shared64UpdatedBy(::std::string::String);
-impl ::std::ops::Deref for Shared64UpdatedBy {
-    type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
-        &self.0
-    }
-}
-impl ::std::convert::From<Shared64UpdatedBy> for ::std::string::String {
-    fn from(value: Shared64UpdatedBy) -> Self {
-        value.0
-    }
-}
-impl ::std::str::FromStr for Shared64UpdatedBy {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared64UpdatedBy {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() < 1usize {
-            return Err("shorter than 1 characters".into());
-        }
-        Ok(Self(value.to_string()))
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared64UpdatedBy {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value.as_str())
-    }
-}
-impl<'de> ::serde::Deserialize<'de> for Shared64UpdatedBy {
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
-            .map_err(|e: self::error::ConversionError| {
-                <D::Error as ::serde::de::Error>::custom(e.to_string())
-            })
-    }
-}
-#[doc = "Derived subject text pinned to an exact authorized basis under the spoke-memory-reflection capability (§6.9, MEM-R013). Reflections referencing any tombstoned record are excluded from list and export."]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-#[serde(deny_unknown_fields)]
-pub struct Shared65 {
-    pub basis: Shared65Basis,
-    #[doc = "Derived content; trusted only as to its pinned basis and generator."]
-    pub body: Shared59,
-    #[doc = "Pinned cognition filter; absent = none. Included in the ReflectionBasis digest object (state_digest changes when it or the source set changes); composes with selection and provenance filter by AND."]
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub cognition_filter: ::std::option::Option<Shared54>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub cost: ::std::option::Option<Shared65Cost>,
-    pub created_at: Shared2,
-    pub extensions: Shared0,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub filter: ::std::option::Option<ProvenanceFilter>,
-    pub generator: Shared65Generator,
-    #[doc = "Provider-assigned."]
-    pub reflection_id: Shared65ReflectionId,
-    #[doc = "Per-object optimistic-concurrency counter (MEM-R007)."]
-    #[serde(deserialize_with = "crate::integers::deserialize_positive_revision")]
-    pub revision: ::std::num::NonZeroU64,
-    pub schema_version: Shared1,
-    #[doc = "Pinned placement selection used for generation."]
-    pub selection: ReadSelection,
-    pub space_id: Shared65SpaceId,
-    #[doc = "Authoritative value is computed at read time (§7.26); the stored flag is a write-time cache. True iff the current authorized basis differs from the pinned basis."]
-    pub stale: bool,
-    pub subject_id: Shared65SubjectId,
+    pub updated_by: Shared65UpdatedBy,
 }
 impl Shared65 {
     pub fn builder() -> builder::Shared65 {
         Default::default()
     }
 }
-#[doc = "Pins the exact inputs and coverage of this reflection."]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-#[serde(deny_unknown_fields)]
-pub struct Shared65Basis {
-    #[doc = "Map of profile_kind to the profile revision pinned at generation."]
-    pub profile_revisions:
-        ::std::collections::HashMap<::std::string::String, ::std::num::NonZeroU64>,
-    pub record_count: u64,
-    #[doc = "64 hex over the authorized source record ID + revision set."]
-    pub source_set_digest: Shared65BasisSourceSetDigest,
-    #[doc = "64 hex digest over the basis and generator policy (§7.25)."]
-    pub state_digest: Shared65BasisStateDigest,
-}
-impl Shared65Basis {
-    pub fn builder() -> builder::Shared65Basis {
-        Default::default()
-    }
-}
-#[doc = "64 hex over the authorized source record ID + revision set."]
+#[doc = "Open vocabulary of authored content kinds. Core (documented, not enforced): personality, preferences (§4.2)."]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
-pub struct Shared65BasisSourceSetDigest(::std::string::String);
-impl ::std::ops::Deref for Shared65BasisSourceSetDigest {
+pub struct Shared65ProfileKind(::std::string::String);
+impl ::std::ops::Deref for Shared65ProfileKind {
     type Target = ::std::string::String;
     fn deref(&self) -> &::std::string::String {
         &self.0
     }
 }
-impl ::std::convert::From<Shared65BasisSourceSetDigest> for ::std::string::String {
-    fn from(value: Shared65BasisSourceSetDigest) -> Self {
+impl ::std::convert::From<Shared65ProfileKind> for ::std::string::String {
+    fn from(value: Shared65ProfileKind) -> Self {
         value.0
     }
 }
-impl ::std::str::FromStr for Shared65BasisSourceSetDigest {
+impl ::std::str::FromStr for Shared65ProfileKind {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value)
     }
 }
-impl ::std::convert::TryFrom<&str> for Shared65BasisSourceSetDigest {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
-            ::std::sync::LazyLock::new(|| {
-                ::regress::Regex::with_flags("^[0-9a-f]{64}$", "u").unwrap()
-            });
-        if PATTERN.find(value).is_none() {
-            return Err("doesn't match pattern \"^[0-9a-f]{64}$\"".into());
-        }
-        Ok(Self(value.to_string()))
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared65BasisSourceSetDigest {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value.as_str())
-    }
-}
-impl<'de> ::serde::Deserialize<'de> for Shared65BasisSourceSetDigest {
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
-            .map_err(|e: self::error::ConversionError| {
-                <D::Error as ::serde::de::Error>::custom(e.to_string())
-            })
-    }
-}
-#[doc = "64 hex digest over the basis and generator policy (§7.25)."]
-#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(transparent)]
-pub struct Shared65BasisStateDigest(::std::string::String);
-impl ::std::ops::Deref for Shared65BasisStateDigest {
-    type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
-        &self.0
-    }
-}
-impl ::std::convert::From<Shared65BasisStateDigest> for ::std::string::String {
-    fn from(value: Shared65BasisStateDigest) -> Self {
-        value.0
-    }
-}
-impl ::std::str::FromStr for Shared65BasisStateDigest {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared65BasisStateDigest {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
-            ::std::sync::LazyLock::new(|| {
-                ::regress::Regex::with_flags("^[0-9a-f]{64}$", "u").unwrap()
-            });
-        if PATTERN.find(value).is_none() {
-            return Err("doesn't match pattern \"^[0-9a-f]{64}$\"".into());
-        }
-        Ok(Self(value.to_string()))
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared65BasisStateDigest {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value.as_str())
-    }
-}
-impl<'de> ::serde::Deserialize<'de> for Shared65BasisStateDigest {
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
-            .map_err(|e: self::error::ConversionError| {
-                <D::Error as ::serde::de::Error>::custom(e.to_string())
-            })
-    }
-}
-#[doc = "Content-free cost fact; survives failed generation without exposing input text (§14.3)."]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-#[serde(deny_unknown_fields)]
-pub struct Shared65Cost {
-    pub unit_kind: Shared65CostUnitKind,
-    pub units: f64,
-}
-impl Shared65Cost {
-    pub fn builder() -> builder::Shared65Cost {
-        Default::default()
-    }
-}
-#[doc = "`Shared65CostUnitKind`"]
-#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(transparent)]
-pub struct Shared65CostUnitKind(::std::string::String);
-impl ::std::ops::Deref for Shared65CostUnitKind {
-    type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
-        &self.0
-    }
-}
-impl ::std::convert::From<Shared65CostUnitKind> for ::std::string::String {
-    fn from(value: Shared65CostUnitKind) -> Self {
-        value.0
-    }
-}
-impl ::std::str::FromStr for Shared65CostUnitKind {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared65CostUnitKind {
+impl ::std::convert::TryFrom<&str> for Shared65ProfileKind {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         if value.chars().count() < 1usize {
@@ -6343,7 +6167,7 @@ impl ::std::convert::TryFrom<&str> for Shared65CostUnitKind {
         Ok(Self(value.to_string()))
     }
 }
-impl ::std::convert::TryFrom<::std::string::String> for Shared65CostUnitKind {
+impl ::std::convert::TryFrom<::std::string::String> for Shared65ProfileKind {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -6351,118 +6175,7 @@ impl ::std::convert::TryFrom<::std::string::String> for Shared65CostUnitKind {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl<'de> ::serde::Deserialize<'de> for Shared65CostUnitKind {
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
-            .map_err(|e: self::error::ConversionError| {
-                <D::Error as ::serde::de::Error>::custom(e.to_string())
-            })
-    }
-}
-#[doc = "`Shared65Generator`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-#[serde(deny_unknown_fields)]
-pub struct Shared65Generator {
-    pub engine_policy_version: Shared65GeneratorEnginePolicyVersion,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
-    pub model: ::std::option::Option<::std::string::String>,
-}
-impl Shared65Generator {
-    pub fn builder() -> builder::Shared65Generator {
-        Default::default()
-    }
-}
-#[doc = "`Shared65GeneratorEnginePolicyVersion`"]
-#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(transparent)]
-pub struct Shared65GeneratorEnginePolicyVersion(::std::string::String);
-impl ::std::ops::Deref for Shared65GeneratorEnginePolicyVersion {
-    type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
-        &self.0
-    }
-}
-impl ::std::convert::From<Shared65GeneratorEnginePolicyVersion> for ::std::string::String {
-    fn from(value: Shared65GeneratorEnginePolicyVersion) -> Self {
-        value.0
-    }
-}
-impl ::std::str::FromStr for Shared65GeneratorEnginePolicyVersion {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared65GeneratorEnginePolicyVersion {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() < 1usize {
-            return Err("shorter than 1 characters".into());
-        }
-        Ok(Self(value.to_string()))
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared65GeneratorEnginePolicyVersion {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value.as_str())
-    }
-}
-impl<'de> ::serde::Deserialize<'de> for Shared65GeneratorEnginePolicyVersion {
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
-            .map_err(|e: self::error::ConversionError| {
-                <D::Error as ::serde::de::Error>::custom(e.to_string())
-            })
-    }
-}
-#[doc = "Provider-assigned."]
-#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(transparent)]
-pub struct Shared65ReflectionId(::std::string::String);
-impl ::std::ops::Deref for Shared65ReflectionId {
-    type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
-        &self.0
-    }
-}
-impl ::std::convert::From<Shared65ReflectionId> for ::std::string::String {
-    fn from(value: Shared65ReflectionId) -> Self {
-        value.0
-    }
-}
-impl ::std::str::FromStr for Shared65ReflectionId {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
-impl ::std::convert::TryFrom<&str> for Shared65ReflectionId {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() < 1usize {
-            return Err("shorter than 1 characters".into());
-        }
-        Ok(Self(value.to_string()))
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Shared65ReflectionId {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value.as_str())
-    }
-}
-impl<'de> ::serde::Deserialize<'de> for Shared65ReflectionId {
+impl<'de> ::serde::Deserialize<'de> for Shared65ProfileKind {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -6571,27 +6284,505 @@ impl<'de> ::serde::Deserialize<'de> for Shared65SubjectId {
             })
     }
 }
+#[doc = "principal_id; provider-populated from the authenticated context."]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct Shared65UpdatedBy(::std::string::String);
+impl ::std::ops::Deref for Shared65UpdatedBy {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<Shared65UpdatedBy> for ::std::string::String {
+    fn from(value: Shared65UpdatedBy) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for Shared65UpdatedBy {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for Shared65UpdatedBy {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for Shared65UpdatedBy {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for Shared65UpdatedBy {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "Derived subject text pinned to an exact authorized basis under the spoke-memory-reflection capability (§6.9, MEM-R013). Reflections referencing any tombstoned record are excluded from list and export."]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Shared66 {
+    pub basis: Shared66Basis,
+    #[doc = "Derived content; trusted only as to its pinned basis and generator."]
+    pub body: Shared60,
+    #[doc = "Pinned cognition filter; absent = none. Included in the ReflectionBasis digest object (state_digest changes when it or the source set changes); composes with selection and provenance filter by AND."]
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub cognition_filter: ::std::option::Option<Shared55>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub cost: ::std::option::Option<Shared66Cost>,
+    pub created_at: Shared2,
+    pub extensions: Shared0,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub filter: ::std::option::Option<ProvenanceFilter>,
+    pub generator: Shared66Generator,
+    #[doc = "Provider-assigned."]
+    pub reflection_id: Shared66ReflectionId,
+    #[doc = "Per-object optimistic-concurrency counter (MEM-R007)."]
+    #[serde(deserialize_with = "crate::integers::deserialize_positive_revision")]
+    pub revision: ::std::num::NonZeroU64,
+    pub schema_version: Shared1,
+    #[doc = "Pinned placement selection used for generation."]
+    pub selection: ReadSelection,
+    pub space_id: Shared66SpaceId,
+    #[doc = "Authoritative value is computed at read time (§7.26); the stored flag is a write-time cache. True iff the current authorized basis differs from the pinned basis."]
+    pub stale: bool,
+    pub subject_id: Shared66SubjectId,
+}
+impl Shared66 {
+    pub fn builder() -> builder::Shared66 {
+        Default::default()
+    }
+}
+#[doc = "Pins the exact inputs and coverage of this reflection."]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Shared66Basis {
+    #[doc = "Map of profile_kind to the profile revision pinned at generation."]
+    pub profile_revisions:
+        ::std::collections::HashMap<::std::string::String, ::std::num::NonZeroU64>,
+    pub record_count: u64,
+    #[doc = "64 hex over the authorized source record ID + revision set."]
+    pub source_set_digest: Shared66BasisSourceSetDigest,
+    #[doc = "64 hex digest over the basis and generator policy (§7.25)."]
+    pub state_digest: Shared66BasisStateDigest,
+}
+impl Shared66Basis {
+    pub fn builder() -> builder::Shared66Basis {
+        Default::default()
+    }
+}
+#[doc = "64 hex over the authorized source record ID + revision set."]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct Shared66BasisSourceSetDigest(::std::string::String);
+impl ::std::ops::Deref for Shared66BasisSourceSetDigest {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<Shared66BasisSourceSetDigest> for ::std::string::String {
+    fn from(value: Shared66BasisSourceSetDigest) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for Shared66BasisSourceSetDigest {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for Shared66BasisSourceSetDigest {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[0-9a-f]{64}$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[0-9a-f]{64}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for Shared66BasisSourceSetDigest {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for Shared66BasisSourceSetDigest {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "64 hex digest over the basis and generator policy (§7.25)."]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct Shared66BasisStateDigest(::std::string::String);
+impl ::std::ops::Deref for Shared66BasisStateDigest {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<Shared66BasisStateDigest> for ::std::string::String {
+    fn from(value: Shared66BasisStateDigest) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for Shared66BasisStateDigest {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for Shared66BasisStateDigest {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[0-9a-f]{64}$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[0-9a-f]{64}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for Shared66BasisStateDigest {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for Shared66BasisStateDigest {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "Content-free cost fact; survives failed generation without exposing input text (§14.3)."]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Shared66Cost {
+    pub unit_kind: Shared66CostUnitKind,
+    pub units: f64,
+}
+impl Shared66Cost {
+    pub fn builder() -> builder::Shared66Cost {
+        Default::default()
+    }
+}
+#[doc = "`Shared66CostUnitKind`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct Shared66CostUnitKind(::std::string::String);
+impl ::std::ops::Deref for Shared66CostUnitKind {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<Shared66CostUnitKind> for ::std::string::String {
+    fn from(value: Shared66CostUnitKind) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for Shared66CostUnitKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for Shared66CostUnitKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for Shared66CostUnitKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for Shared66CostUnitKind {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`Shared66Generator`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Shared66Generator {
+    pub engine_policy_version: Shared66GeneratorEnginePolicyVersion,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub model: ::std::option::Option<::std::string::String>,
+}
+impl Shared66Generator {
+    pub fn builder() -> builder::Shared66Generator {
+        Default::default()
+    }
+}
+#[doc = "`Shared66GeneratorEnginePolicyVersion`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct Shared66GeneratorEnginePolicyVersion(::std::string::String);
+impl ::std::ops::Deref for Shared66GeneratorEnginePolicyVersion {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<Shared66GeneratorEnginePolicyVersion> for ::std::string::String {
+    fn from(value: Shared66GeneratorEnginePolicyVersion) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for Shared66GeneratorEnginePolicyVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for Shared66GeneratorEnginePolicyVersion {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for Shared66GeneratorEnginePolicyVersion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for Shared66GeneratorEnginePolicyVersion {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "Provider-assigned."]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct Shared66ReflectionId(::std::string::String);
+impl ::std::ops::Deref for Shared66ReflectionId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<Shared66ReflectionId> for ::std::string::String {
+    fn from(value: Shared66ReflectionId) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for Shared66ReflectionId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for Shared66ReflectionId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for Shared66ReflectionId {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for Shared66ReflectionId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`Shared66SpaceId`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct Shared66SpaceId(::std::string::String);
+impl ::std::ops::Deref for Shared66SpaceId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<Shared66SpaceId> for ::std::string::String {
+    fn from(value: Shared66SpaceId) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for Shared66SpaceId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for Shared66SpaceId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for Shared66SpaceId {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for Shared66SpaceId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`Shared66SubjectId`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct Shared66SubjectId(::std::string::String);
+impl ::std::ops::Deref for Shared66SubjectId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<Shared66SubjectId> for ::std::string::String {
+    fn from(value: Shared66SubjectId) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for Shared66SubjectId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for Shared66SubjectId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for Shared66SubjectId {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for Shared66SubjectId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
 #[doc = "Pending review outcome from memory.capture, carrying the immutable admitted placement and advisory classification (§6.7). Expressed as closed pending/consumed variants because draft-07 conditionals (if/then/else) are not derivable by the codegen toolchain; the variant shapes encode the §6.7 lifecycle exactly: consumption scrubs the proposed content (kept only as content_digest) and keeps an audit shell (MEM-R025)."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(untagged)]
-pub enum Shared66 {
-    Shared60(Shared60),
+pub enum Shared67 {
     Shared61(Shared61),
+    Shared62(Shared62),
 }
-impl ::std::convert::From<Shared60> for Shared66 {
-    fn from(value: Shared60) -> Self {
-        Self::Shared60(value)
-    }
-}
-impl ::std::convert::From<Shared61> for Shared66 {
+impl ::std::convert::From<Shared61> for Shared67 {
     fn from(value: Shared61) -> Self {
         Self::Shared61(value)
     }
 }
-#[doc = "`Shared67`"]
+impl ::std::convert::From<Shared62> for Shared67 {
+    fn from(value: Shared62) -> Self {
+        Self::Shared62(value)
+    }
+}
+#[doc = "`Shared68`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
-pub struct Shared67 {
+pub struct Shared68 {
     pub created_at: Shared2,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub idempotency_key: ::std::option::Option<IdempotencyKey>,
@@ -6602,15 +6793,15 @@ pub struct Shared67 {
     pub requester_principal_ref: RequesterPrincipalRef,
     pub status: Status,
 }
-impl Shared67 {
-    pub fn builder() -> builder::Shared67 {
+impl Shared68 {
+    pub fn builder() -> builder::Shared68 {
         Default::default()
     }
 }
-#[doc = "`Shared68`"]
+#[doc = "`Shared69`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
-pub struct Shared68 {
+pub struct Shared69 {
     pub capabilities: ::std::vec::Vec<::std::string::String>,
     #[serde(
         default,
@@ -6628,8 +6819,8 @@ pub struct Shared68 {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub subject_id: ::std::option::Option<SubjectId>,
 }
-impl Shared68 {
-    pub fn builder() -> builder::Shared68 {
+impl Shared69 {
+    pub fn builder() -> builder::Shared69 {
         Default::default()
     }
 }
@@ -7570,7 +7761,7 @@ pub struct TailChunk {
         deserialize_with = "deserialize_presence_sensitive_array",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
-    pub candidates: ::std::option::Option<::std::vec::Vec<Shared66>>,
+    pub candidates: ::std::option::Option<::std::vec::Vec<Shared67>>,
     pub chunk_count: ::std::num::NonZeroU64,
     #[doc = "SHA-256 over the JCS canonicalization of this chunk object minus chunk_digest."]
     pub chunk_digest: ChunkDigest,
@@ -7582,37 +7773,37 @@ pub struct TailChunk {
         deserialize_with = "deserialize_presence_sensitive_array",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
-    pub grants: ::std::option::Option<::std::vec::Vec<Shared68>>,
+    pub grants: ::std::option::Option<::std::vec::Vec<Shared69>>,
     #[serde(
         default,
         deserialize_with = "deserialize_presence_sensitive_array",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
-    pub profiles: ::std::option::Option<::std::vec::Vec<Shared64>>,
+    pub profiles: ::std::option::Option<::std::vec::Vec<Shared65>>,
     #[serde(
         default,
         deserialize_with = "deserialize_presence_sensitive_array",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
-    pub receipt_summaries: ::std::option::Option<::std::vec::Vec<Shared67>>,
+    pub receipt_summaries: ::std::option::Option<::std::vec::Vec<Shared68>>,
     #[serde(
         default,
         deserialize_with = "deserialize_presence_sensitive_array",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
-    pub records: ::std::option::Option<::std::vec::Vec<Shared63>>,
+    pub records: ::std::option::Option<::std::vec::Vec<Shared64>>,
     #[serde(
         default,
         deserialize_with = "deserialize_presence_sensitive_array",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
-    pub reflections: ::std::option::Option<::std::vec::Vec<Shared65>>,
+    pub reflections: ::std::option::Option<::std::vec::Vec<Shared66>>,
     #[serde(
         default,
         deserialize_with = "deserialize_presence_sensitive_array",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
-    pub subjects: ::std::option::Option<::std::vec::Vec<Shared62>>,
+    pub subjects: ::std::option::Option<::std::vec::Vec<Shared63>>,
 }
 impl TailChunk {
     pub fn builder() -> builder::TailChunk {
@@ -8522,7 +8713,7 @@ pub mod builder {
     #[derive(Clone, Debug)]
     pub struct ProfileDocument {
         created_at: ::std::result::Result<super::Shared2, ::std::string::String>,
-        document: ::std::result::Result<super::Shared59, ::std::string::String>,
+        document: ::std::result::Result<super::Shared60, ::std::string::String>,
         extensions: ::std::result::Result<super::Shared0, ::std::string::String>,
         profile_kind:
             ::std::result::Result<super::ProfileDocumentProfileKind, ::std::string::String>,
@@ -8562,7 +8753,7 @@ pub mod builder {
         }
         pub fn document<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared59>,
+            T: ::std::convert::TryInto<super::Shared60>,
             T::Error: ::std::fmt::Display,
         {
             self.document = value
@@ -8688,7 +8879,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct Proposed {
-        content: ::std::result::Result<super::Shared57, ::std::string::String>,
+        content: ::std::result::Result<super::Shared58, ::std::string::String>,
         kind: ::std::result::Result<super::Kind, ::std::string::String>,
     }
     impl ::std::default::Default for Proposed {
@@ -8702,7 +8893,7 @@ pub mod builder {
     impl Proposed {
         pub fn content<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared57>,
+            T: ::std::convert::TryInto<super::Shared58>,
             T::Error: ::std::fmt::Display,
         {
             self.content = value
@@ -8966,9 +9157,9 @@ pub mod builder {
     #[derive(Clone, Debug)]
     pub struct Reflection {
         basis: ::std::result::Result<super::ReflectionBasis, ::std::string::String>,
-        body: ::std::result::Result<super::Shared59, ::std::string::String>,
+        body: ::std::result::Result<super::Shared60, ::std::string::String>,
         cognition_filter:
-            ::std::result::Result<::std::option::Option<super::Shared54>, ::std::string::String>,
+            ::std::result::Result<::std::option::Option<super::Shared55>, ::std::string::String>,
         cost: ::std::result::Result<
             ::std::option::Option<super::ReflectionCost>,
             ::std::string::String,
@@ -9022,7 +9213,7 @@ pub mod builder {
         }
         pub fn body<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared59>,
+            T: ::std::convert::TryInto<super::Shared60>,
             T::Error: ::std::fmt::Display,
         {
             self.body = value
@@ -9032,7 +9223,7 @@ pub mod builder {
         }
         pub fn cognition_filter<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::option::Option<super::Shared54>>,
+            T: ::std::convert::TryInto<::std::option::Option<super::Shared55>>,
             T::Error: ::std::fmt::Display,
         {
             self.cognition_filter = value
@@ -10309,7 +10500,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct Shared3 {
-        content: ::std::result::Result<super::Shared57, ::std::string::String>,
+        content: ::std::result::Result<super::Shared58, ::std::string::String>,
         created_at: ::std::result::Result<super::Shared2, ::std::string::String>,
         extensions: ::std::result::Result<super::Shared0, ::std::string::String>,
         import_ref:
@@ -10317,7 +10508,7 @@ pub mod builder {
         kind: ::std::result::Result<super::Kind, ::std::string::String>,
         occurred_at:
             ::std::result::Result<::std::option::Option<super::Shared2>, ::std::string::String>,
-        provenance: ::std::result::Result<super::Shared58, ::std::string::String>,
+        provenance: ::std::result::Result<super::Shared59, ::std::string::String>,
         record_id: ::std::result::Result<super::RecordId, ::std::string::String>,
         revision: ::std::result::Result<::std::num::NonZeroU64, ::std::string::String>,
         schema_version: ::std::result::Result<super::Shared1, ::std::string::String>,
@@ -10349,7 +10540,7 @@ pub mod builder {
     impl Shared3 {
         pub fn content<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared57>,
+            T: ::std::convert::TryInto<super::Shared58>,
             T::Error: ::std::fmt::Display,
         {
             self.content = value
@@ -10409,7 +10600,7 @@ pub mod builder {
         }
         pub fn provenance<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared58>,
+            T: ::std::convert::TryInto<super::Shared59>,
             T::Error: ::std::fmt::Display,
         {
             self.provenance = value
@@ -10984,8 +11175,20 @@ pub mod builder {
             ::std::result::Result<::std::option::Option<super::Shared34>, ::std::string::String>,
         source:
             ::std::result::Result<::std::option::Option<super::Shared16>, ::std::string::String>,
+        supersedes_record_id: ::std::result::Result<
+            ::std::option::Option<super::Shared40SupersedesRecordId>,
+            ::std::string::String,
+        >,
         target: ::std::result::Result<super::Shared27, ::std::string::String>,
         truth: ::std::result::Result<::std::option::Option<super::Shared32>, ::std::string::String>,
+        valid_from: ::std::result::Result<
+            ::std::option::Option<crate::timestamp::CognitionTimestamp>,
+            ::std::string::String,
+        >,
+        valid_until: ::std::result::Result<
+            ::std::option::Option<crate::timestamp::CognitionTimestamp>,
+            ::std::string::String,
+        >,
         view: ::std::result::Result<super::Shared28, ::std::string::String>,
     }
     impl ::std::default::Default for Shared40 {
@@ -11010,8 +11213,11 @@ pub mod builder {
                 record_id: Err("no value supplied for record_id".to_string()),
                 representation: Ok(Default::default()),
                 source: Ok(Default::default()),
+                supersedes_record_id: Ok(Default::default()),
                 target: Err("no value supplied for target".to_string()),
                 truth: Ok(Default::default()),
+                valid_from: Ok(Default::default()),
+                valid_until: Ok(Default::default()),
                 view: Err("no value supplied for view".to_string()),
             }
         }
@@ -11207,6 +11413,16 @@ pub mod builder {
                 .map_err(|e| format!("error converting supplied value for source: {e}"));
             self
         }
+        pub fn supersedes_record_id<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::option::Option<super::Shared40SupersedesRecordId>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.supersedes_record_id = value.try_into().map_err(|e| {
+                format!("error converting supplied value for supersedes_record_id: {e}")
+            });
+            self
+        }
         pub fn target<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<super::Shared27>,
@@ -11225,6 +11441,26 @@ pub mod builder {
             self.truth = value
                 .try_into()
                 .map_err(|e| format!("error converting supplied value for truth: {e}"));
+            self
+        }
+        pub fn valid_from<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::option::Option<crate::timestamp::CognitionTimestamp>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.valid_from = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for valid_from: {e}"));
+            self
+        }
+        pub fn valid_until<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::option::Option<crate::timestamp::CognitionTimestamp>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.valid_until = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for valid_until: {e}"));
             self
         }
         pub fn view<T>(mut self, value: T) -> Self
@@ -11261,8 +11497,11 @@ pub mod builder {
                 record_id: value.record_id?,
                 representation: value.representation?,
                 source: value.source?,
+                supersedes_record_id: value.supersedes_record_id?,
                 target: value.target?,
                 truth: value.truth?,
+                valid_from: value.valid_from?,
+                valid_until: value.valid_until?,
                 view: value.view?,
             })
         }
@@ -11289,8 +11528,11 @@ pub mod builder {
                 record_id: Ok(value.record_id),
                 representation: Ok(value.representation),
                 source: Ok(value.source),
+                supersedes_record_id: Ok(value.supersedes_record_id),
                 target: Ok(value.target),
                 truth: Ok(value.truth),
+                valid_from: Ok(value.valid_from),
+                valid_until: Ok(value.valid_until),
                 view: Ok(value.view),
             }
         }
@@ -11314,7 +11556,19 @@ pub mod builder {
         q: ::std::result::Result<super::Shared29, ::std::string::String>,
         record_id: ::std::result::Result<super::Shared41RecordId, ::std::string::String>,
         state: ::std::result::Result<super::Shared37, ::std::string::String>,
+        supersedes_record_id: ::std::result::Result<
+            ::std::option::Option<super::Shared41SupersedesRecordId>,
+            ::std::string::String,
+        >,
         target: ::std::result::Result<super::Shared27, ::std::string::String>,
+        valid_from: ::std::result::Result<
+            ::std::option::Option<crate::timestamp::CognitionTimestamp>,
+            ::std::string::String,
+        >,
+        valid_until: ::std::result::Result<
+            ::std::option::Option<crate::timestamp::CognitionTimestamp>,
+            ::std::string::String,
+        >,
         view: ::std::result::Result<super::Shared28, ::std::string::String>,
     }
     impl ::std::default::Default for Shared41 {
@@ -11337,7 +11591,10 @@ pub mod builder {
                 q: Err("no value supplied for q".to_string()),
                 record_id: Err("no value supplied for record_id".to_string()),
                 state: Err("no value supplied for state".to_string()),
+                supersedes_record_id: Ok(Default::default()),
                 target: Err("no value supplied for target".to_string()),
+                valid_from: Ok(Default::default()),
+                valid_until: Ok(Default::default()),
                 view: Err("no value supplied for view".to_string()),
             }
         }
@@ -11493,6 +11750,16 @@ pub mod builder {
                 .map_err(|e| format!("error converting supplied value for state: {e}"));
             self
         }
+        pub fn supersedes_record_id<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::option::Option<super::Shared41SupersedesRecordId>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.supersedes_record_id = value.try_into().map_err(|e| {
+                format!("error converting supplied value for supersedes_record_id: {e}")
+            });
+            self
+        }
         pub fn target<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<super::Shared27>,
@@ -11501,6 +11768,26 @@ pub mod builder {
             self.target = value
                 .try_into()
                 .map_err(|e| format!("error converting supplied value for target: {e}"));
+            self
+        }
+        pub fn valid_from<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::option::Option<crate::timestamp::CognitionTimestamp>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.valid_from = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for valid_from: {e}"));
+            self
+        }
+        pub fn valid_until<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::option::Option<crate::timestamp::CognitionTimestamp>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.valid_until = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for valid_until: {e}"));
             self
         }
         pub fn view<T>(mut self, value: T) -> Self
@@ -11533,7 +11820,10 @@ pub mod builder {
                 q: value.q?,
                 record_id: value.record_id?,
                 state: value.state?,
+                supersedes_record_id: value.supersedes_record_id?,
                 target: value.target?,
+                valid_from: value.valid_from?,
+                valid_until: value.valid_until?,
                 view: value.view?,
             })
         }
@@ -11556,7 +11846,10 @@ pub mod builder {
                 q: Ok(value.q),
                 record_id: Ok(value.record_id),
                 state: Ok(value.state),
+                supersedes_record_id: Ok(value.supersedes_record_id),
                 target: Ok(value.target),
+                valid_from: Ok(value.valid_from),
+                valid_until: Ok(value.valid_until),
                 view: Ok(value.view),
             }
         }
@@ -11642,7 +11935,19 @@ pub mod builder {
             ::std::result::Result<::std::option::Option<super::Shared30>, ::std::string::String>,
         q: ::std::result::Result<super::Shared29, ::std::string::String>,
         record_id: ::std::result::Result<super::Shared42RecordId, ::std::string::String>,
+        supersedes_record_id: ::std::result::Result<
+            ::std::option::Option<super::Shared42SupersedesRecordId>,
+            ::std::string::String,
+        >,
         target: ::std::result::Result<super::Shared27, ::std::string::String>,
+        valid_from: ::std::result::Result<
+            ::std::option::Option<crate::timestamp::CognitionTimestamp>,
+            ::std::string::String,
+        >,
+        valid_until: ::std::result::Result<
+            ::std::option::Option<crate::timestamp::CognitionTimestamp>,
+            ::std::string::String,
+        >,
         view: ::std::result::Result<super::Shared28, ::std::string::String>,
     }
     impl ::std::default::Default for Shared42 {
@@ -11664,7 +11969,10 @@ pub mod builder {
                 metrics: Ok(Default::default()),
                 q: Err("no value supplied for q".to_string()),
                 record_id: Err("no value supplied for record_id".to_string()),
+                supersedes_record_id: Ok(Default::default()),
                 target: Err("no value supplied for target".to_string()),
+                valid_from: Ok(Default::default()),
+                valid_until: Ok(Default::default()),
                 view: Err("no value supplied for view".to_string()),
             }
         }
@@ -11830,6 +12138,16 @@ pub mod builder {
                 .map_err(|e| format!("error converting supplied value for record_id: {e}"));
             self
         }
+        pub fn supersedes_record_id<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::option::Option<super::Shared42SupersedesRecordId>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.supersedes_record_id = value.try_into().map_err(|e| {
+                format!("error converting supplied value for supersedes_record_id: {e}")
+            });
+            self
+        }
         pub fn target<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<super::Shared27>,
@@ -11838,6 +12156,26 @@ pub mod builder {
             self.target = value
                 .try_into()
                 .map_err(|e| format!("error converting supplied value for target: {e}"));
+            self
+        }
+        pub fn valid_from<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::option::Option<crate::timestamp::CognitionTimestamp>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.valid_from = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for valid_from: {e}"));
+            self
+        }
+        pub fn valid_until<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::option::Option<crate::timestamp::CognitionTimestamp>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.valid_until = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for valid_until: {e}"));
             self
         }
         pub fn view<T>(mut self, value: T) -> Self
@@ -11871,7 +12209,10 @@ pub mod builder {
                 metrics: value.metrics?,
                 q: value.q?,
                 record_id: value.record_id?,
+                supersedes_record_id: value.supersedes_record_id?,
                 target: value.target?,
+                valid_from: value.valid_from?,
+                valid_until: value.valid_until?,
                 view: value.view?,
             })
         }
@@ -11895,13 +12236,16 @@ pub mod builder {
                 metrics: Ok(value.metrics),
                 q: Ok(value.q),
                 record_id: Ok(value.record_id),
+                supersedes_record_id: Ok(value.supersedes_record_id),
                 target: Ok(value.target),
+                valid_from: Ok(value.valid_from),
+                valid_until: Ok(value.valid_until),
                 view: Ok(value.view),
             }
         }
     }
     #[derive(Clone, Debug)]
-    pub struct Shared43 {
+    pub struct Shared44 {
         access:
             ::std::result::Result<::std::option::Option<super::Shared33>, ::std::string::String>,
         assessment_context: ::std::result::Result<super::Shared24, ::std::string::String>,
@@ -11911,7 +12255,7 @@ pub mod builder {
             ::std::result::Result<::std::option::Option<super::Shared36>, ::std::string::String>,
         effective_at: ::std::result::Result<super::Shared2, ::std::string::String>,
         extensions: ::std::result::Result<super::Shared0, ::std::string::String>,
-        fact_id: ::std::result::Result<super::Shared43FactId, ::std::string::String>,
+        fact_id: ::std::result::Result<super::Shared44FactId, ::std::string::String>,
         holder: ::std::result::Result<super::Shared11, ::std::string::String>,
         order: ::std::result::Result<i64, ::std::string::String>,
         recorded_at: ::std::result::Result<super::Shared2, ::std::string::String>,
@@ -11922,7 +12266,7 @@ pub mod builder {
         target: ::std::result::Result<super::Shared27, ::std::string::String>,
         truth: ::std::result::Result<::std::option::Option<super::Shared32>, ::std::string::String>,
     }
-    impl ::std::default::Default for Shared43 {
+    impl ::std::default::Default for Shared44 {
         fn default() -> Self {
             Self {
                 access: Ok(Default::default()),
@@ -11942,7 +12286,7 @@ pub mod builder {
             }
         }
     }
-    impl Shared43 {
+    impl Shared44 {
         pub fn access<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<::std::option::Option<super::Shared33>>,
@@ -12005,7 +12349,7 @@ pub mod builder {
         }
         pub fn fact_id<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared43FactId>,
+            T: ::std::convert::TryInto<super::Shared44FactId>,
             T::Error: ::std::fmt::Display,
         {
             self.fact_id = value
@@ -12084,9 +12428,9 @@ pub mod builder {
             self
         }
     }
-    impl ::std::convert::TryFrom<Shared43> for super::Shared43 {
+    impl ::std::convert::TryFrom<Shared44> for super::Shared44 {
         type Error = super::error::ConversionError;
-        fn try_from(value: Shared43) -> ::std::result::Result<Self, super::error::ConversionError> {
+        fn try_from(value: Shared44) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
                 access: value.access?,
                 assessment_context: value.assessment_context?,
@@ -12105,8 +12449,8 @@ pub mod builder {
             })
         }
     }
-    impl ::std::convert::From<super::Shared43> for Shared43 {
-        fn from(value: super::Shared43) -> Self {
+    impl ::std::convert::From<super::Shared44> for Shared44 {
+        fn from(value: super::Shared44) -> Self {
             Self {
                 access: Ok(value.access),
                 assessment_context: Ok(value.assessment_context),
@@ -12126,16 +12470,16 @@ pub mod builder {
         }
     }
     #[derive(Clone, Debug)]
-    pub struct Shared45 {
+    pub struct Shared46 {
         carrier:
             ::std::result::Result<::std::option::Option<super::Shared11>, ::std::string::String>,
         kind: ::std::result::Result<::std::option::Option<super::Shared12>, ::std::string::String>,
         target_id: ::std::result::Result<
-            ::std::option::Option<super::Shared45TargetId>,
+            ::std::option::Option<super::Shared46TargetId>,
             ::std::string::String,
         >,
     }
-    impl ::std::default::Default for Shared45 {
+    impl ::std::default::Default for Shared46 {
         fn default() -> Self {
             Self {
                 carrier: Ok(Default::default()),
@@ -12144,7 +12488,7 @@ pub mod builder {
             }
         }
     }
-    impl Shared45 {
+    impl Shared46 {
         pub fn carrier<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<::std::option::Option<super::Shared11>>,
@@ -12167,7 +12511,7 @@ pub mod builder {
         }
         pub fn target_id<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::option::Option<super::Shared45TargetId>>,
+            T: ::std::convert::TryInto<::std::option::Option<super::Shared46TargetId>>,
             T::Error: ::std::fmt::Display,
         {
             self.target_id = value
@@ -12176,9 +12520,9 @@ pub mod builder {
             self
         }
     }
-    impl ::std::convert::TryFrom<Shared45> for super::Shared45 {
+    impl ::std::convert::TryFrom<Shared46> for super::Shared46 {
         type Error = super::error::ConversionError;
-        fn try_from(value: Shared45) -> ::std::result::Result<Self, super::error::ConversionError> {
+        fn try_from(value: Shared46) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
                 carrier: value.carrier?,
                 kind: value.kind?,
@@ -12186,8 +12530,8 @@ pub mod builder {
             })
         }
     }
-    impl ::std::convert::From<super::Shared45> for Shared45 {
-        fn from(value: super::Shared45) -> Self {
+    impl ::std::convert::From<super::Shared46> for Shared46 {
+        fn from(value: super::Shared46) -> Self {
             Self {
                 carrier: Ok(value.carrier),
                 kind: Ok(value.kind),
@@ -12196,15 +12540,15 @@ pub mod builder {
         }
     }
     #[derive(Clone, Debug)]
-    pub struct Shared46 {
+    pub struct Shared47 {
         context_id: ::std::result::Result<
-            ::std::option::Option<super::Shared46ContextId>,
+            ::std::option::Option<super::Shared47ContextId>,
             ::std::string::String,
         >,
         fork_id:
-            ::std::result::Result<::std::option::Option<super::Shared44>, ::std::string::String>,
+            ::std::result::Result<::std::option::Option<super::Shared45>, ::std::string::String>,
     }
-    impl ::std::default::Default for Shared46 {
+    impl ::std::default::Default for Shared47 {
         fn default() -> Self {
             Self {
                 context_id: Ok(Default::default()),
@@ -12212,10 +12556,10 @@ pub mod builder {
             }
         }
     }
-    impl Shared46 {
+    impl Shared47 {
         pub fn context_id<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::option::Option<super::Shared46ContextId>>,
+            T: ::std::convert::TryInto<::std::option::Option<super::Shared47ContextId>>,
             T::Error: ::std::fmt::Display,
         {
             self.context_id = value
@@ -12225,7 +12569,7 @@ pub mod builder {
         }
         pub fn fork_id<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::option::Option<super::Shared44>>,
+            T: ::std::convert::TryInto<::std::option::Option<super::Shared45>>,
             T::Error: ::std::fmt::Display,
         {
             self.fork_id = value
@@ -12234,17 +12578,17 @@ pub mod builder {
             self
         }
     }
-    impl ::std::convert::TryFrom<Shared46> for super::Shared46 {
+    impl ::std::convert::TryFrom<Shared47> for super::Shared47 {
         type Error = super::error::ConversionError;
-        fn try_from(value: Shared46) -> ::std::result::Result<Self, super::error::ConversionError> {
+        fn try_from(value: Shared47) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
                 context_id: value.context_id?,
                 fork_id: value.fork_id?,
             })
         }
     }
-    impl ::std::convert::From<super::Shared46> for Shared46 {
-        fn from(value: super::Shared46) -> Self {
+    impl ::std::convert::From<super::Shared47> for Shared47 {
+        fn from(value: super::Shared47) -> Self {
             Self {
                 context_id: Ok(value.context_id),
                 fork_id: Ok(value.fork_id),
@@ -12252,11 +12596,11 @@ pub mod builder {
         }
     }
     #[derive(Clone, Debug)]
-    pub struct Shared47 {
+    pub struct Shared48 {
         max: ::std::result::Result<::std::option::Option<f64>, ::std::string::String>,
         min: ::std::result::Result<::std::option::Option<f64>, ::std::string::String>,
     }
-    impl ::std::default::Default for Shared47 {
+    impl ::std::default::Default for Shared48 {
         fn default() -> Self {
             Self {
                 max: Ok(Default::default()),
@@ -12264,7 +12608,7 @@ pub mod builder {
             }
         }
     }
-    impl Shared47 {
+    impl Shared48 {
         pub fn max<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<::std::option::Option<f64>>,
@@ -12286,17 +12630,17 @@ pub mod builder {
             self
         }
     }
-    impl ::std::convert::TryFrom<Shared47> for super::Shared47 {
+    impl ::std::convert::TryFrom<Shared48> for super::Shared48 {
         type Error = super::error::ConversionError;
-        fn try_from(value: Shared47) -> ::std::result::Result<Self, super::error::ConversionError> {
+        fn try_from(value: Shared48) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
                 max: value.max?,
                 min: value.min?,
             })
         }
     }
-    impl ::std::convert::From<super::Shared47> for Shared47 {
-        fn from(value: super::Shared47) -> Self {
+    impl ::std::convert::From<super::Shared48> for Shared48 {
+        fn from(value: super::Shared48) -> Self {
             Self {
                 max: Ok(value.max),
                 min: Ok(value.min),
@@ -12304,33 +12648,37 @@ pub mod builder {
         }
     }
     #[derive(Clone, Debug)]
-    pub struct Shared54 {
+    pub struct Shared55 {
         access:
-            ::std::result::Result<::std::option::Option<super::Shared49>, ::std::string::String>,
+            ::std::result::Result<::std::option::Option<super::Shared50>, ::std::string::String>,
         assessment_context:
-            ::std::result::Result<::std::option::Option<super::Shared46>, ::std::string::String>,
+            ::std::result::Result<::std::option::Option<super::Shared47>, ::std::string::String>,
         belief_context:
-            ::std::result::Result<::std::option::Option<super::Shared53>, ::std::string::String>,
+            ::std::result::Result<::std::option::Option<super::Shared54>, ::std::string::String>,
         category: ::std::result::Result<
-            ::std::option::Option<super::Shared54Category>,
+            ::std::option::Option<super::Shared55Category>,
             ::std::string::String,
         >,
         content_type:
-            ::std::result::Result<::std::option::Option<super::Shared51>, ::std::string::String>,
+            ::std::result::Result<::std::option::Option<super::Shared52>, ::std::string::String>,
+        effective_at: ::std::result::Result<
+            ::std::option::Option<super::Shared55EffectiveAt>,
+            ::std::string::String,
+        >,
         holder:
             ::std::result::Result<::std::option::Option<super::Shared11>, ::std::string::String>,
         order: ::std::result::Result<::std::option::Option<super::Shared31>, ::std::string::String>,
-        q: ::std::result::Result<::std::option::Option<super::Shared47>, ::std::string::String>,
+        q: ::std::result::Result<::std::option::Option<super::Shared48>, ::std::string::String>,
         representation:
-            ::std::result::Result<::std::option::Option<super::Shared50>, ::std::string::String>,
+            ::std::result::Result<::std::option::Option<super::Shared51>, ::std::string::String>,
         source:
-            ::std::result::Result<::std::option::Option<super::Shared52>, ::std::string::String>,
+            ::std::result::Result<::std::option::Option<super::Shared53>, ::std::string::String>,
         state: ::std::result::Result<::std::option::Option<super::Shared37>, ::std::string::String>,
         target:
-            ::std::result::Result<::std::option::Option<super::Shared45>, ::std::string::String>,
-        truth: ::std::result::Result<::std::option::Option<super::Shared48>, ::std::string::String>,
+            ::std::result::Result<::std::option::Option<super::Shared46>, ::std::string::String>,
+        truth: ::std::result::Result<::std::option::Option<super::Shared49>, ::std::string::String>,
     }
-    impl ::std::default::Default for Shared54 {
+    impl ::std::default::Default for Shared55 {
         fn default() -> Self {
             Self {
                 access: Ok(Default::default()),
@@ -12338,6 +12686,7 @@ pub mod builder {
                 belief_context: Ok(Default::default()),
                 category: Ok(Default::default()),
                 content_type: Ok(Default::default()),
+                effective_at: Ok(Default::default()),
                 holder: Ok(Default::default()),
                 order: Ok(Default::default()),
                 q: Ok(Default::default()),
@@ -12349,10 +12698,10 @@ pub mod builder {
             }
         }
     }
-    impl Shared54 {
+    impl Shared55 {
         pub fn access<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::option::Option<super::Shared49>>,
+            T: ::std::convert::TryInto<::std::option::Option<super::Shared50>>,
             T::Error: ::std::fmt::Display,
         {
             self.access = value
@@ -12362,7 +12711,7 @@ pub mod builder {
         }
         pub fn assessment_context<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::option::Option<super::Shared46>>,
+            T: ::std::convert::TryInto<::std::option::Option<super::Shared47>>,
             T::Error: ::std::fmt::Display,
         {
             self.assessment_context = value.try_into().map_err(|e| {
@@ -12372,7 +12721,7 @@ pub mod builder {
         }
         pub fn belief_context<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::option::Option<super::Shared53>>,
+            T: ::std::convert::TryInto<::std::option::Option<super::Shared54>>,
             T::Error: ::std::fmt::Display,
         {
             self.belief_context = value
@@ -12382,7 +12731,7 @@ pub mod builder {
         }
         pub fn category<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::option::Option<super::Shared54Category>>,
+            T: ::std::convert::TryInto<::std::option::Option<super::Shared55Category>>,
             T::Error: ::std::fmt::Display,
         {
             self.category = value
@@ -12392,12 +12741,22 @@ pub mod builder {
         }
         pub fn content_type<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::option::Option<super::Shared51>>,
+            T: ::std::convert::TryInto<::std::option::Option<super::Shared52>>,
             T::Error: ::std::fmt::Display,
         {
             self.content_type = value
                 .try_into()
                 .map_err(|e| format!("error converting supplied value for content_type: {e}"));
+            self
+        }
+        pub fn effective_at<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::option::Option<super::Shared55EffectiveAt>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.effective_at = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for effective_at: {e}"));
             self
         }
         pub fn holder<T>(mut self, value: T) -> Self
@@ -12422,7 +12781,7 @@ pub mod builder {
         }
         pub fn q<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::option::Option<super::Shared47>>,
+            T: ::std::convert::TryInto<::std::option::Option<super::Shared48>>,
             T::Error: ::std::fmt::Display,
         {
             self.q = value
@@ -12432,7 +12791,7 @@ pub mod builder {
         }
         pub fn representation<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::option::Option<super::Shared50>>,
+            T: ::std::convert::TryInto<::std::option::Option<super::Shared51>>,
             T::Error: ::std::fmt::Display,
         {
             self.representation = value
@@ -12442,7 +12801,7 @@ pub mod builder {
         }
         pub fn source<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::option::Option<super::Shared52>>,
+            T: ::std::convert::TryInto<::std::option::Option<super::Shared53>>,
             T::Error: ::std::fmt::Display,
         {
             self.source = value
@@ -12462,7 +12821,7 @@ pub mod builder {
         }
         pub fn target<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::option::Option<super::Shared45>>,
+            T: ::std::convert::TryInto<::std::option::Option<super::Shared46>>,
             T::Error: ::std::fmt::Display,
         {
             self.target = value
@@ -12472,7 +12831,7 @@ pub mod builder {
         }
         pub fn truth<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::option::Option<super::Shared48>>,
+            T: ::std::convert::TryInto<::std::option::Option<super::Shared49>>,
             T::Error: ::std::fmt::Display,
         {
             self.truth = value
@@ -12481,15 +12840,16 @@ pub mod builder {
             self
         }
     }
-    impl ::std::convert::TryFrom<Shared54> for super::Shared54 {
+    impl ::std::convert::TryFrom<Shared55> for super::Shared55 {
         type Error = super::error::ConversionError;
-        fn try_from(value: Shared54) -> ::std::result::Result<Self, super::error::ConversionError> {
+        fn try_from(value: Shared55) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
                 access: value.access?,
                 assessment_context: value.assessment_context?,
                 belief_context: value.belief_context?,
                 category: value.category?,
                 content_type: value.content_type?,
+                effective_at: value.effective_at?,
                 holder: value.holder?,
                 order: value.order?,
                 q: value.q?,
@@ -12501,14 +12861,15 @@ pub mod builder {
             })
         }
     }
-    impl ::std::convert::From<super::Shared54> for Shared54 {
-        fn from(value: super::Shared54) -> Self {
+    impl ::std::convert::From<super::Shared55> for Shared55 {
+        fn from(value: super::Shared55) -> Self {
             Self {
                 access: Ok(value.access),
                 assessment_context: Ok(value.assessment_context),
                 belief_context: Ok(value.belief_context),
                 category: Ok(value.category),
                 content_type: Ok(value.content_type),
+                effective_at: Ok(value.effective_at),
                 holder: Ok(value.holder),
                 order: Ok(value.order),
                 q: Ok(value.q),
@@ -12521,11 +12882,47 @@ pub mod builder {
         }
     }
     #[derive(Clone, Debug)]
-    pub struct Shared55 {
-        policy_id: ::std::result::Result<super::Shared55PolicyId, ::std::string::String>,
-        policy_version: ::std::result::Result<super::Shared55PolicyVersion, ::std::string::String>,
+    pub struct Shared55EffectiveAt {
+        max: ::std::result::Result<crate::timestamp::CognitionTimestamp, ::std::string::String>,
     }
-    impl ::std::default::Default for Shared55 {
+    impl ::std::default::Default for Shared55EffectiveAt {
+        fn default() -> Self {
+            Self {
+                max: Err("no value supplied for max".to_string()),
+            }
+        }
+    }
+    impl Shared55EffectiveAt {
+        pub fn max<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<crate::timestamp::CognitionTimestamp>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.max = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for max: {e}"));
+            self
+        }
+    }
+    impl ::std::convert::TryFrom<Shared55EffectiveAt> for super::Shared55EffectiveAt {
+        type Error = super::error::ConversionError;
+        fn try_from(
+            value: Shared55EffectiveAt,
+        ) -> ::std::result::Result<Self, super::error::ConversionError> {
+            Ok(Self { max: value.max? })
+        }
+    }
+    impl ::std::convert::From<super::Shared55EffectiveAt> for Shared55EffectiveAt {
+        fn from(value: super::Shared55EffectiveAt) -> Self {
+            Self { max: Ok(value.max) }
+        }
+    }
+    #[derive(Clone, Debug)]
+    pub struct Shared56 {
+        policy_id: ::std::result::Result<super::Shared56PolicyId, ::std::string::String>,
+        policy_version: ::std::result::Result<super::Shared56PolicyVersion, ::std::string::String>,
+    }
+    impl ::std::default::Default for Shared56 {
         fn default() -> Self {
             Self {
                 policy_id: Err("no value supplied for policy_id".to_string()),
@@ -12533,10 +12930,10 @@ pub mod builder {
             }
         }
     }
-    impl Shared55 {
+    impl Shared56 {
         pub fn policy_id<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared55PolicyId>,
+            T: ::std::convert::TryInto<super::Shared56PolicyId>,
             T::Error: ::std::fmt::Display,
         {
             self.policy_id = value
@@ -12546,7 +12943,7 @@ pub mod builder {
         }
         pub fn policy_version<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared55PolicyVersion>,
+            T: ::std::convert::TryInto<super::Shared56PolicyVersion>,
             T::Error: ::std::fmt::Display,
         {
             self.policy_version = value
@@ -12555,17 +12952,17 @@ pub mod builder {
             self
         }
     }
-    impl ::std::convert::TryFrom<Shared55> for super::Shared55 {
+    impl ::std::convert::TryFrom<Shared56> for super::Shared56 {
         type Error = super::error::ConversionError;
-        fn try_from(value: Shared55) -> ::std::result::Result<Self, super::error::ConversionError> {
+        fn try_from(value: Shared56) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
                 policy_id: value.policy_id?,
                 policy_version: value.policy_version?,
             })
         }
     }
-    impl ::std::convert::From<super::Shared55> for Shared55 {
-        fn from(value: super::Shared55) -> Self {
+    impl ::std::convert::From<super::Shared56> for Shared56 {
+        fn from(value: super::Shared56) -> Self {
             Self {
                 policy_id: Ok(value.policy_id),
                 policy_version: Ok(value.policy_version),
@@ -12573,21 +12970,18 @@ pub mod builder {
         }
     }
     #[derive(Clone, Debug)]
-    pub struct Shared56 {
+    pub struct Shared57 {
         assessment_context: ::std::result::Result<super::Shared24, ::std::string::String>,
-        assessments: ::std::result::Result<
-            ::std::vec::Vec<super::Shared56AssessmentsItem>,
-            ::std::string::String,
-        >,
+        assessments: ::std::result::Result<::std::vec::Vec<super::Shared43>, ::std::string::String>,
         holder: ::std::result::Result<super::Shared11, ::std::string::String>,
-        presence: ::std::result::Result<super::Shared56Presence, ::std::string::String>,
+        presence: ::std::result::Result<super::Shared57Presence, ::std::string::String>,
         selection: ::std::result::Result<
-            ::std::option::Option<super::Shared56Selection>,
+            ::std::option::Option<super::Shared57Selection>,
             ::std::string::String,
         >,
         target: ::std::result::Result<super::Shared27, ::std::string::String>,
     }
-    impl ::std::default::Default for Shared56 {
+    impl ::std::default::Default for Shared57 {
         fn default() -> Self {
             Self {
                 assessment_context: Err("no value supplied for assessment_context".to_string()),
@@ -12599,7 +12993,7 @@ pub mod builder {
             }
         }
     }
-    impl Shared56 {
+    impl Shared57 {
         pub fn assessment_context<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<super::Shared24>,
@@ -12612,7 +13006,7 @@ pub mod builder {
         }
         pub fn assessments<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::vec::Vec<super::Shared56AssessmentsItem>>,
+            T: ::std::convert::TryInto<::std::vec::Vec<super::Shared43>>,
             T::Error: ::std::fmt::Display,
         {
             self.assessments = value
@@ -12632,7 +13026,7 @@ pub mod builder {
         }
         pub fn presence<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared56Presence>,
+            T: ::std::convert::TryInto<super::Shared57Presence>,
             T::Error: ::std::fmt::Display,
         {
             self.presence = value
@@ -12642,7 +13036,7 @@ pub mod builder {
         }
         pub fn selection<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::option::Option<super::Shared56Selection>>,
+            T: ::std::convert::TryInto<::std::option::Option<super::Shared57Selection>>,
             T::Error: ::std::fmt::Display,
         {
             self.selection = value
@@ -12661,9 +13055,9 @@ pub mod builder {
             self
         }
     }
-    impl ::std::convert::TryFrom<Shared56> for super::Shared56 {
+    impl ::std::convert::TryFrom<Shared57> for super::Shared57 {
         type Error = super::error::ConversionError;
-        fn try_from(value: Shared56) -> ::std::result::Result<Self, super::error::ConversionError> {
+        fn try_from(value: Shared57) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
                 assessment_context: value.assessment_context?,
                 assessments: value.assessments?,
@@ -12674,8 +13068,8 @@ pub mod builder {
             })
         }
     }
-    impl ::std::convert::From<super::Shared56> for Shared56 {
-        fn from(value: super::Shared56) -> Self {
+    impl ::std::convert::From<super::Shared57> for Shared57 {
+        fn from(value: super::Shared57) -> Self {
             Self {
                 assessment_context: Ok(value.assessment_context),
                 assessments: Ok(value.assessments),
@@ -12687,14 +13081,14 @@ pub mod builder {
         }
     }
     #[derive(Clone, Debug)]
-    pub struct Shared56Selection {
+    pub struct Shared57Selection {
         input_record_ids:
             ::std::result::Result<::std::vec::Vec<::std::string::String>, ::std::string::String>,
-        policy: ::std::result::Result<super::Shared55, ::std::string::String>,
+        policy: ::std::result::Result<super::Shared56, ::std::string::String>,
         selected_record_id:
-            ::std::result::Result<super::Shared56SelectionSelectedRecordId, ::std::string::String>,
+            ::std::result::Result<super::Shared57SelectionSelectedRecordId, ::std::string::String>,
     }
-    impl ::std::default::Default for Shared56Selection {
+    impl ::std::default::Default for Shared57Selection {
         fn default() -> Self {
             Self {
                 input_record_ids: Err("no value supplied for input_record_ids".to_string()),
@@ -12703,7 +13097,7 @@ pub mod builder {
             }
         }
     }
-    impl Shared56Selection {
+    impl Shared57Selection {
         pub fn input_record_ids<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<::std::vec::Vec<::std::string::String>>,
@@ -12716,7 +13110,7 @@ pub mod builder {
         }
         pub fn policy<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared55>,
+            T: ::std::convert::TryInto<super::Shared56>,
             T::Error: ::std::fmt::Display,
         {
             self.policy = value
@@ -12726,7 +13120,7 @@ pub mod builder {
         }
         pub fn selected_record_id<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared56SelectionSelectedRecordId>,
+            T: ::std::convert::TryInto<super::Shared57SelectionSelectedRecordId>,
             T::Error: ::std::fmt::Display,
         {
             self.selected_record_id = value.try_into().map_err(|e| {
@@ -12735,10 +13129,10 @@ pub mod builder {
             self
         }
     }
-    impl ::std::convert::TryFrom<Shared56Selection> for super::Shared56Selection {
+    impl ::std::convert::TryFrom<Shared57Selection> for super::Shared57Selection {
         type Error = super::error::ConversionError;
         fn try_from(
-            value: Shared56Selection,
+            value: Shared57Selection,
         ) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
                 input_record_ids: value.input_record_ids?,
@@ -12747,8 +13141,8 @@ pub mod builder {
             })
         }
     }
-    impl ::std::convert::From<super::Shared56Selection> for Shared56Selection {
-        fn from(value: super::Shared56Selection) -> Self {
+    impl ::std::convert::From<super::Shared57Selection> for Shared57Selection {
+        fn from(value: super::Shared57Selection) -> Self {
             Self {
                 input_record_ids: Ok(value.input_record_ids),
                 policy: Ok(value.policy),
@@ -12757,7 +13151,7 @@ pub mod builder {
         }
     }
     #[derive(Clone, Debug)]
-    pub struct Shared57 {
+    pub struct Shared58 {
         cognition: ::std::result::Result<
             ::std::option::Option<::std::vec::Vec<super::CognitionRecord>>,
             ::std::string::String,
@@ -12768,7 +13162,7 @@ pub mod builder {
         >,
         text: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
-    impl ::std::default::Default for Shared57 {
+    impl ::std::default::Default for Shared58 {
         fn default() -> Self {
             Self {
                 cognition: Ok(Default::default()),
@@ -12777,7 +13171,7 @@ pub mod builder {
             }
         }
     }
-    impl Shared57 {
+    impl Shared58 {
         pub fn cognition<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<::std::vec::Vec<super::CognitionRecord>>,
@@ -12810,9 +13204,9 @@ pub mod builder {
             self
         }
     }
-    impl ::std::convert::TryFrom<Shared57> for super::Shared57 {
+    impl ::std::convert::TryFrom<Shared58> for super::Shared58 {
         type Error = super::error::ConversionError;
-        fn try_from(value: Shared57) -> ::std::result::Result<Self, super::error::ConversionError> {
+        fn try_from(value: Shared58) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
                 cognition: value.cognition?,
                 structured: value.structured?,
@@ -12820,8 +13214,8 @@ pub mod builder {
             })
         }
     }
-    impl ::std::convert::From<super::Shared57> for Shared57 {
-        fn from(value: super::Shared57) -> Self {
+    impl ::std::convert::From<super::Shared58> for Shared58 {
+        fn from(value: super::Shared58) -> Self {
             Self {
                 cognition: Ok(value.cognition),
                 structured: Ok(value.structured),
@@ -12830,14 +13224,14 @@ pub mod builder {
         }
     }
     #[derive(Clone, Debug)]
-    pub struct Shared58 {
+    pub struct Shared59 {
         anchors: ::std::result::Result<::std::vec::Vec<super::SourceAnchor>, ::std::string::String>,
         captured_at: ::std::result::Result<super::Shared2, ::std::string::String>,
         captured_by: ::std::result::Result<super::CapturedBy, ::std::string::String>,
         source_context_ids:
             ::std::result::Result<::std::vec::Vec<::std::string::String>, ::std::string::String>,
     }
-    impl ::std::default::Default for Shared58 {
+    impl ::std::default::Default for Shared59 {
         fn default() -> Self {
             Self {
                 anchors: Err("no value supplied for anchors".to_string()),
@@ -12847,7 +13241,7 @@ pub mod builder {
             }
         }
     }
-    impl Shared58 {
+    impl Shared59 {
         pub fn anchors<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<::std::vec::Vec<super::SourceAnchor>>,
@@ -12889,9 +13283,9 @@ pub mod builder {
             self
         }
     }
-    impl ::std::convert::TryFrom<Shared58> for super::Shared58 {
+    impl ::std::convert::TryFrom<Shared59> for super::Shared59 {
         type Error = super::error::ConversionError;
-        fn try_from(value: Shared58) -> ::std::result::Result<Self, super::error::ConversionError> {
+        fn try_from(value: Shared59) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
                 anchors: value.anchors?,
                 captured_at: value.captured_at?,
@@ -12900,65 +13294,13 @@ pub mod builder {
             })
         }
     }
-    impl ::std::convert::From<super::Shared58> for Shared58 {
-        fn from(value: super::Shared58) -> Self {
+    impl ::std::convert::From<super::Shared59> for Shared59 {
+        fn from(value: super::Shared59) -> Self {
             Self {
                 anchors: Ok(value.anchors),
                 captured_at: Ok(value.captured_at),
                 captured_by: Ok(value.captured_by),
                 source_context_ids: Ok(value.source_context_ids),
-            }
-        }
-    }
-    #[derive(Clone, Debug)]
-    pub struct Shared59 {
-        body: ::std::result::Result<::std::string::String, ::std::string::String>,
-        format: ::std::result::Result<super::Shared59Format, ::std::string::String>,
-    }
-    impl ::std::default::Default for Shared59 {
-        fn default() -> Self {
-            Self {
-                body: Err("no value supplied for body".to_string()),
-                format: Err("no value supplied for format".to_string()),
-            }
-        }
-    }
-    impl Shared59 {
-        pub fn body<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<::std::string::String>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.body = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for body: {e}"));
-            self
-        }
-        pub fn format<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<super::Shared59Format>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.format = value
-                .try_into()
-                .map_err(|e| format!("error converting supplied value for format: {e}"));
-            self
-        }
-    }
-    impl ::std::convert::TryFrom<Shared59> for super::Shared59 {
-        type Error = super::error::ConversionError;
-        fn try_from(value: Shared59) -> ::std::result::Result<Self, super::error::ConversionError> {
-            Ok(Self {
-                body: value.body?,
-                format: value.format?,
-            })
-        }
-    }
-    impl ::std::convert::From<super::Shared59> for Shared59 {
-        fn from(value: super::Shared59) -> Self {
-            Self {
-                body: Ok(value.body),
-                format: Ok(value.format),
             }
         }
     }
@@ -13045,6 +13387,58 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct Shared60 {
+        body: ::std::result::Result<::std::string::String, ::std::string::String>,
+        format: ::std::result::Result<super::Shared60Format, ::std::string::String>,
+    }
+    impl ::std::default::Default for Shared60 {
+        fn default() -> Self {
+            Self {
+                body: Err("no value supplied for body".to_string()),
+                format: Err("no value supplied for format".to_string()),
+            }
+        }
+    }
+    impl Shared60 {
+        pub fn body<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::string::String>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.body = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for body: {e}"));
+            self
+        }
+        pub fn format<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<super::Shared60Format>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.format = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for format: {e}"));
+            self
+        }
+    }
+    impl ::std::convert::TryFrom<Shared60> for super::Shared60 {
+        type Error = super::error::ConversionError;
+        fn try_from(value: Shared60) -> ::std::result::Result<Self, super::error::ConversionError> {
+            Ok(Self {
+                body: value.body?,
+                format: value.format?,
+            })
+        }
+    }
+    impl ::std::convert::From<super::Shared60> for Shared60 {
+        fn from(value: super::Shared60) -> Self {
+            Self {
+                body: Ok(value.body),
+                format: Ok(value.format),
+            }
+        }
+    }
+    #[derive(Clone, Debug)]
+    pub struct Shared61 {
         candidate_id: ::std::result::Result<super::CandidateId, ::std::string::String>,
         capture_scope: ::std::result::Result<super::Shared5, ::std::string::String>,
         classification: ::std::result::Result<super::Classification, ::std::string::String>,
@@ -13055,14 +13449,14 @@ pub mod builder {
         occurred_at:
             ::std::result::Result<::std::option::Option<super::Shared2>, ::std::string::String>,
         proposed: ::std::result::Result<super::Proposed, ::std::string::String>,
-        provenance: ::std::result::Result<super::Shared58, ::std::string::String>,
+        provenance: ::std::result::Result<super::Shared59, ::std::string::String>,
         revision: ::std::result::Result<::std::num::NonZeroU64, ::std::string::String>,
         schema_version: ::std::result::Result<super::Shared1, ::std::string::String>,
         space_id: ::std::result::Result<super::SpaceId, ::std::string::String>,
         status: ::std::result::Result<::std::string::String, ::std::string::String>,
         subject_id: ::std::result::Result<super::SubjectId, ::std::string::String>,
     }
-    impl ::std::default::Default for Shared60 {
+    impl ::std::default::Default for Shared61 {
         fn default() -> Self {
             Self {
                 candidate_id: Err("no value supplied for candidate_id".to_string()),
@@ -13082,7 +13476,7 @@ pub mod builder {
             }
         }
     }
-    impl Shared60 {
+    impl Shared61 {
         pub fn candidate_id<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<super::CandidateId>,
@@ -13165,7 +13559,7 @@ pub mod builder {
         }
         pub fn provenance<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared58>,
+            T: ::std::convert::TryInto<super::Shared59>,
             T::Error: ::std::fmt::Display,
         {
             self.provenance = value
@@ -13224,9 +13618,9 @@ pub mod builder {
             self
         }
     }
-    impl ::std::convert::TryFrom<Shared60> for super::Shared60 {
+    impl ::std::convert::TryFrom<Shared61> for super::Shared61 {
         type Error = super::error::ConversionError;
-        fn try_from(value: Shared60) -> ::std::result::Result<Self, super::error::ConversionError> {
+        fn try_from(value: Shared61) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
                 candidate_id: value.candidate_id?,
                 capture_scope: value.capture_scope?,
@@ -13245,8 +13639,8 @@ pub mod builder {
             })
         }
     }
-    impl ::std::convert::From<super::Shared60> for Shared60 {
-        fn from(value: super::Shared60) -> Self {
+    impl ::std::convert::From<super::Shared61> for Shared61 {
+        fn from(value: super::Shared61) -> Self {
             Self {
                 candidate_id: Ok(value.candidate_id),
                 capture_scope: Ok(value.capture_scope),
@@ -13266,7 +13660,7 @@ pub mod builder {
         }
     }
     #[derive(Clone, Debug)]
-    pub struct Shared61 {
+    pub struct Shared62 {
         candidate_id: ::std::result::Result<super::CandidateId, ::std::string::String>,
         capture_scope: ::std::result::Result<super::Shared5, ::std::string::String>,
         classification: ::std::result::Result<super::Classification, ::std::string::String>,
@@ -13280,14 +13674,14 @@ pub mod builder {
             ::std::option::Option<super::ConsumedProposed>,
             ::std::string::String,
         >,
-        provenance: ::std::result::Result<super::Shared58, ::std::string::String>,
+        provenance: ::std::result::Result<super::Shared59, ::std::string::String>,
         revision: ::std::result::Result<::std::num::NonZeroU64, ::std::string::String>,
         schema_version: ::std::result::Result<super::Shared1, ::std::string::String>,
         space_id: ::std::result::Result<super::SpaceId, ::std::string::String>,
         status: ::std::result::Result<::std::string::String, ::std::string::String>,
         subject_id: ::std::result::Result<super::SubjectId, ::std::string::String>,
     }
-    impl ::std::default::Default for Shared61 {
+    impl ::std::default::Default for Shared62 {
         fn default() -> Self {
             Self {
                 candidate_id: Err("no value supplied for candidate_id".to_string()),
@@ -13308,7 +13702,7 @@ pub mod builder {
             }
         }
     }
-    impl Shared61 {
+    impl Shared62 {
         pub fn candidate_id<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<super::CandidateId>,
@@ -13401,7 +13795,7 @@ pub mod builder {
         }
         pub fn provenance<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared58>,
+            T: ::std::convert::TryInto<super::Shared59>,
             T::Error: ::std::fmt::Display,
         {
             self.provenance = value
@@ -13460,9 +13854,9 @@ pub mod builder {
             self
         }
     }
-    impl ::std::convert::TryFrom<Shared61> for super::Shared61 {
+    impl ::std::convert::TryFrom<Shared62> for super::Shared62 {
         type Error = super::error::ConversionError;
-        fn try_from(value: Shared61) -> ::std::result::Result<Self, super::error::ConversionError> {
+        fn try_from(value: Shared62) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
                 candidate_id: value.candidate_id?,
                 capture_scope: value.capture_scope?,
@@ -13482,8 +13876,8 @@ pub mod builder {
             })
         }
     }
-    impl ::std::convert::From<super::Shared61> for Shared61 {
-        fn from(value: super::Shared61) -> Self {
+    impl ::std::convert::From<super::Shared62> for Shared62 {
+        fn from(value: super::Shared62) -> Self {
             Self {
                 candidate_id: Ok(value.candidate_id),
                 capture_scope: Ok(value.capture_scope),
@@ -13504,7 +13898,7 @@ pub mod builder {
         }
     }
     #[derive(Clone, Debug)]
-    pub struct Shared62 {
+    pub struct Shared63 {
         created_at: ::std::result::Result<super::Shared2, ::std::string::String>,
         extensions: ::std::result::Result<
             ::std::collections::HashMap<
@@ -13516,16 +13910,16 @@ pub mod builder {
         fenced_contexts:
             ::std::result::Result<::std::vec::Vec<::std::string::String>, ::std::string::String>,
         kind: ::std::result::Result<
-            ::std::option::Option<super::Shared62Kind>,
+            ::std::option::Option<super::Shared63Kind>,
             ::std::string::String,
         >,
         revision: ::std::result::Result<::std::num::NonZeroU64, ::std::string::String>,
         schema_version: ::std::result::Result<super::Shared1, ::std::string::String>,
-        space_id: ::std::result::Result<super::Shared62SpaceId, ::std::string::String>,
-        status: ::std::result::Result<super::Shared62Status, ::std::string::String>,
-        subject_id: ::std::result::Result<super::Shared62SubjectId, ::std::string::String>,
+        space_id: ::std::result::Result<super::Shared63SpaceId, ::std::string::String>,
+        status: ::std::result::Result<super::Shared63Status, ::std::string::String>,
+        subject_id: ::std::result::Result<super::Shared63SubjectId, ::std::string::String>,
     }
-    impl ::std::default::Default for Shared62 {
+    impl ::std::default::Default for Shared63 {
         fn default() -> Self {
             Self {
                 created_at: Err("no value supplied for created_at".to_string()),
@@ -13540,7 +13934,7 @@ pub mod builder {
             }
         }
     }
-    impl Shared62 {
+    impl Shared63 {
         pub fn created_at<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<super::Shared2>,
@@ -13578,7 +13972,7 @@ pub mod builder {
         }
         pub fn kind<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::option::Option<super::Shared62Kind>>,
+            T: ::std::convert::TryInto<::std::option::Option<super::Shared63Kind>>,
             T::Error: ::std::fmt::Display,
         {
             self.kind = value
@@ -13608,7 +14002,7 @@ pub mod builder {
         }
         pub fn space_id<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared62SpaceId>,
+            T: ::std::convert::TryInto<super::Shared63SpaceId>,
             T::Error: ::std::fmt::Display,
         {
             self.space_id = value
@@ -13618,7 +14012,7 @@ pub mod builder {
         }
         pub fn status<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared62Status>,
+            T: ::std::convert::TryInto<super::Shared63Status>,
             T::Error: ::std::fmt::Display,
         {
             self.status = value
@@ -13628,7 +14022,7 @@ pub mod builder {
         }
         pub fn subject_id<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared62SubjectId>,
+            T: ::std::convert::TryInto<super::Shared63SubjectId>,
             T::Error: ::std::fmt::Display,
         {
             self.subject_id = value
@@ -13637,9 +14031,9 @@ pub mod builder {
             self
         }
     }
-    impl ::std::convert::TryFrom<Shared62> for super::Shared62 {
+    impl ::std::convert::TryFrom<Shared63> for super::Shared63 {
         type Error = super::error::ConversionError;
-        fn try_from(value: Shared62) -> ::std::result::Result<Self, super::error::ConversionError> {
+        fn try_from(value: Shared63) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
                 created_at: value.created_at?,
                 extensions: value.extensions?,
@@ -13653,8 +14047,8 @@ pub mod builder {
             })
         }
     }
-    impl ::std::convert::From<super::Shared62> for Shared62 {
-        fn from(value: super::Shared62) -> Self {
+    impl ::std::convert::From<super::Shared63> for Shared63 {
+        fn from(value: super::Shared63) -> Self {
             Self {
                 created_at: Ok(value.created_at),
                 extensions: Ok(value.extensions),
@@ -13669,11 +14063,11 @@ pub mod builder {
         }
     }
     #[derive(Clone, Debug)]
-    pub struct Shared62Kind {
-        id: ::std::result::Result<super::Shared62KindId, ::std::string::String>,
-        ns: ::std::result::Result<super::Shared62KindNs, ::std::string::String>,
+    pub struct Shared63Kind {
+        id: ::std::result::Result<super::Shared63KindId, ::std::string::String>,
+        ns: ::std::result::Result<super::Shared63KindNs, ::std::string::String>,
     }
-    impl ::std::default::Default for Shared62Kind {
+    impl ::std::default::Default for Shared63Kind {
         fn default() -> Self {
             Self {
                 id: Err("no value supplied for id".to_string()),
@@ -13681,10 +14075,10 @@ pub mod builder {
             }
         }
     }
-    impl Shared62Kind {
+    impl Shared63Kind {
         pub fn id<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared62KindId>,
+            T: ::std::convert::TryInto<super::Shared63KindId>,
             T::Error: ::std::fmt::Display,
         {
             self.id = value
@@ -13694,7 +14088,7 @@ pub mod builder {
         }
         pub fn ns<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared62KindNs>,
+            T: ::std::convert::TryInto<super::Shared63KindNs>,
             T::Error: ::std::fmt::Display,
         {
             self.ns = value
@@ -13703,10 +14097,10 @@ pub mod builder {
             self
         }
     }
-    impl ::std::convert::TryFrom<Shared62Kind> for super::Shared62Kind {
+    impl ::std::convert::TryFrom<Shared63Kind> for super::Shared63Kind {
         type Error = super::error::ConversionError;
         fn try_from(
-            value: Shared62Kind,
+            value: Shared63Kind,
         ) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
                 id: value.id?,
@@ -13714,8 +14108,8 @@ pub mod builder {
             })
         }
     }
-    impl ::std::convert::From<super::Shared62Kind> for Shared62Kind {
-        fn from(value: super::Shared62Kind) -> Self {
+    impl ::std::convert::From<super::Shared63Kind> for Shared63Kind {
+        fn from(value: super::Shared63Kind) -> Self {
             Self {
                 id: Ok(value.id),
                 ns: Ok(value.ns),
@@ -13723,19 +14117,19 @@ pub mod builder {
         }
     }
     #[derive(Clone, Debug)]
-    pub struct Shared64 {
+    pub struct Shared65 {
         created_at: ::std::result::Result<super::Shared2, ::std::string::String>,
-        document: ::std::result::Result<super::Shared59, ::std::string::String>,
+        document: ::std::result::Result<super::Shared60, ::std::string::String>,
         extensions: ::std::result::Result<super::Shared0, ::std::string::String>,
-        profile_kind: ::std::result::Result<super::Shared64ProfileKind, ::std::string::String>,
+        profile_kind: ::std::result::Result<super::Shared65ProfileKind, ::std::string::String>,
         revision: ::std::result::Result<::std::num::NonZeroU64, ::std::string::String>,
         schema_version: ::std::result::Result<super::Shared1, ::std::string::String>,
-        space_id: ::std::result::Result<super::Shared64SpaceId, ::std::string::String>,
-        subject_id: ::std::result::Result<super::Shared64SubjectId, ::std::string::String>,
+        space_id: ::std::result::Result<super::Shared65SpaceId, ::std::string::String>,
+        subject_id: ::std::result::Result<super::Shared65SubjectId, ::std::string::String>,
         updated_at: ::std::result::Result<super::Shared2, ::std::string::String>,
-        updated_by: ::std::result::Result<super::Shared64UpdatedBy, ::std::string::String>,
+        updated_by: ::std::result::Result<super::Shared65UpdatedBy, ::std::string::String>,
     }
-    impl ::std::default::Default for Shared64 {
+    impl ::std::default::Default for Shared65 {
         fn default() -> Self {
             Self {
                 created_at: Err("no value supplied for created_at".to_string()),
@@ -13751,7 +14145,7 @@ pub mod builder {
             }
         }
     }
-    impl Shared64 {
+    impl Shared65 {
         pub fn created_at<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<super::Shared2>,
@@ -13764,7 +14158,7 @@ pub mod builder {
         }
         pub fn document<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared59>,
+            T: ::std::convert::TryInto<super::Shared60>,
             T::Error: ::std::fmt::Display,
         {
             self.document = value
@@ -13784,7 +14178,7 @@ pub mod builder {
         }
         pub fn profile_kind<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared64ProfileKind>,
+            T: ::std::convert::TryInto<super::Shared65ProfileKind>,
             T::Error: ::std::fmt::Display,
         {
             self.profile_kind = value
@@ -13814,7 +14208,7 @@ pub mod builder {
         }
         pub fn space_id<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared64SpaceId>,
+            T: ::std::convert::TryInto<super::Shared65SpaceId>,
             T::Error: ::std::fmt::Display,
         {
             self.space_id = value
@@ -13824,7 +14218,7 @@ pub mod builder {
         }
         pub fn subject_id<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared64SubjectId>,
+            T: ::std::convert::TryInto<super::Shared65SubjectId>,
             T::Error: ::std::fmt::Display,
         {
             self.subject_id = value
@@ -13844,7 +14238,7 @@ pub mod builder {
         }
         pub fn updated_by<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared64UpdatedBy>,
+            T: ::std::convert::TryInto<super::Shared65UpdatedBy>,
             T::Error: ::std::fmt::Display,
         {
             self.updated_by = value
@@ -13853,9 +14247,9 @@ pub mod builder {
             self
         }
     }
-    impl ::std::convert::TryFrom<Shared64> for super::Shared64 {
+    impl ::std::convert::TryFrom<Shared65> for super::Shared65 {
         type Error = super::error::ConversionError;
-        fn try_from(value: Shared64) -> ::std::result::Result<Self, super::error::ConversionError> {
+        fn try_from(value: Shared65) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
                 created_at: value.created_at?,
                 document: value.document?,
@@ -13870,8 +14264,8 @@ pub mod builder {
             })
         }
     }
-    impl ::std::convert::From<super::Shared64> for Shared64 {
-        fn from(value: super::Shared64) -> Self {
+    impl ::std::convert::From<super::Shared65> for Shared65 {
+        fn from(value: super::Shared65) -> Self {
             Self {
                 created_at: Ok(value.created_at),
                 document: Ok(value.document),
@@ -13887,13 +14281,13 @@ pub mod builder {
         }
     }
     #[derive(Clone, Debug)]
-    pub struct Shared65 {
-        basis: ::std::result::Result<super::Shared65Basis, ::std::string::String>,
-        body: ::std::result::Result<super::Shared59, ::std::string::String>,
+    pub struct Shared66 {
+        basis: ::std::result::Result<super::Shared66Basis, ::std::string::String>,
+        body: ::std::result::Result<super::Shared60, ::std::string::String>,
         cognition_filter:
-            ::std::result::Result<::std::option::Option<super::Shared54>, ::std::string::String>,
+            ::std::result::Result<::std::option::Option<super::Shared55>, ::std::string::String>,
         cost: ::std::result::Result<
-            ::std::option::Option<super::Shared65Cost>,
+            ::std::option::Option<super::Shared66Cost>,
             ::std::string::String,
         >,
         created_at: ::std::result::Result<super::Shared2, ::std::string::String>,
@@ -13902,16 +14296,16 @@ pub mod builder {
             ::std::option::Option<super::ProvenanceFilter>,
             ::std::string::String,
         >,
-        generator: ::std::result::Result<super::Shared65Generator, ::std::string::String>,
-        reflection_id: ::std::result::Result<super::Shared65ReflectionId, ::std::string::String>,
+        generator: ::std::result::Result<super::Shared66Generator, ::std::string::String>,
+        reflection_id: ::std::result::Result<super::Shared66ReflectionId, ::std::string::String>,
         revision: ::std::result::Result<::std::num::NonZeroU64, ::std::string::String>,
         schema_version: ::std::result::Result<super::Shared1, ::std::string::String>,
         selection: ::std::result::Result<super::ReadSelection, ::std::string::String>,
-        space_id: ::std::result::Result<super::Shared65SpaceId, ::std::string::String>,
+        space_id: ::std::result::Result<super::Shared66SpaceId, ::std::string::String>,
         stale: ::std::result::Result<bool, ::std::string::String>,
-        subject_id: ::std::result::Result<super::Shared65SubjectId, ::std::string::String>,
+        subject_id: ::std::result::Result<super::Shared66SubjectId, ::std::string::String>,
     }
-    impl ::std::default::Default for Shared65 {
+    impl ::std::default::Default for Shared66 {
         fn default() -> Self {
             Self {
                 basis: Err("no value supplied for basis".to_string()),
@@ -13932,10 +14326,10 @@ pub mod builder {
             }
         }
     }
-    impl Shared65 {
+    impl Shared66 {
         pub fn basis<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared65Basis>,
+            T: ::std::convert::TryInto<super::Shared66Basis>,
             T::Error: ::std::fmt::Display,
         {
             self.basis = value
@@ -13945,7 +14339,7 @@ pub mod builder {
         }
         pub fn body<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared59>,
+            T: ::std::convert::TryInto<super::Shared60>,
             T::Error: ::std::fmt::Display,
         {
             self.body = value
@@ -13955,7 +14349,7 @@ pub mod builder {
         }
         pub fn cognition_filter<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::option::Option<super::Shared54>>,
+            T: ::std::convert::TryInto<::std::option::Option<super::Shared55>>,
             T::Error: ::std::fmt::Display,
         {
             self.cognition_filter = value
@@ -13965,7 +14359,7 @@ pub mod builder {
         }
         pub fn cost<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::option::Option<super::Shared65Cost>>,
+            T: ::std::convert::TryInto<::std::option::Option<super::Shared66Cost>>,
             T::Error: ::std::fmt::Display,
         {
             self.cost = value
@@ -14005,7 +14399,7 @@ pub mod builder {
         }
         pub fn generator<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared65Generator>,
+            T: ::std::convert::TryInto<super::Shared66Generator>,
             T::Error: ::std::fmt::Display,
         {
             self.generator = value
@@ -14015,7 +14409,7 @@ pub mod builder {
         }
         pub fn reflection_id<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared65ReflectionId>,
+            T: ::std::convert::TryInto<super::Shared66ReflectionId>,
             T::Error: ::std::fmt::Display,
         {
             self.reflection_id = value
@@ -14055,7 +14449,7 @@ pub mod builder {
         }
         pub fn space_id<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared65SpaceId>,
+            T: ::std::convert::TryInto<super::Shared66SpaceId>,
             T::Error: ::std::fmt::Display,
         {
             self.space_id = value
@@ -14075,7 +14469,7 @@ pub mod builder {
         }
         pub fn subject_id<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared65SubjectId>,
+            T: ::std::convert::TryInto<super::Shared66SubjectId>,
             T::Error: ::std::fmt::Display,
         {
             self.subject_id = value
@@ -14084,9 +14478,9 @@ pub mod builder {
             self
         }
     }
-    impl ::std::convert::TryFrom<Shared65> for super::Shared65 {
+    impl ::std::convert::TryFrom<Shared66> for super::Shared66 {
         type Error = super::error::ConversionError;
-        fn try_from(value: Shared65) -> ::std::result::Result<Self, super::error::ConversionError> {
+        fn try_from(value: Shared66) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
                 basis: value.basis?,
                 body: value.body?,
@@ -14106,8 +14500,8 @@ pub mod builder {
             })
         }
     }
-    impl ::std::convert::From<super::Shared65> for Shared65 {
-        fn from(value: super::Shared65) -> Self {
+    impl ::std::convert::From<super::Shared66> for Shared66 {
+        fn from(value: super::Shared66) -> Self {
             Self {
                 basis: Ok(value.basis),
                 body: Ok(value.body),
@@ -14128,17 +14522,17 @@ pub mod builder {
         }
     }
     #[derive(Clone, Debug)]
-    pub struct Shared65Basis {
+    pub struct Shared66Basis {
         profile_revisions: ::std::result::Result<
             ::std::collections::HashMap<::std::string::String, ::std::num::NonZeroU64>,
             ::std::string::String,
         >,
         record_count: ::std::result::Result<u64, ::std::string::String>,
         source_set_digest:
-            ::std::result::Result<super::Shared65BasisSourceSetDigest, ::std::string::String>,
-        state_digest: ::std::result::Result<super::Shared65BasisStateDigest, ::std::string::String>,
+            ::std::result::Result<super::Shared66BasisSourceSetDigest, ::std::string::String>,
+        state_digest: ::std::result::Result<super::Shared66BasisStateDigest, ::std::string::String>,
     }
-    impl ::std::default::Default for Shared65Basis {
+    impl ::std::default::Default for Shared66Basis {
         fn default() -> Self {
             Self {
                 profile_revisions: Err("no value supplied for profile_revisions".to_string()),
@@ -14148,7 +14542,7 @@ pub mod builder {
             }
         }
     }
-    impl Shared65Basis {
+    impl Shared66Basis {
         pub fn profile_revisions<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<
@@ -14173,7 +14567,7 @@ pub mod builder {
         }
         pub fn source_set_digest<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared65BasisSourceSetDigest>,
+            T: ::std::convert::TryInto<super::Shared66BasisSourceSetDigest>,
             T::Error: ::std::fmt::Display,
         {
             self.source_set_digest = value
@@ -14183,7 +14577,7 @@ pub mod builder {
         }
         pub fn state_digest<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared65BasisStateDigest>,
+            T: ::std::convert::TryInto<super::Shared66BasisStateDigest>,
             T::Error: ::std::fmt::Display,
         {
             self.state_digest = value
@@ -14192,10 +14586,10 @@ pub mod builder {
             self
         }
     }
-    impl ::std::convert::TryFrom<Shared65Basis> for super::Shared65Basis {
+    impl ::std::convert::TryFrom<Shared66Basis> for super::Shared66Basis {
         type Error = super::error::ConversionError;
         fn try_from(
-            value: Shared65Basis,
+            value: Shared66Basis,
         ) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
                 profile_revisions: value.profile_revisions?,
@@ -14205,8 +14599,8 @@ pub mod builder {
             })
         }
     }
-    impl ::std::convert::From<super::Shared65Basis> for Shared65Basis {
-        fn from(value: super::Shared65Basis) -> Self {
+    impl ::std::convert::From<super::Shared66Basis> for Shared66Basis {
+        fn from(value: super::Shared66Basis) -> Self {
             Self {
                 profile_revisions: Ok(value.profile_revisions),
                 record_count: Ok(value.record_count),
@@ -14216,11 +14610,11 @@ pub mod builder {
         }
     }
     #[derive(Clone, Debug)]
-    pub struct Shared65Cost {
-        unit_kind: ::std::result::Result<super::Shared65CostUnitKind, ::std::string::String>,
+    pub struct Shared66Cost {
+        unit_kind: ::std::result::Result<super::Shared66CostUnitKind, ::std::string::String>,
         units: ::std::result::Result<f64, ::std::string::String>,
     }
-    impl ::std::default::Default for Shared65Cost {
+    impl ::std::default::Default for Shared66Cost {
         fn default() -> Self {
             Self {
                 unit_kind: Err("no value supplied for unit_kind".to_string()),
@@ -14228,10 +14622,10 @@ pub mod builder {
             }
         }
     }
-    impl Shared65Cost {
+    impl Shared66Cost {
         pub fn unit_kind<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared65CostUnitKind>,
+            T: ::std::convert::TryInto<super::Shared66CostUnitKind>,
             T::Error: ::std::fmt::Display,
         {
             self.unit_kind = value
@@ -14250,10 +14644,10 @@ pub mod builder {
             self
         }
     }
-    impl ::std::convert::TryFrom<Shared65Cost> for super::Shared65Cost {
+    impl ::std::convert::TryFrom<Shared66Cost> for super::Shared66Cost {
         type Error = super::error::ConversionError;
         fn try_from(
-            value: Shared65Cost,
+            value: Shared66Cost,
         ) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
                 unit_kind: value.unit_kind?,
@@ -14261,8 +14655,8 @@ pub mod builder {
             })
         }
     }
-    impl ::std::convert::From<super::Shared65Cost> for Shared65Cost {
-        fn from(value: super::Shared65Cost) -> Self {
+    impl ::std::convert::From<super::Shared66Cost> for Shared66Cost {
+        fn from(value: super::Shared66Cost) -> Self {
             Self {
                 unit_kind: Ok(value.unit_kind),
                 units: Ok(value.units),
@@ -14270,9 +14664,9 @@ pub mod builder {
         }
     }
     #[derive(Clone, Debug)]
-    pub struct Shared65Generator {
+    pub struct Shared66Generator {
         engine_policy_version: ::std::result::Result<
-            super::Shared65GeneratorEnginePolicyVersion,
+            super::Shared66GeneratorEnginePolicyVersion,
             ::std::string::String,
         >,
         model: ::std::result::Result<
@@ -14280,7 +14674,7 @@ pub mod builder {
             ::std::string::String,
         >,
     }
-    impl ::std::default::Default for Shared65Generator {
+    impl ::std::default::Default for Shared66Generator {
         fn default() -> Self {
             Self {
                 engine_policy_version: Err(
@@ -14290,10 +14684,10 @@ pub mod builder {
             }
         }
     }
-    impl Shared65Generator {
+    impl Shared66Generator {
         pub fn engine_policy_version<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared65GeneratorEnginePolicyVersion>,
+            T: ::std::convert::TryInto<super::Shared66GeneratorEnginePolicyVersion>,
             T::Error: ::std::fmt::Display,
         {
             self.engine_policy_version = value.try_into().map_err(|e| {
@@ -14312,10 +14706,10 @@ pub mod builder {
             self
         }
     }
-    impl ::std::convert::TryFrom<Shared65Generator> for super::Shared65Generator {
+    impl ::std::convert::TryFrom<Shared66Generator> for super::Shared66Generator {
         type Error = super::error::ConversionError;
         fn try_from(
-            value: Shared65Generator,
+            value: Shared66Generator,
         ) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
                 engine_policy_version: value.engine_policy_version?,
@@ -14323,8 +14717,8 @@ pub mod builder {
             })
         }
     }
-    impl ::std::convert::From<super::Shared65Generator> for Shared65Generator {
-        fn from(value: super::Shared65Generator) -> Self {
+    impl ::std::convert::From<super::Shared66Generator> for Shared66Generator {
+        fn from(value: super::Shared66Generator) -> Self {
             Self {
                 engine_policy_version: Ok(value.engine_policy_version),
                 model: Ok(value.model),
@@ -14332,7 +14726,7 @@ pub mod builder {
         }
     }
     #[derive(Clone, Debug)]
-    pub struct Shared67 {
+    pub struct Shared68 {
         created_at: ::std::result::Result<super::Shared2, ::std::string::String>,
         idempotency_key: ::std::result::Result<
             ::std::option::Option<super::IdempotencyKey>,
@@ -14345,7 +14739,7 @@ pub mod builder {
             ::std::result::Result<super::RequesterPrincipalRef, ::std::string::String>,
         status: ::std::result::Result<super::Status, ::std::string::String>,
     }
-    impl ::std::default::Default for Shared67 {
+    impl ::std::default::Default for Shared68 {
         fn default() -> Self {
             Self {
                 created_at: Err("no value supplied for created_at".to_string()),
@@ -14360,7 +14754,7 @@ pub mod builder {
             }
         }
     }
-    impl Shared67 {
+    impl Shared68 {
         pub fn created_at<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<super::Shared2>,
@@ -14432,9 +14826,9 @@ pub mod builder {
             self
         }
     }
-    impl ::std::convert::TryFrom<Shared67> for super::Shared67 {
+    impl ::std::convert::TryFrom<Shared68> for super::Shared68 {
         type Error = super::error::ConversionError;
-        fn try_from(value: Shared67) -> ::std::result::Result<Self, super::error::ConversionError> {
+        fn try_from(value: Shared68) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
                 created_at: value.created_at?,
                 idempotency_key: value.idempotency_key?,
@@ -14446,8 +14840,8 @@ pub mod builder {
             })
         }
     }
-    impl ::std::convert::From<super::Shared67> for Shared67 {
-        fn from(value: super::Shared67) -> Self {
+    impl ::std::convert::From<super::Shared68> for Shared68 {
+        fn from(value: super::Shared68) -> Self {
             Self {
                 created_at: Ok(value.created_at),
                 idempotency_key: Ok(value.idempotency_key),
@@ -14460,7 +14854,7 @@ pub mod builder {
         }
     }
     #[derive(Clone, Debug)]
-    pub struct Shared68 {
+    pub struct Shared69 {
         capabilities:
             ::std::result::Result<::std::vec::Vec<::std::string::String>, ::std::string::String>,
         context_ids: ::std::result::Result<
@@ -14474,7 +14868,7 @@ pub mod builder {
         subject_id:
             ::std::result::Result<::std::option::Option<super::SubjectId>, ::std::string::String>,
     }
-    impl ::std::default::Default for Shared68 {
+    impl ::std::default::Default for Shared69 {
         fn default() -> Self {
             Self {
                 capabilities: Err("no value supplied for capabilities".to_string()),
@@ -14487,7 +14881,7 @@ pub mod builder {
             }
         }
     }
-    impl Shared68 {
+    impl Shared69 {
         pub fn capabilities<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<::std::vec::Vec<::std::string::String>>,
@@ -14560,9 +14954,9 @@ pub mod builder {
             self
         }
     }
-    impl ::std::convert::TryFrom<Shared68> for super::Shared68 {
+    impl ::std::convert::TryFrom<Shared69> for super::Shared69 {
         type Error = super::error::ConversionError;
-        fn try_from(value: Shared68) -> ::std::result::Result<Self, super::error::ConversionError> {
+        fn try_from(value: Shared69) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
                 capabilities: value.capabilities?,
                 context_ids: value.context_ids?,
@@ -14574,8 +14968,8 @@ pub mod builder {
             })
         }
     }
-    impl ::std::convert::From<super::Shared68> for Shared68 {
-        fn from(value: super::Shared68) -> Self {
+    impl ::std::convert::From<super::Shared69> for Shared69 {
+        fn from(value: super::Shared69) -> Self {
             Self {
                 capabilities: Ok(value.capabilities),
                 context_ids: Ok(value.context_ids),
@@ -15995,7 +16389,7 @@ pub mod builder {
         bundle_digest: ::std::result::Result<super::BundleDigest, ::std::string::String>,
         bytes: ::std::result::Result<::std::num::NonZeroU64, ::std::string::String>,
         candidates: ::std::result::Result<
-            ::std::option::Option<::std::vec::Vec<super::Shared66>>,
+            ::std::option::Option<::std::vec::Vec<super::Shared67>>,
             ::std::string::String,
         >,
         chunk_count: ::std::result::Result<::std::num::NonZeroU64, ::std::string::String>,
@@ -16003,27 +16397,27 @@ pub mod builder {
         chunk_ordinal: ::std::result::Result<::std::num::NonZeroU64, ::std::string::String>,
         export_id: ::std::result::Result<super::ExportId, ::std::string::String>,
         grants: ::std::result::Result<
-            ::std::option::Option<::std::vec::Vec<super::Shared68>>,
+            ::std::option::Option<::std::vec::Vec<super::Shared69>>,
             ::std::string::String,
         >,
         profiles: ::std::result::Result<
-            ::std::option::Option<::std::vec::Vec<super::Shared64>>,
-            ::std::string::String,
-        >,
-        receipt_summaries: ::std::result::Result<
-            ::std::option::Option<::std::vec::Vec<super::Shared67>>,
-            ::std::string::String,
-        >,
-        records: ::std::result::Result<
-            ::std::option::Option<::std::vec::Vec<super::Shared63>>,
-            ::std::string::String,
-        >,
-        reflections: ::std::result::Result<
             ::std::option::Option<::std::vec::Vec<super::Shared65>>,
             ::std::string::String,
         >,
+        receipt_summaries: ::std::result::Result<
+            ::std::option::Option<::std::vec::Vec<super::Shared68>>,
+            ::std::string::String,
+        >,
+        records: ::std::result::Result<
+            ::std::option::Option<::std::vec::Vec<super::Shared64>>,
+            ::std::string::String,
+        >,
+        reflections: ::std::result::Result<
+            ::std::option::Option<::std::vec::Vec<super::Shared66>>,
+            ::std::string::String,
+        >,
         subjects: ::std::result::Result<
-            ::std::option::Option<::std::vec::Vec<super::Shared62>>,
+            ::std::option::Option<::std::vec::Vec<super::Shared63>>,
             ::std::string::String,
         >,
     }
@@ -16069,7 +16463,7 @@ pub mod builder {
         }
         pub fn candidates<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::vec::Vec<super::Shared66>>,
+            T: ::std::convert::TryInto<::std::vec::Vec<super::Shared67>>,
             T::Error: ::std::fmt::Display,
         {
             self.candidates = value
@@ -16120,7 +16514,7 @@ pub mod builder {
         }
         pub fn grants<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::vec::Vec<super::Shared68>>,
+            T: ::std::convert::TryInto<::std::vec::Vec<super::Shared69>>,
             T::Error: ::std::fmt::Display,
         {
             self.grants = value
@@ -16131,7 +16525,7 @@ pub mod builder {
         }
         pub fn profiles<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::vec::Vec<super::Shared64>>,
+            T: ::std::convert::TryInto<::std::vec::Vec<super::Shared65>>,
             T::Error: ::std::fmt::Display,
         {
             self.profiles = value
@@ -16142,7 +16536,7 @@ pub mod builder {
         }
         pub fn receipt_summaries<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::vec::Vec<super::Shared67>>,
+            T: ::std::convert::TryInto<::std::vec::Vec<super::Shared68>>,
             T::Error: ::std::fmt::Display,
         {
             self.receipt_summaries = value
@@ -16153,7 +16547,7 @@ pub mod builder {
         }
         pub fn records<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::vec::Vec<super::Shared63>>,
+            T: ::std::convert::TryInto<::std::vec::Vec<super::Shared64>>,
             T::Error: ::std::fmt::Display,
         {
             self.records = value
@@ -16164,7 +16558,7 @@ pub mod builder {
         }
         pub fn reflections<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::vec::Vec<super::Shared65>>,
+            T: ::std::convert::TryInto<::std::vec::Vec<super::Shared66>>,
             T::Error: ::std::fmt::Display,
         {
             self.reflections = value
@@ -16175,7 +16569,7 @@ pub mod builder {
         }
         pub fn subjects<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<::std::vec::Vec<super::Shared62>>,
+            T: ::std::convert::TryInto<::std::vec::Vec<super::Shared63>>,
             T::Error: ::std::fmt::Display,
         {
             self.subjects = value

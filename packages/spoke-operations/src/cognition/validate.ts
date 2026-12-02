@@ -1,6 +1,11 @@
 import type { CognitionRecord } from "@42ch/spoke-schemas";
 
-import { isStrictTimestamp } from "../timestamp.js";
+import {
+  compareStrictInstants,
+  isStrictTimestamp,
+  parseStrictInstant,
+  type StrictInstant,
+} from "../timestamp.js";
 import {
   spokeOk,
   spokeReject,
@@ -9,7 +14,19 @@ import {
   type SpokeResult,
 } from "../result.js";
 
-type CognitionPlacement = "authority" | "memory";
+/**
+ * View a carrier or projection demands of its records. `memory` is the
+ * `Memory.Content.cognition` placement: recorded-at-view and lineage-free.
+ * `recorded_at` keeps that view check for projections of explicitly supplied
+ * historical records, which do carry lineage.
+ */
+type CognitionPlacement = "authority" | "memory" | "recorded_at";
+
+const PLACEMENT_VIEWS: Record<CognitionPlacement, string> = {
+  authority: "current",
+  memory: "recorded_at",
+  recorded_at: "recorded_at",
+};
 
 const REFERENCE_KINDS: Record<string, true> = {
   knowledge_entry: true,
@@ -177,6 +194,11 @@ const METRICS_KEYS: Record<string, true> = {
   k: true,
   r: true,
 };
+const LINEAGE_KEYS: Record<string, true> = {
+  supersedes_record_id: true,
+  valid_from: true,
+  valid_until: true,
+};
 const BELIEF_KEYS: Record<string, true> = {
   kind: true,
   record_id: true,
@@ -200,6 +222,7 @@ const BELIEF_KEYS: Record<string, true> = {
   content_type: true,
   source: true,
   context: true,
+  ...LINEAGE_KEYS,
 };
 const EPISTEMIC_KEYS: Record<string, true> = {
   kind: true,
@@ -219,6 +242,7 @@ const EPISTEMIC_KEYS: Record<string, true> = {
   q: true,
   metrics: true,
   extensions: true,
+  ...LINEAGE_KEYS,
 };
 const PERCEPTION_KEYS: Record<string, true> = {
   kind: true,
@@ -239,6 +263,7 @@ const PERCEPTION_KEYS: Record<string, true> = {
   q: true,
   metrics: true,
   extensions: true,
+  ...LINEAGE_KEYS,
 };
 const WORLD_FACT_KEYS: Record<string, true> = {
   fact_id: true,
@@ -279,6 +304,7 @@ const FILTER_KEYS: Record<string, true> = {
   content_type: true,
   source: true,
   belief_context: true,
+  effective_at: true,
 };
 const TARGET_PREDICATE_KEYS: Record<string, true> = {
   carrier: true,
@@ -290,6 +316,7 @@ const CONTEXT_PREDICATE_KEYS: Record<string, true> = {
   fork_id: true,
 };
 const QRANGE_KEYS: Record<string, true> = { min: true, max: true };
+const EFFECTIVE_AT_KEYS: Record<string, true> = { max: true };
 const POLICY_KEYS: Record<string, true> = {
   policy_id: true,
   policy_version: true,
@@ -353,6 +380,15 @@ function isProbability01(value: unknown): value is number {
   );
 }
 type Problem = string | null;
+
+/**
+ * Filter shape problem plus the cutoff bound parsed during the same pass, so
+ * callers that build a predicate never parse `effective_at.max` twice.
+ */
+type FilterCheck = {
+  problem: Problem | undefined;
+  bound: StrictInstant | undefined;
+};
 
 const MEMBER_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -539,6 +575,49 @@ function isTimestamp(value: unknown): boolean {
   return typeof value === "string" && isStrictTimestamp(value);
 }
 
+/** One lineage diagnosis; `field` is relative to the record holding it. */
+interface CognitionModuleProblem {
+  reason:
+    | "lineage_member"
+    | "lineage_interval_order"
+    | "lineage_predecessor_missing"
+    | "lineage_target_mismatch"
+    | "lineage_cycle";
+  field: string;
+}
+
+/**
+ * Shape of the optional lineage members, in the fixed order the module pass
+ * reports: `supersedes_record_id`, `valid_from`, `valid_until`, then the
+ * interval relation (an inverted interval names its end bound).
+ */
+function lineageProblem(record: Record<string, unknown>): CognitionModuleProblem | undefined {
+  if (
+    record.supersedes_record_id !== undefined &&
+    !isNonEmptyString(record.supersedes_record_id)
+  ) {
+    return { reason: "lineage_member", field: "supersedes_record_id" };
+  }
+  if (record.valid_from !== undefined && !isTimestamp(record.valid_from)) {
+    return { reason: "lineage_member", field: "valid_from" };
+  }
+  if (record.valid_until !== undefined && !isTimestamp(record.valid_until)) {
+    return { reason: "lineage_member", field: "valid_until" };
+  }
+  if (typeof record.valid_from === "string" && typeof record.valid_until === "string") {
+    const from = parseStrictInstant(record.valid_from);
+    const until = parseStrictInstant(record.valid_until);
+    if (
+      from !== undefined &&
+      until !== undefined &&
+      compareStrictInstants(from, until) > 0
+    ) {
+      return { reason: "lineage_interval_order", field: "valid_until" };
+    }
+  }
+  return undefined;
+}
+
 function isCognitionMetric(value: unknown, estimand: string): boolean {
   if (!isPlainObject(value) || !hasOnlyKeys(value, METRIC_KEYS)) {
     return false;
@@ -639,12 +718,20 @@ function isAssessmentMembers(
   if (
     typeof value.view !== "string" ||
     VIEWS[value.view] !== true ||
-    (placement === "authority" && value.view !== "current") ||
-    (placement === "memory" && value.view !== "recorded_at")
+    (placement !== undefined && value.view !== PLACEMENT_VIEWS[placement])
   ) {
     return false;
   }
-  if (value.criterion !== undefined && !isCognitionCriterion(value.criterion)) {
+  // Lineage is decided by source: only the Memory content placement refuses it.
+  if (
+    placement === "memory" &&
+    Object.keys(LINEAGE_KEYS).some((key) => value[key] !== undefined)
+  ) {
+    return false;
+  }
+  if (
+    value.criterion !== undefined && !isCognitionCriterion(value.criterion)
+  ) {
     return false;
   }
   if (!isDeclaredProbability(value.q, assertion)) {
@@ -656,7 +743,11 @@ function isAssessmentMembers(
   ) {
     return false;
   }
-  return !duplicateEstimate(value, category) && isExtensionMap(value.extensions);
+  return (
+    lineageProblem(value) === undefined &&
+    !duplicateEstimate(value, category) &&
+    isExtensionMap(value.extensions)
+  );
 }
 
 function isBeliefRecord(
@@ -845,13 +936,11 @@ function hasDistinctRecordIds(records: readonly CognitionRecord[]): boolean {
 
 function validateCarrierRecords(
   value: unknown,
-  view: "current" | "recorded_at",
+  placement: CognitionPlacement,
 ): boolean {
   return (
     Array.isArray(value) &&
-    value.every(
-      (record: unknown) => validateCognitionRecord(record) && record.view === view,
-    ) &&
+    value.every((record: unknown) => validatePlacedRecord(record, placement)) &&
     hasDistinctRecordIds(value as CognitionRecord[])
   );
 }
@@ -859,7 +948,7 @@ function validateCarrierRecords(
 export function validateCognitionContent(value: unknown): boolean {
   return isPlainObject(value) &&
     (value.cognition === undefined ||
-      validateCarrierRecords(value.cognition, "recorded_at"));
+      validateCarrierRecords(value.cognition, "memory"));
 }
 
 function isWorldFactRecord(value: unknown): boolean {
@@ -900,20 +989,153 @@ function isWorldFactRecord(value: unknown): boolean {
   return targetChainLength(value.target as Record<string, unknown>) <= 3;
 }
 
+/** The five parts one lineage link must hold in common (D11). */
+function sameLineageIdentity(
+  a: Record<string, unknown>,
+  b: Record<string, unknown>,
+): boolean {
+  const aTarget = isPlainObject(a.target) ? a.target : {};
+  const bTarget = isPlainObject(b.target) ? b.target : {};
+  return (
+    sameJson(aTarget.carrier, bTarget.carrier) &&
+    aTarget.kind === bTarget.kind &&
+    aTarget.target_id === bTarget.target_id &&
+    sameJson(a.assessment_context, b.assessment_context)
+  );
+}
+
+function lineageCycle(
+  length: number,
+  index: ReadonlyMap<string, Record<string, unknown>>,
+  start: Record<string, unknown>,
+): boolean {
+  let current = start;
+  const seen = new Set<string>();
+  for (let step = 0; step < length; step += 1) {
+    const nextId = current.supersedes_record_id;
+    if (typeof nextId !== "string") {
+      return false;
+    }
+    if (nextId === start.record_id || seen.has(nextId)) {
+      return true;
+    }
+    seen.add(nextId);
+    const next = index.get(nextId);
+    if (next === undefined) {
+      return false;
+    }
+    current = next;
+  }
+  return false;
+}
+
 /**
- * Wire-shape gate for the KnowledgeEntry `modules.cognition` carrier: closed
- * `{records, world_facts, extensions}` with current-view actor records and
- * order-0 world facts whose holder is kind = "world".
+ * A module record passes when it is authority-placed and otherwise well
+ * shaped. A malformed lineage member is left to the lineage pass, which names
+ * the failing member instead of reducing it to a shape reject.
  */
-export function validateCognitionModule(value: unknown): boolean {
-  if (!isPlainObject(value) || !hasOnlyKeys(value, MODULE_KEYS)) {
+function moduleRecordShapeOk(record: unknown): boolean {
+  if (validatePlacedRecord(record, "authority")) {
+    return true;
+  }
+  if (!isPlainObject(record) || lineageProblem(record) === undefined) {
     return false;
   }
+  const stripped: Record<string, unknown> = { ...record };
+  for (const key of Object.keys(LINEAGE_KEYS)) {
+    delete stripped[key];
+  }
+  return validatePlacedRecord(stripped, "authority");
+}
+
+/** Module wire shape and record placement, independent of lineage relations. */
+function isCognitionModuleShape(value: unknown): value is Record<string, unknown> {
   return (
-    validateCarrierRecords(value.records, "current") &&
+    isPlainObject(value) &&
+    hasOnlyKeys(value, MODULE_KEYS) &&
+    Array.isArray(value.records) &&
+    value.records.every(moduleRecordShapeOk) &&
+    hasDistinctRecordIds(value.records as CognitionRecord[]) &&
     Array.isArray(value.world_facts) &&
     value.world_facts.every(isWorldFactRecord) &&
     isExtensionMap(value.extensions)
+  );
+}
+
+/**
+ * First lineage failure of a `modules.cognition` carrier in supplied `records`
+ * order, or `undefined`. Shape comes first inside one record, then the
+ * predecessor exists under the same holder, then the five-part identity, then
+ * the supersedes chain is acyclic. Fields name `records[<index>].<member>`.
+ */
+function moduleLineageProblem(value: Record<string, unknown>): CognitionModuleProblem | undefined {
+  const records = value.records as unknown[];
+  const index = new Map<string, Record<string, unknown>>();
+  for (const record of records) {
+    if (
+      isPlainObject(record) &&
+      typeof record.record_id === "string" &&
+      !index.has(record.record_id)
+    ) {
+      index.set(record.record_id, record);
+    }
+  }
+  for (let position = 0; position < records.length; position += 1) {
+    const record: unknown = records[position];
+    if (!isPlainObject(record)) {
+      continue;
+    }
+    const problem = lineageProblem(record);
+    if (problem !== undefined) {
+      return { ...problem, field: `records[${position}].${problem.field}` };
+    }
+    const supersedes = record.supersedes_record_id;
+    if (typeof supersedes !== "string") {
+      continue;
+    }
+    const field = `records[${position}].supersedes_record_id`;
+    const predecessor = index.get(supersedes);
+    // A predecessor on another holder entry is not this carrier's predecessor.
+    if (
+      predecessor === undefined ||
+      !sameJson(predecessor.holder, record.holder)
+    ) {
+      return { reason: "lineage_predecessor_missing", field };
+    }
+    if (!sameLineageIdentity(predecessor, record)) {
+      return { reason: "lineage_target_mismatch", field };
+    }
+    if (lineageCycle(records.length, index, record)) {
+      return { reason: "lineage_cycle", field };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * First lineage failure of a `modules.cognition` carrier, or `undefined`. A
+ * module that fails record placement or non-lineage shape reports no relation:
+ * only a structurally valid module can name a missing predecessor, a target
+ * mismatch or a cycle. A malformed lineage member or inverted interval is
+ * still named, because that member is the module's own lineage diagnosis.
+ */
+export function cognitionModuleProblem(
+  value: unknown,
+): CognitionModuleProblem | undefined {
+  return isCognitionModuleShape(value) ? moduleLineageProblem(value) : undefined;
+}
+
+/**
+ * Wire-shape gate for the KnowledgeEntry `modules.cognition` carrier: closed
+ * `{records, world_facts, extensions}` with current-view actor records and
+ * order-0 world facts whose holder is kind = "world". Shape and placement are
+ * decided before the module lineage pass, whose first failure is reported
+ * through {@link cognitionModuleProblem}.
+ */
+export function validateCognitionModule(value: unknown): boolean {
+  return (
+    isCognitionModuleShape(value) &&
+    moduleLineageProblem(value) === undefined
   );
 }
 
@@ -1006,6 +1228,23 @@ function checkQRange(value: unknown): Problem | undefined {
     : null;
 }
 
+function checkEffectiveAt(value: unknown): FilterCheck {
+  if (!isPlainObject(value)) {
+    return { problem: null, bound: undefined };
+  }
+  const unknown = firstUnknownKey(value, EFFECTIVE_AT_KEYS);
+  if (unknown !== undefined) {
+    return { problem: renderMember(unknown), bound: undefined };
+  }
+  if (typeof value.max !== "string") {
+    return { problem: "max", bound: undefined };
+  }
+  const bound = parseStrictInstant(value.max);
+  return bound === undefined
+    ? { problem: "max", bound: undefined }
+    : { problem: undefined, bound };
+}
+
 function checkTargetPredicate(value: unknown): Problem | undefined {
   if (!isPlainObject(value)) {
     return null;
@@ -1074,67 +1313,113 @@ function cognitionReject(problem: Problem, message: string): SpokeReject {
   );
 }
 
-function checkCognitionFilter(value: unknown): Problem | undefined {
+function checkCognitionFilter(value: unknown): FilterCheck {
   if (!isPlainObject(value)) {
-    return null;
+    return { problem: null, bound: undefined };
   }
   const unknown = firstUnknownKey(value, FILTER_KEYS);
   if (unknown !== undefined) {
-    return renderMember(unknown);
+    return { problem: renderMember(unknown), bound: undefined };
   }
   let problem = checkOptional(value, "holder", checkCognitionReference);
   if (problem !== undefined) {
-    return problem;
+    return { problem, bound: undefined };
   }
   problem = checkOptional(value, "target", checkTargetPredicate);
   if (problem !== undefined) {
-    return problem;
+    return { problem, bound: undefined };
   }
   problem = checkOptional(value, "assessment_context", checkContextPredicate);
   if (problem !== undefined) {
-    return problem;
+    return { problem, bound: undefined };
+  }
+  let bound: StrictInstant | undefined;
+  if (value.effective_at !== undefined) {
+    const checked = checkEffectiveAt(value.effective_at);
+    if (checked.problem !== undefined) {
+      return {
+        problem: childPath("effective_at", checked.problem),
+        bound: undefined,
+      };
+    }
+    bound = checked.bound;
+    if (
+      !(
+        isPlainObject(value.assessment_context) &&
+        isNonEmptyString(value.assessment_context.context_id)
+      )
+    ) {
+      return { problem: "effective_at", bound: undefined };
+    }
   }
   if (
     value.category !== undefined &&
     (typeof value.category !== "string" || CATEGORIES[value.category] !== true)
   ) {
-    return "category";
+    return { problem: "category", bound: undefined };
   }
   if (
     value.state !== undefined &&
     (typeof value.state !== "string" || EPISTATES[value.state] !== true)
   ) {
-    return "state";
+    return { problem: "state", bound: undefined };
   }
   problem = checkOptional(value, "q", checkQRange);
   if (problem !== undefined) {
-    return problem;
+    return { problem, bound: undefined };
   }
   problem = checkOptional(value, "order", checkOrder);
   if (problem !== undefined) {
-    return problem;
+    return { problem, bound: undefined };
   }
   problem = checkCategoricalMember(value, "truth", TRUTHS);
   if (problem !== undefined) {
-    return problem;
+    return { problem, bound: undefined };
   }
   problem = checkCategoricalMember(value, "access", ACCESSES);
   if (problem !== undefined) {
-    return problem;
+    return { problem, bound: undefined };
   }
   problem = checkCategoricalMember(value, "representation", REPRESENTATIONS);
   if (problem !== undefined) {
-    return problem;
+    return { problem, bound: undefined };
   }
   problem = checkCategoricalMember(value, "content_type", CONTENT_TYPES);
   if (problem !== undefined) {
-    return problem;
+    return { problem, bound: undefined };
   }
   problem = checkCategoricalMember(value, "source", ACQUISITION_PATHS);
   if (problem !== undefined) {
-    return problem;
+    return { problem, bound: undefined };
   }
-  return checkCategoricalMember(value, "belief_context", BELIEF_CONTEXTS);
+  problem = checkCategoricalMember(value, "belief_context", BELIEF_CONTEXTS);
+  return {
+    problem,
+    bound: problem === undefined ? bound : undefined,
+  };
+}
+
+export type PreparedCognitionCheck = {
+  validation: SpokeResult<void>;
+  bound: StrictInstant | undefined;
+};
+
+/**
+ * Internal prepared gate: shape validation plus the cutoff instant parsed in
+ * the same pass. Public validators keep their `SpokeResult<void>` signature.
+ */
+export function prepareCognitionFilter(value: unknown): PreparedCognitionCheck {
+  const checked = checkCognitionFilter(value);
+  return {
+    validation:
+      checked.problem === undefined
+        ? spokeOk()
+        : cognitionReject(
+            checked.problem,
+            "cognition filter failed wire-shape validation",
+          ),
+    bound: checked.bound,
+  };
 }
 
 /**
@@ -1143,10 +1428,7 @@ function checkCognitionFilter(value: unknown): Problem | undefined {
  * failing member's path relative to the filter; a root failure omits it.
  */
 export function validateCognitionFilter(value: unknown): SpokeResult<void> {
-  const problem = checkCognitionFilter(value);
-  return problem === undefined
-    ? spokeOk()
-    : cognitionReject(problem, "cognition filter failed wire-shape validation");
+  return prepareCognitionFilter(value).validation;
 }
 
 function checkSelectionPolicyIdentity(value: unknown): Problem | undefined {
@@ -1175,33 +1457,50 @@ const SELECTION_KEYS: Record<string, true> = {
   selection_policy: true,
 };
 
-function checkCognitionSelection(value: unknown): Problem | undefined {
+function checkCognitionSelection(value: unknown): FilterCheck {
   if (!isPlainObject(value)) {
-    return null;
+    return { problem: null, bound: undefined };
   }
   const unknown = firstUnknownKey(value, SELECTION_KEYS);
   if (unknown !== undefined) {
-    return renderMember(unknown);
+    return { problem: renderMember(unknown), bound: undefined };
   }
   const filter = checkCognitionFilter(value.filter);
-  if (filter !== undefined) {
-    return childPath("filter", filter);
+  if (filter.problem !== undefined) {
+    return { problem: childPath("filter", filter.problem), bound: undefined };
   }
   if (value.view === "current") {
     if (value.selection_policy === undefined) {
-      return "selection_policy";
+      return { problem: "selection_policy", bound: undefined };
     }
     const policy = checkSelectionPolicyIdentity(value.selection_policy);
     return policy === undefined
-      ? undefined
-      : childPath("selection_policy", policy);
+      ? { problem: undefined, bound: filter.bound }
+      : { problem: childPath("selection_policy", policy), bound: undefined };
   }
   if (value.view === "recorded_at") {
     return Object.hasOwn(value, "selection_policy")
-      ? "selection_policy"
-      : undefined;
+      ? { problem: "selection_policy", bound: undefined }
+      : { problem: undefined, bound: filter.bound };
   }
-  return "view";
+  return { problem: "view", bound: undefined };
+}
+
+/** Internal prepared gate for a selection; see {@link PreparedCognitionCheck}. */
+export function prepareCognitionSelection(
+  value: unknown,
+): PreparedCognitionCheck {
+  const checked = checkCognitionSelection(value);
+  return {
+    validation:
+      checked.problem === undefined
+        ? spokeOk()
+        : cognitionReject(
+            checked.problem,
+            "cognition selection failed wire-shape validation",
+          ),
+    bound: checked.bound,
+  };
 }
 
 /**
@@ -1211,13 +1510,7 @@ function checkCognitionSelection(value: unknown): Problem | undefined {
  * it.
  */
 export function validateCognitionSelection(value: unknown): SpokeResult<void> {
-  const problem = checkCognitionSelection(value);
-  return problem === undefined
-    ? spokeOk()
-    : cognitionReject(
-        problem,
-        "cognition selection failed wire-shape validation",
-      );
+  return prepareCognitionSelection(value).validation;
 }
 
 function isSelectionTrace(value: unknown): boolean {
@@ -1323,7 +1616,7 @@ export function validateCognitionProjection(value: unknown): boolean {
     return false;
   }
   const placement: CognitionPlacement =
-    value.view === "current" ? "authority" : "memory";
+    value.view === "current" ? "authority" : "recorded_at";
   return value.items.every((item) => {
     const withSelection =
       value.view === "current" &&

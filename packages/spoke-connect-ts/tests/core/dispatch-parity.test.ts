@@ -284,6 +284,45 @@ describe("spoke-cognition family (parity with dispatch.rs)", () => {
     ).toBe(true);
   });
 
+  it("locates the history pre-dispatch requirement on the raw scope", () => {
+    const cutoff = {
+      view: "current",
+      filter: {
+        assessment_context: { context_id: "ctx_default" },
+        effective_at: { max: "2026-07-23T06:00:00Z" },
+      },
+    };
+    for (const op of [
+      "history.revisions.get",
+      "history.revisions.prune",
+    ] as const) {
+      expect(
+        cognitionRequirementField(op, {
+          scope: { scope_id: "s", cognition: cutoff },
+        }),
+        `${op}: raw history carrier`,
+      ).toBe("scope.cognition");
+      expect(
+        cognitionRequirementPresent(op, {
+          scope: { scope_id: "s", cognition: cutoff },
+        }),
+        `${op}: declared requirement`,
+      ).toBe(true);
+      expect(
+        cognitionRequirementPresent(op, { scope: { scope_id: "s" } }),
+        `${op}: absent requirement`,
+      ).toBe(false);
+    }
+    expect(
+      cognitionRequirementField("memory.records.list", {
+        cognition_filter: {
+          assessment_context: { context_id: "ctx_default" },
+          effective_at: { max: "2026-07-23T06:00:00Z" },
+        },
+      }),
+    ).toBe("cognition_filter");
+  });
+
   it("never derives the family from the legacy flag", () => {
     expect(negotiatedCapabilities(["l5-mind"], ["spoke-cognition"])).toEqual([]);
     expect(negotiatedCapabilities(["spoke-cognition"], ["l5-mind"])).toEqual([]);

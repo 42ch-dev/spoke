@@ -7,8 +7,7 @@ use crate::knowledge_entry::knowledge_entry_visible_to_viewpoint;
 use crate::result::{spoke_ok, spoke_ok_unit, SpokeReject, SpokeRejectCode, SpokeResult};
 use serde_json::{Map, Value};
 use spoke_schemas::data::cognition::{
-    CognitionFilter as CognitionFilterWire, CognitionModule, CognitionModuleRecordsItem,
-    CognitionRecord, CognitiveView,
+    CognitionFilter as CognitionFilterWire, CognitionModule, CognitiveView, LineageCognitionRecord,
 };
 use spoke_schemas::knowledge_entry::{KnowledgeEntry, KnowledgeEntryModulesValue};
 use spoke_schemas::{Scope, TimelineEvent};
@@ -148,18 +147,6 @@ fn cognition_module_of_entry(entry: &KnowledgeEntry) -> SpokeResult<Option<Cogni
     }
 }
 
-fn cognition_record_from_module_item(item: CognitionModuleRecordsItem) -> CognitionRecord {
-    match item {
-        CognitionModuleRecordsItem::BeliefRecord(record) => CognitionRecord::BeliefRecord(record),
-        CognitionModuleRecordsItem::EpistemicAssessment(record) => {
-            CognitionRecord::EpistemicAssessment(record)
-        }
-        CognitionModuleRecordsItem::PerceptionRecord(record) => {
-            CognitionRecord::PerceptionRecord(record)
-        }
-    }
-}
-
 /// Cognition records carried by one already-authorized entry.
 ///
 /// Authorization/disclosure runs first: callers pass only entries that already
@@ -171,7 +158,7 @@ fn cognition_record_from_module_item(item: CognitionModuleRecordsItem) -> Cognit
 /// dropping records and claiming no cognition was recorded.
 pub fn cognition_records_of_authorized_entry(
     entry: &KnowledgeEntry,
-) -> SpokeResult<Vec<CognitionRecord>> {
+) -> SpokeResult<Vec<LineageCognitionRecord>> {
     let module = match cognition_module_of_entry(entry) {
         SpokeResult::Ok(module) => module,
         SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
@@ -180,19 +167,13 @@ pub fn cognition_records_of_authorized_entry(
         return spoke_ok(Vec::new());
     };
 
-    spoke_ok(
-        module
-            .records
-            .into_iter()
-            .map(cognition_record_from_module_item)
-            .collect(),
-    )
+    spoke_ok(module.records)
 }
 
 /// Cognition records carried by already-authorized entries.
 pub fn cognition_records_of_authorized_entries(
     authorized_entries: &[&KnowledgeEntry],
-) -> SpokeResult<Vec<CognitionRecord>> {
+) -> SpokeResult<Vec<LineageCognitionRecord>> {
     let mut records = Vec::new();
 
     for entry in authorized_entries {
@@ -224,11 +205,11 @@ fn unsupported_cognition_requirement(field: &str) -> SpokeReject {
     }
 }
 
-fn cognition_record_view(record: &CognitionRecord) -> &CognitiveView {
+fn cognition_record_view(record: &LineageCognitionRecord) -> &CognitiveView {
     match record {
-        CognitionRecord::BeliefRecord(record) => &record.view,
-        CognitionRecord::EpistemicAssessment(record) => &record.view,
-        CognitionRecord::PerceptionRecord(record) => &record.view,
+        LineageCognitionRecord::BeliefRecordWithLineage(record) => &record.view,
+        LineageCognitionRecord::EpistemicAssessmentWithLineage(record) => &record.view,
+        LineageCognitionRecord::PerceptionRecordWithLineage(record) => &record.view,
     }
 }
 
@@ -1334,17 +1315,19 @@ mod tests {
     }
 
     fn cognition_record_ids(
-        result: SpokeResult<Vec<CognitionRecord>>,
+        result: SpokeResult<Vec<LineageCognitionRecord>>,
     ) -> Vec<String> {
         match result {
             SpokeResult::Ok(records) => records
                 .iter()
                 .map(|record| match record {
-                    CognitionRecord::BeliefRecord(record) => record.record_id.as_str().to_owned(),
-                    CognitionRecord::EpistemicAssessment(record) => {
+                    LineageCognitionRecord::BeliefRecordWithLineage(record) => {
                         record.record_id.as_str().to_owned()
                     }
-                    CognitionRecord::PerceptionRecord(record) => {
+                    LineageCognitionRecord::EpistemicAssessmentWithLineage(record) => {
+                        record.record_id.as_str().to_owned()
+                    }
+                    LineageCognitionRecord::PerceptionRecordWithLineage(record) => {
                         record.record_id.as_str().to_owned()
                     }
                 })

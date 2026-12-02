@@ -1,6 +1,5 @@
 import type {
   CognitionFilter,
-  CognitionRecord,
   CognitionReference,
   CognitionSelection,
   MindState,
@@ -23,6 +22,8 @@ export type CognitionProjection = GeneratedCognitionProjection;
 
 export type CognitionProjectionItem = CognitionProjection["items"][number];
 
+export type LineageCognitionRecord = CognitionProjectionItem["assessments"][number];
+
 export type CognitionProjectionItemSelection = NonNullable<
   CognitionProjectionItem["selection"]
 >;
@@ -32,7 +33,7 @@ export type CognitionContext = CognitionProjectionItem["assessment_context"];
 export type CognitionTarget = CognitionProjectionItem["target"];
 
 export type CurrentViewPolicy = {
-  select(input: { assessments: readonly CognitionRecord[] }): string;
+  select(input: { assessments: readonly LineageCognitionRecord[] }): string;
 };
 
 function sameReference(a: CognitionReference, b: CognitionReference): boolean {
@@ -59,7 +60,7 @@ function categoricalMatches<V>(
  * `(kind, namespace, id)` tuple — never bare ids or equal text.
  */
 export function cognitionRecordMatchesFilter(
-  record: CognitionRecord,
+  record: LineageCognitionRecord,
   filter: CognitionFilter,
 ): boolean {
   if (filter.holder !== undefined && !sameReference(record.holder, filter.holder)) {
@@ -170,9 +171,9 @@ function unsupportedRequirement(rejection: SpokeReject): SpokeReject {
  * request as an unsupported cognition requirement — nothing is stripped.
  */
 export function selectCognitionRecords(
-  records: readonly CognitionRecord[],
+  records: readonly LineageCognitionRecord[],
   filter: CognitionFilter,
-): SpokeResult<CognitionRecord[]> {
+): SpokeResult<LineageCognitionRecord[]> {
   const validation = validateCognitionFilter(filter);
   if (!validation.ok) {
     return unsupportedRequirement(validation);
@@ -180,7 +181,7 @@ export function selectCognitionRecords(
   return spokeOk(records.filter((record) => cognitionRecordMatchesFilter(record, filter)));
 }
 
-function groupKeyOf(record: CognitionRecord): string {
+function groupKeyOf(record: LineageCognitionRecord): string {
   return JSON.stringify([
     [record.holder.kind, record.holder.namespace, record.holder.id],
     [
@@ -225,7 +226,7 @@ function exactSourceContext(filter: CognitionFilter): CognitionContext | undefin
  * ordinary empty projection.
  */
 export function projectCognitionRecords(
-  records: readonly CognitionRecord[],
+  records: readonly LineageCognitionRecord[],
   selection: CognitionSelection,
   currentViewPolicy?: CurrentViewPolicy,
 ): SpokeResult<CognitionProjection> {
@@ -239,7 +240,7 @@ export function projectCognitionRecords(
       record.view === selection.view &&
       cognitionRecordMatchesFilter(record, filter),
   );
-  const groups = new Map<string, CognitionRecord[]>();
+  const groups = new Map<string, LineageCognitionRecord[]>();
   for (const record of matched) {
     const key = groupKeyOf(record);
     const group = groups.get(key);

@@ -107,6 +107,7 @@ export {
   type CognitionProjection,
   type CognitionProjectionItem,
   type CognitionProjectionItemSelection,
+  type LineageCognitionRecord,
 } from "./cognition/select.js";
 
 export {

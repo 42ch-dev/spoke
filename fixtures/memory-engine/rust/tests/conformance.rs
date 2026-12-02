@@ -28,7 +28,7 @@ use spoke_operations::{
     cognition_record_matches_filter, is_freeze_allowlisted, jcs_sha256_hex,
     validate_cognition_filter, validate_memory_subjects_fence, SpokeRejectCode, SpokeResult,
 };
-use spoke_schemas::data::cognition::{CognitionFilter, CognitionRecord};
+use spoke_schemas::data::cognition::{CognitionFilter, LineageCognitionRecord};
 use spoke_schemas::data::provenance_filter::ProvenanceFilter;
 use spoke_schemas::data::read_selection::ReadSelection;
 use spoke_schemas::data::retained_record::Content;
@@ -1475,7 +1475,7 @@ fn query_vector_sources<'a>(
                 .as_array()
                 .is_some_and(|entries| {
                     entries.iter().any(|entry| {
-                        serde_json::from_value::<CognitionRecord>(entry.clone())
+                        serde_json::from_value::<LineageCognitionRecord>(entry.clone())
                             .is_ok_and(|entry| cognition_record_matches_filter(&entry, filter))
                     })
                 })
@@ -1511,7 +1511,7 @@ fn cognition_query_vectors_pass() {
         );
         serde_json::from_value::<CognitionFilter>(value.clone()).expect("vector filter parses")
     };
-    let record_entries = |record: &Value| -> Vec<CognitionRecord> {
+    let record_entries = |record: &Value| -> Vec<LineageCognitionRecord> {
         record["content"]["cognition"]
             .as_array()
             .map(|entries| {

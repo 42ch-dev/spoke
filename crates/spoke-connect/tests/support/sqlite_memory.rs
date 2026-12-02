@@ -59,7 +59,9 @@ use spoke_operations::{
     validate_memory_spaces_list, validate_memory_subjects_fence, GrantRequirement, IssuedGrant,
     MemoryPort, SpokeRejectCode, SpokeResult,
 };
-use spoke_schemas::data::cognition::{CognitionFilter, CognitionRecord, CognitionReference};
+use spoke_schemas::data::cognition::{
+    CognitionFilter, CognitionReference, LineageCognitionRecord,
+};
 use spoke_schemas::data::memory_candidate::Disposition;
 use spoke_schemas::data::provenance_filter::ProvenanceFilter;
 use spoke_schemas::data::read_selection::ReadSelection;
@@ -359,7 +361,7 @@ fn record_matches_cognition(record: &Value, filter: &CognitionFilter) -> bool {
         .as_array()
         .is_some_and(|entries| {
             entries.iter().any(|entry| {
-                serde_json::from_value::<CognitionRecord>(entry.clone())
+                serde_json::from_value::<LineageCognitionRecord>(entry.clone())
                     .is_ok_and(|entry| cognition_record_matches_filter(&entry, filter))
             })
         })

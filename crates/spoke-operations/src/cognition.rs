@@ -16,13 +16,11 @@ use spoke_schemas::data::cognition::{
     AcquisitionPath, BeliefAccess, BeliefAccessPredicate, BeliefContentType,
     BeliefContentTypePredicate, BeliefContext, BeliefContextPredicate, BeliefSourcePredicate,
     CognitionContext, CognitionFilter, CognitionFilterCategory, CognitionProjection,
-    CognitionProjectionItem, CognitionProjectionItemAssessmentsItem,
-    CognitionProjectionItemPresence, CognitionProjectionItemSelection,
+    CognitionProjectionItem, CognitionProjectionItemPresence, CognitionProjectionItemSelection,
     CognitionProjectionItemSelectionSelectedRecordId, CognitionReference, CognitionSelection,
-    CognitionTarget, CognitiveView, ForkIdPredicate, Representation, RepresentationPredicate,
-    Shared1, Truth, TruthPredicate,
+    CognitionTarget, CognitiveView, ForkIdPredicate, LineageCognitionRecord, Representation,
+    RepresentationPredicate, Shared1, Truth, TruthPredicate,
 };
-use spoke_schemas::CognitionRecord;
 use spoke_schemas::timestamp::parse_strict;
 use std::collections::HashMap;
 
@@ -1681,11 +1679,11 @@ fn gate(ok: bool, message: &str) -> SpokeResult<()> {
 /// The library supplies no policy algorithm: it verifies only that the
 /// returned id is one of the traced input record ids.
 pub trait CurrentViewPolicy {
-    fn select(&self, assessments: &[&CognitionRecord]) -> Option<String>;
+    fn select(&self, assessments: &[&LineageCognitionRecord]) -> Option<String>;
 }
 
 fn record_parts(
-    record: &CognitionRecord,
+    record: &LineageCognitionRecord,
 ) -> (
     &'static str,
     &CognitionReference,
@@ -1695,7 +1693,7 @@ fn record_parts(
     &str,
 ) {
     match record {
-        CognitionRecord::BeliefRecord(record) => (
+        LineageCognitionRecord::BeliefRecordWithLineage(record) => (
             "belief",
             &record.holder,
             &record.target,
@@ -1703,7 +1701,7 @@ fn record_parts(
             record.q.value,
             record.record_id.as_str(),
         ),
-        CognitionRecord::EpistemicAssessment(record) => (
+        LineageCognitionRecord::EpistemicAssessmentWithLineage(record) => (
             "epistemic",
             &record.holder,
             &record.target,
@@ -1711,7 +1709,7 @@ fn record_parts(
             record.q.value,
             record.record_id.as_str(),
         ),
-        CognitionRecord::PerceptionRecord(record) => (
+        LineageCognitionRecord::PerceptionRecordWithLineage(record) => (
             "perception",
             &record.holder,
             &record.target,
@@ -1722,11 +1720,11 @@ fn record_parts(
     }
 }
 
-fn record_view(record: &CognitionRecord) -> &CognitiveView {
+fn record_view(record: &LineageCognitionRecord) -> &CognitiveView {
     match record {
-        CognitionRecord::BeliefRecord(record) => &record.view,
-        CognitionRecord::EpistemicAssessment(record) => &record.view,
-        CognitionRecord::PerceptionRecord(record) => &record.view,
+        LineageCognitionRecord::BeliefRecordWithLineage(record) => &record.view,
+        LineageCognitionRecord::EpistemicAssessmentWithLineage(record) => &record.view,
+        LineageCognitionRecord::PerceptionRecordWithLineage(record) => &record.view,
     }
 }
 
@@ -1775,7 +1773,7 @@ fn category_str(category: &CognitionFilterCategory) -> &'static str {
 /// One-record conjunction over the closed CognitionFilter grammar. Every
 /// supplied predicate must hold on the same record; predicates never join
 /// across records or targets.
-pub fn cognition_record_matches_filter(record: &CognitionRecord, filter: &CognitionFilter) -> bool {
+pub fn cognition_record_matches_filter(record: &LineageCognitionRecord, filter: &CognitionFilter) -> bool {
     let (kind, holder, target, context, q, _record_id) = record_parts(record);
     if let Some(expected) = &filter.holder {
         if !same_reference(holder, expected) {
@@ -1829,13 +1827,13 @@ pub fn cognition_record_matches_filter(record: &CognitionRecord, filter: &Cognit
     }
     if let Some(state) = &filter.state {
         match record {
-            CognitionRecord::EpistemicAssessment(record) if &record.state == state => {}
+            LineageCognitionRecord::EpistemicAssessmentWithLineage(record) if &record.state == state => {}
             _ => return false,
         }
     }
     if let Some(order) = &filter.order {
         match record {
-            CognitionRecord::BeliefRecord(record) if *record.order == **order => {}
+            LineageCognitionRecord::BeliefRecordWithLineage(record) if *record.order == **order => {}
             _ => return false,
         }
     }
@@ -1857,7 +1855,7 @@ pub fn cognition_record_matches_filter(record: &CognitionRecord, filter: &Cognit
     // Perception record has no absent Belief field, and its own `access` is
     // an ObservationAccess, never BeliefAccess.
     let belief = match record {
-        CognitionRecord::BeliefRecord(record) => Some(record),
+        LineageCognitionRecord::BeliefRecordWithLineage(record) => Some(record),
         _ => None,
     };
     if belief.is_none()
@@ -1941,9 +1939,9 @@ fn selection_is_valid(selection: &CognitionSelection) -> bool {
 /// whole request as an unsupported cognition requirement — nothing is
 /// stripped.
 pub fn select_cognition_records<'a>(
-    records: &'a [CognitionRecord],
+    records: &'a [LineageCognitionRecord],
     filter: &CognitionFilter,
-) -> SpokeResult<Vec<&'a CognitionRecord>> {
+) -> SpokeResult<Vec<&'a LineageCognitionRecord>> {
     if !filter_is_valid(filter) {
         return unsupported_requirement("cognition filter failed wire-shape validation");
     }
@@ -1963,7 +1961,7 @@ fn reference_wire(reference: &CognitionReference) -> Value {
 
 // Compound item identity: holder tuple + target identity (carrier tuple,
 // kind, target_id — never text) + assessment context identity.
-fn group_key(record: &CognitionRecord) -> String {
+fn group_key(record: &LineageCognitionRecord) -> String {
     let (_, holder, target, context, _, _) = record_parts(record);
     serde_json::to_string(&json!([
         reference_wire(holder),
@@ -2012,20 +2010,6 @@ fn exact_source_context(filter: &CognitionFilter) -> Option<CognitionContext> {
     })
 }
 
-fn assessment_item(record: &CognitionRecord) -> CognitionProjectionItemAssessmentsItem {
-    match record {
-        CognitionRecord::BeliefRecord(record) => {
-            CognitionProjectionItemAssessmentsItem::BeliefRecord(record.clone())
-        }
-        CognitionRecord::EpistemicAssessment(record) => {
-            CognitionProjectionItemAssessmentsItem::EpistemicAssessment(record.clone())
-        }
-        CognitionRecord::PerceptionRecord(record) => {
-            CognitionProjectionItemAssessmentsItem::PerceptionRecord(record.clone())
-        }
-    }
-}
-
 /// Attribution-preserving projection (§5.3). Context selection comes only
 /// from the filter: matching records from every requested context are
 /// grouped by compound item identity in input order, and each item keeps its
@@ -2039,7 +2023,7 @@ fn assessment_item(record: &CognitionRecord) -> CognitionProjectionItemAssessmen
 /// compound key before optional predicates. A wildcard or partially addressed
 /// empty result is an ordinary empty projection.
 pub fn project_cognition_records(
-    records: &[CognitionRecord],
+    records: &[LineageCognitionRecord],
     selection: &CognitionSelection,
     current_view_policy: Option<&dyn CurrentViewPolicy>,
 ) -> SpokeResult<CognitionProjection> {
@@ -2053,14 +2037,14 @@ pub fn project_cognition_records(
         } => (CognitiveView::Current, filter, Some(selection_policy)),
         CognitionSelection::RecordedAt { filter } => (CognitiveView::RecordedAt, filter, None),
     };
-    let matched: Vec<&CognitionRecord> = records
+    let matched: Vec<&LineageCognitionRecord> = records
         .iter()
         .filter(|record| {
             record_view(record) == &view && cognition_record_matches_filter(record, filter)
         })
         .collect();
     let mut group_order: Vec<String> = Vec::new();
-    let mut groups: HashMap<String, Vec<&CognitionRecord>> = HashMap::new();
+    let mut groups: HashMap<String, Vec<&LineageCognitionRecord>> = HashMap::new();
     for record in matched {
         let key = group_key(record);
         match groups.get_mut(&key) {
@@ -2078,7 +2062,7 @@ pub fn project_cognition_records(
         let (_, holder, target, context, _, _) = record_parts(first);
         let mut item = CognitionProjectionItem {
             assessment_context: context.clone(),
-            assessments: group.iter().map(|record| assessment_item(record)).collect(),
+            assessments: group.iter().map(|record| (*record).clone()).collect(),
             holder: holder.clone(),
             presence: CognitionProjectionItemPresence::Assessed,
             selection: None,
@@ -2426,7 +2410,7 @@ mod select_tests {
     }
 
     impl CurrentViewPolicy for StubPolicy {
-        fn select(&self, assessments: &[&CognitionRecord]) -> Option<String> {
+        fn select(&self, assessments: &[&LineageCognitionRecord]) -> Option<String> {
             match self {
                 Self::Fixed(selected) => selected.clone(),
                 Self::FirstInput => {
@@ -2454,7 +2438,7 @@ mod select_tests {
     // carrier passes its own public guard before its records reach the
     // projector, so a shared id proves carrier-local identity rather than one
     // carrier's duplicate.
-    fn vector_records(vector: &Value) -> Vec<CognitionRecord> {
+    fn vector_records(vector: &Value) -> Vec<LineageCognitionRecord> {
         if let Some(carriers) = vector.get("carriers").and_then(Value::as_array) {
             let id = vector.get("id").and_then(Value::as_str).expect("vector id");
             let mut records = Vec::new();
@@ -2483,8 +2467,8 @@ mod select_tests {
                     panic!("vector {id} {shape} carrier must carry a record array")
                 });
                 records.extend(list.iter().map(|record| {
-                    serde_json::from_value::<CognitionRecord>(record.clone())
-                        .expect("carrier record must deserialize as CognitionRecord")
+                    serde_json::from_value::<LineageCognitionRecord>(record.clone())
+                        .expect("carrier record must deserialize as LineageCognitionRecord")
                 }));
             }
             return records;
@@ -2495,8 +2479,8 @@ mod select_tests {
             .expect("selection vector must carry a records array")
             .iter()
             .map(|record| {
-                serde_json::from_value::<CognitionRecord>(record.clone())
-                    .expect("selection vector record must deserialize as CognitionRecord")
+                serde_json::from_value::<LineageCognitionRecord>(record.clone())
+                    .expect("selection vector record must deserialize as LineageCognitionRecord")
             })
             .collect()
     }
@@ -2569,9 +2553,9 @@ mod select_tests {
                             item.assessment_context.fork_id.as_ref().map(|fork_id| fork_id.as_str()),
                         ],
                         "assessments": item.assessments.iter().map(|assessment| match assessment {
-                            CognitionProjectionItemAssessmentsItem::BeliefRecord(record) => record.record_id.as_str(),
-                            CognitionProjectionItemAssessmentsItem::EpistemicAssessment(record) => record.record_id.as_str(),
-                            CognitionProjectionItemAssessmentsItem::PerceptionRecord(record) => record.record_id.as_str(),
+                            LineageCognitionRecord::BeliefRecordWithLineage(record) => record.record_id.as_str(),
+                            LineageCognitionRecord::EpistemicAssessmentWithLineage(record) => record.record_id.as_str(),
+                            LineageCognitionRecord::PerceptionRecordWithLineage(record) => record.record_id.as_str(),
                         }).collect::<Vec<_>>(),
                         "selected": item.selection.as_ref().map(|selection| selection.selected_record_id.as_str()),
                         "policy": item.selection.as_ref().map(|selection| json!([

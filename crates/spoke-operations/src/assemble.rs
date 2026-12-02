@@ -587,16 +587,16 @@ mod tests {
     }
 
     use crate::cognition::CurrentViewPolicy;
-    use spoke_schemas::data::cognition::CognitionRecord as SchemaRecord;
+    use spoke_schemas::data::cognition::LineageCognitionRecord as SchemaRecord;
 
     struct FirstInputPolicy;
 
     impl CurrentViewPolicy for FirstInputPolicy {
         fn select(&self, assessments: &[&SchemaRecord]) -> Option<String> {
             assessments.first().map(|record| match record {
-                SchemaRecord::BeliefRecord(record) => record.record_id.to_string(),
-                SchemaRecord::EpistemicAssessment(record) => record.record_id.to_string(),
-                SchemaRecord::PerceptionRecord(record) => record.record_id.to_string(),
+                SchemaRecord::BeliefRecordWithLineage(record) => record.record_id.to_string(),
+                SchemaRecord::EpistemicAssessmentWithLineage(record) => record.record_id.to_string(),
+                SchemaRecord::PerceptionRecordWithLineage(record) => record.record_id.to_string(),
             })
         }
     }

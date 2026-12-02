@@ -55,6 +55,7 @@ use spoke_operations::{
     SpokeResult,
 };
 use spoke_schemas::connect::{ConnectHello, ConnectSession};
+use spoke_schemas::data::cognition::LineageCognitionRecord;
 use spoke_schemas::{
     Finding, HostCapabilityManifest, KnowledgeEntry, MemoryCandidatesDismissRequest,
     MemoryCandidatesDismissResponse, MemoryCandidatesGetRequest, MemoryCandidatesGetResponse,
@@ -2256,7 +2257,7 @@ impl CognitionKeSource {
 
 /// A fixture entry's `modules.cognition.records`, each validated by the C5
 /// record gate before it is read as a typed record.
-fn fixture_entry_records(entry: &Value) -> Vec<spoke_schemas::CognitionRecord> {
+fn fixture_entry_records(entry: &Value) -> Vec<LineageCognitionRecord> {
     let Some(records) = entry
         .pointer("/modules/cognition/records")
         .and_then(Value::as_array)

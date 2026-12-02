@@ -1,12 +1,14 @@
 import type {
-  CognitionRecord,
   CognitionSelection,
   KnowledgeEntry,
   Scope,
   TimelineEvent,
 } from "@42ch/spoke-schemas";
 
-import { cognitionRecordMatchesFilter } from "../cognition/select.js";
+import {
+  cognitionRecordMatchesFilter,
+  type LineageCognitionRecord,
+} from "../cognition/select.js";
 import {
   validateCognitionModule,
   validateCognitionSelection,
@@ -84,7 +86,7 @@ export function filterKnowledgeEntriesByScope(
 
 function cognitionRecordsOfEntry(
   entry: KnowledgeEntry,
-): SpokeResult<CognitionRecord[]> {
+): SpokeResult<LineageCognitionRecord[]> {
   const cognitionModule = entry.modules?.cognition;
   if (cognitionModule === undefined) {
     return spokeOk([]);
@@ -102,7 +104,7 @@ function cognitionRecordsOfEntry(
     );
   }
 
-  const validatedModule = cognitionModule as { records: CognitionRecord[] };
+  const validatedModule = cognitionModule as { records: LineageCognitionRecord[] };
   return spokeOk(validatedModule.records);
 }
 
@@ -119,8 +121,8 @@ function cognitionRecordsOfEntry(
  */
 export function cognitionRecordsOfAuthorizedEntries(
   authorizedEntries: readonly KnowledgeEntry[],
-): SpokeResult<CognitionRecord[]> {
-  const records: CognitionRecord[] = [];
+): SpokeResult<LineageCognitionRecord[]> {
+  const records: LineageCognitionRecord[] = [];
 
   for (const entry of authorizedEntries) {
     const entryRecords = cognitionRecordsOfEntry(entry);

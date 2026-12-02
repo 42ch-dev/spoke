@@ -10,7 +10,8 @@
  * @generated
  */
 export type MemorySubjectsFenceResponse = OneOf | OneOf1;
-export type OneOf = (CommittedReceipt & AllOf & AllOf1) | (FailedReceipt & AllOf2 & AllOf3);
+export type OneOf = CommittedReceipt | (FailedReceipt & AllOf2 & AllOf3);
+export type CommittedReceipt = CommittedReceipt1 & AllOf & AllOf1;
 /**
  * Provider-assigned.
  * @generated
@@ -142,7 +143,7 @@ export type MemoryErrorEnvelope1 =
  * Synchronous commit. error is deliberately absent: present iff failed (§6.10).
  * @generated
  */
-export interface CommittedReceipt {
+export interface CommittedReceipt1 {
   /**
    * Wire schema version (integer >= 1).
    * @generated

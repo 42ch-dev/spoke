@@ -65,8 +65,9 @@ function buildTypeScriptBarrelExport(relSchema, baseName) {
   return `export * from './${baseName}';`;
 }
 
-function localizeSchemaRefs(schemaObj, relSchemaPath) {
+export function localizeSchemaRefs(schemaObj, relSchemaPath) {
   const schemaDir = path.dirname(relSchemaPath);
+  const selfPath = path.posix.normalize(relSchemaPath);
 
   // ref-parser 16 resolves a relative $id against the retrieval URI, which would
   // double the schema's directory. Dropping $id keeps the file itself as the base.
@@ -74,24 +75,51 @@ function localizeSchemaRefs(schemaObj, relSchemaPath) {
     delete schemaObj.$id;
   }
 
-  const visit = (node) => {
+  const visit = (node, inDefinitions) => {
     if (Array.isArray(node)) {
-      node.forEach(visit);
+      node.forEach((child) => visit(child, inDefinitions));
       return;
     }
     if (node && typeof node === "object") {
       if (typeof node.$ref === "string" && node.$ref.startsWith(SPOKE_SCHEMA_BASE)) {
         const [filePart, fragment] = node.$ref.slice(SPOKE_SCHEMA_BASE.length).split("#");
-        let localized = path.relative(schemaDir, filePart).split(path.sep).join("/");
-        if (!localized.startsWith(".")) {
-          localized = `./${localized}`;
+        // A file-qualified self-reference is treated as an external document by the
+        // generator, which redeclares the target as a dead `Name1` twin. Keep it
+        // intra-document instead.
+        if (path.posix.normalize(filePart) === selfPath) {
+          const ref = fragment ? `#${fragment}` : "#";
+          const siblings = Object.keys(node).filter((key) => key !== "$ref");
+          // At a usage site, a self-ref with annotations becomes a second named
+          // copy even once intra-document. Folding the annotations onto an allOf
+          // branch keeps the single declaration. Definitions already carry their
+          // own name, so they are left alone.
+          if (
+            !inDefinitions &&
+            siblings.length > 0 &&
+            siblings.every((key) => REF_ANNOTATION_KEYS.has(key))
+          ) {
+            const annotations = Object.fromEntries(siblings.map((key) => [key, node[key]]));
+            for (const key of siblings) delete node[key];
+            delete node.$ref;
+            node.allOf = [{ $ref: ref }];
+            Object.assign(node, annotations);
+          } else {
+            node.$ref = ref;
+          }
+        } else {
+          let localized = path.relative(schemaDir, filePart).split(path.sep).join("/");
+          if (!localized.startsWith(".")) {
+            localized = `./${localized}`;
+          }
+          node.$ref = fragment ? `${localized}#${fragment}` : localized;
         }
-        node.$ref = fragment ? `${localized}#${fragment}` : localized;
       }
-      Object.values(node).forEach(visit);
+      Object.entries(node).forEach(([key, child]) =>
+        visit(child, inDefinitions || key === "definitions" || key === "$defs"),
+      );
     }
   };
-  visit(schemaObj);
+  visit(schemaObj, false);
   return schemaObj;
 }
 
@@ -303,7 +331,13 @@ async function main() {
   log("Codegen complete.");
 }
 
-main().catch((err) => {
-  console.error("[spoke-codegen] ERROR:", err);
-  process.exit(1);
-});
+const isDirectRun =
+  process.argv[1] != null &&
+  fs.realpathSync(path.resolve(process.argv[1])) === fs.realpathSync(fileURLToPath(import.meta.url));
+
+if (isDirectRun) {
+  main().catch((err) => {
+    console.error("[spoke-codegen] ERROR:", err);
+    process.exit(1);
+  });
+}

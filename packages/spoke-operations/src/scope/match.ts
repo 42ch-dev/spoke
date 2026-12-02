@@ -6,6 +6,7 @@ import type {
 } from "@42ch/spoke-schemas";
 
 import {
+  cognitionFilterBound,
   cognitionRecordMatchesFilter,
   type LineageCognitionRecord,
 } from "../cognition/select.js";
@@ -213,6 +214,7 @@ export function filterKnowledgeEntriesByScopeCognition(
   }
 
   const kept: KnowledgeEntry[] = [];
+  const bound = cognitionFilterBound(selection.filter);
   for (const entry of authorizedEntries) {
     const entryRecords = cognitionRecordsOfEntry(entry);
     if (!entryRecords.ok) {
@@ -222,7 +224,7 @@ export function filterKnowledgeEntriesByScopeCognition(
       entryRecords.value.some(
         (record) =>
           record.view === selection.view &&
-          cognitionRecordMatchesFilter(record, selection.filter),
+          cognitionRecordMatchesFilter(record, selection.filter, bound),
       )
     ) {
       kept.push(entry);

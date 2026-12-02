@@ -717,6 +717,81 @@ describe("filterKnowledgeEntriesByScopeCognition", () => {
     }
   });
 
+  it("rejects a cutoff without an exact context at the request field path", () => {
+    const result = filterKnowledgeEntriesByScopeCognition(
+      [entryWithCognition("kb_mira", "rec_mira")],
+      {
+        scope_id: "world_1",
+        cognition: {
+          view: "current",
+          filter: { effective_at: { max: "2026-07-23T09:00:00Z" } },
+          selection_policy: { policy_id: "pol_scope", policy_version: "v1" },
+        },
+      },
+      "scope.cognition",
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.details).toMatchObject({
+        reason: "unsupported_cognition_requirement",
+        field: "scope.cognition.filter.effective_at",
+      });
+    }
+  });
+
+  it("keeps entries whose record is at or before an inclusive cutoff", () => {
+    const entryAtCutoff = (
+      entryId: string,
+      recordId: string,
+      effectiveAt: string,
+    ): KnowledgeEntry =>
+      makeKnowledgeEntry({
+        entry_id: entryId,
+        modules: {
+          cognition: {
+            ...cognitionModule,
+            records: [
+              {
+                ...cognitionModule.records[0]!,
+                record_id: recordId,
+                holder: {
+                  kind: "knowledge_entry",
+                  namespace: "world_a",
+                  id: entryId,
+                },
+                effective_at: effectiveAt,
+              },
+            ],
+          },
+        },
+      });
+
+    const result = filterKnowledgeEntriesByScopeCognition(
+      [
+        entryAtCutoff("kb_at", "rec_at", "2026-07-23T09:00:00Z"),
+        entryAtCutoff("kb_after", "rec_after", "2026-07-23T10:00:00Z"),
+      ],
+      {
+        scope_id: "world_1",
+        cognition: {
+          view: "current",
+          filter: {
+            assessment_context: { context_id: "ctx_main" },
+            effective_at: { max: "2026-07-23T09:00:00Z" },
+          },
+          selection_policy: { policy_id: "pol_scope", policy_version: "v1" },
+        },
+      },
+      "scope.cognition",
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.map((entry) => entry.entry_id)).toEqual(["kb_at"]);
+    }
+  });
+
   it("rejects the unavailable recorded-at view instead of matching nothing", () => {
     const result = filterKnowledgeEntriesByScopeCognition(
       [entryWithCognition("kb_mira", "rec_mira")],

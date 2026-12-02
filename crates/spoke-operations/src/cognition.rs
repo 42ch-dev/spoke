@@ -10,7 +10,7 @@
 //! perform I/O. Timestamps use the shared strict RFC 3339 gate
 //! (`spoke_schemas::timestamp`): leap seconds are accepted on any date.
 
-use crate::result::{spoke_ok_unit, spoke_reject, SpokeRejectCode, SpokeResult};
+use crate::result::{spoke_ok_unit, spoke_reject, SpokeReject, SpokeRejectCode, SpokeResult};
 use serde_json::{json, Map, Value};
 use spoke_schemas::data::cognition::{
     AcquisitionPath, BeliefAccess, BeliefAccessPredicate, BeliefContentType,
@@ -19,7 +19,7 @@ use spoke_schemas::data::cognition::{
     CognitionProjectionItem, CognitionProjectionItemPresence, CognitionProjectionItemSelection,
     CognitionProjectionItemSelectionSelectedRecordId, CognitionReference, CognitionSelection,
     CognitionTarget, CognitiveView, ForkIdPredicate, LineageCognitionRecord, Representation,
-    RepresentationPredicate, Shared1, Truth, TruthPredicate,
+    RepresentationPredicate, Shared0, Shared1, Truth, TruthPredicate,
 };
 use spoke_schemas::timestamp::{compare_strict, parse_strict};
 use std::collections::HashMap;
@@ -243,9 +243,11 @@ const FILTER_KEYS: &[&str] = &[
     "content_type",
     "source",
     "belief_context",
+    "effective_at",
 ];
 const TARGET_PREDICATE_KEYS: &[&str] = &["carrier", "target_id", "kind"];
 const CONTEXT_PREDICATE_KEYS: &[&str] = &["context_id", "fork_id"];
+const EFFECTIVE_AT_KEYS: &[&str] = &["max"];
 const QRANGE_KEYS: &[&str] = &["min", "max"];
 const POLICY_KEYS: &[&str] = &["policy_id", "policy_version"];
 const SELECTION_TRACE_KEYS: &[&str] = &["policy", "input_record_ids", "selected_record_id"];
@@ -1559,6 +1561,22 @@ fn context_predicate_problem(value: &Value) -> Option<Problem> {
     child_problem(context, "fork_id", fork_id_predicate_problem)
 }
 
+// Inclusive upper bound on the record effective_at; `max` is the only
+// accepted member and must pass the shared strict timestamp gate.
+fn effective_at_problem(value: &Value) -> Option<Problem> {
+    let Some(effective_at) = value.as_object() else {
+        return Some(Problem::Here);
+    };
+    if let Some(unknown) = first_unknown_key(effective_at, EFFECTIVE_AT_KEYS) {
+        return Some(Problem::At(member_path(unknown)));
+    }
+    if effective_at.get("max").is_some_and(is_timestamp) {
+        None
+    } else {
+        Some(at("max"))
+    }
+}
+
 fn cognition_filter_problem(value: &Value) -> Option<Problem> {
     let Some(filter) = value.as_object() else {
         return Some(Problem::Here);
@@ -1574,6 +1592,18 @@ fn cognition_filter_problem(value: &Value) -> Option<Problem> {
     }
     if let Some(problem) = child_problem(filter, "assessment_context", context_predicate_problem) {
         return Some(problem);
+    }
+    if let Some(problem) = child_problem(filter, "effective_at", effective_at_problem) {
+        return Some(problem);
+    }
+    if filter.contains_key("effective_at")
+        && !filter
+            .get("assessment_context")
+            .and_then(Value::as_object)
+            .and_then(|context| context.get("context_id"))
+            .is_some_and(|context_id| context_id.as_str().is_some_and(|id| !id.is_empty()))
+    {
+        return Some(at("effective_at"));
     }
     if filter
         .get("category")
@@ -1934,6 +1964,14 @@ fn record_view(record: &LineageCognitionRecord) -> &CognitiveView {
     }
 }
 
+fn record_effective_at(record: &LineageCognitionRecord) -> &Shared0 {
+    match record {
+        LineageCognitionRecord::BeliefRecordWithLineage(record) => &record.effective_at,
+        LineageCognitionRecord::EpistemicAssessmentWithLineage(record) => &record.effective_at,
+        LineageCognitionRecord::PerceptionRecordWithLineage(record) => &record.effective_at,
+    }
+}
+
 // Reference identity is the complete (kind, namespace, id) tuple; bare ids
 // and equal text never establish identity across namespaces.
 fn same_reference(a: &CognitionReference, b: &CognitionReference) -> bool {
@@ -2026,6 +2064,14 @@ pub fn cognition_record_matches_filter(record: &LineageCognitionRecord, filter: 
             }
         }
     }
+    // Inclusive upper bound: the typed carrier has already parsed `max` and
+    // the record instant under the shared strict RFC 3339 gate, so the
+    // comparison is the same instant order as the TS D12 comparator.
+    if let Some(effective_at) = &filter.effective_at {
+        if record_effective_at(record).0 > effective_at.max.0 {
+            return false;
+        }
+    }
     if let Some(category) = &filter.category {
         if kind != category_str(category) {
             return false;
@@ -2108,35 +2154,37 @@ pub fn cognition_record_matches_filter(record: &LineageCognitionRecord, filter: 
 }
 
 /// Kept separate from `scope::unsupported_cognition_requirement` even though both emit the same
-/// `reason: "unsupported_cognition_requirement"` wire contract: these gates return a generic
-/// result with a caller-supplied message and no `field`, not a raw reject carrying a `field` path.
-fn unsupported_requirement<T>(message: &str) -> SpokeResult<T> {
-    let mut details = Map::new();
+/// `reason: "unsupported_cognition_requirement"` wire contract: select/project map a grammar
+/// rejection into that envelope, preserving the rejection's `details.field` for TS parity.
+fn unsupported_requirement_reject<T>(reject: SpokeReject) -> SpokeResult<T> {
+    let mut details = reject.details.unwrap_or_default();
     details.insert(
         "reason".to_owned(),
         Value::from("unsupported_cognition_requirement"),
     );
-    spoke_reject(SpokeRejectCode::InvalidInput, message, Some(details))
+    spoke_reject(reject.code, reject.message, Some(details))
 }
 
-fn filter_is_valid(filter: &CognitionFilter) -> bool {
-    serde_json::to_value(filter)
-        .map(|value| cognition_filter_problem(&value).is_none())
-        .unwrap_or(false)
+fn filter_grammar(filter: &CognitionFilter) -> SpokeResult<()> {
+    match serde_json::to_value(filter) {
+        Ok(wire) => validate_cognition_filter(&wire),
+        Err(_) => spoke_reject(
+            SpokeRejectCode::InvalidInput,
+            "cognition filter failed wire-shape validation",
+            None,
+        ),
+    }
 }
 
-fn selection_is_valid(selection: &CognitionSelection) -> bool {
-    let (filter, policy) = match selection {
-        CognitionSelection::Current {
-            filter,
-            selection_policy,
-        } => (filter, Some(selection_policy)),
-        CognitionSelection::RecordedAt { filter } => (filter, None),
-    };
-    filter_is_valid(filter)
-        && policy.is_none_or(|policy| {
-            !policy.policy_id.is_empty() && !policy.policy_version.is_empty()
-        })
+fn selection_grammar(selection: &CognitionSelection) -> SpokeResult<()> {
+    match serde_json::to_value(selection) {
+        Ok(wire) => validate_cognition_selection(&wire),
+        Err(_) => spoke_reject(
+            SpokeRejectCode::InvalidInput,
+            "cognition selection failed wire-shape validation",
+            None,
+        ),
+    }
 }
 
 /// Filters an authorized source record set by the closed filter grammar.
@@ -2148,8 +2196,8 @@ pub fn select_cognition_records<'a>(
     records: &'a [LineageCognitionRecord],
     filter: &CognitionFilter,
 ) -> SpokeResult<Vec<&'a LineageCognitionRecord>> {
-    if !filter_is_valid(filter) {
-        return unsupported_requirement("cognition filter failed wire-shape validation");
+    if let SpokeResult::Reject(reject) = filter_grammar(filter) {
+        return unsupported_requirement_reject(reject);
     }
     SpokeResult::Ok(records
         .iter()
@@ -2233,8 +2281,8 @@ pub fn project_cognition_records(
     selection: &CognitionSelection,
     current_view_policy: Option<&dyn CurrentViewPolicy>,
 ) -> SpokeResult<CognitionProjection> {
-    if !selection_is_valid(selection) {
-        return unsupported_requirement("cognition selection failed wire-shape validation");
+    if let SpokeResult::Reject(reject) = selection_grammar(selection) {
+        return unsupported_requirement_reject(reject);
     }
     let (view, filter, policy_identity) = match selection {
         CognitionSelection::Current {
@@ -2507,6 +2555,44 @@ mod tests {
             relative_field(validate_cognition_filter(&json!({ "q_min": 0.5 }))),
             Some("q_min".to_owned())
         );
+        // `effective_at.max` is well-formed only with an exact context_id.
+        assert_eq!(
+            relative_field(validate_cognition_filter(&json!({
+                "assessment_context": { "context_id": "ctx_main" },
+                "effective_at": { "max": "2026-07-23T09:00:00Z" },
+            }))),
+            None
+        );
+        assert_eq!(
+            relative_field(validate_cognition_filter(&json!({
+                "effective_at": { "max": "2026-07-23T09:00:00Z" },
+            }))),
+            Some("effective_at".to_owned())
+        );
+        assert_eq!(
+            relative_field(validate_cognition_filter(&json!({
+                "assessment_context": { "fork_id": { "eq": "fork_alpha" } },
+                "effective_at": { "max": "2026-07-23T09:00:00Z" },
+            }))),
+            Some("effective_at".to_owned())
+        );
+        assert_eq!(
+            relative_field(validate_cognition_filter(&json!({
+                "assessment_context": { "context_id": "ctx_main" },
+                "effective_at": { "max": "2026-07-23T09:00:00" },
+            }))),
+            Some("effective_at.max".to_owned())
+        );
+        assert_eq!(
+            relative_field(validate_cognition_filter(&json!({
+                "assessment_context": { "context_id": "ctx_main" },
+                "effective_at": {
+                    "max": "2026-07-23T09:00:00Z",
+                    "min": "2026-07-23T08:00:00Z",
+                },
+            }))),
+            Some("effective_at.min".to_owned())
+        );
         assert_eq!(
             relative_field(validate_cognition_filter(&json!({
                 "q": { "min": 0.9, "max": 0.1 }
@@ -2729,11 +2815,20 @@ mod select_tests {
         let result = select_cognition_records(&records, &filter);
         if let Some(code) = expected.get("error").and_then(Value::as_str) {
             match result {
-                SpokeResult::Reject(reject) => assert_eq!(
-                    reject.code.as_str(),
-                    code,
-                    "vector {id} reject code mismatch"
-                ),
+                SpokeResult::Reject(reject) => {
+                    assert_eq!(reject.code.as_str(), code, "vector {id} reject code mismatch");
+                    if let Some(field) = expected.get("field").and_then(Value::as_str) {
+                        assert_eq!(
+                            reject
+                                .details
+                                .as_ref()
+                                .and_then(|details| details.get("field"))
+                                .and_then(Value::as_str),
+                            Some(field),
+                            "vector {id} reject field mismatch"
+                        );
+                    }
+                }
                 SpokeResult::Ok(_) => panic!("vector {id} must reject with {code}"),
             }
             return;
@@ -2822,11 +2917,20 @@ mod select_tests {
         let result = project_cognition_records(&records, &selection, Some(&policy));
         if let Some(code) = expected.get("error").and_then(Value::as_str) {
             match result {
-                SpokeResult::Reject(reject) => assert_eq!(
-                    reject.code.as_str(),
-                    code,
-                    "vector {id} reject code mismatch"
-                ),
+                SpokeResult::Reject(reject) => {
+                    assert_eq!(reject.code.as_str(), code, "vector {id} reject code mismatch");
+                    if let Some(field) = expected.get("field").and_then(Value::as_str) {
+                        assert_eq!(
+                            reject
+                                .details
+                                .as_ref()
+                                .and_then(|details| details.get("field"))
+                                .and_then(Value::as_str),
+                            Some(field),
+                            "vector {id} reject field mismatch"
+                        );
+                    }
+                }
                 SpokeResult::Ok(_) => panic!("vector {id} must reject with {code}"),
             }
             return;
@@ -2879,6 +2983,45 @@ mod select_tests {
             executed.len(),
             vectors.len(),
             "every shared selection vector id must be executed exactly once"
+        );
+    }
+
+    #[test]
+    fn cognition_select_and_project_keep_the_cutoff_field() {
+        fn field_of(result: SpokeResult<impl Sized>) -> Option<String> {
+            match result {
+                SpokeResult::Ok(_) => None,
+                SpokeResult::Reject(reject) => {
+                    if reject.details.as_ref().and_then(|details| details.get("reason"))
+                        != Some(&Value::from("unsupported_cognition_requirement"))
+                    {
+                        return None;
+                    }
+                    reject
+                        .details
+                        .and_then(|details| details.get("field").cloned())
+                        .and_then(|field| field.as_str().map(str::to_owned))
+                }
+            }
+        }
+
+        let filter: CognitionFilter = serde_json::from_value(json!({
+            "effective_at": { "max": "2026-07-23T09:00:00Z" },
+        }))
+        .expect("cutoff filter decodes");
+        assert_eq!(
+            field_of(select_cognition_records(&[], &filter)),
+            Some("effective_at".to_owned())
+        );
+        let selection: CognitionSelection = serde_json::from_value(json!({
+            "view": "current",
+            "filter": { "effective_at": { "max": "2026-07-23T09:00:00Z" } },
+            "selection_policy": { "policy_id": "p", "policy_version": "v1" },
+        }))
+        .expect("cutoff selection decodes");
+        assert_eq!(
+            field_of(project_cognition_records(&[], &selection, None)),
+            Some("filter.effective_at".to_owned())
         );
     }
 }

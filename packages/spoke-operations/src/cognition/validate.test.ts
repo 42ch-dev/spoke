@@ -348,6 +348,54 @@ describe("C5 relative diagnostic field", () => {
       }).ok,
     ).toBe(true);
   });
+
+  it("accepts an effective_at cutoff only with an exact context", () => {
+    expect(
+      validateCognitionFilter({
+        assessment_context: { context_id: "ctx_main" },
+        effective_at: { max: "2026-07-23T09:00:00Z" },
+      }).ok,
+    ).toBe(true);
+    expect(
+      validateCognitionFilter({
+        assessment_context: {
+          context_id: "ctx_main",
+          fork_id: { eq: "fork_alpha" },
+        },
+        effective_at: { max: "2026-07-23T11:00:00+02:00" },
+      }).ok,
+    ).toBe(true);
+    expectRejectField(
+      validateCognitionFilter({
+        effective_at: { max: "2026-07-23T09:00:00Z" },
+      }),
+      "effective_at",
+    );
+    expectRejectField(
+      validateCognitionFilter({
+        assessment_context: { fork_id: { eq: "fork_alpha" } },
+        effective_at: { max: "2026-07-23T09:00:00Z" },
+      }),
+      "effective_at",
+    );
+    expectRejectField(
+      validateCognitionFilter({
+        assessment_context: { context_id: "ctx_main" },
+        effective_at: { max: "2026-07-23T09:00:00" },
+      }),
+      "effective_at.max",
+    );
+    expectRejectField(
+      validateCognitionFilter({
+        assessment_context: { context_id: "ctx_main" },
+        effective_at: {
+          max: "2026-07-23T09:00:00Z",
+          min: "2026-07-23T08:00:00Z",
+        },
+      }),
+      "effective_at.min",
+    );
+  });
 });
 
 describe("cognition Timestamp boundary", () => {

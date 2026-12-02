@@ -44,7 +44,7 @@ interface SelectionVector {
   policy_selects?: "first_input";
   expected:
     | { matched_record_ids: string[] }
-    | { error: string }
+    | { error: string; field?: string }
     | ProjectionExpectation;
 }
 
@@ -142,6 +142,9 @@ function runVector(vector: SelectionVector): void {
       expect(result.ok, vector.id).toBe(false);
       if (!result.ok) {
         expect(result.code, vector.id).toBe(vector.expected.error);
+        if (vector.expected.field !== undefined) {
+          expect(result.details?.field, vector.id).toBe(vector.expected.field);
+        }
       }
       return;
     }
@@ -176,6 +179,9 @@ function runVector(vector: SelectionVector): void {
     expect(result.ok, vector.id).toBe(false);
     if (!result.ok) {
       expect(result.code, vector.id).toBe(vector.expected.error);
+      if (vector.expected.field !== undefined) {
+        expect(result.details?.field, vector.id).toBe(vector.expected.field);
+      }
     }
     return;
   }
@@ -281,6 +287,34 @@ describe("selectCognitionRecords reject envelope", () => {
       });
     }
   });
+
+  it("names a cutoff without an exact context at the cut-off member", () => {
+    const result = selectCognitionRecords([], {
+      effective_at: { max: "2026-07-23T09:00:00Z" },
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe(SpokeRejectCode.INVALID_INPUT);
+      expect(result.details).toEqual({
+        reason: "unsupported_cognition_requirement",
+        field: "effective_at",
+      });
+    }
+  });
+
+  it("names a malformed cutoff timestamp at its max member", () => {
+    const result = selectCognitionRecords([], {
+      assessment_context: { context_id: "ctx_main" },
+      effective_at: { max: "2026-07-23T09:00:00" },
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.details).toEqual({
+        reason: "unsupported_cognition_requirement",
+        field: "effective_at.max",
+      });
+    }
+  });
 });
 
 describe("projectCognitionRecords reject envelope", () => {
@@ -323,6 +357,24 @@ describe("projectCognitionRecords reject envelope", () => {
       expect(result.details).toEqual({
         reason: "unsupported_cognition_requirement",
         field: "selection_policy.policy_version",
+      });
+    }
+  });
+
+  it("nests a cutoff without an exact context under the filter", () => {
+    const result = projectCognitionRecords(
+      [],
+      {
+        view: "current",
+        filter: { effective_at: { max: "2026-07-23T09:00:00Z" } },
+        selection_policy: policy,
+      } as unknown as CognitionSelection,
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.details).toEqual({
+        reason: "unsupported_cognition_requirement",
+        field: "filter.effective_at",
       });
     }
   });

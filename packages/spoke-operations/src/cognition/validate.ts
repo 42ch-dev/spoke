@@ -303,6 +303,7 @@ const FILTER_KEYS: Record<string, true> = {
   content_type: true,
   source: true,
   belief_context: true,
+  effective_at: true,
 };
 const TARGET_PREDICATE_KEYS: Record<string, true> = {
   carrier: true,
@@ -314,6 +315,7 @@ const CONTEXT_PREDICATE_KEYS: Record<string, true> = {
   fork_id: true,
 };
 const QRANGE_KEYS: Record<string, true> = { min: true, max: true };
+const EFFECTIVE_AT_KEYS: Record<string, true> = { max: true };
 const POLICY_KEYS: Record<string, true> = {
   policy_id: true,
   policy_version: true,
@@ -1216,6 +1218,19 @@ function checkQRange(value: unknown): Problem | undefined {
     : null;
 }
 
+function checkEffectiveAt(value: unknown): Problem | undefined {
+  if (!isPlainObject(value)) {
+    return null;
+  }
+  const unknown = firstUnknownKey(value, EFFECTIVE_AT_KEYS);
+  if (unknown !== undefined) {
+    return renderMember(unknown);
+  }
+  return typeof value.max === "string" && isStrictTimestamp(value.max)
+    ? undefined
+    : "max";
+}
+
 function checkTargetPredicate(value: unknown): Problem | undefined {
   if (!isPlainObject(value)) {
     return null;
@@ -1303,6 +1318,19 @@ function checkCognitionFilter(value: unknown): Problem | undefined {
   problem = checkOptional(value, "assessment_context", checkContextPredicate);
   if (problem !== undefined) {
     return problem;
+  }
+  problem = checkOptional(value, "effective_at", checkEffectiveAt);
+  if (problem !== undefined) {
+    return problem;
+  }
+  if (
+    value.effective_at !== undefined &&
+    !(
+      isPlainObject(value.assessment_context) &&
+      isNonEmptyString(value.assessment_context.context_id)
+    )
+  ) {
+    return "effective_at";
   }
   if (
     value.category !== undefined &&

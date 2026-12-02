@@ -3153,6 +3153,93 @@ mod history_tests {
         assert_eq!(first, second);
     }
 
+    /// Provider stub: a served snapshot whose `source_anchor` carries both
+    /// content pins, so the typed carrier and the serialize-once serving
+    /// path are measured on the new members.
+    struct PinnedAnchorHistoryPort;
+
+    #[async_trait]
+    impl HistoryPort for PinnedAnchorHistoryPort {
+        async fn get_history_snapshot(
+            &self,
+            _principal: &Principal,
+            _scope: &Scope,
+            _entity_kind: &str,
+            entity_id: &str,
+            revision: u64,
+        ) -> SpokeResult<RevisionSnapshot> {
+            let mut snapshot = snapshot_json(entity_id, revision);
+            snapshot["snapshot"]["source_anchor"] = json!({
+                "schema_version": 1,
+                "source_id": "src_manuscript",
+                "span": {"start": 120.5, "end": 260.25},
+                "span_digest": {"algorithm": "sha256", "value": "a".repeat(64)},
+                "source_snapshot": {"system": "git", "revision": "9f2c7b1"},
+                "extensions": {}
+            });
+            serde_json::from_value(snapshot).map_or_else(
+                |e| spoke_reject(SpokeRejectCode::InternalError, e.to_string(), None),
+                spoke_ok,
+            )
+        }
+
+        async fn prune_history(
+            &self,
+            _principal: &Principal,
+            _scope: &Scope,
+            _entity_kind: &str,
+            _entity_id: &str,
+            _keep: u64,
+        ) -> SpokeResult<HistoryPruneResult> {
+            unreachable!("get-only stub")
+        }
+    }
+
+    #[tokio::test]
+    async fn served_source_anchor_pins_survive_the_get_path() {
+        let service = HistoryPortService::new(
+            Arc::new(PinnedAnchorHistoryPort),
+            admission(scope("s1"), principal("peer-p")),
+        );
+        let result = service
+            .invoke(
+                "peer-a",
+                HISTORY_OP_GET,
+                json!({
+                    "entity_kind": "knowledge_entry",
+                    "entity_id": "e1",
+                    "revision": 1,
+                }),
+            )
+            .await;
+        let SpokeResult::Ok(value) = result else {
+            panic!("expected Ok, got {result:?}")
+        };
+        assert_eq!(
+            value["snapshot"]["snapshot"]["source_anchor"],
+            json!({
+                "schema_version": 1,
+                "source_id": "src_manuscript",
+                "span": {"start": 120.5, "end": 260.25},
+                "span_digest": {"algorithm": "sha256", "value": "a".repeat(64)},
+                "source_snapshot": {"system": "git", "revision": "9f2c7b1"},
+                "extensions": {}
+            })
+        );
+    }
+
+    #[test]
+    fn served_snapshot_decode_refuses_unknown_source_anchor_members() {
+        let mut snapshot = snapshot_json("e1", 1);
+        snapshot["snapshot"]["source_anchor"] = json!({
+            "schema_version": 1,
+            "source_id": "src_manuscript",
+            "extensions": {},
+            "salt": "not-a-wire-member",
+        });
+        assert!(serde_json::from_value::<RevisionSnapshot>(snapshot).is_err());
+    }
+
     // ── `spoke-knowledge-adoption` serving-face tests ──────────────────
 
     /// Provider stub for request-validation tests: valid `invoke` calls

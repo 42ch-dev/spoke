@@ -1031,6 +1031,81 @@ describe("history serving over the loopback responder", () => {
     }
   });
 
+  it("get replays a SourceAnchor digest/snapshot pin byte-identically", async () => {
+    const anchor = {
+      schema_version: 1,
+      source_id: "src_manuscript",
+      span: { start: 120.5, end: 260.25 },
+      span_digest: { algorithm: "sha256", value: "a".repeat(64) },
+      source_snapshot: { system: "git", revision: "9f2c7b1" },
+      extensions: {},
+    };
+    const served = snapshot("ke_pinned", 4, { source_anchor: anchor });
+    const { port } = countingPort({
+      get: async () => spokeOk(served),
+    });
+    const service = new HistoryPortService(port, admission());
+    const host = await dialHistoryHost({
+      clientCapabilities: ["spoke-history"],
+      ports: { asHistory: () => service },
+    });
+    try {
+      const result = await host.client.getHistorySnapshot(
+        PRINCIPAL_A,
+        SCOPE_A,
+        "knowledge_entry",
+        "ke_pinned",
+        4,
+      );
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.value).toEqual(served);
+        const entity = result.value.snapshot as {
+          source_anchor?: Record<string, unknown>;
+        };
+        expect(entity.source_anchor).toEqual(anchor);
+        expect(canonicalize(result.value)).toBe(canonicalize(served));
+      }
+    } finally {
+      host.close();
+    }
+  });
+
+  it("an anchor with an unknown member is a transport decode error, never ok", async () => {
+    const served = snapshot("ke_anchor_extra", 3, {
+      source_anchor: {
+        schema_version: 1,
+        source_id: "src_manuscript",
+        extensions: {},
+        salt: "not-a-wire-member",
+      },
+    });
+    const { port } = countingPort({
+      get: async () => spokeOk(served),
+    });
+    const service = new HistoryPortService(port, admission());
+    const host = await dialHistoryHost({
+      clientCapabilities: ["spoke-history"],
+      ports: { asHistory: () => service },
+    });
+    try {
+      const result = await host.client.getHistorySnapshot(
+        PRINCIPAL_A,
+        SCOPE_A,
+        "knowledge_entry",
+        "ke_anchor_extra",
+        3,
+      );
+      expect(result).toMatchObject({
+        ok: false,
+        code: "INTERNAL_ERROR",
+        details: { kind: "transport" },
+      });
+    } finally {
+      host.close();
+    }
+  });
+
   it("a caller-supplied idempotency key dedups the prune replay", async () => {
     const { port, calls } = countingPort({});
     const service = new HistoryPortService(port, admission());

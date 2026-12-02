@@ -3742,6 +3742,27 @@ async fn cognition_query_vectors_answer_on_the_conformant_memory_session() {
         ["rec_cog_alice_high", "rec_cog_forked", "rec_cog_full"]
     );
 
+    // A no-cursor recall with the earlier bound excludes every source, so the
+    // exclusion is the predicate rather than a cursor validation.
+    let early_recall = expect_ok(
+        client
+            .recall(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "selection": { "mode": "shared_only" },
+                    "cognition_filter": early_filter.clone(),
+                    "budget": { "max_items": 10 },
+                }))
+                .expect("recall request"),
+            )
+            .await,
+    );
+    let early_recall = wire(&early_recall);
+    assert_eq!(early_recall["total_authorized"], json!(0));
+    assert_eq!(ids(&early_recall), Vec::<String>::new());
+
     // A four-digit raw year crossing into UTC year 10000 survives typed
     // decode/encode: the provider's raw grammar re-check accepts the same
     // text instead of a normalized five-digit spelling.

@@ -447,6 +447,7 @@ mod tests {
                         panic!("vector {id} must accept, rejected: {reject:?}")
                     }
                 };
+                assert_eq!(partition.pack, pack_of(context.module), "vector {id} pack");
                 let actual = serde_json::to_value(&partition).expect("partition serializes");
                 assert_eq!(
                     actual["containers"], accept["containers"],
@@ -465,28 +466,21 @@ mod tests {
                 SpokeRejectCode::InvalidInput,
                 "vector {id} reject code"
             );
-            let details = reject.details.expect("reject details");
-            assert_eq!(
-                details.get("reason"),
-                expected.get("reason"),
-                "vector {id} reject reason"
-            );
-            match expected.get("field") {
-                Some(field) if !field.is_null() => assert_eq!(
-                    details.get("field"),
-                    Some(field),
-                    "vector {id} reject field"
-                ),
-                _ => assert!(
-                    details.get("field").is_none(),
-                    "vector {id} must omit field"
-                ),
+            let mut expected_details = Map::new();
+            expected_details.insert("reason".to_owned(), expected["reason"].clone());
+            if let Some(field) = expected.get("field").filter(|field| !field.is_null()) {
+                expected_details.insert("field".to_owned(), field.clone());
             }
             for key in ["pack", "version", "item_key"] {
                 if let Some(value) = expected.get(key) {
-                    assert_eq!(details.get(key), Some(value), "vector {id} reject {key}");
+                    expected_details.insert(key.to_owned(), value.clone());
                 }
             }
+            assert_eq!(
+                reject.details.expect("reject details"),
+                expected_details,
+                "vector {id} reject details"
+            );
         }
     }
 }

@@ -543,21 +543,18 @@ mod tests {
                 SpokeRejectCode::InvalidInput,
                 "vector {id} reject code"
             );
-            let details = reject.details.expect("reject details");
+            let mut expected_details = Map::new();
+            expected_details.insert("reason".to_owned(), expected["reason"].clone());
+            if let Some(field) = expected.get("field").filter(|field| !field.is_null()) {
+                expected_details.insert("field".to_owned(), field.clone());
+            }
+            if let Some(item_key) = expected.get("item_key") {
+                expected_details.insert("item_key".to_owned(), item_key.clone());
+            }
             assert_eq!(
-                details.get("reason"),
-                expected.get("reason"),
-                "vector {id} reject reason"
-            );
-            assert_eq!(
-                details.get("field"),
-                expected.get("field").filter(|field| !field.is_null()),
-                "vector {id} reject field"
-            );
-            assert_eq!(
-                details.get("item_key"),
-                expected.get("item_key"),
-                "vector {id} reject item_key"
+                reject.details.expect("reject details"),
+                expected_details,
+                "vector {id} reject details"
             );
         }
     }

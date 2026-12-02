@@ -3969,6 +3969,107 @@ mod tests {
         );
         responder.close();
     }
+
+    /// History carriers run the raw cognition gate before the history service
+    /// probe: a cutoff without an exact context is refused on the raw `scope`
+    /// with the shared envelope and carrier-relative field, while a
+    /// well-formed cutoff proceeds to the probe (absent service →
+    /// `op_unsupported`), proving the gate is ahead of the typed decode.
+    #[tokio::test]
+    async fn history_cutoff_requirement_is_refused_before_the_service_probe() {
+        for op in ["history.revisions.get", "history.revisions.prune"] {
+            let pair = loopback_transport_pair();
+            let responder = Arc::new(ConnectResponder::new(ConnectResponderOptions {
+                transport: Arc::new(pair.server),
+                identity: RemoteIdentity { seed: [0x44; 32] },
+                manifest: test_manifest(),
+                allowlist: Vec::new(),
+                peer_keys: HashMap::new(),
+                ports: None,
+                invoke_timeout_ms: None,
+            }));
+            let negotiated = vec![
+                "spoke-history".to_owned(),
+                CAPABILITY_SPOKE_COGNITION.to_owned(),
+            ];
+            let doc = json!({
+                "session_id": "history-cutoff-session",
+                "sequence": 0,
+                "request_id": format!("history-cutoff-{op}"),
+                "op": op,
+                "payload": {
+                    "scope": {
+                        "scope_id": "scope_1",
+                        "cognition": {
+                            "view": "current",
+                            "selection_policy": {
+                                "policy_id": "history_policy",
+                                "policy_version": "1"
+                            },
+                            "filter": {
+                                "effective_at": { "max": "2026-07-23T06:00:00Z" }
+                            }
+                        }
+                    }
+                },
+            });
+            responder
+                .dispatch_history_invoke(&doc, doc["payload"].clone(), &negotiated)
+                .await
+                .expect("dispatch answers");
+            let frame = pair.client.recv().await.expect("error frame");
+            let response: Value = serde_json::from_slice(&frame).expect("response json");
+            assert_eq!(response["error"]["code"], "invalid_input", "{response}");
+            assert_eq!(
+                response["error"]["details"]["reason"],
+                "unsupported_cognition_requirement",
+                "{response}"
+            );
+            assert_eq!(
+                response["error"]["details"]["field"],
+                "scope.cognition.filter.effective_at",
+                "{response}"
+            );
+
+            // The same raw carrier with the required exact context passes the
+            // cognition gate; with no history face configured the probe is
+            // what answers next.
+            let doc = json!({
+                "session_id": "history-cutoff-session",
+                "sequence": 1,
+                "request_id": format!("history-cutoff-sound-{op}"),
+                "op": op,
+                "payload": {
+                    "scope": {
+                        "scope_id": "scope_1",
+                        "cognition": {
+                            "view": "current",
+                            "selection_policy": {
+                                "policy_id": "history_policy",
+                                "policy_version": "1"
+                            },
+                            "filter": {
+                                "assessment_context": { "context_id": "ctx_default" },
+                                "effective_at": { "max": "2026-07-23T06:00:00Z" }
+                            }
+                        }
+                    }
+                },
+            });
+            responder
+                .dispatch_history_invoke(&doc, doc["payload"].clone(), &negotiated)
+                .await
+                .expect("dispatch answers");
+            let frame = pair.client.recv().await.expect("error frame");
+            let response: Value = serde_json::from_slice(&frame).expect("response json");
+            assert_eq!(
+                response["error"]["code"], "op_unsupported",
+                "a sound cutoff reaches the probe: {response}"
+            );
+            responder.close();
+        }
+    }
+
     // ── Scoped put: anchor pre-read regression (QC2-11 / F-012) + CAS
     //    binding (contract §Anchor immutability) ─────────────────────────
 

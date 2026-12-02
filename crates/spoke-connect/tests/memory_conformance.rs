@@ -56,11 +56,12 @@ use spoke_schemas::{
 use sqlite_memory::SqliteMemoryProvider;
 
 const HOST_ID: &str = "memory-conformance-host";
-const MEMORY_CAPABILITIES: [&str; 4] = [
+const MEMORY_CAPABILITIES: [&str; 5] = [
     "spoke-baseline",
     "spoke-memory",
     "spoke-memory-reflection",
     "spoke-memory-transfer",
+    "spoke-cognition",
 ];
 const SPACE: &str = "spc_tw_harbor";
 const TARGET_SPACE: &str = "spc_tw_import_target";

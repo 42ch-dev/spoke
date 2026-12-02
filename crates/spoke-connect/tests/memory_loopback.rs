@@ -3444,6 +3444,15 @@ async fn cognition_query_vectors_answer_on_the_conformant_memory_session() {
         stored["extensions"] = json!({});
         provider.provision_record(SPACE, stored);
     }
+    // A context-placed record outside the request's selected contexts: a
+    // cutoff must never widen the authorized/selected set into it.
+    let mut private_record = file["records"][0].clone();
+    private_record["record_id"] = json!("rec_cog_private_context");
+    private_record["space_id"] = json!(SPACE);
+    private_record["subject_id"] = json!(SUBJECT);
+    private_record["scope"] = json!({ "visibility": "context", "context_id": "ctx_private" });
+    private_record["extensions"] = json!({});
+    provider.provision_record(SPACE, private_record);
 
     let port: Arc<dyn MemoryPort + Send + Sync> = provider.clone();
     let memory: Arc<dyn RemoteMemoryService> = Arc::new(MemoryPortService::new(port, admission()));
@@ -3640,6 +3649,153 @@ async fn cognition_query_vectors_answer_on_the_conformant_memory_session() {
         "a list cursor must not resume a recall page"
     );
 
+    // M6 cutoff: the inclusive bound, exact-context requirement, cursor
+    // identity and non-leak across placements, all through the client.
+    let cutoff_filter = json!({
+        "holder": { "kind": "principal", "namespace": "system_a", "id": "alice" },
+        "target": { "target_id": "t_prop_1" },
+        "q": { "min": 0.5 },
+        "assessment_context": { "context_id": "ctx_default" },
+        "effective_at": { "max": "2026-07-23T06:00:00Z" }
+    });
+    let inclusive = expect_ok(
+        client
+            .list_records(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "selection": { "mode": "shared_only" },
+                    "cognition_filter": cutoff_filter.clone(),
+                    "limit": 10,
+                }))
+                .expect("list request"),
+            )
+            .await,
+    );
+    let inclusive = wire(&inclusive);
+    assert_eq!(
+        inclusive["total_authorized"],
+        json!(3),
+        "the bound is inclusive at the record instant: {inclusive}"
+    );
+    let ids = |page: &Value| -> Vec<String> {
+        page["records"]
+            .as_array()
+            .map(|records| {
+                records
+                    .iter()
+                    .filter_map(|record| record["record_id"].as_str())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        ids(&inclusive),
+        ["rec_cog_alice_high", "rec_cog_forked", "rec_cog_full"],
+        "the cutoff never widens into the private placement"
+    );
+
+    // The same instant in another offset spelling is the same bound.
+    let mut offset_filter = cutoff_filter.clone();
+    offset_filter["effective_at"]["max"] = json!("2026-07-23T08:00:00+02:00");
+    let offset = expect_ok(
+        client
+            .list_records(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "selection": { "mode": "shared_only" },
+                    "cognition_filter": offset_filter,
+                    "limit": 10,
+                }))
+                .expect("list request"),
+            )
+            .await,
+    );
+    assert_eq!(ids(&wire(&offset)), ids(&inclusive));
+
+    // A bound before every source excludes them all.
+    let mut early_filter = cutoff_filter.clone();
+    early_filter["effective_at"]["max"] = json!("2026-07-23T05:59:59Z");
+    let early = expect_ok(
+        client
+            .list_records(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "selection": { "mode": "shared_only" },
+                    "cognition_filter": early_filter.clone(),
+                    "limit": 10,
+                }))
+                .expect("list request"),
+            )
+            .await,
+    );
+    let early = wire(&early);
+    assert_eq!(early["total_authorized"], json!(0));
+    assert_eq!(ids(&early), Vec::<String>::new());
+
+    // A cutoff without an exact context refuses at the carrier member before
+    // the provider sees the request.
+    let mut no_context = cutoff_filter.clone();
+    no_context
+        .as_object_mut()
+        .expect("filter object")
+        .remove("assessment_context");
+    let reject = expect_reject(
+        client
+            .list_records(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "selection": { "mode": "shared_only" },
+                    "cognition_filter": no_context,
+                    "limit": 10,
+                }))
+                .expect("list request"),
+            )
+            .await,
+    );
+    assert_eq!(reject.code, SpokeRejectCode::InvalidInput);
+    let details = reject.details.as_ref().expect("cognition details");
+    assert_eq!(
+        details.get("reason").and_then(Value::as_str),
+        Some("unsupported_cognition_requirement")
+    );
+    assert_eq!(
+        details.get("field").and_then(Value::as_str),
+        Some("cognition_filter.effective_at")
+    );
+
+    // The raw filter, including its bound, binds the cursor: the same offset
+    // cannot resume under a changed cutoff.
+    let reject = expect_reject(
+        client
+            .list_records(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "selection": { "mode": "shared_only" },
+                    "cognition_filter": cutoff_filter.clone(),
+                    "limit": 2,
+                    "cursor": list_cursor.clone(),
+                }))
+                .expect("list request"),
+            )
+            .await,
+    );
+    assert_eq!(
+        reject.code,
+        SpokeRejectCode::CursorInvalid,
+        "a changed bound must invalidate the cursor"
+    );
+
     // Reflection: the state digest pins the filter, generation stores it, and
     // the listed reflection keeps the same basis.
     let state = expect_ok(
@@ -3657,7 +3813,7 @@ async fn cognition_query_vectors_answer_on_the_conformant_memory_session() {
             .await,
     );
     let state = wire(&state);
-    assert_eq!(state["basis"]["record_count"], json!(3));
+    assert_eq!(state["basis"]["record_count"], json!(4));
     let digest = state["state_digest"]
         .as_str()
         .expect("state digest")
@@ -3702,7 +3858,190 @@ async fn cognition_query_vectors_answer_on_the_conformant_memory_session() {
         .expect("the generated reflection is listed");
     assert_eq!(pinned["cognition_filter"], page_filter);
     assert_eq!(pinned["basis"]["state_digest"], json!(digest));
-    assert_eq!(pinned["basis"]["record_count"], json!(3));
+    assert_eq!(pinned["basis"]["record_count"], json!(4));
+
+    // M6 cutoff: the typed bound joins the pinned state digest, the record
+    // predicate narrows the source set, and reflections.list remains a pinned
+    // filter membership test rather than a live record predicate.
+    let plain_shared_state = expect_ok(
+        client
+            .get_reflection_state(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "selection": { "mode": "shared_only" },
+                    "cognition_filter": page_filter.clone(),
+                }))
+                .expect("state request"),
+            )
+            .await,
+    );
+    let plain_shared_state = wire(&plain_shared_state);
+    assert_eq!(plain_shared_state["basis"]["record_count"], json!(3));
+    let plain_shared_digest = plain_shared_state["state_digest"]
+        .as_str()
+        .expect("state digest")
+        .to_string();
+    let cutoff_state = expect_ok(
+        client
+            .get_reflection_state(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "selection": { "mode": "shared_only" },
+                    "cognition_filter": cutoff_filter.clone(),
+                }))
+                .expect("state request"),
+            )
+            .await,
+    );
+    let cutoff_state = wire(&cutoff_state);
+    assert_eq!(
+        cutoff_state["basis"]["record_count"],
+        json!(3),
+        "the inclusive bound keeps the source set"
+    );
+    let cutoff_digest = cutoff_state["state_digest"]
+        .as_str()
+        .expect("state digest")
+        .to_string();
+    assert_ne!(
+        cutoff_digest, plain_shared_digest,
+        "the typed bound changes the pinned state identity"
+    );
+
+    let generated = expect_ok(
+        client
+            .generate_reflection(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "selection": { "mode": "shared_only" },
+                    "cognition_filter": cutoff_filter.clone(),
+                    "expected_state_digest": cutoff_digest.clone(),
+                    "idempotency_key": "vec-loopback-generate-cutoff",
+                }))
+                .expect("generate request"),
+            )
+            .await,
+    );
+    assert_eq!(wire(&generated)["status"], json!("pending"));
+    provider.run_worker();
+    let cutoff_reflections = expect_ok(
+        client
+            .list_reflections(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "cognition_filter": cutoff_filter.clone(),
+                    "limit": 10,
+                }))
+                .expect("list reflections"),
+            )
+            .await,
+    );
+    let cutoff_reflections = wire(&cutoff_reflections);
+    let pinned_cutoff = cutoff_reflections["reflections"]
+        .as_array()
+        .expect("reflections")
+        .iter()
+        .find(|reflection| reflection["cognition_filter"] == cutoff_filter)
+        .expect("the cutoff-pinned reflection is listed");
+    assert_eq!(
+        pinned_cutoff["basis"]["state_digest"],
+        json!(cutoff_digest)
+    );
+
+    // The cutoff-free pinned identity does not list it: membership is exact.
+    let plain_again = expect_ok(
+        client
+            .list_reflections(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "cognition_filter": page_filter.clone(),
+                    "limit": 10,
+                }))
+                .expect("list reflections"),
+            )
+            .await,
+    );
+    let plain_again = wire(&plain_again);
+    assert!(
+        plain_again["reflections"]
+            .as_array()
+            .expect("reflections")
+            .iter()
+            .all(|reflection| reflection["cognition_filter"] != cutoff_filter),
+        "a cutoff-pinned reflection is not a member of the absent-member identity"
+    );
+    let mut other_bound = cutoff_filter.clone();
+    other_bound["effective_at"]["max"] = json!("2026-07-23T05:00:00Z");
+    let other_bound_reflections = expect_ok(
+        client
+            .list_reflections(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "cognition_filter": other_bound,
+                    "limit": 10,
+                }))
+                .expect("list reflections"),
+            )
+            .await,
+    );
+    assert_eq!(
+        wire(&other_bound_reflections)["reflections"],
+        json!([]),
+        "a changed bound is a different pinned identity"
+    );
+
+    // State/generate apply the record predicate: an excluding bound has no
+    // sources and generation refuses before the digest comparison matters.
+    let early_state = expect_ok(
+        client
+            .get_reflection_state(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "selection": { "mode": "shared_only" },
+                    "cognition_filter": early_filter.clone(),
+                }))
+                .expect("state request"),
+            )
+            .await,
+    );
+    let early_state = wire(&early_state);
+    assert_eq!(early_state["basis"]["record_count"], json!(0));
+    assert_eq!(early_state["data_sufficiency"], json!("insufficient"));
+    let early_digest = early_state["state_digest"]
+        .as_str()
+        .expect("state digest")
+        .to_string();
+    let reject = expect_reject(
+        client
+            .generate_reflection(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "selection": { "mode": "shared_only" },
+                    "cognition_filter": early_filter,
+                    "expected_state_digest": early_digest,
+                    "idempotency_key": "vec-loopback-generate-cutoff-excluded",
+                }))
+                .expect("generate request"),
+            )
+            .await,
+    );
+    assert_eq!(reject.code, SpokeRejectCode::InsufficientData);
 
     responder.close();
     client.close();

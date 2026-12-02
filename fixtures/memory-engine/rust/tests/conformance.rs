@@ -1714,3 +1714,67 @@ fn cognition_query_vectors_pass() {
         "vector expectation sanity"
     );
 }
+
+/// M6 cutoff on the reference-engine consumer: the bound is inclusive at the
+/// record instant, offset spellings of one instant agree, an earlier bound
+/// excludes, and a cutoff without an exact context is refused by the same
+/// shared grammar gate the provider runs before typed decode.
+#[test]
+fn cognition_cutoff_is_inclusive_and_requires_an_exact_context() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../cognition/memory-query-vectors.json");
+    let file: Value = serde_json::from_str(
+        &fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display())),
+    )
+    .expect("memory-query-vectors.json parses");
+    let record: LineageCognitionRecord =
+        serde_json::from_value(file["records"][0]["content"]["cognition"][0].clone())
+            .expect("shared belief record decodes");
+    let bounded = |max: &str| -> Value {
+        json!({
+            "holder": { "kind": "principal", "namespace": "system_a", "id": "alice" },
+            "target": { "target_id": "t_prop_1" },
+            "assessment_context": { "context_id": "ctx_default" },
+            "effective_at": { "max": max }
+        })
+    };
+    let parsed = |value: &Value| -> CognitionFilter {
+        assert!(
+            validate_cognition_filter(value).is_ok(),
+            "bound must pass the shared grammar: {value}"
+        );
+        serde_json::from_value(value.clone()).expect("bound filter decodes")
+    };
+    assert!(
+        cognition_record_matches_filter(&record, &parsed(&bounded("2026-07-23T06:00:00Z"))),
+        "the bound is inclusive at the record instant"
+    );
+    assert!(
+        cognition_record_matches_filter(&record, &parsed(&bounded("2026-07-23T08:00:00+02:00"))),
+        "an offset spelling of the same instant is the same bound"
+    );
+    assert!(
+        !cognition_record_matches_filter(&record, &parsed(&bounded("2026-07-23T05:59:59Z"))),
+        "an earlier bound excludes the record"
+    );
+
+    let missing_context = json!({
+        "holder": { "kind": "principal", "namespace": "system_a", "id": "alice" },
+        "effective_at": { "max": "2026-07-23T06:00:00Z" }
+    });
+    match validate_cognition_filter(&missing_context) {
+        SpokeResult::Reject(reject) => {
+            assert_eq!(reject.code, SpokeRejectCode::InvalidInput);
+            assert_eq!(
+                reject
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.get("field"))
+                    .and_then(Value::as_str),
+                Some("effective_at"),
+                "the refusal names the cutoff member"
+            );
+        }
+        SpokeResult::Ok(()) => panic!("a cutoff without an exact context must be refused"),
+    }
+}

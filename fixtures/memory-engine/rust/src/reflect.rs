@@ -437,4 +437,63 @@ mod tests {
         );
         assert_eq!(pinned_a.source_set_digest, pinned_b.source_set_digest);
     }
+
+    /// The typed bound joins the pinned identity while an absent member is
+    /// never synthesized: a pre-M6 filter object serializes byte-identically,
+    /// so its `state_digest` is unchanged, and a present bound changes it
+    /// without normalizing its spelling (D8).
+    #[test]
+    fn cutoff_bound_changes_the_state_digest_and_absence_stays_byte_stable() {
+        let selection = shared_only();
+        let records = vec![("rec_a", 1u64)];
+        let source_refs = sources(&records);
+        let profiles = vec![("personality", 1u64)];
+        let plain_json = json!({
+            "assessment_context": {"context_id": "ctx_default"},
+            "q": {"min": 0.5}
+        });
+        let plain: CognitionFilter =
+            serde_json::from_value(plain_json.clone()).expect("plain filter");
+        assert_eq!(
+            json!(plain),
+            plain_json,
+            "an absent cutoff adds no member to the pinned bytes"
+        );
+        let mut bounded_json = plain_json.clone();
+        bounded_json["effective_at"] = json!({"max": "2026-07-23T06:00:00Z"});
+        let bounded: CognitionFilter =
+            serde_json::from_value(bounded_json.clone()).expect("bounded filter");
+        assert_eq!(
+            json!(bounded)["effective_at"],
+            json!({"max": "2026-07-23T06:00:00Z"}),
+            "the typed identity keeps the supplied spelling"
+        );
+        let digest = |filter: &CognitionFilter| {
+            basis_digests(&ReflectionBasis {
+                selection: &selection,
+                filter: None,
+                cognition_filter: Some(filter),
+                sources: &source_refs,
+                profile_revisions: &profiles,
+            })
+            .state_digest
+        };
+        assert_ne!(
+            digest(&plain),
+            digest(&bounded),
+            "the bound is part of the pinned identity"
+        );
+        assert_eq!(
+            digest(&plain),
+            basis_digests(&ReflectionBasis {
+                selection: &selection,
+                filter: None,
+                cognition_filter: Some(&plain),
+                sources: &source_refs,
+                profile_revisions: &profiles,
+            })
+            .state_digest,
+            "the absent-member digest is stable"
+        );
+    }
 }

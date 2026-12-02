@@ -7,10 +7,7 @@
 
 ## Scope
 
-The `spoke-history` optional capability: exact-revision replay through `RevisionSnapshot`, explicit
-checkpoint pruning through `HistoryPruneResult`, the `HistoryPort` composition boundary, the
-`history.revisions.get` and `history.revisions.prune` Connect operations, and their admission,
-authorization, retention, idempotency, and refusal contracts.
+The `spoke-history` optional capability: exact-revision replay through `RevisionSnapshot`, bounded revision listing, deterministic JSON Patch diff, explicit checkpoint pruning through `HistoryPruneResult`, the `HistoryPort` composition boundary, the `history.revisions.get`, `history.revisions.list`, `history.revisions.diff`, and `history.revisions.prune` Connect operations, and their admission, authorization, retention, idempotency, and refusal contracts.
 
 Core entity kinds are `knowledge_entry` and `relation`. The capability does not define a storage
 engine, checkpoint format, reconstruction algorithm, cognition derivation, or implicit retention
@@ -27,10 +24,12 @@ A host serving revision snapshots and history operations advertises `spoke-histo
 nor `spoke-knowledge` implies or replaces it.
 
 `HistoryPort` is standalone and composed separately from `KnowledgeEntryPort` and `RelationPort`.
-Its asynchronous methods are `get_history_snapshot` and `prune_history` (TypeScript
-`getHistorySnapshot` and `pruneHistory`). Each receives the authenticated `Principal` first and the
-required effective `Scope` second, followed by `entity_kind` and `entity_id`, then `revision` or
-`keep`. Expected outcomes use `SpokeResult`; the port has no idempotency-key argument.
+Its asynchronous methods are `get_history_snapshot`, `list_history_revisions`,
+`diff_history_revisions`, and `prune_history` (TypeScript `getHistorySnapshot`,
+`listHistoryRevisions`, `diffHistoryRevisions`, and `pruneHistory`). Each receives the authenticated
+`Principal` first and the required effective `Scope` second, followed by `entity_kind` and
+`entity_id`, then the operation-specific arguments. Expected outcomes use `SpokeResult`; the port
+has no idempotency-key argument.
 
 `RemoteHistoryService` is the Connect serving face and `HistoryPortService` adapts a provider port
 to it. The service owns peer admission, effective-scope resolution, and prune deduplication. An
@@ -66,23 +65,32 @@ identical RFC 8785 canonical bytes.
 | Operation | Request members | Success value | Idempotency |
 |---|---|---|---|
 | `history.revisions.get` | Required `entity_kind`, `entity_id`, `revision`; optional `scope`, `extensions` | A response `snapshot` containing `RevisionSnapshot` | Read-only; no idempotency key. |
+| `history.revisions.list` | Required `entity_kind`, `entity_id`; optional `scope`, `extensions`, `limit`, `cursor` | `{ revisions: [{ revision, created_at? }], floor_revision, next_cursor? }` | Read-only; no idempotency key. |
+| `history.revisions.diff` | Required `entity_kind`, `entity_id`, `from_revision`, `to_revision`; optional `scope`, `extensions` | `{ from_revision, to_revision, operations: JsonPatchOperation[] }` | Read-only; no idempotency key. |
 | `history.revisions.prune` | Required `entity_kind`, `entity_id`, `keep`, `idempotency_key`; optional `scope`, `extensions` | `HistoryPruneResult` with required `deleted` and nullable `floor_revision` | Required. |
 
-Both operations require negotiated `spoke-history`. Without it, Connect refuses with
+All four operations require negotiated `spoke-history`. Without it, Connect refuses with
 `op_unsupported` or `capability_missing` before invoking the handler and without side effects.
 `HISTORY_ENTITY_UNSUPPORTED` applies only after that gate admits the operation. After the core
 dispatch row admits an operation, a request whose `scope.cognition` declares a requirement must
 also satisfy negotiated `spoke-cognition` before the responder probes the history port.
 
-`revision` and `keep` are non-negative integers with no schema maximum. A receiver that cannot
-represent either value exactly refuses with `INVALID_INPUT`; it never rounds, truncates, or coerces
-it. The prune `idempotency_key` contains 1–128 Unicode code points inclusive, not UTF-16 code units
-or UTF-8 bytes.
+`revision`, `from_revision`, `to_revision`, and `keep` are non-negative integers with no schema
+maximum. A receiver that cannot represent either value exactly refuses with `INVALID_INPUT`; it
+never rounds, truncates, or coerces it. List `limit` is an integer in `[1, 1000]`; omission resolves
+to 100 before the port call, and an out-of-range value refuses with `INVALID_INPUT` rather than
+being clamped. The prune `idempotency_key` contains 1–128 Unicode code points inclusive, not UTF-16
+code units or UTF-8 bytes.
 
 Both Connect ends validate success values. Get responses must contain a snapshot whose envelope
 selectors match the request and whose nested entity id and revision satisfy the snapshot equality
-rules. Prune responses must contain an integer `deleted >= 0` and a present, nullable
-`floor_revision`. A malformed success value is a transport decode error, never `Ok`.
+rules. List responses must contain an ascending `revisions` array bounded by the resolved limit, an
+integer `floor_revision`, an optional `next_cursor`, and `created_at` strings of at most 64 characters
+when present. Diff responses must contain matching exact-integer endpoints and a closed
+`operations` array whose items use only `add`, `remove`, and `replace` with absolute RFC 6901 paths;
+`value` is present exactly when the operation is not `remove`. Prune responses must contain an
+integer `deleted >= 0` and a present, nullable `floor_revision`. A malformed success value is a
+transport decode error, never `Ok`.
 
 ### Replay and retained floor
 
@@ -113,13 +121,50 @@ returns `STORED_REVISION_STALE` on a mismatch. This OCC outcome is independent o
 floor: a stale base refuses at, above, or below the floor. History does not add a write-floor check
 or a parallel stale-revision refusal.
 
+### Revision listing
+
+`history.revisions.list` returns one finite, ascending page of reconstructable revisions. `limit`
+is resolved before the port call: omission uses 100, and the accepted range is 1–1000. The port
+always receives a concrete limit. A page contains at most that many entries, each at or above the
+reported `floor_revision`; unreachable revisions are omitted rather than padded.
+
+`cursor` is an opaque position bound to the effective scope, entity kind, entity id, resolved limit,
+and last returned revision. Its wire form is the literal prefix `h1.` followed by RFC 8785 canonical
+JSON for `{ after, entity_id, entity_kind, limit, scope, v: 1 }`. The whole cursor is at most 4096
+UTF-8 bytes. Decode refuses with `INVALID_INPUT` and `details.op` when the prefix, version, length,
+canonical form, closed member set, exact integers, or binding differs. The service decodes a
+present cursor before invoking the port and passes the original cursor string through unchanged.
+A cursor is a position rather than a snapshot, so revisions written after the page may appear on a
+later page. `next_cursor` is present exactly when more reconstructable revisions exist above the
+last returned entry.
+
+### Revision diff
+
+`history.revisions.diff` compares the two complete stored entities as `history.revisions.get` would
+return them. It emits only `add`, `remove`, and `replace`, with absolute RFC 6901 paths and no
+`from` member. For decoded values `a` and `b`, the generator walks from root path `""`:
+
+| Case | Emitted operations |
+|---|---|
+| Different JSON types, or unequal scalars | One `replace` at the current path with `value: b`. |
+| Equal scalars | None. |
+| Objects | Visit the sorted key union; remove keys absent from `b`, add keys absent from `a`, and recurse for common keys. |
+| Arrays | Recurse over the common length; remove extra tail indices of `a` in descending order and add extra tail indices of `b` in ascending order. |
+
+RFC 6901 escaping maps `~` to `~0` and `/` to `~1`. Emitted `value` members are serialized as RFC
+8785 canonical JSON, so two providers produce byte-identical `operations[]` for the same revision
+pair. Equal endpoints return `operations: []`; a reversed range returns `INVALID_INPUT`. A diff
+whose either endpoint is below the retained floor returns `HISTORY_TRUNCATED` with
+`details.floor_revision`; a declared unreconstructable revision at or above the floor returns
+`HISTORY_NOT_RETAINED` with `details.retention_reason`.
+
 ### Authorization and pruning
 
 History reads follow the selected entity's existing read and disclosure rules. Pruning requires
 exactly the same permission as `put` to the selected entity in the same scope. There is no
 `history_admin` grant or history-specific authorization refusal. A request scope different from the
-admitted scope produces `NOT_FOUND` for get and the entity's existing write-authorization denial
-for prune, without invoking the port.
+admitted scope produces `NOT_FOUND` for get, list, and diff, and the entity's existing
+write-authorization denial for prune, without invoking the port.
 
 Pruning occurs only through the explicit prune operation. No entity write path prunes implicitly.
 Every authorized entity writer may explicitly prune that entity's checkpoints.
@@ -144,10 +189,10 @@ records but leaves tombstones for the store lifetime, so an evicted key cannot b
 
 | Code | Condition | Required `details` contract |
 |---|---|---|
-| `HISTORY_TRUNCATED` | The requested revision is below the current retained floor because its checkpoint history was discarded. | `floor_revision`: integer `>= 0`, containing the current retained floor. |
+| `HISTORY_TRUNCATED` | A requested get or diff revision is below the current retained floor because its checkpoint history was discarded. | `floor_revision`: integer `>= 0`, containing the current retained floor. |
 | `HISTORY_ENTITY_UNSUPPORTED` | The capability gate admitted the operation, but the host does not serve the requested kind. | `entity_kind`: string containing the exact requested kind. |
 | `HISTORY_NOT_RETAINED` | The requested revision is at or above the floor but cannot be reconstructed because of a declared retention gap. | `retention_reason`: provider-supplied human-readable string; the stable code remains authoritative. |
-| `NOT_FOUND` | The selected entity is missing or is not disclosable to the caller; a get scope mismatch also uses this absence rule. | The existing absence contract applies; history does not reveal existence or retained history through additional details. |
+| `NOT_FOUND` | The selected entity is missing or is not disclosable to the caller; a get, list, or diff scope mismatch also uses this absence rule. | The existing absence contract applies; history does not reveal existence or retained history through additional details. |
 
 Malformed requests use `INVALID_INPUT`; denied reads and writes use the selected entity's existing
 authorization outcomes. Prune additionally uses `IDEMPOTENCY_CONFLICT` and `RECEIPT_EXPIRED` under
@@ -157,7 +202,7 @@ the deduplication rules above. Capability denials remain Connect-layer `op_unsup
 ## Invariants
 
 1. `spoke-history` is optional and independently negotiated; its core dispatch rows require exact
-   capability membership for either history operation, and denied dispatch has no handler side
+   capability membership for every history operation, and denied dispatch has no handler side
    effects.
 2. `RevisionSnapshot` preserves the complete selected entity, matching envelope and nested ids and
    revisions, stored field presence, extensions, and RFC 8785 canonical bytes.
@@ -174,28 +219,34 @@ the deduplication rules above. Capability denials remain Connect-layer `op_unsup
    and details.
 8. Prune deduplication is bound to effective scope, requester principal, operation, and key; replay
    never silently re-executes, including after outcome eviction.
-9. A runtime never rounds or truncates an inexact `revision` or `keep`, and malformed success values
-   never cross either Connect decode boundary as `Ok`.
+9. A runtime never rounds or truncates an inexact `revision`, `from_revision`, `to_revision`, or
+   `keep`; list limits and cursors obey their declared bounds, and malformed success values never
+   cross either Connect decode boundary as `Ok`.
+10. Revision listing is bounded, ascending, cursor-paged, and bound to the effective scope, entity
+    selectors, and resolved limit; a cursor is a position rather than a snapshot.
+11. Revision diff is a total deterministic JSON Patch generator over stored data only, using
+    ordered `add`, `remove`, and `replace` operations with absolute RFC 6901 paths and canonical
+    emitted values.
 
 ## Where it lives
 
 | Artifact | Path |
 |---|---|
 | Snapshot wire schema | `schemas/data/revision-snapshot.schema.json` |
-| Operation wire schemas | `schemas/ops/history-revisions-get-request.schema.json`, `schemas/ops/history-revisions-get-response.schema.json`, `schemas/ops/history-revisions-prune-request.schema.json`, `schemas/ops/history-revisions-prune-response.schema.json` |
+| Operation wire schemas | `schemas/ops/history-revisions-get-request.schema.json`, `schemas/ops/history-revisions-get-response.schema.json`, `schemas/ops/history-revisions-list-request.schema.json`, `schemas/ops/history-revisions-list-response.schema.json`, `schemas/ops/history-revisions-diff-request.schema.json`, `schemas/ops/history-revisions-diff-response.schema.json`, `schemas/ops/history-revisions-prune-request.schema.json`, `schemas/ops/history-revisions-prune-response.schema.json` |
 | Rust port contract | `crates/spoke-operations/src/history.rs` |
 | TypeScript port contract and tests | `packages/spoke-operations/src/history.ts`, `packages/spoke-operations/src/history.test.ts` |
 | Connect serving and deduplication | `crates/spoke-connect/src/remote/serve_ports.rs` |
 | Connect conformance anchors | `crates/spoke-connect/tests/history_conformance.rs` |
 | Provider-neutral vectors | `fixtures/history-conformance/` |
-| Decision record | [`2026-11-22-spoke-history.md`](../../adr/implemented/architecture/2026-11-22-spoke-history.md) |
+| Decision records | [`2026-11-22-spoke-history.md`](../../adr/implemented/architecture/2026-11-22-spoke-history.md), [`2026-12-02-history-revision-list-and-diff.md`](../../adr/implemented/architecture/2026-12-02-history-revision-list-and-diff.md) |
 
 ## Change obligations
 
 - Change the snapshot or operation schemas → regenerate both type packages and update this page in
   the same change.
-- Change replay, checkpoint, floor, authorization, idempotency, or refusal behavior → update this
-  page, the affected implementations, and the conformance vectors together.
+- Change replay, listing, diff, checkpoint, floor, authorization, idempotency, or refusal behavior →
+  update this page, the affected implementations, and the conformance vectors together.
 - Change capability negotiation or Connect dispatch gates → update § Capability and composition and
   § Connect operations and gates here.
 - Add a spec or ADR that references history replay or pruning → link this page as the normative

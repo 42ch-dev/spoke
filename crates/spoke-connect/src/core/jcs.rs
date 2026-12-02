@@ -551,8 +551,11 @@ struct Owners<'a> {
 
 /// The one non-revision owner a signed diff response adds: the patch value a
 /// complete stored-entity diff emits at `/revision` when the target revision
-/// is the `2^53` endpoint (owner decision D17).
+/// is the `2^53` endpoint (owner decision D17). The bare success form keeps
+/// it under `payload`; the reverse-invoke success wrapper under
+/// `payload.result`.
 const DIFF_OPERATIONS_PATH: RevisionPath = &["payload", "operations"];
+const DIFF_OPERATIONS_SERVED_PATH: RevisionPath = &["payload", "result", "operations"];
 
 /// Whether `value` is the scalar `2^53` endpoint in any numeric spelling.
 /// Integer tokens are compared exactly (`2^53 + 1` is not the endpoint) and
@@ -567,17 +570,38 @@ fn is_endpoint_value(value: &Value) -> bool {
     }
 }
 
+/// The operations path of the diff success form whose target is the `2^53`
+/// endpoint, or `None`. The target and the operations array must come from
+/// the same shape: a bare success keeps both under `payload`, the
+/// reverse-invoke success wrapper at `payload.result`.
+fn diff_endpoint_operations(signed: &Value) -> Option<RevisionPath> {
+    if signed
+        .pointer("/payload/to_revision")
+        .is_some_and(is_endpoint_value)
+    {
+        Some(DIFF_OPERATIONS_PATH)
+    } else if signed
+        .pointer("/payload/result/to_revision")
+        .is_some_and(is_endpoint_value)
+    {
+        Some(DIFF_OPERATIONS_SERVED_PATH)
+    } else {
+        None
+    }
+}
+
 /// [`respell_paths`] over one direction-wide set plus the op-scoped paths a
 /// response owns; the extra paths only apply at the root of `value`. Served
 /// tails only apply inside the reverse-invoke wrapper `payload.result`.
-/// `diff_to_revision` names the target of a signed diff response so the one
-/// `/revision` endpoint patch value is admitted.
+/// `diff_operations` names the operations path of a signed diff response whose
+/// target is the `2^53` endpoint, so the one `/revision` endpoint patch value
+/// is admitted in the form that carries that target.
 fn respell_paths_with(
     value: Value,
     paths: &[RevisionPath],
     extra: &[RevisionPath],
     served: &[RevisionPath],
-    diff_to_revision: Option<u64>,
+    diff_operations: Option<RevisionPath>,
 ) -> Result<Value, serde_json::Error> {
     fn walk(
         value: Value,
@@ -585,7 +609,7 @@ fn respell_paths_with(
         depth: usize,
         revision: bool,
         in_payload: bool,
-        diff_to_revision: Option<u64>,
+        diff_operations: Option<RevisionPath>,
     ) -> Result<Value, serde_json::Error> {
         match value {
             Value::Number(number) => {
@@ -601,7 +625,7 @@ fn respell_paths_with(
             // are not wire members.
             Value::Array(items) => items
                 .into_iter()
-                .map(|item| walk(item, owners, depth, false, false, diff_to_revision))
+                .map(|item| walk(item, owners, depth, false, false, diff_operations))
                 .collect::<Result<Vec<_>, _>>()
                 .map(Value::Array),
             Value::Object(members) => {
@@ -609,7 +633,6 @@ fn respell_paths_with(
                 // endpoint as its value; that one member is revision-owned,
                 // every other patch value keeps the generic bound.
                 let endpoint_value = owners.patch_operations
-                    && diff_to_revision == Some(EXACT_INTEGER_BOUND)
                     && members
                         .get("op")
                         .and_then(Value::as_str)
@@ -630,7 +653,7 @@ fn respell_paths_with(
                             depth + 1,
                             true,
                             false,
-                            diff_to_revision,
+                            diff_operations,
                         )?;
                         walked.push((key, member));
                         continue;
@@ -676,9 +699,10 @@ fn respell_paths_with(
                     } else {
                         &served_continuations
                     };
-                    let operations_entry = diff_to_revision.is_some()
-                        && DIFF_OPERATIONS_PATH.len() == depth + 1
-                        && matches!(DIFF_OPERATIONS_PATH.get(depth), Some(component) if *component == key.as_str());
+                    let operations_entry = diff_operations.is_some_and(|path| {
+                        path.len() == depth + 1
+                            && matches!(path.get(depth), Some(component) if *component == key.as_str())
+                    });
                     // A member no path owns keeps no path state, but its own
                     // subtree still faces the endpoint refusal.
                     let member = if operations_entry {
@@ -693,7 +717,7 @@ fn respell_paths_with(
                             depth + 1,
                             false,
                             false,
-                            diff_to_revision,
+                            diff_operations,
                         )?
                     } else if terminal {
                         walk(
@@ -707,7 +731,7 @@ fn respell_paths_with(
                             depth + 1,
                             true,
                             false,
-                            diff_to_revision,
+                            diff_operations,
                         )?
                     } else {
                         walk(
@@ -721,7 +745,7 @@ fn respell_paths_with(
                             depth + 1,
                             false,
                             payload_entry,
-                            diff_to_revision,
+                            diff_operations,
                         )?
                     };
                     walked.push((key, member));
@@ -742,7 +766,7 @@ fn respell_paths_with(
         0,
         false,
         false,
-        diff_to_revision,
+        diff_operations,
     )
 }
 
@@ -775,17 +799,18 @@ where
     let (paths, extra, served) = revision_paths(&signed, response_op);
     // A diff response's `/revision` patch value may be the requested target
     // endpoint (owner decision D17), in either numeric spelling; every other
-    // response op owns no such exception.
-    let diff_to_revision = (response_op == Some("history.revisions.diff"))
-        .then(|| signed.pointer("/payload/to_revision"))
-        .flatten()
-        .and_then(|target| is_endpoint_value(target).then_some(EXACT_INTEGER_BOUND));
+    // response op owns no such exception. The operations array is admitted
+    // only in the form that carries the endpoint target (bare `payload` or
+    // the reverse-invoke success wrapper `payload.result`).
+    let diff_operations = (response_op == Some("history.revisions.diff"))
+        .then(|| diff_endpoint_operations(&signed))
+        .flatten();
     serde_jcs::to_vec(&respell_paths_with(
         signed,
         paths,
         &extra,
         &served,
-        diff_to_revision,
+        diff_operations,
     )?)
 }
 
@@ -894,6 +919,51 @@ mod tests {
             Some("history.revisions.diff"),
         )
         .is_ok());
+        // frozen §4: the reverse-invoke success wrapper `payload.result`
+        // owns the same `/revision` endpoint patch value.
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "result": {
+                        "from_revision": ENDPOINT - 1,
+                        "to_revision": ENDPOINT,
+                        "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT}],
+                    },
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_ok());
+        // The endpoint target in one form never admits the other form's
+        // operations: a bare target does not own a wrapped operations array.
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "to_revision": ENDPOINT,
+                    "result": {
+                        "from_revision": 1,
+                        "to_revision": ENDPOINT,
+                        "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT}],
+                    },
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_err());
+        // A wrapped non-endpoint target keeps the generic bound.
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "result": {
+                        "from_revision": 1,
+                        "to_revision": 2,
+                        "operations": [{"op": "add", "path": "/revision", "value": ENDPOINT}],
+                    },
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_err());
         // QC2-05: an integral-float spelling of the target is the same
         // endpoint — its canonical bytes must match the integer spelling.
         let endpoint_float = ENDPOINT as f64;

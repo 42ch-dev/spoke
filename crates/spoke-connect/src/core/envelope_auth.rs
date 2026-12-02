@@ -2243,6 +2243,64 @@ mod tests {
         assert!(matches!(error, CoreError::Jcs(_)), "{error:?}");
     }
 
+    /// frozen §4 — a wrapped `history.revisions.diff` success owns the D17
+    /// `/revision` patch value at `payload.result`, and only when that
+    /// wrapped target is the endpoint.
+    #[test]
+    fn reverse_invoke_diff_success_owns_the_endpoint_patch_value() {
+        const ENDPOINT: u64 = 9_007_199_254_740_992;
+        const OP: Option<&str> = Some("history.revisions.diff");
+
+        let response = authenticate_invoke_response_with_op(
+            &emitter_seed(),
+            &InvokeResponseSignInput::Success {
+                session_id: SESSION_ID.to_string(),
+                sequence: 0,
+                request_id: "req-0001".to_string(),
+                payload: serde_json::json!({
+                    "result": {
+                        "from_revision": ENDPOINT - 1,
+                        "to_revision": ENDPOINT,
+                        "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT}],
+                    },
+                }),
+            },
+            Default::default(),
+            OP,
+        )
+        .expect("the wrapped endpoint patch value signs");
+        let wire = wire_of(&response);
+        verify_invoke_response_auth_with_op(&emitter_pubkey(), &wire, SESSION_ID, OP)
+            .expect("the wrapped endpoint diff verifies");
+        let bytes = crate::core::jcs::canonical_bytes_with_op(&wire, OP).expect("JCS");
+        let jcs = std::str::from_utf8(&bytes).expect("UTF-8 JCS");
+        assert_eq!(
+            jcs.matches("9007199254740992").count(),
+            2,
+            "the wrapped target and patch value hash as their equal f64: {jcs}"
+        );
+
+        let error = authenticate_invoke_response_with_op(
+            &emitter_seed(),
+            &InvokeResponseSignInput::Success {
+                session_id: SESSION_ID.to_string(),
+                sequence: 0,
+                request_id: "req-0001".to_string(),
+                payload: serde_json::json!({
+                    "result": {
+                        "from_revision": 1,
+                        "to_revision": 2,
+                        "operations": [{"op": "add", "path": "/revision", "value": ENDPOINT}],
+                    },
+                }),
+            },
+            Default::default(),
+            OP,
+        )
+        .expect_err("a wrapped non-endpoint target owns no endpoint patch value");
+        assert!(matches!(error, CoreError::Jcs(_)), "{error:?}");
+    }
+
     /// A3-D4 — the create receipt carries `result.revision` (the
     /// `memory.subjects.ensure` result shape), so the plain receipt and the
     /// reverse-invoke wrapped receipt both own the inclusive endpoint.

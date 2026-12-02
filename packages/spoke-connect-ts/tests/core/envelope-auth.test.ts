@@ -1162,6 +1162,52 @@ describe("signed member domain (Rust core/jcs.rs parity)", () => {
     ).rejects.toMatchObject({ kind: "envelope_auth_invalid" });
   });
 
+  it("signs the wrapped `payload.result` endpoint update only for the endpoint target", async () => {
+    const endpoint = 2 ** 53;
+    const served = {
+      from_revision: endpoint - 1,
+      to_revision: endpoint,
+      operations: [{ op: "replace", path: "/revision", value: endpoint }],
+    };
+    const response = await authenticateInvokeResponse(
+      EMITTER_SEED,
+      {
+        session_id: SESSION_ID,
+        sequence: 0,
+        request_id: "req-0001",
+        payload: { result: served },
+      },
+      {},
+      "history.revisions.diff",
+    );
+    await expect(
+      verifyInvokeResponseAuth(
+        EMITTER_PUBKEY,
+        response,
+        SESSION_ID,
+        "history.revisions.diff",
+      ),
+    ).resolves.toBeUndefined();
+    await expect(
+      authenticateInvokeResponse(
+        EMITTER_SEED,
+        {
+          session_id: SESSION_ID,
+          sequence: 0,
+          request_id: "req-0001",
+          payload: {
+            result: {
+              ...served,
+              to_revision: 2,
+            },
+          },
+        },
+        {},
+        "history.revisions.diff",
+      ),
+    ).rejects.toMatchObject({ kind: "envelope_auth_invalid" });
+  });
+
   it("signs an unknown op whose name collides with `Object.prototype` (D-02)", async () => {
     const request = requestInput({
       op: "constructor",

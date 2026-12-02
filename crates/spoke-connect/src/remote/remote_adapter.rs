@@ -2191,10 +2191,16 @@ impl HistoryPort for RemoteAdapter {
             entity_id: entity_id.to_string(),
             limit,
         };
-        let after = cursor.and_then(|cursor| match decode_history_cursor(cursor, &binding) {
-            SpokeResult::Ok(position) => Some(position),
-            SpokeResult::Reject(_) => None,
-        });
+        let after = match cursor {
+            None => None,
+            Some(cursor) => match decode_history_cursor(cursor, &binding) {
+                SpokeResult::Ok(position) => Some(position),
+                // A cursor the caller bound to another selector/limit/scope
+                // cannot guard the continuation; refusing keeps the
+                // page-replay guard from silently disappearing.
+                SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
+            },
+        };
         if let SpokeResult::Reject(reject) =
             crate::remote::serve_ports::validate_history_list(&payload, &binding, limit, after)
         {

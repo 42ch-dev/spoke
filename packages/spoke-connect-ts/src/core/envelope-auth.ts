@@ -415,7 +415,9 @@ const NO_ENDPOINT_OWNERS: ReadonlySet<object> = new Set();
  * Owner decision D17: a complete stored-entity diff from `2^53 - 1` to
  * `2^53` emits a `/revision` update whose value is the endpoint itself. The
  * signed walk admits that number only at those operation values, never at
- * another path or endpoint.
+ * another path or endpoint. The target and the operations array must come
+ * from the same shape: a bare success keeps both under `payload`, the
+ * reverse-invoke success wrapper at `payload.result`.
  */
 function historyDiffEndpointOwners(
   signedObject: Record<string, unknown>,
@@ -428,21 +430,23 @@ function historyDiffEndpointOwners(
   if (typeof payload !== "object" || payload === null) {
     return NO_ENDPOINT_OWNERS;
   }
-  const record = payload as Record<string, unknown>;
-  if (record.to_revision !== EXACT_INTEGER_BOUND) {
+  const bare = payload as Record<string, unknown>;
+  const served = bare.result;
+  const owner =
+    bare.to_revision === EXACT_INTEGER_BOUND
+      ? bare
+      : typeof served === "object" &&
+          served !== null &&
+          (served as Record<string, unknown>).to_revision === EXACT_INTEGER_BOUND
+        ? (served as Record<string, unknown>)
+        : undefined;
+  if (owner === undefined) {
     return NO_ENDPOINT_OWNERS;
   }
-  const containers: unknown[] = [record.operations];
-  const served = record.result;
-  if (typeof served === "object" && served !== null) {
-    containers.push((served as Record<string, unknown>).operations);
-  }
   const owners = new Set<object>();
-  for (const container of containers) {
-    if (!Array.isArray(container)) {
-      continue;
-    }
-    for (const operation of container) {
+  const operations = owner.operations;
+  if (Array.isArray(operations)) {
+    for (const operation of operations) {
       if (typeof operation !== "object" || operation === null) {
         continue;
       }

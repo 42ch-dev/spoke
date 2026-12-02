@@ -3942,6 +3942,75 @@ async fn serving_gate_refuses_a_page_that_does_not_advance() {
     assert_eq!(port.calls.load(Ordering::SeqCst), 1);
 }
 
+/// A faulty peer that repeats a page must not slip past the client because
+/// the caller's cursor was silently dropped: a cursor bound to another
+/// selector is refused `INVALID_INPUT` before the repeated page is accepted.
+#[tokio::test]
+async fn wire_adapter_refuses_a_rebound_cursor_instead_of_dropping_the_replay_guard() {
+    struct RepeatingFace {
+        next_cursor: String,
+    }
+
+    #[async_trait]
+    impl RemoteHistoryService for RepeatingFace {
+        async fn invoke(&self, _peer: &str, op: &str, _payload: Value) -> SpokeResult<Value> {
+            assert_eq!(op, HISTORY_OP_LIST);
+            spoke_ok(json!({
+                "revisions": [{"revision": 2}],
+                "floor_revision": 0,
+                "next_cursor": self.next_cursor,
+            }))
+        }
+    }
+
+    let binding = HistoryCursorBinding {
+        scope: scope(ADMITTED_SCOPE),
+        entity_kind: "knowledge_entry".to_string(),
+        entity_id: "ke_1".to_string(),
+        limit: 2,
+    };
+    let SpokeResult::Ok(next_cursor) = encode_history_cursor(&binding, 2) else {
+        panic!("cursor encodes")
+    };
+    // The caller's continuation cursor is bound to a different limit; the
+    // peer answers with a page that repeats the requested position.
+    let rebound_binding = HistoryCursorBinding {
+        limit: 3,
+        ..binding
+    };
+    let SpokeResult::Ok(rebound) = encode_history_cursor(&rebound_binding, 2) else {
+        panic!("cursor encodes")
+    };
+    let service: Arc<dyn RemoteHistoryService> = Arc::new(RepeatingFace { next_cursor });
+    let host = dial_host(
+        Some(service),
+        &HOST_CAPABILITIES,
+        &CLIENT_CAPABILITIES,
+        None,
+        None,
+        &[],
+    )
+    .await;
+    let client_peer = derive_peer_id_from_ed25519_pubkey(&pubkey_client());
+    let result = HistoryPort::list_history_revisions(
+        host.client.as_ref(),
+        &principal(&client_peer),
+        &scope(ADMITTED_SCOPE),
+        "knowledge_entry",
+        "ke_1",
+        2,
+        Some(&rebound),
+    )
+    .await;
+    host.close();
+    match result {
+        SpokeResult::Reject(reject) => {
+            assert_eq!(reject.code, SpokeRejectCode::InvalidInput, "{reject:?}");
+        }
+        SpokeResult::Ok(value) => panic!("rebound cursor must refuse, served {value:?}"),
+    }
+}
+
 /// The closed success schemas carry no response metadata: `extensions` on a
 /// served success is a transport decode error at the adapter.
 #[tokio::test]

@@ -69,7 +69,7 @@ pub use transport::{
 /// envelope, so frames parse with the recursion limit disabled — but only
 /// after this cheap byte-level pre-scan proves the nesting is bounded: a
 /// hostile frame must never reach recursive `Value` construction.
-const MAX_FRAME_NESTING: usize = 256;
+pub(crate) const MAX_FRAME_NESTING: usize = 256;
 
 /// Byte-level JSON nesting scan: counts `{`/`[` outside strings, so the
 /// pre-scan needs no parse of its own.

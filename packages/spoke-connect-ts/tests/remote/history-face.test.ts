@@ -35,7 +35,11 @@ import {
   type RemoteAdapter,
   type RemoteHistoryService,
 } from "../../src/remote/index.js";
-import { isValidRevisionSnapshot } from "../../src/remote/payload.js";
+import {
+  isHistoryRejectDetailsWithinDepthCap,
+  isHistorySuccessWithinDepthCap,
+  isValidRevisionSnapshot,
+} from "../../src/remote/payload.js";
 import { getPublicKeyEd25519 } from "../../src/crypto.js";
 import { derivePeerIdFromEd25519Pubkey } from "../../src/identity.js";
 
@@ -2286,6 +2290,73 @@ describe("history list/diff over the loopback responder", () => {
         code: "INTERNAL_ERROR",
         details: { kind: "transport" },
       });
+    } finally {
+      host.close();
+    }
+  });
+
+  it("derives the history depth caps from the peer's receive-frame budget", () => {
+    const nested = (depth: number) => {
+      let deep: unknown = 0;
+      for (let level = 0; level < depth; level += 1) {
+        deep = [deep];
+      }
+      return deep;
+    };
+    // A success root sits two envelope containers deep in the wrapped form,
+    // so 256 - 2 = 254 is the deepest parseable value.
+    expect(isHistorySuccessWithinDepthCap(nested(254))).toBe(true);
+    expect(isHistorySuccessWithinDepthCap(nested(255))).toBe(false);
+    // A reject details map sits three envelope containers deep (envelope,
+    // payload, error), so its own root counts as the 253rd container.
+    expect(isHistoryRejectDetailsWithinDepthCap({ deep: nested(252) })).toBe(
+      true,
+    );
+    expect(isHistoryRejectDetailsWithinDepthCap({ deep: nested(253) })).toBe(
+      false,
+    );
+  });
+
+  it("refuses a rebound continuation cursor instead of dropping the replay guard", async () => {
+    const binding = {
+      scope: SCOPE_A,
+      entityKind: "knowledge_entry",
+      entityId: "ke_1",
+      limit: 2,
+    };
+    const nextCursor = encodeHistoryCursor(binding, 2);
+    expect(nextCursor.ok).toBe(true);
+    if (!nextCursor.ok) return;
+    const faulty = {
+      invoke: async (_peer: string, op: string) => {
+        expect(op).toBe("history.revisions.list");
+        return spokeOk({
+          revisions: [{ revision: 2 }],
+          floor_revision: 0,
+          next_cursor: nextCursor.value,
+        });
+      },
+    };
+    // The caller's cursor is bound to a different limit, so it cannot guard
+    // the continuation; the repeated page must not be accepted.
+    const rebound = encodeHistoryCursor({ ...binding, limit: 3 }, 2);
+    expect(rebound.ok).toBe(true);
+    if (!rebound.ok) return;
+    const host = await dialHistoryHost({
+      clientCapabilities: ["spoke-history"],
+      ports: { asHistory: () => faulty },
+    });
+    try {
+      expect(
+        await host.client.listHistoryRevisions(
+          PRINCIPAL_A,
+          SCOPE_A,
+          "knowledge_entry",
+          "ke_1",
+          2,
+          rebound.value,
+        ),
+      ).toMatchObject({ ok: false, code: "INVALID_INPUT" });
     } finally {
       host.close();
     }

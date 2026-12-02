@@ -1,0 +1,426 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://spoke42.invalid/schemas/data/narrative-participant-pack.schema.json",
+  "title": "NarrativeParticipantPack",
+  "description": "Open container for a holder's own narrative facets, carried at one of the nine modules.mental fields. Reserved metadata and the 25 known slots are typed; any other key is an extension slot preserved verbatim. Structured items use the closed SlotItem envelope. The protocol freezes slot names only, never slot content.",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "pack_version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991,
+      "description": "Reserved container metadata. Required and validated only by a host that declares the Participant Pack."
+    },
+    "psychometric_profile": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Reserved open-string metadata. The protocol assigns it no vocabulary."
+    },
+    "velocity_tier": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Reserved open-string metadata. The protocol assigns it no vocabulary."
+    },
+    "user.self.view": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "avatar.identity": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "role.identity": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "user.reality.context": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "user.psychology.pattern": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "user.history.significant": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "user.preference.experience_focus": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "role.life_pattern": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "user.goal": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "avatar.goal": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "role.goal": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "user.preference.interaction": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "user.support.pattern": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "role.expression_style": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "role.affection_style": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "user.preference.tension": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "role.inner_landscape": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "user.preference.life": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "user.preference.story": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "user.preference.relationship": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "role.competence": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "role.values_principles": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "avatar.capability": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "role.background": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    },
+    "role.social_network": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -4212,6 +4212,30 @@ mod history_tests {
         ) -> SpokeResult<HistoryPruneResult> {
             unreachable!("get-only stub")
         }
+
+        async fn list_history_revisions(
+            &self,
+            _principal: &Principal,
+            _scope: &Scope,
+            _entity_kind: &str,
+            _entity_id: &str,
+            _limit: u64,
+            _cursor: Option<&str>,
+        ) -> SpokeResult<HistoryRevisionList> {
+            unreachable!("get-only stub")
+        }
+
+        async fn diff_history_revisions(
+            &self,
+            _principal: &Principal,
+            _scope: &Scope,
+            _entity_kind: &str,
+            _entity_id: &str,
+            _from_revision: u64,
+            _to_revision: u64,
+        ) -> SpokeResult<HistoryRevisionDiff> {
+            unreachable!("get-only stub")
+        }
     }
 
     #[tokio::test]

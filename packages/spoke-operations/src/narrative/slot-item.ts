@@ -5,6 +5,7 @@ import {
   type SpokeReject,
   type SpokeResult,
 } from "../result.js";
+import { isStrictTimestamp } from "../timestamp.js";
 
 /**
  * Narrative Pack identity. The shipped ids, versions and inventory live in
@@ -50,6 +51,9 @@ const SLOT_ITEM_KEYS: Record<string, true> = {
   provenance: true,
   origin: true,
   extensions: true,
+  supersedes_item_key: true,
+  valid_from: true,
+  valid_until: true,
 };
 
 /** The relational envelope adds the carrier counterpart member. */
@@ -95,7 +99,8 @@ type ItemProblem = {
   reason:
     | "missing_item_key"
     | "missing_provenance_or_origin"
-    | "invalid_slot_item";
+    | "invalid_slot_item"
+    | "invalid_validity_interval";
   field?: string;
 };
 
@@ -146,6 +151,71 @@ function checkExtensions(value: unknown): string | undefined {
     }
   }
   return undefined;
+}
+
+const TIMESTAMP_PARTS_RE =
+  /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:[Zz]|([+-])(\d{2}):(\d{2}))$/;
+
+/**
+ * Gregorian day count for an RFC 3339 calendar date (Howard Hinnant's
+ * `days_from_civil`), so interval comparison uses integer arithmetic instead
+ * of a platform date-time value.
+ */
+function daysFromCivil(year: number, month: number, day: number): number {
+  const y = year - (month <= 2 ? 1 : 0);
+  const era = Math.floor(y / 400);
+  const yearOfEra = y - era * 400;
+  const dayOfYear =
+    Math.floor((153 * (month + (month > 2 ? -3 : 9)) + 2) / 5) + day - 1;
+  const dayOfEra =
+    yearOfEra * 365 +
+    Math.floor(yearOfEra / 4) -
+    Math.floor(yearOfEra / 100) +
+    dayOfYear;
+  return era * 146097 + dayOfEra - 719468;
+}
+
+function timestampSeconds(match: RegExpExecArray): number {
+  const offset =
+    match[8] === undefined
+      ? 0
+      : (match[8] === "-" ? -1 : 1) *
+        (Number(match[9]) * 3600 + Number(match[10]) * 60);
+  return (
+    daysFromCivil(Number(match[1]), Number(match[2]), Number(match[3])) * 86400 +
+    Number(match[4]) * 3600 +
+    Number(match[5]) * 60 +
+    Math.min(Number(match[6]), 59) -
+    offset
+  );
+}
+
+/**
+ * Orders two strict RFC 3339 timestamps by the shared rule: whole seconds by
+ * integer arithmetic (a leap second counts as second 59), then the leap-second
+ * flag, then fractional digits as zero-padded decimal strings. The flag keeps
+ * `23:59:60.5` after `23:59:59.999…` and before the next minute. Callers pass
+ * values that already cleared `isStrictTimestamp`.
+ */
+function compareTimestamps(left: string, right: string): number {
+  const a = TIMESTAMP_PARTS_RE.exec(left)!;
+  const b = TIMESTAMP_PARTS_RE.exec(right)!;
+  const secondsA = timestampSeconds(a);
+  const secondsB = timestampSeconds(b);
+  if (secondsA !== secondsB) {
+    return secondsA < secondsB ? -1 : 1;
+  }
+  const leapA = a[6] === "60";
+  const leapB = b[6] === "60";
+  if (leapA !== leapB) {
+    return leapA ? 1 : -1;
+  }
+  const fractionA = a[7] ?? "";
+  const fractionB = b[7] ?? "";
+  const width = Math.max(fractionA.length, fractionB.length);
+  const paddedA = fractionA.padEnd(width, "0");
+  const paddedB = fractionB.padEnd(width, "0");
+  return paddedA === paddedB ? 0 : paddedA < paddedB ? -1 : 1;
 }
 
 function checkReference(value: unknown): Problem | undefined {
@@ -250,6 +320,36 @@ function checkSlotItem(
       };
     }
   }
+  if (
+    value.supersedes_item_key !== undefined &&
+    (typeof value.supersedes_item_key !== "string" ||
+      value.supersedes_item_key.length === 0)
+  ) {
+    return {
+      ok: false,
+      problem: { reason: "invalid_slot_item", field: "supersedes_item_key" },
+    };
+  }
+  if (
+    value.valid_from !== undefined &&
+    (typeof value.valid_from !== "string" ||
+      !isStrictTimestamp(value.valid_from))
+  ) {
+    return {
+      ok: false,
+      problem: { reason: "invalid_slot_item", field: "valid_from" },
+    };
+  }
+  if (
+    value.valid_until !== undefined &&
+    (typeof value.valid_until !== "string" ||
+      !isStrictTimestamp(value.valid_until))
+  ) {
+    return {
+      ok: false,
+      problem: { reason: "invalid_slot_item", field: "valid_until" },
+    };
+  }
   const unknown = firstUnknownKey(
     value,
     scope.module === "relational" ? RELATIONAL_SLOT_ITEM_KEYS : SLOT_ITEM_KEYS,
@@ -278,6 +378,16 @@ function checkSlotItem(
         },
       };
     }
+  }
+  if (
+    typeof value.valid_from === "string" &&
+    typeof value.valid_until === "string" &&
+    compareTimestamps(value.valid_from, value.valid_until) > 0
+  ) {
+    return {
+      ok: false,
+      problem: { reason: "invalid_validity_interval", field: "valid_until" },
+    };
   }
   return { ok: true, itemKey: value.item_key };
 }

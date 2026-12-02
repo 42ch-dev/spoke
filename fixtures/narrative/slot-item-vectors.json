@@ -1864,6 +1864,259 @@
       }
     },
     {
+      "id": "item-valid-lineage-members",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_30",
+        "origin": "o",
+        "supersedes_item_key": "goal_29",
+        "valid_from": "2026-01-01T00:00:00Z",
+        "valid_until": "2026-06-01T00:00:00+02:00"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "item-interval-equal-bounds",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_31",
+        "origin": "o",
+        "valid_from": "2026-05-01T12:00:00Z",
+        "valid_until": "2026-05-01T12:00:00Z"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "item-interval-leap-second",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_32",
+        "origin": "o",
+        "valid_from": "2016-12-31T23:59:59Z",
+        "valid_until": "2016-12-31T23:59:60Z"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "item-interval-fraction-padding",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_33",
+        "origin": "o",
+        "valid_from": "2026-01-01T00:00:00.5Z",
+        "valid_until": "2026-01-01T00:00:00.500Z"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "item-interval-leap-second-before-midnight",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_40",
+        "origin": "o",
+        "valid_from": "2016-12-31T23:59:60.5Z",
+        "valid_until": "2017-01-01T00:00:00Z"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "item-interval-leap-second-before-midnight-inverted",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_41",
+        "origin": "o",
+        "valid_from": "2017-01-01T00:00:00Z",
+        "valid_until": "2016-12-31T23:59:60.5Z"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_validity_interval",
+          "field": "valid_until"
+        }
+      }
+    },
+    {
+      "id": "item-lineage-key-empty",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_34",
+        "origin": "o",
+        "supersedes_item_key": ""
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "supersedes_item_key"
+        }
+      }
+    },
+    {
+      "id": "item-lineage-key-wrong-kind",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_35",
+        "origin": "o",
+        "supersedes_item_key": 7
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "supersedes_item_key"
+        }
+      }
+    },
+    {
+      "id": "item-valid-from-invalid",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_36",
+        "origin": "o",
+        "valid_from": "2026-13-01T00:00:00Z"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "valid_from"
+        }
+      }
+    },
+    {
+      "id": "item-valid-until-invalid",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_37",
+        "origin": "o",
+        "valid_until": "2999-01-01"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "valid_until"
+        }
+      }
+    },
+    {
+      "id": "item-interval-inverted",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_38",
+        "origin": "o",
+        "valid_from": "2026-01-01T00:00:01Z",
+        "valid_until": "2026-01-01T00:00:00Z"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_validity_interval",
+          "field": "valid_until"
+        }
+      }
+    },
+    {
+      "id": "item-direct-supersedes-record-id",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_39",
+        "origin": "o",
+        "supersedes_record_id": "rec_1"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "supersedes_record_id"
+        }
+      }
+    },
+    {
+      "id": "item-relational-lineage-members",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "relational",
+        "slot": "relationship.gift"
+      },
+      "input": {
+        "item_key": "gift_2",
+        "counterparty_entry_id": "kb_cp",
+        "origin": "o",
+        "supersedes_item_key": "gift_1",
+        "valid_from": "2026-01-01T00:00:00Z",
+        "valid_until": "2026-01-02T00:00:00Z"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
       "id": "delta-escaped-bare-known-field-no-key",
       "kind": "delta",
       "delta": {

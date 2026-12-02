@@ -441,4 +441,45 @@ mod tests {
             &json!([{ "entry_id": "new" }])
         );
     }
+
+    #[test]
+    fn narrative_round_trip_cases_preserve_source_verbatim() {
+        // Shared cross-language contract (TypeScript `preserveModuleMaps` ↔
+        // this helper): the raw ModuleMap exchange path must return the source
+        // byte for byte after the typed target subset is merged in.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/narrative/round-trip-cases.json");
+        let raw = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
+        let fixture: serde_json::Value = serde_json::from_str(&raw)
+            .unwrap_or_else(|error| panic!("failed to parse {}: {error}", path.display()));
+
+        for case in fixture["cases"].as_array().expect("cases") {
+            let id = case["id"].as_str().expect("case id");
+            let source_value = case["source"].clone();
+            let target_value = case["target"].clone();
+            let source = module_map_from_json(source_value.clone());
+            let target = module_map_from_json(target_value.clone());
+
+            let result = preserve_module_maps(&source, &target);
+            let result_value = Value::Object(result.into_iter().collect());
+
+            assert_eq!(result_value, source_value, "case {id} value");
+            assert_eq!(
+                serde_json::to_string(&result_value).expect("result serializes"),
+                serde_json::to_string(&source_value).expect("source serializes"),
+                "case {id} deterministic serialization"
+            );
+            assert_eq!(
+                source,
+                module_map_from_json(source_value),
+                "case {id} source mutated"
+            );
+            assert_eq!(
+                target,
+                module_map_from_json(target_value),
+                "case {id} target mutated"
+            );
+        }
+    }
 }

@@ -19,7 +19,7 @@
 
 ## 你能得到什么
 
-- **一套线上方言** —— 28 个数据 schema（15 个非 Memory 数据对象外加 13 个可选 Memory 模型）与 5 个基线 op 族，以 130 个已提交的 JSON Schema 为唯一事实来源。
+- **一套线上方言** —— 31 个数据 schema（18 个非 Memory 数据对象外加 13 个可选 Memory 模型）与 5 个基线 op 族，以 133 个已提交的 JSON Schema 为唯一事实来源。
 - **两侧的类型化客户端** —— npm 上的 `@42ch/spoke-schemas` 与 crates.io 上的 `spoke-schemas`，由同一份 schema 生成。
 - **作为库的协议行为** —— `@42ch/spoke-operations` / `spoke-operations` 提供纯校验器、按能力切片的 adapter port，以及 `orchestrate*` 入口。
 - **可选能力族** —— 可计算 body 状态、分支、认知、跨产品模块、抽取、归属、记忆、签名的跨进程 connect、修订历史、知识采纳，以及判定。

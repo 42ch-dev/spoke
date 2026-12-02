@@ -1930,7 +1930,7 @@ fn normalize_narrative_wire_members(rust: &str) -> Result<String, String> {
     let builder = tail.matches("super :: WireTimestamp").count();
     out.truncate(builder_at);
     out.push_str(&tail);
-    if out.contains(OPTION_DATETIME_TYPE) {
+    if out.contains(":: chrono :: DateTime <") {
         return Err(format!("{rule}: leftover DateTime<Utc> wire type"));
     }
     out.push_str(PRESENCE_OPTION_HELPER);
@@ -3396,7 +3396,7 @@ mod tests {
         let schema_path = dir.join("fixture.schema.json");
         fs::write(&schema_path, schema.to_string()).expect("write schema");
         let out = dir.join("fixture.rs");
-        generate_schema_rust(&schema_path, &dir, &out, false, false, false, false)
+        generate_schema_rust(&schema_path, &dir, &out, false, false, false, false, false)
             .expect("generates");
         let rust = fs::read_to_string(&out).expect("read output");
         let _ = fs::remove_dir_all(&dir);
@@ -3429,5 +3429,21 @@ mod tests {
                 "RetryClass lost {variant}: {rust}"
             );
         }
+    }
+
+    #[test]
+    fn narrative_wire_members_reject_bare_datetime_fields() {
+        const PLAIN: &str = "# [serde (skip_serializing_if = \"::std::option::Option::is_none\")] ";
+        const OPTION_DATETIME: &str =
+            ":: std :: option :: Option < :: chrono :: DateTime < :: chrono :: offset :: Utc > >";
+        let source = format!(
+            "pub struct Item {{ {PLAIN}pub supersedes_item_key : :: std :: option :: Option < ItemKey > , \
+             {PLAIN}pub valid_from : {OPTION_DATETIME} , \
+             {PLAIN}pub valid_until : {OPTION_DATETIME} , \
+             pub observed : :: chrono :: DateTime < :: chrono :: offset :: Utc > , }} \
+             pub mod builder {{ }}"
+        );
+        let error = normalize_narrative_wire_members(&source).expect_err("bare DateTime must fail");
+        assert!(error.contains("DateTime"), "{error}");
     }
 }

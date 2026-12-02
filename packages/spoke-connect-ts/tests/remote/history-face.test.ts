@@ -1683,6 +1683,7 @@ describe("history.revisions.list / diff — TypeScript face", () => {
     };
     const cycle: Record<string, unknown> = {};
     cycle.self = cycle;
+    class PatchArray extends Array<unknown> {}
     for (const value of [
       undefined,
       () => 1,
@@ -1693,6 +1694,7 @@ describe("history.revisions.list / diff — TypeScript face", () => {
       new Number(Number.NaN),
       new String("boxed"),
       new Date(0),
+      PatchArray.from([1]),
       cycle,
     ]) {
       expect(

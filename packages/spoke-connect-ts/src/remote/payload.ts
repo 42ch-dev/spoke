@@ -976,8 +976,12 @@ function isValidPatchValue(root: unknown): boolean {
     if (typeof value !== "object") {
       return false;
     }
+    // Decoded JSON containers only: ordinary arrays and plain objects.
+    // Array subclasses, boxed primitives, dates, maps and other non-plain
+    // instances are refused.
+    const prototype = Object.getPrototypeOf(value);
     if (Array.isArray(value)) {
-      if (seen.has(value)) {
+      if (prototype !== Array.prototype || seen.has(value)) {
         return false;
       }
       seen.add(value);
@@ -986,9 +990,6 @@ function isValidPatchValue(root: unknown): boolean {
       }
       continue;
     }
-    // Plain JSON objects only: boxed primitives, dates, maps and other
-    // non-plain instances are not decoded JSON.
-    const prototype = Object.getPrototypeOf(value);
     if (prototype !== Object.prototype && prototype !== null) {
       return false;
     }

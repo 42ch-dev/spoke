@@ -274,7 +274,7 @@ impl ::std::convert::TryFrom<::std::string::String> for CandidatesDismissPollBra
 #[serde(deny_unknown_fields)]
 pub struct CandidatesDismissPollBranchVariant0Result {
     pub candidate_id: CandidateId,
-    pub outcome: Outcome,
+    pub outcome: ::std::string::String,
 }
 impl CandidatesDismissPollBranchVariant0Result {
     pub fn builder() -> builder::CandidatesDismissPollBranchVariant0Result {
@@ -4343,7 +4343,7 @@ impl ::std::convert::TryFrom<::std::string::String> for MemoryErrorEnvelopeVaria
 #[doc = "`MemoryErrorEnvelopeVariant0Details`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub struct MemoryErrorEnvelopeVariant0Details {
-    pub retry_class: RetryClass,
+    pub retry_class: ::std::string::String,
 }
 impl MemoryErrorEnvelopeVariant0Details {
     pub fn builder() -> builder::MemoryErrorEnvelopeVariant0Details {
@@ -4400,7 +4400,7 @@ impl ::std::convert::TryFrom<::std::string::String> for MemoryErrorEnvelopeVaria
 #[doc = "`MemoryErrorEnvelopeVariant10Details`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub struct MemoryErrorEnvelopeVariant10Details {
-    pub retry_class: RetryClass,
+    pub retry_class: ::std::string::String,
 }
 impl MemoryErrorEnvelopeVariant10Details {
     pub fn builder() -> builder::MemoryErrorEnvelopeVariant10Details {
@@ -4457,7 +4457,7 @@ impl ::std::convert::TryFrom<::std::string::String> for MemoryErrorEnvelopeVaria
 #[doc = "`MemoryErrorEnvelopeVariant11Details`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub struct MemoryErrorEnvelopeVariant11Details {
-    pub retry_class: RetryClass,
+    pub retry_class: ::std::string::String,
 }
 impl MemoryErrorEnvelopeVariant11Details {
     pub fn builder() -> builder::MemoryErrorEnvelopeVariant11Details {
@@ -4514,7 +4514,7 @@ impl ::std::convert::TryFrom<::std::string::String> for MemoryErrorEnvelopeVaria
 #[doc = "`MemoryErrorEnvelopeVariant12Details`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub struct MemoryErrorEnvelopeVariant12Details {
-    pub retry_class: RetryClass,
+    pub retry_class: ::std::string::String,
 }
 impl MemoryErrorEnvelopeVariant12Details {
     pub fn builder() -> builder::MemoryErrorEnvelopeVariant12Details {
@@ -4571,7 +4571,7 @@ impl ::std::convert::TryFrom<::std::string::String> for MemoryErrorEnvelopeVaria
 #[doc = "`MemoryErrorEnvelopeVariant13Details`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub struct MemoryErrorEnvelopeVariant13Details {
-    pub retry_class: RetryClass,
+    pub retry_class: ::std::string::String,
 }
 impl MemoryErrorEnvelopeVariant13Details {
     pub fn builder() -> builder::MemoryErrorEnvelopeVariant13Details {
@@ -4628,7 +4628,7 @@ impl ::std::convert::TryFrom<::std::string::String> for MemoryErrorEnvelopeVaria
 #[doc = "`MemoryErrorEnvelopeVariant14Details`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub struct MemoryErrorEnvelopeVariant14Details {
-    pub retry_class: RetryClass,
+    pub retry_class: ::std::string::String,
 }
 impl MemoryErrorEnvelopeVariant14Details {
     pub fn builder() -> builder::MemoryErrorEnvelopeVariant14Details {
@@ -4685,7 +4685,7 @@ impl ::std::convert::TryFrom<::std::string::String> for MemoryErrorEnvelopeVaria
 #[doc = "`MemoryErrorEnvelopeVariant15Details`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub struct MemoryErrorEnvelopeVariant15Details {
-    pub retry_class: RetryClass,
+    pub retry_class: ::std::string::String,
 }
 impl MemoryErrorEnvelopeVariant15Details {
     pub fn builder() -> builder::MemoryErrorEnvelopeVariant15Details {
@@ -4742,7 +4742,7 @@ impl ::std::convert::TryFrom<::std::string::String> for MemoryErrorEnvelopeVaria
 #[doc = "`MemoryErrorEnvelopeVariant16Details`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub struct MemoryErrorEnvelopeVariant16Details {
-    pub retry_class: RetryClass,
+    pub retry_class: ::std::string::String,
 }
 impl MemoryErrorEnvelopeVariant16Details {
     pub fn builder() -> builder::MemoryErrorEnvelopeVariant16Details {
@@ -4799,7 +4799,7 @@ impl ::std::convert::TryFrom<::std::string::String> for MemoryErrorEnvelopeVaria
 #[doc = "`MemoryErrorEnvelopeVariant17Details`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub struct MemoryErrorEnvelopeVariant17Details {
-    pub retry_class: RetryClass,
+    pub retry_class: ::std::string::String,
 }
 impl MemoryErrorEnvelopeVariant17Details {
     pub fn builder() -> builder::MemoryErrorEnvelopeVariant17Details {
@@ -4856,7 +4856,7 @@ impl ::std::convert::TryFrom<::std::string::String> for MemoryErrorEnvelopeVaria
 #[doc = "`MemoryErrorEnvelopeVariant18Details`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub struct MemoryErrorEnvelopeVariant18Details {
-    pub retry_class: RetryClass,
+    pub retry_class: ::std::string::String,
 }
 impl MemoryErrorEnvelopeVariant18Details {
     pub fn builder() -> builder::MemoryErrorEnvelopeVariant18Details {
@@ -4913,7 +4913,7 @@ impl ::std::convert::TryFrom<::std::string::String> for MemoryErrorEnvelopeVaria
 #[doc = "`MemoryErrorEnvelopeVariant19Details`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub struct MemoryErrorEnvelopeVariant19Details {
-    pub retry_class: RetryClass,
+    pub retry_class: ::std::string::String,
 }
 impl MemoryErrorEnvelopeVariant19Details {
     pub fn builder() -> builder::MemoryErrorEnvelopeVariant19Details {
@@ -4970,7 +4970,7 @@ impl ::std::convert::TryFrom<::std::string::String> for MemoryErrorEnvelopeVaria
 #[doc = "`MemoryErrorEnvelopeVariant1Details`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub struct MemoryErrorEnvelopeVariant1Details {
-    pub retry_class: RetryClass,
+    pub retry_class: ::std::string::String,
 }
 impl MemoryErrorEnvelopeVariant1Details {
     pub fn builder() -> builder::MemoryErrorEnvelopeVariant1Details {
@@ -5037,7 +5037,7 @@ impl ::std::convert::TryFrom<::std::string::String> for MemoryErrorEnvelopeVaria
 #[doc = "`MemoryErrorEnvelopeVariant2Details`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub struct MemoryErrorEnvelopeVariant2Details {
-    pub retry_class: RetryClass,
+    pub retry_class: ::std::string::String,
 }
 impl MemoryErrorEnvelopeVariant2Details {
     pub fn builder() -> builder::MemoryErrorEnvelopeVariant2Details {
@@ -5094,7 +5094,7 @@ impl ::std::convert::TryFrom<::std::string::String> for MemoryErrorEnvelopeVaria
 #[doc = "`MemoryErrorEnvelopeVariant3Details`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub struct MemoryErrorEnvelopeVariant3Details {
-    pub retry_class: RetryClass,
+    pub retry_class: ::std::string::String,
 }
 impl MemoryErrorEnvelopeVariant3Details {
     pub fn builder() -> builder::MemoryErrorEnvelopeVariant3Details {
@@ -5151,7 +5151,7 @@ impl ::std::convert::TryFrom<::std::string::String> for MemoryErrorEnvelopeVaria
 #[doc = "`MemoryErrorEnvelopeVariant4Details`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub struct MemoryErrorEnvelopeVariant4Details {
-    pub retry_class: RetryClass,
+    pub retry_class: ::std::string::String,
 }
 impl MemoryErrorEnvelopeVariant4Details {
     pub fn builder() -> builder::MemoryErrorEnvelopeVariant4Details {
@@ -5208,7 +5208,7 @@ impl ::std::convert::TryFrom<::std::string::String> for MemoryErrorEnvelopeVaria
 #[doc = "`MemoryErrorEnvelopeVariant5Details`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub struct MemoryErrorEnvelopeVariant5Details {
-    pub retry_class: RetryClass,
+    pub retry_class: ::std::string::String,
 }
 impl MemoryErrorEnvelopeVariant5Details {
     pub fn builder() -> builder::MemoryErrorEnvelopeVariant5Details {
@@ -5265,7 +5265,7 @@ impl ::std::convert::TryFrom<::std::string::String> for MemoryErrorEnvelopeVaria
 #[doc = "`MemoryErrorEnvelopeVariant6Details`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub struct MemoryErrorEnvelopeVariant6Details {
-    pub retry_class: RetryClass,
+    pub retry_class: ::std::string::String,
 }
 impl MemoryErrorEnvelopeVariant6Details {
     pub fn builder() -> builder::MemoryErrorEnvelopeVariant6Details {
@@ -5322,7 +5322,7 @@ impl ::std::convert::TryFrom<::std::string::String> for MemoryErrorEnvelopeVaria
 #[doc = "`MemoryErrorEnvelopeVariant7Details`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub struct MemoryErrorEnvelopeVariant7Details {
-    pub retry_class: RetryClass,
+    pub retry_class: ::std::string::String,
 }
 impl MemoryErrorEnvelopeVariant7Details {
     pub fn builder() -> builder::MemoryErrorEnvelopeVariant7Details {
@@ -5379,7 +5379,7 @@ impl ::std::convert::TryFrom<::std::string::String> for MemoryErrorEnvelopeVaria
 #[doc = "`MemoryErrorEnvelopeVariant8Details`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub struct MemoryErrorEnvelopeVariant8Details {
-    pub retry_class: RetryClass,
+    pub retry_class: ::std::string::String,
 }
 impl MemoryErrorEnvelopeVariant8Details {
     pub fn builder() -> builder::MemoryErrorEnvelopeVariant8Details {
@@ -5436,7 +5436,7 @@ impl ::std::convert::TryFrom<::std::string::String> for MemoryErrorEnvelopeVaria
 #[doc = "`MemoryErrorEnvelopeVariant9Details`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub struct MemoryErrorEnvelopeVariant9Details {
-    pub retry_class: RetryClass,
+    pub retry_class: ::std::string::String,
 }
 impl MemoryErrorEnvelopeVariant9Details {
     pub fn builder() -> builder::MemoryErrorEnvelopeVariant9Details {
@@ -5525,13 +5525,19 @@ impl<'de> ::serde::Deserialize<'de> for Op {
     PartialOrd,
 )]
 pub enum Outcome {
-    #[serde(rename = "dismissed")]
-    Dismissed,
+    #[serde(rename = "promoted")]
+    Promoted,
+    #[serde(rename = "fragmented")]
+    Fragmented,
+    #[serde(rename = "dropped")]
+    Dropped,
 }
 impl ::std::fmt::Display for Outcome {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
-            Self::Dismissed => f.write_str("dismissed"),
+            Self::Promoted => f.write_str("promoted"),
+            Self::Fragmented => f.write_str("fragmented"),
+            Self::Dropped => f.write_str("dropped"),
         }
     }
 }
@@ -5539,7 +5545,9 @@ impl ::std::str::FromStr for Outcome {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
-            "dismissed" => Ok(Self::Dismissed),
+            "promoted" => Ok(Self::Promoted),
+            "fragmented" => Ok(Self::Fragmented),
+            "dropped" => Ok(Self::Dropped),
             _ => Err("invalid value".into()),
         }
     }
@@ -5615,7 +5623,6 @@ impl<'de> ::serde::Deserialize<'de> for PayloadDigest {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(tag = "visibility", content = "context_id")]
 pub enum PlacementScope {
-    #[doc = "OneOf\n\nShared visibility: no context_id (§6.6)."]
     #[serde(rename = "shared")]
     Shared,
     #[doc = "OneOf\n\nContext placement: context_id required (§6.6)."]
@@ -8319,13 +8326,19 @@ impl<'de> ::serde::Deserialize<'de> for RequesterPrincipalId {
     PartialOrd,
 )]
 pub enum RetryClass {
+    #[serde(rename = "retryable")]
+    Retryable,
     #[serde(rename = "terminal")]
     Terminal,
+    #[serde(rename = "uncertain")]
+    Uncertain,
 }
 impl ::std::fmt::Display for RetryClass {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
+            Self::Retryable => f.write_str("retryable"),
             Self::Terminal => f.write_str("terminal"),
+            Self::Uncertain => f.write_str("uncertain"),
         }
     }
 }
@@ -8333,7 +8346,9 @@ impl ::std::str::FromStr for RetryClass {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
+            "retryable" => Ok(Self::Retryable),
             "terminal" => Ok(Self::Terminal),
+            "uncertain" => Ok(Self::Uncertain),
             _ => Err("invalid value".into()),
         }
     }
@@ -8504,7 +8519,7 @@ pub struct Shared4 {
     pub result: ::serde_json::Value,
     pub schema_version: Shared0,
     pub space_id: SpaceId,
-    pub status: Status,
+    pub status: ::std::string::String,
 }
 impl Shared4 {
     pub fn builder() -> builder::Shared4 {
@@ -8538,7 +8553,7 @@ pub struct Shared5 {
     #[serde(deserialize_with = "crate::integers::deserialize_schema_version")]
     pub schema_version: ::std::num::NonZeroU64,
     pub space_id: SpaceId,
-    pub status: Status,
+    pub status: ::std::string::String,
 }
 impl Shared5 {
     pub fn builder() -> builder::Shared5 {
@@ -8561,7 +8576,7 @@ pub struct Shared6 {
     pub requester_principal_id: RequesterPrincipalId,
     pub schema_version: Shared0,
     pub space_id: SpaceId,
-    pub status: Status,
+    pub status: ::std::string::String,
 }
 impl Shared6 {
     pub fn builder() -> builder::Shared6 {
@@ -9181,7 +9196,7 @@ pub struct SpacesFreezePollBranchVariant0Result {
     pub pending_receipts: u64,
     #[serde(deserialize_with = "crate::integers::deserialize_positive_revision")]
     pub revision: ::std::num::NonZeroU64,
-    pub status: Status,
+    pub status: ::std::string::String,
 }
 impl SpacesFreezePollBranchVariant0Result {
     pub fn builder() -> builder::SpacesFreezePollBranchVariant0Result {
@@ -9539,7 +9554,7 @@ pub struct SpacesUnfreezePollBranchVariant0Result {
     pub pending_receipts: u64,
     #[serde(deserialize_with = "crate::integers::deserialize_positive_revision")]
     pub revision: ::std::num::NonZeroU64,
-    pub status: Status,
+    pub status: ::std::string::String,
 }
 impl SpacesUnfreezePollBranchVariant0Result {
     pub fn builder() -> builder::SpacesUnfreezePollBranchVariant0Result {
@@ -9777,13 +9792,19 @@ impl StagedReport {
     PartialOrd,
 )]
 pub enum Status {
-    #[serde(rename = "committed")]
-    Committed,
+    #[serde(rename = "active")]
+    Active,
+    #[serde(rename = "fenced")]
+    Fenced,
+    #[serde(rename = "archived")]
+    Archived,
 }
 impl ::std::fmt::Display for Status {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
-            Self::Committed => f.write_str("committed"),
+            Self::Active => f.write_str("active"),
+            Self::Fenced => f.write_str("fenced"),
+            Self::Archived => f.write_str("archived"),
         }
     }
 }
@@ -9791,7 +9812,9 @@ impl ::std::str::FromStr for Status {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
-            "committed" => Ok(Self::Committed),
+            "active" => Ok(Self::Active),
+            "fenced" => Ok(Self::Fenced),
+            "archived" => Ok(Self::Archived),
             _ => Err("invalid value".into()),
         }
     }
@@ -10644,7 +10667,7 @@ pub mod builder {
     #[derive(Clone, Debug)]
     pub struct CandidatesDismissPollBranchVariant0Result {
         candidate_id: ::std::result::Result<super::CandidateId, ::std::string::String>,
-        outcome: ::std::result::Result<super::Outcome, ::std::string::String>,
+        outcome: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for CandidatesDismissPollBranchVariant0Result {
         fn default() -> Self {
@@ -10667,7 +10690,7 @@ pub mod builder {
         }
         pub fn outcome<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Outcome>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.outcome = value
@@ -11414,7 +11437,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct MemoryErrorEnvelopeVariant0Details {
-        retry_class: ::std::result::Result<super::RetryClass, ::std::string::String>,
+        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for MemoryErrorEnvelopeVariant0Details {
         fn default() -> Self {
@@ -11426,7 +11449,7 @@ pub mod builder {
     impl MemoryErrorEnvelopeVariant0Details {
         pub fn retry_class<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::RetryClass>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.retry_class = value
@@ -11458,7 +11481,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct MemoryErrorEnvelopeVariant10Details {
-        retry_class: ::std::result::Result<super::RetryClass, ::std::string::String>,
+        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for MemoryErrorEnvelopeVariant10Details {
         fn default() -> Self {
@@ -11470,7 +11493,7 @@ pub mod builder {
     impl MemoryErrorEnvelopeVariant10Details {
         pub fn retry_class<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::RetryClass>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.retry_class = value
@@ -11502,7 +11525,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct MemoryErrorEnvelopeVariant11Details {
-        retry_class: ::std::result::Result<super::RetryClass, ::std::string::String>,
+        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for MemoryErrorEnvelopeVariant11Details {
         fn default() -> Self {
@@ -11514,7 +11537,7 @@ pub mod builder {
     impl MemoryErrorEnvelopeVariant11Details {
         pub fn retry_class<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::RetryClass>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.retry_class = value
@@ -11546,7 +11569,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct MemoryErrorEnvelopeVariant12Details {
-        retry_class: ::std::result::Result<super::RetryClass, ::std::string::String>,
+        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for MemoryErrorEnvelopeVariant12Details {
         fn default() -> Self {
@@ -11558,7 +11581,7 @@ pub mod builder {
     impl MemoryErrorEnvelopeVariant12Details {
         pub fn retry_class<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::RetryClass>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.retry_class = value
@@ -11590,7 +11613,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct MemoryErrorEnvelopeVariant13Details {
-        retry_class: ::std::result::Result<super::RetryClass, ::std::string::String>,
+        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for MemoryErrorEnvelopeVariant13Details {
         fn default() -> Self {
@@ -11602,7 +11625,7 @@ pub mod builder {
     impl MemoryErrorEnvelopeVariant13Details {
         pub fn retry_class<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::RetryClass>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.retry_class = value
@@ -11634,7 +11657,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct MemoryErrorEnvelopeVariant14Details {
-        retry_class: ::std::result::Result<super::RetryClass, ::std::string::String>,
+        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for MemoryErrorEnvelopeVariant14Details {
         fn default() -> Self {
@@ -11646,7 +11669,7 @@ pub mod builder {
     impl MemoryErrorEnvelopeVariant14Details {
         pub fn retry_class<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::RetryClass>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.retry_class = value
@@ -11678,7 +11701,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct MemoryErrorEnvelopeVariant15Details {
-        retry_class: ::std::result::Result<super::RetryClass, ::std::string::String>,
+        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for MemoryErrorEnvelopeVariant15Details {
         fn default() -> Self {
@@ -11690,7 +11713,7 @@ pub mod builder {
     impl MemoryErrorEnvelopeVariant15Details {
         pub fn retry_class<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::RetryClass>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.retry_class = value
@@ -11722,7 +11745,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct MemoryErrorEnvelopeVariant16Details {
-        retry_class: ::std::result::Result<super::RetryClass, ::std::string::String>,
+        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for MemoryErrorEnvelopeVariant16Details {
         fn default() -> Self {
@@ -11734,7 +11757,7 @@ pub mod builder {
     impl MemoryErrorEnvelopeVariant16Details {
         pub fn retry_class<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::RetryClass>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.retry_class = value
@@ -11766,7 +11789,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct MemoryErrorEnvelopeVariant17Details {
-        retry_class: ::std::result::Result<super::RetryClass, ::std::string::String>,
+        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for MemoryErrorEnvelopeVariant17Details {
         fn default() -> Self {
@@ -11778,7 +11801,7 @@ pub mod builder {
     impl MemoryErrorEnvelopeVariant17Details {
         pub fn retry_class<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::RetryClass>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.retry_class = value
@@ -11810,7 +11833,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct MemoryErrorEnvelopeVariant18Details {
-        retry_class: ::std::result::Result<super::RetryClass, ::std::string::String>,
+        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for MemoryErrorEnvelopeVariant18Details {
         fn default() -> Self {
@@ -11822,7 +11845,7 @@ pub mod builder {
     impl MemoryErrorEnvelopeVariant18Details {
         pub fn retry_class<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::RetryClass>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.retry_class = value
@@ -11854,7 +11877,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct MemoryErrorEnvelopeVariant19Details {
-        retry_class: ::std::result::Result<super::RetryClass, ::std::string::String>,
+        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for MemoryErrorEnvelopeVariant19Details {
         fn default() -> Self {
@@ -11866,7 +11889,7 @@ pub mod builder {
     impl MemoryErrorEnvelopeVariant19Details {
         pub fn retry_class<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::RetryClass>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.retry_class = value
@@ -11898,7 +11921,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct MemoryErrorEnvelopeVariant1Details {
-        retry_class: ::std::result::Result<super::RetryClass, ::std::string::String>,
+        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for MemoryErrorEnvelopeVariant1Details {
         fn default() -> Self {
@@ -11910,7 +11933,7 @@ pub mod builder {
     impl MemoryErrorEnvelopeVariant1Details {
         pub fn retry_class<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::RetryClass>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.retry_class = value
@@ -11986,7 +12009,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct MemoryErrorEnvelopeVariant2Details {
-        retry_class: ::std::result::Result<super::RetryClass, ::std::string::String>,
+        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for MemoryErrorEnvelopeVariant2Details {
         fn default() -> Self {
@@ -11998,7 +12021,7 @@ pub mod builder {
     impl MemoryErrorEnvelopeVariant2Details {
         pub fn retry_class<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::RetryClass>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.retry_class = value
@@ -12030,7 +12053,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct MemoryErrorEnvelopeVariant3Details {
-        retry_class: ::std::result::Result<super::RetryClass, ::std::string::String>,
+        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for MemoryErrorEnvelopeVariant3Details {
         fn default() -> Self {
@@ -12042,7 +12065,7 @@ pub mod builder {
     impl MemoryErrorEnvelopeVariant3Details {
         pub fn retry_class<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::RetryClass>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.retry_class = value
@@ -12074,7 +12097,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct MemoryErrorEnvelopeVariant4Details {
-        retry_class: ::std::result::Result<super::RetryClass, ::std::string::String>,
+        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for MemoryErrorEnvelopeVariant4Details {
         fn default() -> Self {
@@ -12086,7 +12109,7 @@ pub mod builder {
     impl MemoryErrorEnvelopeVariant4Details {
         pub fn retry_class<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::RetryClass>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.retry_class = value
@@ -12118,7 +12141,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct MemoryErrorEnvelopeVariant5Details {
-        retry_class: ::std::result::Result<super::RetryClass, ::std::string::String>,
+        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for MemoryErrorEnvelopeVariant5Details {
         fn default() -> Self {
@@ -12130,7 +12153,7 @@ pub mod builder {
     impl MemoryErrorEnvelopeVariant5Details {
         pub fn retry_class<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::RetryClass>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.retry_class = value
@@ -12162,7 +12185,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct MemoryErrorEnvelopeVariant6Details {
-        retry_class: ::std::result::Result<super::RetryClass, ::std::string::String>,
+        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for MemoryErrorEnvelopeVariant6Details {
         fn default() -> Self {
@@ -12174,7 +12197,7 @@ pub mod builder {
     impl MemoryErrorEnvelopeVariant6Details {
         pub fn retry_class<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::RetryClass>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.retry_class = value
@@ -12206,7 +12229,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct MemoryErrorEnvelopeVariant7Details {
-        retry_class: ::std::result::Result<super::RetryClass, ::std::string::String>,
+        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for MemoryErrorEnvelopeVariant7Details {
         fn default() -> Self {
@@ -12218,7 +12241,7 @@ pub mod builder {
     impl MemoryErrorEnvelopeVariant7Details {
         pub fn retry_class<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::RetryClass>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.retry_class = value
@@ -12250,7 +12273,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct MemoryErrorEnvelopeVariant8Details {
-        retry_class: ::std::result::Result<super::RetryClass, ::std::string::String>,
+        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for MemoryErrorEnvelopeVariant8Details {
         fn default() -> Self {
@@ -12262,7 +12285,7 @@ pub mod builder {
     impl MemoryErrorEnvelopeVariant8Details {
         pub fn retry_class<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::RetryClass>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.retry_class = value
@@ -12294,7 +12317,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct MemoryErrorEnvelopeVariant9Details {
-        retry_class: ::std::result::Result<super::RetryClass, ::std::string::String>,
+        retry_class: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for MemoryErrorEnvelopeVariant9Details {
         fn default() -> Self {
@@ -12306,7 +12329,7 @@ pub mod builder {
     impl MemoryErrorEnvelopeVariant9Details {
         pub fn retry_class<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::RetryClass>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.retry_class = value
@@ -12800,7 +12823,7 @@ pub mod builder {
         result: ::std::result::Result<::serde_json::Value, ::std::string::String>,
         schema_version: ::std::result::Result<super::Shared0, ::std::string::String>,
         space_id: ::std::result::Result<super::SpaceId, ::std::string::String>,
-        status: ::std::result::Result<super::Status, ::std::string::String>,
+        status: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for Shared4 {
         fn default() -> Self {
@@ -12935,7 +12958,7 @@ pub mod builder {
         }
         pub fn status<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Status>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.status = value
@@ -13005,7 +13028,7 @@ pub mod builder {
             ::std::result::Result<super::RequesterPrincipalId, ::std::string::String>,
         schema_version: ::std::result::Result<::std::num::NonZeroU64, ::std::string::String>,
         space_id: ::std::result::Result<super::SpaceId, ::std::string::String>,
-        status: ::std::result::Result<super::Status, ::std::string::String>,
+        status: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for Shared5 {
         fn default() -> Self {
@@ -13145,7 +13168,7 @@ pub mod builder {
         }
         pub fn status<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Status>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.status = value
@@ -13206,7 +13229,7 @@ pub mod builder {
             ::std::result::Result<super::RequesterPrincipalId, ::std::string::String>,
         schema_version: ::std::result::Result<super::Shared0, ::std::string::String>,
         space_id: ::std::result::Result<super::SpaceId, ::std::string::String>,
-        status: ::std::result::Result<super::Status, ::std::string::String>,
+        status: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for Shared6 {
         fn default() -> Self {
@@ -13319,7 +13342,7 @@ pub mod builder {
         }
         pub fn status<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Status>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.status = value
@@ -13451,7 +13474,7 @@ pub mod builder {
     pub struct SpacesFreezePollBranchVariant0Result {
         pending_receipts: ::std::result::Result<u64, ::std::string::String>,
         revision: ::std::result::Result<::std::num::NonZeroU64, ::std::string::String>,
-        status: ::std::result::Result<super::Status, ::std::string::String>,
+        status: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for SpacesFreezePollBranchVariant0Result {
         fn default() -> Self {
@@ -13485,7 +13508,7 @@ pub mod builder {
         }
         pub fn status<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Status>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.status = value
@@ -13523,7 +13546,7 @@ pub mod builder {
     pub struct SpacesUnfreezePollBranchVariant0Result {
         pending_receipts: ::std::result::Result<u64, ::std::string::String>,
         revision: ::std::result::Result<::std::num::NonZeroU64, ::std::string::String>,
-        status: ::std::result::Result<super::Status, ::std::string::String>,
+        status: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for SpacesUnfreezePollBranchVariant0Result {
         fn default() -> Self {
@@ -13557,7 +13580,7 @@ pub mod builder {
         }
         pub fn status<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Status>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.status = value

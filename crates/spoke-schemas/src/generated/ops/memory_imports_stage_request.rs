@@ -375,7 +375,7 @@ impl ConsumedProposed {
 #[serde(deny_unknown_fields)]
 pub struct Content {
     #[doc = "A tombstoned record has its content removed (§6.6, MEM-R014)."]
-    pub text: Text,
+    pub text: ::std::string::String,
 }
 impl Content {
     pub fn builder() -> builder::Content {
@@ -910,7 +910,7 @@ pub struct HeaderChunk {
     #[doc = "SHA-256 over the JCS canonicalization of this chunk object minus chunk_digest."]
     pub chunk_digest: ChunkDigest,
     #[doc = "Strict order; chunk 0 carries the header."]
-    pub chunk_ordinal: HeaderChunkChunkOrdinal,
+    pub chunk_ordinal: i64,
     pub export_id: ExportId,
     #[serde(
         default,
@@ -953,49 +953,6 @@ pub struct HeaderChunk {
 impl HeaderChunk {
     pub fn builder() -> builder::HeaderChunk {
         Default::default()
-    }
-}
-#[doc = "Strict order; chunk 0 carries the header."]
-#[derive(:: serde :: Serialize, Clone, Debug)]
-#[serde(transparent)]
-pub struct HeaderChunkChunkOrdinal(i64);
-impl ::std::ops::Deref for HeaderChunkChunkOrdinal {
-    type Target = i64;
-    fn deref(&self) -> &i64 {
-        &self.0
-    }
-}
-impl ::std::convert::From<HeaderChunkChunkOrdinal> for i64 {
-    fn from(value: HeaderChunkChunkOrdinal) -> Self {
-        value.0
-    }
-}
-impl ::std::str::FromStr for HeaderChunkChunkOrdinal {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value
-            .parse::<i64>()
-            .map_err(|e| ::std::string::ToString::to_string(&e).into())
-            .and_then(Self::try_from)
-    }
-}
-impl ::std::convert::TryFrom<i64> for HeaderChunkChunkOrdinal {
-    type Error = self::error::ConversionError;
-    fn try_from(value: i64) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if ![0_i64].contains(&value) {
-            Err("invalid value".into())
-        } else {
-            Ok(Self(value))
-        }
-    }
-}
-impl<'de> ::serde::Deserialize<'de> for HeaderChunkChunkOrdinal {
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        Self::try_from(<i64>::deserialize(deserializer)?)
-            .map_err(|e| <D::Error as ::serde::de::Error>::custom(e.to_string()))
     }
 }
 #[doc = "`IdempotencyKey`"]
@@ -1126,43 +1083,34 @@ impl Items {
         Default::default()
     }
 }
-#[doc = "`Kind`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum Kind {
-    #[serde(rename = "evidence")]
-    Evidence,
+#[doc = "Open vocabulary. Core (documented, not enforced): event, fact, note. Product-specific kinds are product policy, never protocol vocabulary."]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct Kind(::std::string::String);
+impl ::std::ops::Deref for Kind {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
 }
-impl ::std::fmt::Display for Kind {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::Evidence => f.write_str("evidence"),
-        }
+impl ::std::convert::From<Kind> for ::std::string::String {
+    fn from(value: Kind) -> Self {
+        value.0
     }
 }
 impl ::std::str::FromStr for Kind {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "evidence" => Ok(Self::Evidence),
-            _ => Err("invalid value".into()),
-        }
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for Kind {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
     }
 }
 impl ::std::convert::TryFrom<::std::string::String> for Kind {
@@ -1170,7 +1118,18 @@ impl ::std::convert::TryFrom<::std::string::String> for Kind {
     fn try_from(
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for Kind {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
     }
 }
 #[doc = "Pending review outcome from memory.capture, carrying the immutable admitted placement and advisory classification (§6.7). Expressed as closed pending/consumed variants because draft-07 conditionals (if/then/else) are not derivable by the codegen toolchain; the variant shapes encode the §6.7 lifecycle exactly: consumption scrubs the proposed content (kept only as content_digest) and keeps an audit shell (MEM-R025)."]
@@ -1269,49 +1228,6 @@ impl ::std::convert::TryFrom<::std::string::String> for Op {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
-    }
-}
-#[doc = "`Order`"]
-#[derive(:: serde :: Serialize, Clone, Debug)]
-#[serde(transparent)]
-pub struct Order(i64);
-impl ::std::ops::Deref for Order {
-    type Target = i64;
-    fn deref(&self) -> &i64 {
-        &self.0
-    }
-}
-impl ::std::convert::From<Order> for i64 {
-    fn from(value: Order) -> Self {
-        value.0
-    }
-}
-impl ::std::str::FromStr for Order {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value
-            .parse::<i64>()
-            .map_err(|e| ::std::string::ToString::to_string(&e).into())
-            .and_then(Self::try_from)
-    }
-}
-impl ::std::convert::TryFrom<i64> for Order {
-    type Error = self::error::ConversionError;
-    fn try_from(value: i64) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if ![0_i64].contains(&value) {
-            Err("invalid value".into())
-        } else {
-            Ok(Self(value))
-        }
-    }
-}
-impl<'de> ::serde::Deserialize<'de> for Order {
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        Self::try_from(<i64>::deserialize(deserializer)?)
-            .map_err(|e| <D::Error as ::serde::de::Error>::custom(e.to_string()))
     }
 }
 #[doc = "`Outcome`"]
@@ -1772,10 +1688,8 @@ impl ProvenanceFilter {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(tag = "mode", deny_unknown_fields)]
 pub enum ReadSelection {
-    #[doc = "OneOf\n\nEvery record of the subject regardless of placement or provenance. Requires an unrestricted grant (§6.5)."]
     #[serde(rename = "subject_all")]
     SubjectAll,
-    #[doc = "OneOf\n\nOnly scope.visibility = shared records. Requires shared access."]
     #[serde(rename = "shared_only")]
     SharedOnly,
     #[doc = "OneOf\n\nRecords whose placement context_id is in context_ids, plus shared records iff include_shared. Requires coverage of every listed context (shared access when include_shared)."]
@@ -2867,7 +2781,7 @@ pub struct Shared14 {
     pub acquisition: ::std::option::Option<Shared16>,
     #[doc = "Non-empty. Evidence references identify support only; they neither authenticate evidence nor grant access."]
     pub evidence: ::std::vec::Vec<Shared11>,
-    pub kind: Kind,
+    pub kind: ::std::string::String,
 }
 impl Shared14 {
     pub fn builder() -> builder::Shared14 {
@@ -2882,7 +2796,7 @@ pub struct Shared15 {
     pub acquisition: ::std::option::Option<Shared16>,
     #[doc = "Non-empty declared subjective/prior/model basis."]
     pub description: Shared15Description,
-    pub kind: Kind,
+    pub kind: ::std::string::String,
 }
 impl Shared15 {
     pub fn builder() -> builder::Shared15 {
@@ -4385,7 +4299,7 @@ pub struct Shared40 {
     pub extensions: Shared0,
     #[doc = "Actor/group; never kind = world."]
     pub holder: Shared11,
-    pub kind: Kind,
+    pub kind: ::std::string::String,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub metrics: ::std::option::Option<Shared30>,
     pub order: Shared31,
@@ -4474,7 +4388,7 @@ pub struct Shared41 {
     pub extensions: Shared0,
     #[doc = "Actor/group; never kind = world."]
     pub holder: Shared11,
-    pub kind: Kind,
+    pub kind: ::std::string::String,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub metrics: ::std::option::Option<Shared30>,
     #[doc = "known uses assertion = knowledge_criterion; ignorant uses ignorance_criterion; undetermined uses assessor_indeterminacy (q supplies no bound on knowledge and does not validate any attached metric)."]
@@ -4672,7 +4586,7 @@ pub struct Shared42 {
     pub extensions: Shared0,
     #[doc = "Actor/group; never kind = world."]
     pub holder: Shared11,
-    pub kind: Kind,
+    pub kind: ::std::string::String,
     #[doc = "Optional metrics.f separately assesses correspondence under its own criterion."]
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub metrics: ::std::option::Option<Shared30>,
@@ -4754,7 +4668,7 @@ pub struct Shared43 {
     pub fact_id: Shared43FactId,
     #[doc = "kind = world; the designated narrated-world authority, never an actor holder."]
     pub holder: Shared11,
-    pub order: Order,
+    pub order: i64,
     pub recorded_at: Shared2,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub representation: ::std::option::Option<Shared34>,
@@ -5070,7 +4984,6 @@ impl ::std::convert::From<bool> for Shared49 {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(tag = "visibility", content = "context_id")]
 pub enum Shared5 {
-    #[doc = "OneOf\n\nShared visibility: no context_id (§6.6)."]
     #[serde(rename = "shared")]
     Shared,
     #[doc = "OneOf\n\nContext placement: context_id required (§6.6)."]
@@ -5654,7 +5567,7 @@ pub struct Shared60 {
     pub revision: ::std::num::NonZeroU64,
     pub schema_version: Shared1,
     pub space_id: SpaceId,
-    pub status: Status,
+    pub status: ::std::string::String,
     pub subject_id: SubjectId,
 }
 impl Shared60 {
@@ -5686,7 +5599,7 @@ pub struct Shared61 {
     pub revision: ::std::num::NonZeroU64,
     pub schema_version: Shared1,
     pub space_id: SpaceId,
-    pub status: Status,
+    pub status: ::std::string::String,
     pub subject_id: SubjectId,
 }
 impl Shared61 {
@@ -6743,7 +6656,7 @@ pub struct Shared7 {
     pub extensions: Shared0,
     #[doc = "Actor/group; never kind = world."]
     pub holder: Shared11,
-    pub kind: Kind,
+    pub kind: ::std::string::String,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub metrics: ::std::option::Option<Shared30>,
     pub order: Shared31,
@@ -6832,7 +6745,7 @@ pub struct Shared8 {
     pub extensions: Shared0,
     #[doc = "Actor/group; never kind = world."]
     pub holder: Shared11,
-    pub kind: Kind,
+    pub kind: ::std::string::String,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub metrics: ::std::option::Option<Shared30>,
     #[doc = "known uses assertion = knowledge_criterion; ignorant uses ignorance_criterion; undetermined uses assessor_indeterminacy (q supplies no bound on knowledge and does not validate any attached metric)."]
@@ -7030,7 +6943,7 @@ pub struct Shared9 {
     pub extensions: Shared0,
     #[doc = "Actor/group; never kind = world."]
     pub holder: Shared11,
-    pub kind: Kind,
+    pub kind: ::std::string::String,
     #[doc = "Optional metrics.f separately assesses correspondence under its own criterion."]
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub metrics: ::std::option::Option<Shared30>,
@@ -7257,13 +7170,19 @@ impl<'de> ::serde::Deserialize<'de> for SpaceId {
     PartialOrd,
 )]
 pub enum Status {
+    #[serde(rename = "committed")]
+    Committed,
     #[serde(rename = "pending")]
     Pending,
+    #[serde(rename = "failed")]
+    Failed,
 }
 impl ::std::fmt::Display for Status {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
+            Self::Committed => f.write_str("committed"),
             Self::Pending => f.write_str("pending"),
+            Self::Failed => f.write_str("failed"),
         }
     }
 }
@@ -7271,7 +7190,9 @@ impl ::std::str::FromStr for Status {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
+            "committed" => Ok(Self::Committed),
             "pending" => Ok(Self::Pending),
+            "failed" => Ok(Self::Failed),
             _ => Err("invalid value".into()),
         }
     }
@@ -7698,53 +7619,6 @@ impl TailChunk {
         Default::default()
     }
 }
-#[doc = "A tombstoned record has its content removed (§6.6, MEM-R014)."]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum Text {
-    #[serde(rename = "")]
-    X,
-}
-impl ::std::fmt::Display for Text {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::X => f.write_str(""),
-        }
-    }
-}
-impl ::std::str::FromStr for Text {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "" => Ok(Self::X),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for Text {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for Text {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 #[doc = "Deletion marker; a tombstoned record is excluded from recall and default export (MEM-R014)."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -7954,7 +7828,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct Content {
-        text: ::std::result::Result<super::Text, ::std::string::String>,
+        text: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for Content {
         fn default() -> Self {
@@ -7966,7 +7840,7 @@ pub mod builder {
     impl Content {
         pub fn text<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Text>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.text = value
@@ -8285,7 +8159,7 @@ pub mod builder {
         >,
         chunk_count: ::std::result::Result<::std::num::NonZeroU64, ::std::string::String>,
         chunk_digest: ::std::result::Result<super::ChunkDigest, ::std::string::String>,
-        chunk_ordinal: ::std::result::Result<super::HeaderChunkChunkOrdinal, ::std::string::String>,
+        chunk_ordinal: ::std::result::Result<i64, ::std::string::String>,
         export_id: ::std::result::Result<super::ExportId, ::std::string::String>,
         grants: ::std::result::Result<
             ::std::option::Option<::std::vec::Vec<super::GrantSummary>>,
@@ -8387,7 +8261,7 @@ pub mod builder {
         }
         pub fn chunk_ordinal<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::HeaderChunkChunkOrdinal>,
+            T: ::std::convert::TryInto<i64>,
             T::Error: ::std::fmt::Display,
         {
             self.chunk_ordinal = value
@@ -9708,7 +9582,7 @@ pub mod builder {
         acquisition:
             ::std::result::Result<::std::option::Option<super::Shared16>, ::std::string::String>,
         evidence: ::std::result::Result<::std::vec::Vec<super::Shared11>, ::std::string::String>,
-        kind: ::std::result::Result<super::Kind, ::std::string::String>,
+        kind: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for Shared14 {
         fn default() -> Self {
@@ -9742,7 +9616,7 @@ pub mod builder {
         }
         pub fn kind<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Kind>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.kind = value
@@ -9775,7 +9649,7 @@ pub mod builder {
         acquisition:
             ::std::result::Result<::std::option::Option<super::Shared16>, ::std::string::String>,
         description: ::std::result::Result<super::Shared15Description, ::std::string::String>,
-        kind: ::std::result::Result<super::Kind, ::std::string::String>,
+        kind: ::std::result::Result<::std::string::String, ::std::string::String>,
     }
     impl ::std::default::Default for Shared15 {
         fn default() -> Self {
@@ -9809,7 +9683,7 @@ pub mod builder {
         }
         pub fn kind<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Kind>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.kind = value
@@ -11100,7 +10974,7 @@ pub mod builder {
         effective_at: ::std::result::Result<super::Shared2, ::std::string::String>,
         extensions: ::std::result::Result<super::Shared0, ::std::string::String>,
         holder: ::std::result::Result<super::Shared11, ::std::string::String>,
-        kind: ::std::result::Result<super::Kind, ::std::string::String>,
+        kind: ::std::result::Result<::std::string::String, ::std::string::String>,
         metrics:
             ::std::result::Result<::std::option::Option<super::Shared30>, ::std::string::String>,
         order: ::std::result::Result<super::Shared31, ::std::string::String>,
@@ -11265,7 +11139,7 @@ pub mod builder {
         }
         pub fn kind<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Kind>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.kind = value
@@ -11434,7 +11308,7 @@ pub mod builder {
         effective_at: ::std::result::Result<super::Shared2, ::std::string::String>,
         extensions: ::std::result::Result<super::Shared0, ::std::string::String>,
         holder: ::std::result::Result<super::Shared11, ::std::string::String>,
-        kind: ::std::result::Result<super::Kind, ::std::string::String>,
+        kind: ::std::result::Result<::std::string::String, ::std::string::String>,
         metrics:
             ::std::result::Result<::std::option::Option<super::Shared30>, ::std::string::String>,
         q: ::std::result::Result<super::Shared29, ::std::string::String>,
@@ -11571,7 +11445,7 @@ pub mod builder {
         }
         pub fn kind<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Kind>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.kind = value
@@ -11763,7 +11637,7 @@ pub mod builder {
         episode: ::std::result::Result<super::Shared11, ::std::string::String>,
         extensions: ::std::result::Result<super::Shared0, ::std::string::String>,
         holder: ::std::result::Result<super::Shared11, ::std::string::String>,
-        kind: ::std::result::Result<super::Kind, ::std::string::String>,
+        kind: ::std::result::Result<::std::string::String, ::std::string::String>,
         metrics:
             ::std::result::Result<::std::option::Option<super::Shared30>, ::std::string::String>,
         q: ::std::result::Result<super::Shared29, ::std::string::String>,
@@ -11918,7 +11792,7 @@ pub mod builder {
         }
         pub fn kind<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Kind>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.kind = value
@@ -12039,7 +11913,7 @@ pub mod builder {
         extensions: ::std::result::Result<super::Shared0, ::std::string::String>,
         fact_id: ::std::result::Result<super::Shared43FactId, ::std::string::String>,
         holder: ::std::result::Result<super::Shared11, ::std::string::String>,
-        order: ::std::result::Result<super::Order, ::std::string::String>,
+        order: ::std::result::Result<i64, ::std::string::String>,
         recorded_at: ::std::result::Result<super::Shared2, ::std::string::String>,
         representation:
             ::std::result::Result<::std::option::Option<super::Shared34>, ::std::string::String>,
@@ -12151,7 +12025,7 @@ pub mod builder {
         }
         pub fn order<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Order>,
+            T: ::std::convert::TryInto<i64>,
             T::Error: ::std::fmt::Display,
         {
             self.order = value
@@ -13185,7 +13059,7 @@ pub mod builder {
         revision: ::std::result::Result<::std::num::NonZeroU64, ::std::string::String>,
         schema_version: ::std::result::Result<super::Shared1, ::std::string::String>,
         space_id: ::std::result::Result<super::SpaceId, ::std::string::String>,
-        status: ::std::result::Result<super::Status, ::std::string::String>,
+        status: ::std::result::Result<::std::string::String, ::std::string::String>,
         subject_id: ::std::result::Result<super::SubjectId, ::std::string::String>,
     }
     impl ::std::default::Default for Shared60 {
@@ -13331,7 +13205,7 @@ pub mod builder {
         }
         pub fn status<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Status>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.status = value
@@ -13410,7 +13284,7 @@ pub mod builder {
         revision: ::std::result::Result<::std::num::NonZeroU64, ::std::string::String>,
         schema_version: ::std::result::Result<super::Shared1, ::std::string::String>,
         space_id: ::std::result::Result<super::SpaceId, ::std::string::String>,
-        status: ::std::result::Result<super::Status, ::std::string::String>,
+        status: ::std::result::Result<::std::string::String, ::std::string::String>,
         subject_id: ::std::result::Result<super::SubjectId, ::std::string::String>,
     }
     impl ::std::default::Default for Shared61 {
@@ -13567,7 +13441,7 @@ pub mod builder {
         }
         pub fn status<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Status>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.status = value
@@ -14731,7 +14605,7 @@ pub mod builder {
         effective_at: ::std::result::Result<super::Shared2, ::std::string::String>,
         extensions: ::std::result::Result<super::Shared0, ::std::string::String>,
         holder: ::std::result::Result<super::Shared11, ::std::string::String>,
-        kind: ::std::result::Result<super::Kind, ::std::string::String>,
+        kind: ::std::result::Result<::std::string::String, ::std::string::String>,
         metrics:
             ::std::result::Result<::std::option::Option<super::Shared30>, ::std::string::String>,
         order: ::std::result::Result<super::Shared31, ::std::string::String>,
@@ -14896,7 +14770,7 @@ pub mod builder {
         }
         pub fn kind<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Kind>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.kind = value
@@ -15065,7 +14939,7 @@ pub mod builder {
         effective_at: ::std::result::Result<super::Shared2, ::std::string::String>,
         extensions: ::std::result::Result<super::Shared0, ::std::string::String>,
         holder: ::std::result::Result<super::Shared11, ::std::string::String>,
-        kind: ::std::result::Result<super::Kind, ::std::string::String>,
+        kind: ::std::result::Result<::std::string::String, ::std::string::String>,
         metrics:
             ::std::result::Result<::std::option::Option<super::Shared30>, ::std::string::String>,
         q: ::std::result::Result<super::Shared29, ::std::string::String>,
@@ -15202,7 +15076,7 @@ pub mod builder {
         }
         pub fn kind<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Kind>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.kind = value
@@ -15394,7 +15268,7 @@ pub mod builder {
         episode: ::std::result::Result<super::Shared11, ::std::string::String>,
         extensions: ::std::result::Result<super::Shared0, ::std::string::String>,
         holder: ::std::result::Result<super::Shared11, ::std::string::String>,
-        kind: ::std::result::Result<super::Kind, ::std::string::String>,
+        kind: ::std::result::Result<::std::string::String, ::std::string::String>,
         metrics:
             ::std::result::Result<::std::option::Option<super::Shared30>, ::std::string::String>,
         q: ::std::result::Result<super::Shared29, ::std::string::String>,
@@ -15549,7 +15423,7 @@ pub mod builder {
         }
         pub fn kind<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Kind>,
+            T: ::std::convert::TryInto<::std::string::String>,
             T::Error: ::std::fmt::Display,
         {
             self.kind = value

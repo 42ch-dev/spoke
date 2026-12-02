@@ -2989,4 +2989,89 @@ mod tests {
             "unexpected error: {error}"
         );
     }
+
+    // typify reuses the first type registered under a title without checking
+    // its shape. SPOKE titles repeated const positions identically, so a typify
+    // release that turns `const` into a single-variant enum silently narrows
+    // every later occurrence of that title. Generation must keep the closed set
+    // the schemas declare instead of the first const that happens to register.
+    #[test]
+    fn duplicate_titles_do_not_narrow_closed_vocabularies() {
+        let dir = env::temp_dir().join(format!("spoke-rust-gen-titles-{}", process::id()));
+        fs::create_dir_all(&dir).expect("temp dir");
+        let schema = serde_json::json!({
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "title": "DuplicateTitleFixture",
+            "type": "object",
+            "required": ["const_holder", "open_holder", "enum_holder"],
+            "properties": {
+                "const_holder": {
+                    "type": "object",
+                    "title": "ConstHolder",
+                    "required": ["kind", "retry_class", "chunk_ordinal"],
+                    "properties": {
+                        "kind": {"const": "evidence", "type": "string", "title": "Kind"},
+                        "retry_class": {"const": "terminal", "type": "string", "title": "RetryClass"},
+                        "chunk_ordinal": {"const": 0, "type": "integer"}
+                    }
+                },
+                "open_holder": {
+                    "type": "object",
+                    "title": "OpenHolder",
+                    "required": ["kind"],
+                    "properties": {
+                        "kind": {"type": "string", "minLength": 1, "title": "Kind"}
+                    }
+                },
+                "enum_holder": {
+                    "type": "object",
+                    "title": "EnumHolder",
+                    "required": ["retry_class"],
+                    "properties": {
+                        "retry_class": {
+                            "type": "string",
+                            "enum": ["retryable", "terminal", "uncertain"],
+                            "title": "RetryClass"
+                        }
+                    }
+                }
+            }
+        });
+        let schema_path = dir.join("fixture.schema.json");
+        fs::write(&schema_path, schema.to_string()).expect("write schema");
+        let out = dir.join("fixture.rs");
+        generate_schema_rust(&schema_path, &dir, &out, false, false, false, false)
+            .expect("generates");
+        let rust = fs::read_to_string(&out).expect("read output");
+        let _ = fs::remove_dir_all(&dir);
+        let compact = rust.split_whitespace().collect::<String>();
+
+        // The open vocabulary keeps the shared title; the const must not claim
+        // it as a single-variant enum every later occurrence reuses.
+        assert!(
+            compact.contains("pubstructKind(::std::string::String)"),
+            "open Kind was narrowed by a duplicate title: {rust}"
+        );
+        // A const integer keeps the plain integer the wire accepts elsewhere;
+        // a [0] newtype would reject the ordinals the schemas allow.
+        assert!(
+            compact.contains("chunk_ordinal:i64"),
+            "const integer became a restricted newtype: {rust}"
+        );
+        assert!(
+            !compact.contains("[0_i64]"),
+            "const integer narrowed the accepted domain: {rust}"
+        );
+        // The explicit closed enum owns RetryClass and keeps every variant.
+        assert!(
+            compact.contains("pubenumRetryClass{"),
+            "explicit RetryClass enum missing: {rust}"
+        );
+        for variant in ["Retryable", "Terminal", "Uncertain"] {
+            assert!(
+                compact.contains(&format!("{variant},")),
+                "RetryClass lost {variant}: {rust}"
+            );
+        }
+    }
 }

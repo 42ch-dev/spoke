@@ -4,6 +4,7 @@ import {
   compareStrictInstants,
   isStrictTimestamp,
   parseStrictInstant,
+  type StrictInstant,
 } from "../timestamp.js";
 import {
   spokeOk,
@@ -379,6 +380,15 @@ function isProbability01(value: unknown): value is number {
   );
 }
 type Problem = string | null;
+
+/**
+ * Filter shape problem plus the cutoff bound parsed during the same pass, so
+ * callers that build a predicate never parse `effective_at.max` twice.
+ */
+type FilterCheck = {
+  problem: Problem | undefined;
+  bound: StrictInstant | undefined;
+};
 
 const MEMBER_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -1218,17 +1228,21 @@ function checkQRange(value: unknown): Problem | undefined {
     : null;
 }
 
-function checkEffectiveAt(value: unknown): Problem | undefined {
+function checkEffectiveAt(value: unknown): FilterCheck {
   if (!isPlainObject(value)) {
-    return null;
+    return { problem: null, bound: undefined };
   }
   const unknown = firstUnknownKey(value, EFFECTIVE_AT_KEYS);
   if (unknown !== undefined) {
-    return renderMember(unknown);
+    return { problem: renderMember(unknown), bound: undefined };
   }
-  return typeof value.max === "string" && isStrictTimestamp(value.max)
-    ? undefined
-    : "max";
+  if (typeof value.max !== "string") {
+    return { problem: "max", bound: undefined };
+  }
+  const bound = parseStrictInstant(value.max);
+  return bound === undefined
+    ? { problem: "max", bound: undefined }
+    : { problem: undefined, bound };
 }
 
 function checkTargetPredicate(value: unknown): Problem | undefined {
@@ -1299,80 +1313,113 @@ function cognitionReject(problem: Problem, message: string): SpokeReject {
   );
 }
 
-function checkCognitionFilter(value: unknown): Problem | undefined {
+function checkCognitionFilter(value: unknown): FilterCheck {
   if (!isPlainObject(value)) {
-    return null;
+    return { problem: null, bound: undefined };
   }
   const unknown = firstUnknownKey(value, FILTER_KEYS);
   if (unknown !== undefined) {
-    return renderMember(unknown);
+    return { problem: renderMember(unknown), bound: undefined };
   }
   let problem = checkOptional(value, "holder", checkCognitionReference);
   if (problem !== undefined) {
-    return problem;
+    return { problem, bound: undefined };
   }
   problem = checkOptional(value, "target", checkTargetPredicate);
   if (problem !== undefined) {
-    return problem;
+    return { problem, bound: undefined };
   }
   problem = checkOptional(value, "assessment_context", checkContextPredicate);
   if (problem !== undefined) {
-    return problem;
+    return { problem, bound: undefined };
   }
-  problem = checkOptional(value, "effective_at", checkEffectiveAt);
-  if (problem !== undefined) {
-    return problem;
-  }
-  if (
-    value.effective_at !== undefined &&
-    !(
-      isPlainObject(value.assessment_context) &&
-      isNonEmptyString(value.assessment_context.context_id)
-    )
-  ) {
-    return "effective_at";
+  let bound: StrictInstant | undefined;
+  if (value.effective_at !== undefined) {
+    const checked = checkEffectiveAt(value.effective_at);
+    if (checked.problem !== undefined) {
+      return {
+        problem: childPath("effective_at", checked.problem),
+        bound: undefined,
+      };
+    }
+    bound = checked.bound;
+    if (
+      !(
+        isPlainObject(value.assessment_context) &&
+        isNonEmptyString(value.assessment_context.context_id)
+      )
+    ) {
+      return { problem: "effective_at", bound: undefined };
+    }
   }
   if (
     value.category !== undefined &&
     (typeof value.category !== "string" || CATEGORIES[value.category] !== true)
   ) {
-    return "category";
+    return { problem: "category", bound: undefined };
   }
   if (
     value.state !== undefined &&
     (typeof value.state !== "string" || EPISTATES[value.state] !== true)
   ) {
-    return "state";
+    return { problem: "state", bound: undefined };
   }
   problem = checkOptional(value, "q", checkQRange);
   if (problem !== undefined) {
-    return problem;
+    return { problem, bound: undefined };
   }
   problem = checkOptional(value, "order", checkOrder);
   if (problem !== undefined) {
-    return problem;
+    return { problem, bound: undefined };
   }
   problem = checkCategoricalMember(value, "truth", TRUTHS);
   if (problem !== undefined) {
-    return problem;
+    return { problem, bound: undefined };
   }
   problem = checkCategoricalMember(value, "access", ACCESSES);
   if (problem !== undefined) {
-    return problem;
+    return { problem, bound: undefined };
   }
   problem = checkCategoricalMember(value, "representation", REPRESENTATIONS);
   if (problem !== undefined) {
-    return problem;
+    return { problem, bound: undefined };
   }
   problem = checkCategoricalMember(value, "content_type", CONTENT_TYPES);
   if (problem !== undefined) {
-    return problem;
+    return { problem, bound: undefined };
   }
   problem = checkCategoricalMember(value, "source", ACQUISITION_PATHS);
   if (problem !== undefined) {
-    return problem;
+    return { problem, bound: undefined };
   }
-  return checkCategoricalMember(value, "belief_context", BELIEF_CONTEXTS);
+  problem = checkCategoricalMember(value, "belief_context", BELIEF_CONTEXTS);
+  return {
+    problem,
+    bound: problem === undefined ? bound : undefined,
+  };
+}
+
+export type PreparedCognitionCheck = {
+  validation: SpokeResult<void>;
+  bound: StrictInstant | undefined;
+};
+
+/**
+ * Internal prepared gate: shape validation plus the cutoff instant parsed in
+ * the same pass. Public validators keep their `SpokeResult<void>` signature.
+ */
+export function prepareCognitionFilter(value: unknown): PreparedCognitionCheck {
+  const checked = checkCognitionFilter(value);
+  return {
+    validation:
+      checked.problem === undefined
+        ? spokeOk()
+        : cognitionReject(
+            checked.problem,
+            "cognition filter failed wire-shape validation",
+          ),
+    bound: checked.bound,
+  };
 }
 
 /**
@@ -1381,10 +1428,7 @@ function checkCognitionFilter(value: unknown): Problem | undefined {
  * failing member's path relative to the filter; a root failure omits it.
  */
 export function validateCognitionFilter(value: unknown): SpokeResult<void> {
-  const problem = checkCognitionFilter(value);
-  return problem === undefined
-    ? spokeOk()
-    : cognitionReject(problem, "cognition filter failed wire-shape validation");
+  return prepareCognitionFilter(value).validation;
 }
 
 function checkSelectionPolicyIdentity(value: unknown): Problem | undefined {
@@ -1413,33 +1457,50 @@ const SELECTION_KEYS: Record<string, true> = {
   selection_policy: true,
 };
 
-function checkCognitionSelection(value: unknown): Problem | undefined {
+function checkCognitionSelection(value: unknown): FilterCheck {
   if (!isPlainObject(value)) {
-    return null;
+    return { problem: null, bound: undefined };
   }
   const unknown = firstUnknownKey(value, SELECTION_KEYS);
   if (unknown !== undefined) {
-    return renderMember(unknown);
+    return { problem: renderMember(unknown), bound: undefined };
   }
   const filter = checkCognitionFilter(value.filter);
-  if (filter !== undefined) {
-    return childPath("filter", filter);
+  if (filter.problem !== undefined) {
+    return { problem: childPath("filter", filter.problem), bound: undefined };
   }
   if (value.view === "current") {
     if (value.selection_policy === undefined) {
-      return "selection_policy";
+      return { problem: "selection_policy", bound: undefined };
     }
     const policy = checkSelectionPolicyIdentity(value.selection_policy);
     return policy === undefined
-      ? undefined
-      : childPath("selection_policy", policy);
+      ? { problem: undefined, bound: filter.bound }
+      : { problem: childPath("selection_policy", policy), bound: undefined };
   }
   if (value.view === "recorded_at") {
     return Object.hasOwn(value, "selection_policy")
-      ? "selection_policy"
-      : undefined;
+      ? { problem: "selection_policy", bound: undefined }
+      : { problem: undefined, bound: filter.bound };
   }
-  return "view";
+  return { problem: "view", bound: undefined };
+}
+
+/** Internal prepared gate for a selection; see {@link PreparedCognitionCheck}. */
+export function prepareCognitionSelection(
+  value: unknown,
+): PreparedCognitionCheck {
+  const checked = checkCognitionSelection(value);
+  return {
+    validation:
+      checked.problem === undefined
+        ? spokeOk()
+        : cognitionReject(
+            checked.problem,
+            "cognition selection failed wire-shape validation",
+          ),
+    bound: checked.bound,
+  };
 }
 
 /**
@@ -1449,13 +1510,7 @@ function checkCognitionSelection(value: unknown): Problem | undefined {
  * it.
  */
 export function validateCognitionSelection(value: unknown): SpokeResult<void> {
-  const problem = checkCognitionSelection(value);
-  return problem === undefined
-    ? spokeOk()
-    : cognitionReject(
-        problem,
-        "cognition selection failed wire-shape validation",
-      );
+  return prepareCognitionSelection(value).validation;
 }
 
 function isSelectionTrace(value: unknown): boolean {

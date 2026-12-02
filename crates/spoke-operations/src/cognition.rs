@@ -2832,20 +2832,19 @@ mod select_tests {
             .collect()
     }
 
-    // A typed decode failure means the generated carrier cannot represent the
-    // raw value; the raw pre-dispatch grammar is then the gate that must
-    // reject it. Assert that gate's code and carrier-relative field too.
-    fn assert_raw_grammar_matches(id: &str, validation: SpokeResult<()>, expected: &Value) {
-        let SpokeResult::Reject(reject) = validation else {
-            panic!("vector {id} typed decode failed but the raw grammar accepted the value");
-        };
-        if let Some(code) = expected.get("error").and_then(Value::as_str) {
-            assert_eq!(
-                reject.code.as_str(),
-                code,
-                "vector {id} raw reject code mismatch"
-            );
-        }
+    // A rejecting gate must be encoded in the vector. Successful typed decode
+    // is not enough: the raw pre-dispatch grammar may reject a value the typed
+    // carrier accepts, and that case still needs expected.error.
+    fn assert_expected_reject(id: &str, reject: &SpokeReject, expected: &Value, gate: &str) {
+        let code = expected
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or_else(|| panic!("vector {id} {gate} rejected without expected.error"));
+        assert_eq!(
+            reject.code.as_str(),
+            code,
+            "vector {id} {gate} reject code mismatch"
+        );
         if let Some(field) = expected.get("field").and_then(Value::as_str) {
             assert_eq!(
                 reject
@@ -2854,9 +2853,19 @@ mod select_tests {
                     .and_then(|details| details.get("field"))
                     .and_then(Value::as_str),
                 Some(field),
-                "vector {id} raw reject field mismatch"
+                "vector {id} {gate} reject field mismatch"
             );
         }
+    }
+
+    // A typed decode failure means the generated carrier cannot represent the
+    // raw value; the raw pre-dispatch grammar is then the gate that must
+    // reject it. Assert that gate's code and carrier-relative field too.
+    fn assert_raw_grammar_matches(id: &str, validation: SpokeResult<()>, expected: &Value) {
+        let SpokeResult::Reject(reject) = validation else {
+            panic!("vector {id} typed decode failed but the raw grammar accepted the value");
+        };
+        assert_expected_reject(id, &reject, expected, "raw grammar");
     }
 
     fn run_select_vector(vector: &Value) {
@@ -2873,24 +2882,16 @@ mod select_tests {
             assert_raw_grammar_matches(id, validate_cognition_filter(&filter_value), expected);
             return;
         };
+        if let SpokeResult::Reject(reject) = validate_cognition_filter(&filter_value) {
+            assert_expected_reject(id, &reject, expected, "raw grammar");
+        }
         let result = select_cognition_records(&records, &filter);
-        if let Some(code) = expected.get("error").and_then(Value::as_str) {
+        if expected.get("error").is_some() {
             match result {
                 SpokeResult::Reject(reject) => {
-                    assert_eq!(reject.code.as_str(), code, "vector {id} reject code mismatch");
-                    if let Some(field) = expected.get("field").and_then(Value::as_str) {
-                        assert_eq!(
-                            reject
-                                .details
-                                .as_ref()
-                                .and_then(|details| details.get("field"))
-                                .and_then(Value::as_str),
-                            Some(field),
-                            "vector {id} reject field mismatch"
-                        );
-                    }
+                    assert_expected_reject(id, &reject, expected, "select")
                 }
-                SpokeResult::Ok(_) => panic!("vector {id} must reject with {code}"),
+                SpokeResult::Ok(_) => panic!("vector {id} must reject"),
             }
             return;
         }
@@ -2970,28 +2971,20 @@ mod select_tests {
             assert_raw_grammar_matches(id, validate_cognition_selection(&selection_value), expected);
             return;
         };
+        if let SpokeResult::Reject(reject) = validate_cognition_selection(&selection_value) {
+            assert_expected_reject(id, &reject, expected, "raw grammar");
+        }
         let policy = match vector.get("policy_selects").and_then(Value::as_str) {
             Some("first_input") => StubPolicy::FirstInput,
             _ => StubPolicy::Fixed(policy_id),
         };
         let result = project_cognition_records(&records, &selection, Some(&policy));
-        if let Some(code) = expected.get("error").and_then(Value::as_str) {
+        if expected.get("error").is_some() {
             match result {
                 SpokeResult::Reject(reject) => {
-                    assert_eq!(reject.code.as_str(), code, "vector {id} reject code mismatch");
-                    if let Some(field) = expected.get("field").and_then(Value::as_str) {
-                        assert_eq!(
-                            reject
-                                .details
-                                .as_ref()
-                                .and_then(|details| details.get("field"))
-                                .and_then(Value::as_str),
-                            Some(field),
-                            "vector {id} reject field mismatch"
-                        );
-                    }
+                    assert_expected_reject(id, &reject, expected, "project")
                 }
-                SpokeResult::Ok(_) => panic!("vector {id} must reject with {code}"),
+                SpokeResult::Ok(_) => panic!("vector {id} must reject"),
             }
             return;
         }

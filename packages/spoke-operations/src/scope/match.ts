@@ -10,14 +10,15 @@ import {
   type LineageCognitionRecord,
 } from "../cognition/select.js";
 import {
+  prepareCognitionSelection,
   validateCognitionModule,
-  validateCognitionSelection,
 } from "../cognition/validate.js";
 import { knowledgeEntryVisibleToViewpoint } from "../knowledge-entry/ownership.js";
 import {
   SpokeRejectCode,
   spokeOk,
   spokeReject,
+  type SpokeReject,
   type SpokeResult,
 } from "../result.js";
 
@@ -135,6 +136,70 @@ export function cognitionRecordsOfAuthorizedEntries(
   return spokeOk(records);
 }
 
+type SupportedCognitionSelection =
+  | { ok: false; rejection: SpokeReject }
+  | { ok: true; selection: undefined }
+  | {
+      ok: true;
+      selection: CognitionSelection;
+      matches: (record: LineageCognitionRecord) => boolean;
+    };
+
+/**
+ * Validates a supported selection and prepares its record predicate in one
+ * pass: the cutoff bound parsed by the shared gate feeds the predicate, so
+ * `effective_at.max` is never parsed twice for one selection.
+ */
+function supportedCognitionSelection(
+  selection: CognitionSelection | undefined,
+  fieldPath: string,
+): SupportedCognitionSelection {
+  if (selection === undefined) {
+    return { ok: true, selection: undefined };
+  }
+
+  const prepared = prepareCognitionSelection(selection);
+  if (!prepared.validation.ok) {
+    const relative = prepared.validation.details?.field;
+    return {
+      ok: false,
+      rejection: spokeReject(
+        SpokeRejectCode.INVALID_INPUT,
+        "Unsupported cognition requirement",
+        {
+          reason: "unsupported_cognition_requirement",
+          field:
+            typeof relative === "string"
+              ? relative.startsWith("[")
+                ? `${fieldPath}${relative}`
+                : `${fieldPath}.${relative}`
+              : fieldPath,
+        },
+      ),
+    };
+  }
+
+  if (selection.view !== "current") {
+    return {
+      ok: false,
+      rejection: spokeReject(
+        SpokeRejectCode.INVALID_INPUT,
+        "Unsupported cognition requirement: recorded-at-time source is unavailable",
+        {
+          reason: "unsupported_cognition_requirement",
+          field: `${fieldPath}.view`,
+        },
+      ),
+    };
+  }
+
+  return {
+    ok: true,
+    selection,
+    matches: cognitionFilterPredicate(selection.filter, prepared.bound),
+  };
+}
+
 /**
  * Reject a cognition selection this KnowledgeEntry carrier cannot serve.
  *
@@ -149,37 +214,8 @@ export function assertSupportedCognitionSelection(
   selection: CognitionSelection | undefined,
   fieldPath: string,
 ): SpokeResult<void> {
-  if (selection === undefined) {
-    return spokeOk(undefined);
-  }
-
-  const validated = validateCognitionSelection(selection);
-  if (!validated.ok) {
-    const relative = validated.details?.field;
-    return spokeReject(
-      SpokeRejectCode.INVALID_INPUT,
-      "Unsupported cognition requirement",
-      {
-        reason: "unsupported_cognition_requirement",
-        field:
-          typeof relative === "string"
-            ? relative.startsWith("[")
-              ? `${fieldPath}${relative}`
-              : `${fieldPath}.${relative}`
-            : fieldPath,
-      },
-    );
-  }
-
-  if (selection.view !== "current") {
-    return spokeReject(
-      SpokeRejectCode.INVALID_INPUT,
-      "Unsupported cognition requirement: recorded-at-time source is unavailable",
-      { reason: "unsupported_cognition_requirement", field: `${fieldPath}.view` },
-    );
-  }
-
-  return spokeOk(undefined);
+  const supported = supportedCognitionSelection(selection, fieldPath);
+  return supported.ok ? spokeOk(undefined) : supported.rejection;
 }
 
 /**
@@ -199,21 +235,17 @@ export function filterKnowledgeEntriesByScopeCognition(
   scope: Scope,
   fieldPath: string,
 ): SpokeResult<KnowledgeEntry[]> {
-  const supported = assertSupportedCognitionSelection(
-    scope.cognition,
-    fieldPath,
-  );
+  const supported = supportedCognitionSelection(scope.cognition, fieldPath);
   if (!supported.ok) {
-    return supported;
+    return supported.rejection;
   }
 
-  const selection = scope.cognition;
-  if (selection === undefined) {
+  if (supported.selection === undefined) {
     return spokeOk([...authorizedEntries]);
   }
 
+  const { selection, matches } = supported;
   const kept: KnowledgeEntry[] = [];
-  const matches = cognitionFilterPredicate(selection.filter);
   for (const entry of authorizedEntries) {
     const entryRecords = cognitionRecordsOfEntry(entry);
     if (!entryRecords.ok) {

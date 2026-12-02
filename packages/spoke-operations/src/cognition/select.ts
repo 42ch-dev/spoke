@@ -17,7 +17,10 @@ import {
   parseStrictInstant,
   type StrictInstant,
 } from "../timestamp.js";
-import { validateCognitionFilter, validateCognitionSelection } from "./validate.js";
+import {
+  prepareCognitionFilter,
+  prepareCognitionSelection,
+} from "./validate.js";
 
 type GeneratedCognitionProjection = NonNullable<MindState["cognition"]>;
 
@@ -59,26 +62,14 @@ function categoricalMatches<V>(
 }
 
 /**
- * Parses the optional cutoff bound of one filter; `undefined` means the filter
- * carries no cutoff (or its `max` is unusable).
- */
-function parsedCognitionFilterBound(
-  filter: CognitionFilter,
-): StrictInstant | undefined {
-  return filter.effective_at === undefined
-    ? undefined
-    : parseStrictInstant(filter.effective_at.max);
-}
-
-/**
- * Prepared single-filter predicate: the cutoff bound is parsed once and stays
- * tied to its source filter. Package-internal — not re-exported from the
- * package index; public callers use {@link cognitionRecordMatchesFilter}.
+ * Prepared single-filter predicate: the caller supplies the bound parsed once
+ * by the prepared validation gate, tied to this filter. Package-internal —
+ * not re-exported from the package index.
  */
 export function cognitionFilterPredicate(
   filter: CognitionFilter,
+  bound: StrictInstant | undefined,
 ): (record: LineageCognitionRecord) => boolean {
-  const bound = parsedCognitionFilterBound(filter);
   return (record) => recordMatchesFilter(record, filter, bound);
 }
 
@@ -92,7 +83,13 @@ export function cognitionRecordMatchesFilter(
   record: LineageCognitionRecord,
   filter: CognitionFilter,
 ): boolean {
-  return recordMatchesFilter(record, filter, parsedCognitionFilterBound(filter));
+  return recordMatchesFilter(
+    record,
+    filter,
+    filter.effective_at === undefined
+      ? undefined
+      : parseStrictInstant(filter.effective_at.max),
+  );
 }
 
 function recordMatchesFilter(
@@ -219,19 +216,22 @@ type CheckedCognitionFilter =
 function checkCognitionFilter(
   filter: CognitionFilter,
 ): CheckedCognitionFilter {
-  const validation = validateCognitionFilter(filter);
-  return validation.ok
-    ? { ok: true, matches: cognitionFilterPredicate(filter) }
-    : { ok: false, rejection: unsupportedRequirement(validation) };
+  const prepared = prepareCognitionFilter(filter);
+  return prepared.validation.ok
+    ? { ok: true, matches: cognitionFilterPredicate(filter, prepared.bound) }
+    : { ok: false, rejection: unsupportedRequirement(prepared.validation) };
 }
 
 function checkCognitionSelection(
   selection: CognitionSelection,
 ): CheckedCognitionFilter {
-  const validation = validateCognitionSelection(selection);
-  return validation.ok
-    ? { ok: true, matches: cognitionFilterPredicate(selection.filter) }
-    : { ok: false, rejection: unsupportedRequirement(validation) };
+  const prepared = prepareCognitionSelection(selection);
+  return prepared.validation.ok
+    ? {
+        ok: true,
+        matches: cognitionFilterPredicate(selection.filter, prepared.bound),
+      }
+    : { ok: false, rejection: unsupportedRequirement(prepared.validation) };
 }
 
 /**

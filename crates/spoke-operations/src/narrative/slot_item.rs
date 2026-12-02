@@ -9,8 +9,8 @@ use crate::result::{spoke_ok_unit, spoke_reject, SpokeRejectCode, SpokeResult};
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 
-/// Narrative Pack identity. This plan only defines the type; the shipped
-/// constant arrives with the Pack-validation plan.
+/// Narrative Pack identity. The shipped ids, versions and inventory live in
+/// [`crate::narrative::packs`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NarrativePackId {
@@ -77,6 +77,15 @@ pub struct SlotItemScope {
 }
 
 const SLOT_ITEM_KEYS: [&str; 4] = ["item_key", "provenance", "origin", "extensions"];
+
+/// The relational envelope adds the carrier counterpart member.
+const RELATIONAL_SLOT_ITEM_KEYS: [&str; 5] = [
+    "item_key",
+    "provenance",
+    "origin",
+    "extensions",
+    "counterparty_entry_id",
+];
 
 const PROVENANCE_KEYS: [&str; 2] = ["references", "acquisition"];
 
@@ -252,8 +261,8 @@ fn check_provenance(value: &Value) -> Option<String> {
 
 /// Frozen rule order (compass D31): object, item_key, known-member shapes in
 /// member-name UTF-16 order, first unknown direct member in UTF-16 order,
-/// provenance-or-origin.
-fn check_slot_item(value: &Value) -> Result<&str, ItemProblem> {
+/// provenance-or-origin, then the relational counterparty rule.
+fn check_slot_item<'a>(value: &'a Value, scope: &SlotItemScope) -> Result<&'a str, ItemProblem> {
     let Some(item) = value.as_object() else {
         return Err(ItemProblem::invalid(None));
     };
@@ -284,11 +293,27 @@ fn check_slot_item(value: &Value) -> Result<&str, ItemProblem> {
             return Err(ItemProblem::invalid(Some(field)));
         }
     }
-    if let Some(unknown) = first_unknown_key(item, &SLOT_ITEM_KEYS) {
+    let known_keys: &[&str] = if scope.module == NarrativeModule::Relational {
+        &RELATIONAL_SLOT_ITEM_KEYS
+    } else {
+        &SLOT_ITEM_KEYS
+    };
+    if let Some(unknown) = first_unknown_key(item, known_keys) {
         return Err(ItemProblem::invalid(Some(render_member(unknown))));
     }
     if !item.contains_key("provenance") && !item.contains_key("origin") {
         return Err(ItemProblem::new("missing_provenance_or_origin", None));
+    }
+    if scope.module == NarrativeModule::Relational {
+        let counterparty_ok = item
+            .get("counterparty_entry_id")
+            .and_then(Value::as_str)
+            .is_some_and(|counterparty| {
+                !counterparty.is_empty() && counterparty != scope.holder_entry_id
+            });
+        if !counterparty_ok {
+            return Err(ItemProblem::invalid(Some("counterparty_entry_id".to_string())));
+        }
     }
     Ok(item_key)
 }
@@ -311,10 +336,11 @@ fn reject_item(problem: &ItemProblem, prefix: &str) -> SpokeResult<()> {
 }
 
 /// Validates one structured slot item: closed envelope, non-empty `item_key`,
-/// provenance-or-origin and the product `extensions` bag shape. Payload content
-/// is never read.
-pub fn validate_slot_item(value: &Value, _scope: &SlotItemScope) -> SpokeResult<()> {
-    match check_slot_item(value) {
+/// provenance-or-origin, the product `extensions` bag shape and, for a
+/// `relational` scope, the required non-self `counterparty_entry_id`. Payload
+/// content is never read.
+pub fn validate_slot_item(value: &Value, scope: &SlotItemScope) -> SpokeResult<()> {
+    match check_slot_item(value, scope) {
         Ok(_) => spoke_ok_unit(),
         Err(problem) => reject_item(&problem, ""),
     }
@@ -322,13 +348,13 @@ pub fn validate_slot_item(value: &Value, _scope: &SlotItemScope) -> SpokeResult<
 
 /// Validates every element of one slot array: an empty array is valid and a
 /// repeated `item_key` inside the array is refused at the later element.
-pub fn validate_slot_items(value: &Value, _scope: &SlotItemScope) -> SpokeResult<()> {
+pub fn validate_slot_items(value: &Value, scope: &SlotItemScope) -> SpokeResult<()> {
     let Some(items) = value.as_array() else {
         return reject_item(&ItemProblem::invalid(None), "");
     };
     let mut seen: HashSet<&str> = HashSet::new();
     for (index, item) in items.iter().enumerate() {
-        let item_key = match check_slot_item(item) {
+        let item_key = match check_slot_item(item, scope) {
             Ok(item_key) => item_key,
             Err(problem) => return reject_item(&problem, &format!("[{index}]")),
         };

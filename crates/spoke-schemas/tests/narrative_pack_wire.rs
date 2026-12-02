@@ -9,7 +9,110 @@
 //! path for callers that skip typed projection.
 
 use serde_json::{json, Value};
-use spoke_schemas::{NarrativeDyadicPack, NarrativeParticipantPack, NarrativeSharedPack};
+use spoke_schemas::{
+    DyadicSlotItem, NarrativeDyadicPack, NarrativeParticipantPack, NarrativeSharedPack, SlotItem,
+    SlotItemProvenance,
+};
+
+fn round_trip<Root>(value: &Value) -> Value
+where
+    Root: serde::de::DeserializeOwned + serde::Serialize,
+{
+    let decoded: Root = serde_json::from_value(value.clone()).expect("value decodes");
+    serde_json::to_value(&decoded).expect("value encodes")
+}
+
+fn rejects_null<Root>(value: Value)
+where
+    Root: serde::de::DeserializeOwned,
+{
+    assert!(
+        serde_json::from_value::<Root>(value).is_err(),
+        "explicit null must be rejected"
+    );
+}
+
+#[test]
+fn contract_definitions_are_exported_from_crate_root() {
+    let item: DyadicSlotItem = serde_json::from_value(json!({
+        "item_key": "item_1",
+        "counterparty_entry_id": "entry_bob",
+    }))
+    .expect("DyadicSlotItem is exported and decodes");
+    let provenance: SlotItemProvenance = serde_json::from_value(json!({
+        "references": [{ "kind": "principal", "namespace": "core", "id": "principal_1" }],
+    }))
+    .expect("SlotItemProvenance is exported and decodes");
+
+    assert!(serde_json::to_value(&item).expect("encodes").is_object());
+    assert_eq!(provenance.references.len(), 1);
+}
+
+#[test]
+fn slot_item_empty_extensions_survives_and_absent_stays_absent() {
+    let present = json!({ "item_key": "item_1", "extensions": {} });
+    assert_eq!(round_trip::<SlotItem>(&present), present);
+
+    let absent = json!({ "item_key": "item_1" });
+    assert_eq!(round_trip::<SlotItem>(&absent), absent);
+
+    rejects_null::<SlotItem>(json!({ "item_key": "item_1", "extensions": null }));
+}
+
+#[test]
+fn dyadic_position_empty_extensions_survives_and_absent_stays_absent() {
+    let present = json!({
+        "relationship.position": {
+            "item_key": "item_1",
+            "counterparty_entry_id": "entry_bob",
+            "extensions": {},
+        },
+    });
+    assert_eq!(round_trip::<NarrativeDyadicPack>(&present), present);
+
+    let absent = json!({
+        "relationship.position": {
+            "item_key": "item_1",
+            "counterparty_entry_id": "entry_bob",
+        },
+    });
+    assert_eq!(round_trip::<NarrativeDyadicPack>(&absent), absent);
+
+    rejects_null::<NarrativeDyadicPack>(json!({
+        "relationship.position": {
+            "item_key": "item_1",
+            "counterparty_entry_id": "entry_bob",
+            "extensions": null,
+        },
+    }));
+}
+
+#[test]
+fn participant_slot_empty_extensions_survives_and_absent_stays_absent() {
+    let present = json!({ "user.goal": { "item_key": "goal_1", "extensions": {} } });
+    assert_eq!(round_trip::<NarrativeParticipantPack>(&present), present);
+
+    let absent = json!({ "user.goal": { "item_key": "goal_1" } });
+    assert_eq!(round_trip::<NarrativeParticipantPack>(&absent), absent);
+
+    rejects_null::<NarrativeParticipantPack>(json!({
+        "user.goal": { "item_key": "goal_1", "extensions": null },
+    }));
+}
+
+#[test]
+fn shared_slot_empty_extensions_survives_and_absent_stays_absent() {
+    let present = json!({ "storyworld.state": { "item_key": "state_1", "extensions": {} } });
+    assert_eq!(round_trip::<NarrativeSharedPack>(&present), present);
+
+    let absent = json!({ "storyworld.state": { "item_key": "state_1" } });
+    assert_eq!(round_trip::<NarrativeSharedPack>(&absent), absent);
+
+    rejects_null::<NarrativeSharedPack>(json!({
+        "storyworld.state": { "item_key": "state_1", "extensions": null },
+    }));
+}
+
 
 fn extension_slot() -> Value {
     json!({

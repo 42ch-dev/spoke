@@ -58,7 +58,12 @@ const MEMORY_TRANSFER_OPS = [
   "memory.imports.discard",
 ];
 
-const HISTORY_OPS = ["history.revisions.get", "history.revisions.prune"];
+const HISTORY_OPS = [
+  "history.revisions.get",
+  "history.revisions.list",
+  "history.revisions.diff",
+  "history.revisions.prune",
+];
 
 describe("dispatch gate (port of dispatch.rs)", () => {
   it("baseline ops require spoke-baseline", () => {

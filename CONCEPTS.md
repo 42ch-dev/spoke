@@ -18,7 +18,7 @@ A directed edge between two KnowledgeEntries (or KnowledgeEntry ↔ source) iden
 
 ### SourceAnchor
 
-A pointer to a source artifact span (manuscript, scene, external locator). Ties KnowledgeEntries and Findings to provenance without embedding product file paths in protocol fields.
+A pointer to a source artifact span (manuscript, scene, external locator). It ties KnowledgeEntries and Findings to provenance and may carry an optional `span_digest` (`sha256` over the resolved raw source bytes) and `source_snapshot` (an immutable `revision` plus optional `system`). The two pins are independent; source fetching, immutability verification, and drift checking stay product-owned.
 
 ### Finding
 
@@ -162,7 +162,7 @@ Short-lived, capability-scoped grant proof carried as the opaque `proof` on `Con
 
 ### spoke-history
 
-Optional capability family (`spoke-history`) for revision observability. `RevisionSnapshot` carries a stored entity's state at one revision — open `entity_kind` (core values `knowledge_entry`, `relation`), `entity_id`, `revision`, the snapshot object, `extensions` — and stored timestamps replay byte-for-byte as stored. Two ops: `history.revisions.get` replays a stated revision (below the retained floor answers `HISTORY_TRUNCATED` with `details.floor_revision`) and `history.revisions.prune` bounds the history (`keep` counts checkpoints excluding the live row; `floor_revision` is the newest deleted checkpoint plus one, so a revision derived from a surviving checkpoint stays answerable; pruning reuses the entity's write permission). Storage and replay engines stay product-owned; the standalone `HistoryPort` is the adapter seam.
+Optional capability family (`spoke-history`) for revision observability. `RevisionSnapshot` carries a stored entity's state at one revision — open `entity_kind` (core values `knowledge_entry`, `relation`), `entity_id`, `revision`, the snapshot object, `extensions` — and stored timestamps replay byte-for-byte as stored. Four ops: `history.revisions.get` replays a stated revision; `history.revisions.list` returns a bounded ascending page with a scope/entity/limit-bound cursor; `history.revisions.diff` returns a deterministic JSON Patch over stored entity data; and `history.revisions.prune` bounds the history (`keep` counts checkpoints excluding the live row; `floor_revision` is the newest deleted checkpoint plus one, so a revision derived from a surviving checkpoint stays answerable; pruning reuses the entity's write permission). Below-floor reads refuse `HISTORY_TRUNCATED` with `details.floor_revision`. Storage and replay engines stay product-owned; the standalone `HistoryPort` is the adapter seam.
 
 ### spoke-knowledge-adoption
 

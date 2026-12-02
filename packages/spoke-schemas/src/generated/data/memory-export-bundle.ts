@@ -1177,6 +1177,8 @@ export interface SourceAnchor {
    * @generated
    */
   mime_type?: string;
+  span_digest?: ByteDigest;
+  source_snapshot?: SourceSnapshot;
   extensions: ExtensionMap;
 }
 /**
@@ -1194,6 +1196,38 @@ export interface SourceSpan {
    * @generated
    */
   end: number;
+}
+/**
+ * Optional digest of the bytes this anchor names: the span's bytes when span is present, the whole source's bytes otherwise.
+ * @generated
+ */
+export interface ByteDigest {
+  /**
+   * Named digest algorithm. Only sha256 is defined.
+   * @generated
+   */
+  algorithm: "sha256";
+  /**
+   * Lowercase 64-hex digest over the source's raw bytes in its own encoding.
+   * @generated
+   */
+  value: string;
+}
+/**
+ * Optional immutable version the digest was taken at. Independent of span_digest.
+ * @generated
+ */
+export interface SourceSnapshot {
+  /**
+   * Optional versioning system name (git, a document store, a product id).
+   * @generated
+   */
+  system?: string;
+  /**
+   * Immutable revision identifier (commit hash, content id, published version); never a moving ref such as a branch name.
+   * @generated
+   */
+  revision: string;
 }
 /**
  * Present iff created by import activation. Historical attribution; never CAS input.

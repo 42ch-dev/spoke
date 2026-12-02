@@ -19,7 +19,7 @@ The repository is the single source of truth: hand-written JSON Schemas, generat
 
 ## What you get
 
-- **One wire dialect** — 27 data schemas (14 non-Memory data objects plus 13 optional Memory models) and 5 baseline op families, with 125 committed JSON Schemas as the source of truth.
+- **One wire dialect** — 28 data schemas (15 non-Memory data objects plus 13 optional Memory models) and 5 baseline op families, with 130 committed JSON Schemas as the source of truth.
 - **Typed clients on both sides** — `@42ch/spoke-schemas` on npm and `spoke-schemas` on crates.io, generated from the same schemas.
 - **Protocol behavior as a library** — `@42ch/spoke-operations` / `spoke-operations` ship pure validators, capability-sliced adapter ports, and `orchestrate*` entrypoints.
 - **Optional capability families** — computable body state, forks, cognition, cross-product modules, extraction, ownership, memory, signed cross-process connect, revision history, knowledge adoption, and judgment.

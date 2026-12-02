@@ -1,6 +1,7 @@
 import type { KnowledgeEntry } from "@42ch/spoke-schemas";
 
 import { assertRevisionMatch } from "../occ/assert-revision.js";
+import { isValidSourceAnchor } from "../source-anchor/validate.js";
 import { spokeOk, spokeReject, type SpokeResult } from "../result.js";
 import { SpokeRejectCode } from "../result.js";
 import { MAX_REVISION, isRevisionInteger, isSchemaVersion } from "../wire-scalars.js";
@@ -50,25 +51,12 @@ function validateRequiredKnowledgeEntryFields(
   }
 
   const sourceAnchor = candidate.source_anchor;
-  if (sourceAnchor !== undefined) {
-    if (
-      typeof sourceAnchor !== "object" ||
-      sourceAnchor === null ||
-      Array.isArray(sourceAnchor)
-    ) {
-      return spokeReject(
-        SpokeRejectCode.INVALID_INPUT,
-        "KnowledgeEntry source_anchor must be an object",
-        { field: "source_anchor" },
-      );
-    }
-    if (!isSchemaVersion(sourceAnchor.schema_version)) {
-      return spokeReject(
-        SpokeRejectCode.INVALID_INPUT,
-        "KnowledgeEntry source_anchor schema_version must be an integer in [1, 2^53-1]",
-        { field: "source_anchor" },
-      );
-    }
+  if (sourceAnchor !== undefined && !isValidSourceAnchor(sourceAnchor)) {
+    return spokeReject(
+      SpokeRejectCode.INVALID_INPUT,
+      "KnowledgeEntry source_anchor is malformed",
+      { field: "source_anchor" },
+    );
   }
 
   const adoptionAnchor = candidate.adoption_anchor;

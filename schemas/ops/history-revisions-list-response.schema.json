@@ -86,8 +86,7 @@
           "revision": 3
         }
       ],
-      "floor_revision": 2,
-      "next_cursor": "h1.eyJhZnRlciI6MywiZW50aXR5X2lkIjoia2VfbWlyYV9oYXJib3IiLCJlbnRpdHlfa2luZCI6Imtub3dsZWRnZV9lbnRyeSIsImxpbWl0IjoyLCJzY29wZSI6e30sInYiOjF9"
+      "floor_revision": 2
     }
   ]
 }

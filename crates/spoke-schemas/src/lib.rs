@@ -6,4 +6,6 @@ pub use generated::*;
 
 pub mod integers;
 
+pub mod presence;
+
 pub mod timestamp;

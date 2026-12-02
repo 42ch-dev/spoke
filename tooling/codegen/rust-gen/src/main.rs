@@ -331,6 +331,7 @@ const WIRE_OPTION_U64: &str = ":: std :: option :: Option < u64 >";
 const WIRE_DATETIME: &str = ":: chrono :: DateTime < :: chrono :: offset :: Utc >";
 const WIRE_OPTION_DATETIME: &str =
     ":: std :: option :: Option < :: chrono :: DateTime < :: chrono :: offset :: Utc > >";
+const WIRE_OPTION_JSON_VALUE: &str = ":: std :: option :: Option < :: serde_json :: Value >";
 
 const REVISION_FIELDS: [&str; 9] = [
     "revision",
@@ -360,6 +361,16 @@ fn is_version_newtype(type_text: &str) -> bool {
 fn bounded_field_path(owner: &str, name: &str, type_text: &str) -> Option<&'static str> {
     let judgment = JUDGMENT_OWNERS.contains(&owner);
     match (name, type_text) {
+        // The diff response's `value` keeps an explicit `null` distinct from
+        // an absent member; serde's `Option` would otherwise drop it.
+        ("value", WIRE_OPTION_JSON_VALUE) if owner == "OneOfOperationsItem" => {
+            Some("crate::presence::deserialize_json_value")
+        }
+        // History list `limit`: integral float spellings decode, an explicit
+        // `null` is refused, and the service keeps the `[1, 1000]` bound.
+        ("limit", WIRE_OPTION_NONZERO_U64) if owner == "HistoryRevisionsListRequest" => {
+            Some("crate::integers::deserialize_optional_limit")
+        }
         ("revision", WIRE_NONZERO_U64) if judgment => {
             Some("crate::integers::deserialize_judgment_revision")
         }

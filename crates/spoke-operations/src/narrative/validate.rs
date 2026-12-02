@@ -447,7 +447,12 @@ mod tests {
                         panic!("vector {id} must accept, rejected: {reject:?}")
                     }
                 };
-                assert_eq!(partition.pack, pack_of(context.module), "vector {id} pack");
+                let expected_pack = match context.module {
+                    NarrativeModule::Mental => NarrativePackId::Participant,
+                    NarrativeModule::Relational => NarrativePackId::Dyadic,
+                    NarrativeModule::Shared => NarrativePackId::Shared,
+                };
+                assert_eq!(partition.pack, expected_pack, "vector {id} pack");
                 let actual = serde_json::to_value(&partition).expect("partition serializes");
                 assert_eq!(
                     actual["containers"], accept["containers"],

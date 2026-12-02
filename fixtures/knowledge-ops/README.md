@@ -1,0 +1,241 @@
+# Knowledge ops contract vectors
+
+`assemble-exclusion-vectors.json` is the shared, provider-neutral corpus for
+candidate revisions, section handles, knowledge views, exact injected-entry
+exclusion, ordering, capability composition, and Connect pre-handler refusal.
+TypeScript and Rust consumers use the same vector IDs and expected outcomes.
+
+The file is contract data rather than a runtime request or response schema.
+`subjects` and `section_catalogs` seed a consumer; `expected` names the
+observable result. `outline_from_catalog` and `handles_from_catalog` are
+fixture references, not wire members. `cognition_projection` is opaque fixture
+JSON compared for equality; this corpus does not define a new cognition shape.
+
+## Decision sources
+
+| Vector group | Frozen decision | Sources |
+| --- | --- | --- |
+| `candidate-revision` | Q1 | Compass D9/D14; assemble-exclusion ADR § Proposal and § Acceptance criteria; knowledge-view ADR § Wire shape; `I-000211` (1); `I-000212` |
+| `exclusion-pairs` | Q1/Q4 | Compass D9/D10; assemble-exclusion ADR § Proposal and § Acceptance criteria; `I-000211` (1)/(4); `I-000212` |
+| `exclusion-scope` | Q4 | Compass D10; assemble-exclusion ADR § Scope and authorization unchanged and § Acceptance criteria; `I-000211` (4); `I-000212` |
+| `view-shape` | Q3 | Compass D12; knowledge-view ADR § Wire shape, § Section-less entries, and § Two refusals, two envelopes; `I-000211` (3) |
+| `section-handles` | Q2 | Compass D11; knowledge-view ADR § Wire shape, § Handle identity, and § Section-less entries; `I-000211` (2) |
+| `ordering` | Q1/Q4 | Compass D9/D10/D14; assemble-exclusion ADR § Proposal and § Scope and authorization unchanged; `I-000211` (1)/(4); `I-000212` |
+| `capability-composition` | Q1/Q3 | Compass D9/D12/D14; both proposed ADRs' composition tables; `I-000211` (1)/(3); `I-000212` |
+| `connect-capability-gate` | Q4 | Compass D10/D13; assemble-exclusion ADR § Dispatch rule and § Acceptance criteria; `I-000211` (4); `I-000212` |
+
+## Determinism rules
+
+- Vector IDs are stable and unique; expected outcomes contain no timestamps,
+  generated identifiers, provider names, or environment-dependent values.
+- Candidate order is significant for `max_entries`; exclusion preserves the
+  surviving order.
+- `byte_size` is measured in UTF-8 bytes, `byte_range` is half-open, and
+  `digest` is SHA-256 over the exact section bytes.
+- View `layers` are canonical `["l0"]` or `["l0", "l1"]` regardless of request
+  order; `outline` is present exactly when L1 is requested.
+- Connect vectors apply to both TypeScript and Rust. A capability refusal
+  records zero provider calls and zero raw-handler calls.
+
+## Scoped validation
+
+Run from the repository root:
+
+```bash
+node --input-type=module <<'NODE'
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+
+const fixture = JSON.parse(
+  readFileSync('fixtures/knowledge-ops/assemble-exclusion-vectors.json', 'utf8'),
+);
+assert.equal(fixture.fixture, 'assemble-exclusion');
+assert.equal(fixture.version, 1);
+assert.ok(Array.isArray(fixture.vectors));
+
+const ids = fixture.vectors.map((vector) => vector.id);
+assert.equal(new Set(ids).size, ids.length);
+const groups = [...new Set(fixture.vectors.map((vector) => vector.group))].sort();
+assert.deepEqual(Object.keys(fixture.groups).sort(), groups);
+
+const byId = new Map(fixture.vectors.map((vector) => [vector.id, vector]));
+const requiredIds = [
+  'revision.present.exclusion',
+  'revision.present.view',
+  'revision.absent.exclusion',
+  'revision.absent.view',
+  'revision.absent.baseline',
+  'revision.absent.connect',
+  'revision.malformed-success.client',
+  'revision.zero.exact',
+  'exclusion.exact',
+  'exclusion.stale-lower',
+  'exclusion.stale-higher',
+  'exclusion.duplicate',
+  'exclusion.mixed-revisions',
+  'exclusion.mixed-stale',
+  'exclusion.unauthorized-noop',
+  'exclusion.nonexistent-noop',
+  'exclusion.out-of-scope-noop',
+  'view.get.l0',
+  'view.get.l1',
+  'view.list.l1',
+  'view.sectionless.l1',
+  'view.l2.get',
+  'view.l2.list',
+  'view.l2.assemble',
+  'view.invalid.empty',
+  'view.invalid.duplicate',
+  'view.invalid.unknown',
+  'sections.utf8.consistency',
+  'sections.utf8.zero-length',
+  'sections.rangeless',
+  'ordering.authorization-before-exclusion',
+  'ordering.cognition-baseline',
+  'ordering.cognition-with-exclusion',
+  'ordering.max-entries-baseline',
+  'ordering.max-entries-after-exclusion',
+  'ordering.absent-revision-before-truncation',
+  'composition.neither',
+  'composition.exclusion-only',
+  'composition.view-only',
+  'composition.both',
+  'composition.both-view-request',
+  'connect.exclusion.capability-missing',
+  'connect.exclusion.absent-baseline',
+  'connect.exclusion.empty-baseline',
+  'connect.exclusion.capability-present',
+];
+for (const id of requiredIds) assert.ok(byId.has(id), `missing vector: ${id}`);
+
+for (const vector of fixture.vectors) {
+  assert.match(vector.id, /^[a-z0-9]+(?:[.-][a-z0-9]+)+$/);
+  assert.ok(fixture.groups[vector.group]);
+  assert.equal(typeof vector.expected.success, 'boolean');
+  if (vector.expected.success) assert.equal(vector.expected.error, undefined);
+  else assert.ok(vector.expected.error?.code);
+
+  for (const subjectId of vector.input.candidate_ids ?? []) {
+    assert.ok(fixture.subjects[subjectId], `${vector.id}: unknown subject ${subjectId}`);
+  }
+  for (const pair of vector.input.exclude_injected ?? []) {
+    assert.ok(pair.entry_id.length > 0);
+    assert.ok(Number.isInteger(pair.revision));
+    assert.ok(pair.revision >= 0 && pair.revision <= 2 ** 53);
+  }
+  for (const entry of vector.expected.entries ?? []) {
+    const subject = fixture.subjects[entry.entry_id];
+    if (subject && Object.hasOwn(entry, 'revision')) {
+      assert.equal(entry.revision, subject.revision, vector.id);
+    }
+  }
+}
+
+assert.deepEqual(byId.get('revision.absent.exclusion').expected.error, {
+  code: 'INVALID_PACKET_INPUT',
+  details: {
+    entry_id: 'entry-missing-revision',
+    field: 'revision',
+    capability: 'spoke-assemble-exclusion',
+  },
+});
+assert.deepEqual(byId.get('revision.absent.baseline').expected.entries, [
+  { entry_id: 'entry-missing-revision' },
+]);
+assert.deepEqual(byId.get('revision.zero.exact').expected.entries, []);
+assert.deepEqual(byId.get('exclusion.duplicate').expected.entries, []);
+assert.deepEqual(byId.get('exclusion.stale-lower').expected.entries, [
+  { entry_id: 'entry-b', revision: 5 },
+]);
+assert.deepEqual(byId.get('exclusion.unauthorized-noop').expected.disclosed_entry_ids, ['entry-a']);
+assert.deepEqual(byId.get('exclusion.nonexistent-noop').expected.disclosed_entry_ids, ['entry-a']);
+assert.deepEqual(byId.get('exclusion.out-of-scope-noop').expected.disclosed_entry_ids, ['entry-a']);
+
+assert.deepEqual(byId.get('view.get.l0').expected.response.layers, ['l0']);
+assert.equal(byId.get('view.get.l0').expected.outline_present, false);
+assert.deepEqual(byId.get('view.get.l1').expected.response.layers, ['l0', 'l1']);
+assert.equal(byId.get('view.get.l1').expected.outline_present, true);
+assert.deepEqual(byId.get('view.sectionless.l1').expected.response.outline, []);
+assert.deepEqual(byId.get('view.list.l1').expected.response[0].layers, ['l0', 'l1']);
+for (const id of ['view.l2.get', 'view.l2.list', 'view.l2.assemble']) {
+  assert.deepEqual(byId.get(id).expected.error, {
+    code: 'invalid_input',
+    details: { reason: 'unsupported_view_layer', layer: 'l2' },
+  });
+}
+for (const id of ['view.invalid.empty', 'view.invalid.duplicate', 'view.invalid.unknown']) {
+  assert.deepEqual(byId.get(id).expected.error, { code: 'INVALID_INPUT' });
+}
+
+const catalogs = new Map(fixture.section_catalogs.map((catalog) => [catalog.id, catalog]));
+for (const catalog of catalogs.values()) {
+  const canonical = Buffer.from(catalog.canonical_utf8, 'utf8');
+  for (const section of catalog.sections) {
+    const bytes = Buffer.from(section.text, 'utf8');
+    assert.equal(section.byte_size, bytes.length, `${catalog.id}/${section.section_id}`);
+    assert.ok(section.section_id.length > 0);
+    assert.ok(section.label.length > 0);
+    if (section.byte_range) {
+      const { start, end } = section.byte_range;
+      assert.ok(Number.isInteger(start) && Number.isInteger(end));
+      assert.ok(start >= 0 && start <= end && end <= canonical.length);
+      assert.equal(end - start, section.byte_size);
+      assert.deepEqual(canonical.subarray(start, end), bytes);
+    }
+    if (section.digest) {
+      assert.deepEqual(section.digest, {
+        algorithm: 'sha256',
+        value: createHash('sha256').update(bytes).digest('hex'),
+      });
+    }
+  }
+}
+assert.equal(byId.get('sections.utf8.consistency').expected.handle_count, catalogs.get('utf8-r4').sections.length);
+assert.equal(byId.get('sections.utf8.consistency').expected.canonical_utf8_byte_length, Buffer.byteLength(catalogs.get('utf8-r4').canonical_utf8, 'utf8'));
+assert.deepEqual(byId.get('sections.utf8.zero-length').expected.byte_range, { start: 8, end: 8 });
+assert.equal(byId.get('sections.rangeless').expected.byte_range_present, false);
+
+assert.deepEqual(
+  byId.get('ordering.cognition-baseline').expected.cognition_projection,
+  byId.get('ordering.cognition-with-exclusion').expected.cognition_projection,
+);
+assert.deepEqual(
+  byId.get('ordering.max-entries-baseline').expected.entries.map((entry) => entry.entry_id),
+  ['entry-a', 'entry-b'],
+);
+assert.deepEqual(
+  byId.get('ordering.max-entries-after-exclusion').expected.entries.map((entry) => entry.entry_id),
+  ['entry-b', 'entry-c'],
+);
+assert.equal(byId.get('ordering.absent-revision-before-truncation').expected.success, false);
+
+for (const [id, count] of [
+  ['composition.neither', 0],
+  ['composition.exclusion-only', 1],
+  ['composition.view-only', 1],
+  ['composition.both', 1],
+  ['composition.both-view-request', 1],
+]) {
+  assert.equal(byId.get(id).expected.revision_count, count, id);
+}
+assert.equal(byId.get('composition.both-view-request').expected.view_fields_present, true);
+
+const gate = byId.get('connect.exclusion.capability-missing').expected;
+assert.deepEqual(gate.error, { code: 'capability_missing' });
+assert.equal(gate.provider_calls, 0);
+assert.equal(gate.raw_handler_calls, 0);
+for (const id of ['connect.exclusion.absent-baseline', 'connect.exclusion.empty-baseline', 'connect.exclusion.capability-present']) {
+  assert.equal(byId.get(id).expected.provider_calls, 1, id);
+  assert.equal(byId.get(id).expected.raw_handler_calls, 1, id);
+}
+
+console.log(`OK: ${fixture.vectors.length} vectors across ${groups.length} groups; UTF-8 handles and scoped expectations verified`);
+NODE
+```
+
+Expected output:
+
+```text
+OK: 45 vectors across 8 groups; UTF-8 handles and scoped expectations verified
+```

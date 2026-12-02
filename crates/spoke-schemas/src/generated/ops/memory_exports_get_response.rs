@@ -6413,17 +6413,29 @@ pub struct Shared49 {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub source: ::std::option::Option<Shared25>,
     #[doc = "Record id this record supersedes; must exist in the same carrier with the same five-part target identity."]
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::presence::deserialize_present_option",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
     pub supersedes_record_id: ::std::option::Option<Shared49SupersedesRecordId>,
     #[doc = "Proposition or higher-order proposition target. For order = 1, target.about is absent; for order 2 or 3, about is present and the chain depth is consistent with order (chain never exceeds 3; enforced by validators)."]
     pub target: Shared36,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub truth: ::std::option::Option<Shared41>,
     #[doc = "Inclusive start of the validity interval."]
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::presence::deserialize_present_option",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
     pub valid_from: ::std::option::Option<crate::timestamp::CognitionTimestamp>,
     #[doc = "Inclusive end of the validity interval; never earlier than valid_from."]
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::presence::deserialize_present_option",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
     pub valid_until: ::std::option::Option<crate::timestamp::CognitionTimestamp>,
     pub view: Shared37,
 }
@@ -6580,15 +6592,27 @@ pub struct Shared50 {
     pub record_id: Shared50RecordId,
     pub state: Shared46,
     #[doc = "Record id this record supersedes; must exist in the same carrier with the same five-part target identity."]
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::presence::deserialize_present_option",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
     pub supersedes_record_id: ::std::option::Option<Shared50SupersedesRecordId>,
     #[doc = "Proposition or question."]
     pub target: Shared36,
     #[doc = "Inclusive start of the validity interval."]
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::presence::deserialize_present_option",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
     pub valid_from: ::std::option::Option<crate::timestamp::CognitionTimestamp>,
     #[doc = "Inclusive end of the validity interval; never earlier than valid_from."]
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::presence::deserialize_present_option",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
     pub valid_until: ::std::option::Option<crate::timestamp::CognitionTimestamp>,
     pub view: Shared37,
 }
@@ -6836,15 +6860,27 @@ pub struct Shared51 {
     #[doc = "Non-empty; unique within its carrier."]
     pub record_id: Shared51RecordId,
     #[doc = "Record id this record supersedes; must exist in the same carrier with the same five-part target identity."]
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::presence::deserialize_present_option",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
     pub supersedes_record_id: ::std::option::Option<Shared51SupersedesRecordId>,
     #[doc = "Perceived_content or episode; target carrier/episode identity must agree with `episode` (enforced by validators)."]
     pub target: Shared36,
     #[doc = "Inclusive start of the validity interval."]
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::presence::deserialize_present_option",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
     pub valid_from: ::std::option::Option<crate::timestamp::CognitionTimestamp>,
     #[doc = "Inclusive end of the validity interval; never earlier than valid_from."]
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::presence::deserialize_present_option",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
     pub valid_until: ::std::option::Option<crate::timestamp::CognitionTimestamp>,
     pub view: Shared37,
 }

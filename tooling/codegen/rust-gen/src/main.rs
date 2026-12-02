@@ -2165,6 +2165,11 @@ const COGNITION_TIMESTAMP: &str = "crate :: timestamp :: CognitionTimestamp";
 /// Lineage interval members that keep the caller's spelling.
 const COGNITION_LINEAGE_MEMBERS: [&str; 2] = ["valid_from", "valid_until"];
 
+/// Lineage record members whose explicit presence must survive typed decode:
+/// an explicit `null` is not the same request as an omitted member.
+const COGNITION_LINEAGE_PRESENCE_MEMBERS: [&str; 3] =
+    ["supersedes_record_id", "valid_from", "valid_until"];
+
 /// D8 spelling-preserving carriers for the cognition identity members.
 ///
 /// typify maps three cognition members to the normalizing shared `Timestamp`:
@@ -2186,6 +2191,9 @@ fn rewrite_cognition_timestamps(rust: &str, schema: &Value) -> Result<String, St
     let lineage_defined = schema_defines_member(schema, "valid_from", None)
         || schema_defines_member(schema, "valid_until", None);
     let rust = rewrite_cutoff_presence(rust, cutoff_defined)?;
+    // An explicit `null` lineage member is not an omitted one: the record
+    // grammar distinguishes them, so the typed carrier must too.
+    let rust = rewrite_lineage_presence(&rust, schema)?;
     let rust = rewrite_cutoff_timestamp(&rust, cutoff_defined)?;
     rewrite_lineage_bounds(&rust, lineage_defined)
 }
@@ -2225,13 +2233,15 @@ fn schema_defines_member(schema: &Value, name: &str, inner: Option<&str>) -> boo
 /// `null` fails decode instead of collapsing into omission.
 const PRESENT_OPTION_ATTR: &str = "# [serde (default , deserialize_with = \"crate::presence::deserialize_present_option\" , skip_serializing_if = \"::std::option::Option::is_none\")] ";
 
+/// The plain option attribute typify emits on every optional wire member.
+const OPTION_ATTR: &str =
+    "# [serde (skip_serializing_if = \"::std::option::Option::is_none\")] ";
+
 /// Add the presence-checking decoder to every filter `effective_at` member.
 /// Only the filter carries an optional `effective_at`; record fields are
 /// required timestamps.
 fn rewrite_cutoff_presence(rust: &str, defined: bool) -> Result<String, String> {
     const MARKER: &str = "pub effective_at : :: std :: option :: Option <";
-    const OPTION_ATTR: &str =
-        "# [serde (skip_serializing_if = \"::std::option::Option::is_none\")] ";
     let mut out = String::with_capacity(rust.len() + 128);
     let mut rest = rust;
     let mut members = 0usize;
@@ -2258,6 +2268,32 @@ fn rewrite_cutoff_presence(rust: &str, defined: bool) -> Result<String, String> 
     }
     if members > 0 {
         eprintln!("cognition cutoff presence: {members} member(s)");
+    }
+    Ok(out)
+}
+
+/// Add the presence-checking decoder to every lineage record member field.
+/// Only the wire structs and enum variants carry the option attribute; the
+/// generated builders hold `Result<Option<..>>` and are left alone.
+fn rewrite_lineage_presence(rust: &str, schema: &Value) -> Result<String, String> {
+    let mut out = rust.to_owned();
+    let mut members = 0usize;
+    for member in COGNITION_LINEAGE_PRESENCE_MEMBERS {
+        let mut matched = 0usize;
+        for prefix in ["pub ", ""] {
+            let from = format!("{OPTION_ATTR}{prefix}{member} : ");
+            matched += out.matches(&from).count();
+            out = out.replace(&from, &format!("{PRESENT_OPTION_ATTR}{prefix}{member} : "));
+        }
+        if schema_defines_member(schema, member, None) && matched == 0 {
+            return Err(format!(
+                "lineage member {member} is defined in the schema but no generated optional field matched"
+            ));
+        }
+        members += matched;
+    }
+    if members > 0 {
+        eprintln!("cognition lineage presence: {members} member(s)");
     }
     Ok(out)
 }
@@ -3705,21 +3741,41 @@ mod tests {
     /// The generated shapes the scoped cognition timestamp rewrite targets: a
     /// filter cutoff member + its struct/builder/setter, and a record lineage
     /// pair + the same three shapes.
-    const COGNITION_WIRE: &str = r#"pub struct CognitionFilter { # [serde (skip_serializing_if = "::std::option::Option::is_none")] pub effective_at : :: std :: option :: Option < CognitionFilterEffectiveAt > , } pub struct CognitionFilterEffectiveAt { pub max : Shared0 , } pub struct CognitionFilterEffectiveAt { max : :: std :: result :: Result < Shared0 , :: std :: string :: String , > , } impl CognitionFilterEffectiveAt { pub fn max < T > (mut self , value : T) -> Self where T : :: std :: convert :: TryInto < Shared0 > , T :: Error : :: std :: fmt :: Display , { self . max = value . try_into () . map_err (| e | format ! ("bad {e}")) ; self } } pub struct BeliefRecordWithLineage { pub valid_from : :: std :: option :: Option < Shared0 > , pub valid_until : :: std :: option :: Option < Shared0 > , } pub struct BeliefRecordWithLineage { valid_from : :: std :: result :: Result < :: std :: option :: Option < super :: Shared0 > , :: std :: string :: String , > , valid_until : :: std :: result :: Result < :: std :: option :: Option < super :: Shared0 > , :: std :: string :: String , > , } impl BeliefRecordWithLineage { pub fn valid_from < T > (mut self , value : T) -> Self where T : :: std :: convert :: TryInto < :: std :: option :: Option < super :: Shared0 > > , T :: Error : :: std :: fmt :: Display , { self . valid_from = value . try_into () . map_err (| e | format ! ("bad {e}")) ; self } pub fn valid_until < T > (mut self , value : T) -> Self where T : :: std :: convert :: TryInto < :: std :: option :: Option < super :: Shared0 > > , T :: Error : :: std :: fmt :: Display , { self . valid_until = value . try_into () . map_err (| e | format ! ("bad {e}")) ; self } }"#;
+    const COGNITION_WIRE: &str = r#"pub struct CognitionFilter { # [serde (skip_serializing_if = "::std::option::Option::is_none")] pub effective_at : :: std :: option :: Option < CognitionFilterEffectiveAt > , } pub struct CognitionFilterEffectiveAt { pub max : Shared0 , } pub struct CognitionFilterEffectiveAt { max : :: std :: result :: Result < Shared0 , :: std :: string :: String , > , } impl CognitionFilterEffectiveAt { pub fn max < T > (mut self , value : T) -> Self where T : :: std :: convert :: TryInto < Shared0 > , T :: Error : :: std :: fmt :: Display , { self . max = value . try_into () . map_err (| e | format ! ("bad {e}")) ; self } } pub struct BeliefRecordWithLineage { # [serde (skip_serializing_if = "::std::option::Option::is_none")] pub supersedes_record_id : :: std :: option :: Option < BeliefRecordWithLineageSupersedesRecordId > , # [serde (skip_serializing_if = "::std::option::Option::is_none")] pub valid_from : :: std :: option :: Option < Shared0 > , # [serde (skip_serializing_if = "::std::option::Option::is_none")] pub valid_until : :: std :: option :: Option < Shared0 > , } pub enum LineageVariant { Row { # [serde (skip_serializing_if = "::std::option::Option::is_none")] supersedes_record_id : :: std :: option :: Option < BeliefRecordWithLineageSupersedesRecordId > , # [serde (skip_serializing_if = "::std::option::Option::is_none")] valid_from : :: std :: option :: Option < Shared0 > , # [serde (skip_serializing_if = "::std::option::Option::is_none")] valid_until : :: std :: option :: Option < Shared0 > , } } pub struct BeliefRecordWithLineage { valid_from : :: std :: result :: Result < :: std :: option :: Option < super :: Shared0 > , :: std :: string :: String , > , valid_until : :: std :: result :: Result < :: std :: option :: Option < super :: Shared0 > , :: std :: string :: String , > , } impl BeliefRecordWithLineage { pub fn valid_from < T > (mut self , value : T) -> Self where T : :: std :: convert :: TryInto < :: std :: option :: Option < super :: Shared0 > > , T :: Error : :: std :: fmt :: Display , { self . valid_from = value . try_into () . map_err (| e | format ! ("bad {e}")) ; self } pub fn valid_until < T > (mut self , value : T) -> Self where T : :: std :: convert :: TryInto < :: std :: option :: Option < super :: Shared0 > > , T :: Error : :: std :: fmt :: Display , { self . valid_until = value . try_into () . map_err (| e | format ! ("bad {e}")) ; self } }"#;
 
     #[test]
     fn cognition_timestamp_rewrite_is_scoped_and_closed() {
         let schema = serde_json::json!({
             "properties": {
                 "effective_at": { "properties": { "max": {} } },
+                "supersedes_record_id": {},
                 "valid_from": {},
+                "valid_until": {},
             }
         });
         let output = rewrite_cognition_timestamps(COGNITION_WIRE, &schema).expect("rewrites");
-        // One presence decoder on the filter member; every cutoff and lineage
-        // carrier keeps the supplied spelling.
-        assert_eq!(output.matches("crate::presence::deserialize_present_option").count(), 1);
-        assert_eq!(output.matches(COGNITION_TIMESTAMP).count(), 9, "{output}");
+        // Presence decoders on the filter cutoff and every lineage field (main
+        // struct + enum variant); every cutoff and lineage carrier keeps the
+        // supplied spelling.
+        assert_eq!(
+            output
+                .matches("crate::presence::deserialize_present_option")
+                .count(),
+            7,
+            "{output}"
+        );
+        for member in COGNITION_LINEAGE_PRESENCE_MEMBERS {
+            assert!(
+                !output.contains(&format!("{OPTION_ATTR}pub {member} : "))
+                    && !output.contains(&format!("{OPTION_ATTR}{member} : ")),
+                "{member} kept the collapsing option attribute: {output}"
+            );
+        }
+        assert!(
+            output.contains("valid_from : :: std :: result :: Result < :: std :: option :: Option < crate :: timestamp :: CognitionTimestamp >"),
+            "builder field shape changed: {output}"
+        );
+        assert_eq!(output.matches(COGNITION_TIMESTAMP).count(), 11, "{output}");
         assert!(
             !output.contains("Shared0"),
             "normalizing carrier left in place: {output}"
@@ -3734,6 +3790,38 @@ mod tests {
         assert_eq!(
             rewrite_cognition_timestamps(other, &unrelated).expect("no-op"),
             other
+        );
+    }
+
+    #[test]
+    fn lineage_presence_rewrite_is_scoped_and_closed() {
+        let schema = serde_json::json!({
+            "properties": {
+                "supersedes_record_id": {},
+                "valid_from": {},
+                "valid_until": {},
+            }
+        });
+        let output = rewrite_cognition_timestamps(COGNITION_WIRE, &schema).expect("rewrites");
+        // The filter cutoff plus the three lineage fields on the main struct
+        // and the enum variant.
+        assert_eq!(
+            output
+                .matches("crate::presence::deserialize_present_option")
+                .count(),
+            7,
+            "{output}"
+        );
+        // A schema-defined lineage member with no generated optional field is
+        // drift, not a module that simply has no lineage records.
+        let error = rewrite_cognition_timestamps(
+            "pub struct Other { pub field : :: std :: option :: Option < Shared0 > , }",
+            &schema,
+        )
+        .expect_err("must fail closed");
+        assert!(
+            error.contains("supersedes_record_id"),
+            "unexpected error: {error}"
         );
     }
 

@@ -821,8 +821,10 @@ mod tests {
         let timeline_event = make_timeline_event(|event| {
             event.timeline_event_id = "evt_fork".into();
             event.parent_fork_id = Some(
-                spoke_schemas::timeline_event::Shared2::try_from("fork_mainline_a".to_owned())
-                    .expect("valid fork id"),
+                spoke_schemas::timeline_event::TimelineEventParentForkId::try_from(
+                    "fork_mainline_a".to_owned(),
+                )
+                .expect("valid fork id"),
             );
         });
 

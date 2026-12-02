@@ -40,7 +40,16 @@ interface KnowledgeViewEntry {                 // L0
 
 `label` is required on every handle so an L1 outline carries its own navigation text without a further read.
 
-Knowledge list/get responses under the flag return `KnowledgeViewEntry[]` instead of full KnowledgeEntries. `AssembleRequest.knowledge_view` is honoured on `assemble` by optional members on each `AssembleEntry` — `revision?`, `summary?`, `layers?`, `outline?` — present only under the flag and with the same meanings as above; an assemble delivers L0 and L1 only. Without `knowledge_view`, every request and response is byte-identical to today's. L2 is never returned by a list, get or assemble; it is returned only by hydration.
+Knowledge list/get responses under the flag return `KnowledgeViewEntry[]` instead of full KnowledgeEntries. `AssembleRequest.knowledge_view` is honoured on `assemble` by optional members on each `AssembleEntry` — `revision?`, `summary?`, `layers?`, `outline?` — present only under the flag and with the same meanings as above; an assemble delivers L0 and L1 only. A packet is byte-identical to today's only when neither `spoke-knowledge-view` nor `spoke-assemble-exclusion` is negotiated and no view is requested. L2 is never returned by a list, get or assemble; it is returned only by hydration.
+
+**Composition with assemble exclusion.** `2026-12-02-assemble-injected-entry-exclusion.md` adds `revision` to `AssembleEntry` under `spoke-assemble-exclusion`. The two capabilities compose by one rule per member:
+
+| `AssembleEntry` member | Present when |
+|---|---|
+| `revision` | Either `spoke-assemble-exclusion` or `spoke-knowledge-view` is negotiated |
+| `summary`, `layers`, `outline` | Only when the request carries `knowledge_view` and `spoke-knowledge-view` is negotiated |
+
+A host serving both capabilities sets `revision` once and adds the view fields only for a view request; a host serving only exclusion sets `revision` alone. One packet from a host serving both is therefore conformant under both records.
 
 **Section-less entries.** An entry that has no sections and is requested at L1 returns `outline: []`. The request is served, not refused: an empty outline is a fact about the entry, and missing optional data is not an unsupported feature.
 
@@ -88,7 +97,7 @@ No layer is silently dropped, substituted or widened, and there is no flat full-
 - A request with `l2` in a list, get or assemble is schema-valid and refuses with `details.reason = "unsupported_view_layer"` and `details.layer = "l2"`; the response carries no entry and no fallback body.
 - A handle whose entry has become non-disclosable to the caller answers with the generic absence and reads no bytes; a handle to an entry outside the admitted scope answers the same.
 - A request naming a container returns only that node's requested layers and no descendant bodies.
-- An `AssembleRequest` with `knowledge_view: { layers: ["l0", "l1"] }` returns `AssembleEntry` items carrying `revision`, `layers` and `outline`; the same request without `knowledge_view` returns `AssembleEntry` items with none of those members, byte-identical to today's packet.
+- An `AssembleRequest` with `knowledge_view: { layers: ["l0", "l1"] }` returns `AssembleEntry` items carrying `revision`, `layers` and `outline`; the same request without `knowledge_view` on a host with neither `spoke-knowledge-view` nor `spoke-assemble-exclusion` negotiated returns `AssembleEntry` items with none of those members, byte-identical to today's packet. On a host with only `spoke-assemble-exclusion` negotiated, the same non-view request returns items carrying `revision` and no view field.
 - A host without `spoke-knowledge-view` refuses a request carrying `knowledge_view` or `knowledge.hydrate` with `capability_missing` before the handler runs; no schema under `check` references a view member.
 - No schema member named `snapshot_state`, `dirty_overlay`, `base_snapshot_ref` or any cache or token-budget field exists on a view request, response or packet.
 
@@ -96,5 +105,5 @@ No layer is silently dropped, substituted or widened, and there is no flat full-
 
 - Pinned handles and retention interact: a handle outlives the revision it names once that revision is pruned. The caller gets not found and must re-open the outline; providers that promise long-lived handles must retain accordingly.
 - Re-authorizing every handle costs a disclosure check per span. A bulk hydration amortizes it per entry, not per span; providers must not cache a grant across requests.
-- The optional `AssembleEntry` members extend the packet under the flag, so a consumer that assumed an `AssembleEntry` never carries `revision` or `outline` must ignore unknown members when it did not ask for a view; a packet produced without `knowledge_view` is unchanged. `2026-12-02-assemble-injected-entry-exclusion.md` adds `revision` to the same entry under its own capability, and a host serving both sets the member once.
+- The optional `AssembleEntry` members extend the packet when either capability is negotiated, so a consumer that assumed an `AssembleEntry` never carries `revision` or `outline` must ignore unknown members when it negotiated neither capability; a packet produced with neither capability negotiated is unchanged. `2026-12-02-assemble-injected-entry-exclusion.md` adds `revision` to the same entry under its own capability; the composition table above fixes which members appear together, and a host serving both produces one conformant result.
 - The flag name, the `knowledge.hydrate` operation and the `KnowledgeViewEntry` name are proposals; a future record may rename them when implemented, and this record's layer semantics, not its names, are the decision.

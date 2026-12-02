@@ -26,20 +26,28 @@ exclude_injected?: Array<{ entry_id: string; revision: integer }>;
 ```
 
 - **Neutral.** The list states a fact the caller owns — *I hold entry X at revision N* — and nothing about the host. It names no cache, snapshot, prefix, token count or budget.
-- **Exact match.** An entry is excluded from the returned packet's `entries` when, and only when, its `entry_id` is in the list **and** the revision the assembler would have injected equals the listed `revision`.
+- **Exact match, per pair.** Each `(entry_id, revision)` pair is evaluated independently. An entry is excluded from the returned packet's `entries` when, and only when, its `entry_id` appears in a pair **and** the revision the assembler would have injected equals that pair's `revision`.
 - **Stale is not excluded.** If the assembler's candidate for `entry_id` is at any other revision, the entry is injected as if it were not listed: the caller holds an outdated copy and needs the current one. There is no partial match and no "exclude anyway".
+- **Several pairs per entry are allowed.** A caller accumulates pairs across turns, so the same `entry_id` may appear at several revisions. Each pair is compared on its own; a stale pair is a no-op and never affects the outcome of another pair. Two identical pairs are harmless. Only the pair whose `revision` equals the current candidate matters, and there can be at most one such pair per `entry_id`.
 
 **Dispatch rule.** A request whose `exclude_injected` is present and non-empty requires negotiated `spoke-assemble-exclusion`. Without it, Connect refuses with the existing `capability_missing` branch before invoking the handler and without side effects, following the payload-dependent requirement pattern the cognition family already uses (`.agents/specs/cognition/spoke-cognition-consumer-contract.md` §2.1). There is no silent-ignore fallback. An absent or empty list declares no requirement and behaves exactly as today.
 
-**Response member.** When `spoke-assemble-exclusion` is negotiated, every `AssembleEntry` in the returned packet carries `revision: integer` — the revision at which the host injected it. This is what lets a caller build its next exclusion list from the packet it just received instead of guessing. Without the capability negotiated, the `AssembleEntry` shape is unchanged and `revision` is absent.
+**Response member.** When `spoke-assemble-exclusion` is negotiated, every `AssembleEntry` in the returned packet carries `revision: integer` — the revision at which the host injected it. This is what lets a caller build its next exclusion list from the packets it has received instead of guessing. Without the capability negotiated, the `AssembleEntry` shape is unchanged and `revision` is absent.
 
 `AssemblePacket` itself gains no member: no "excluded" echo, no count, no honoured-list. Every returned entry is one the host did not exclude, so an echo would repeat what the packet already shows. A host that returns a stale entry thereby tells the caller it is current.
 
-`2026-12-02-knowledge-view-levels-and-hydration.md` adds the same `revision` member to `AssembleEntry` under its own `spoke-knowledge-view` flag; a host serving both sets the member once, and a consumer reads `revision` whenever either capability is negotiated.
+**Composition with knowledge views.** `2026-12-02-knowledge-view-levels-and-hydration.md` adds the same `revision` member to `AssembleEntry` under `spoke-knowledge-view`, plus view fields. The two capabilities compose by one rule per member:
+
+| `AssembleEntry` member | Present when |
+|---|---|
+| `revision` | Either `spoke-assemble-exclusion` or `spoke-knowledge-view` is negotiated; set once |
+| `summary`, `layers`, `outline` | Only when the request carries `knowledge_view` and `spoke-knowledge-view` is negotiated |
+
+A packet is byte-identical to today's only when neither capability is negotiated and no view is requested. A host serving both capabilities produces one packet that is conformant under both records.
 
 **Scope and authorization unchanged.** The list never widens scope, never names an entry outside `scope`, and grants no visibility. An `entry_id` in the list that the caller may not read, that is outside scope, or that does not exist produces nothing: it is not injected and not reported. Authorization, disclosure and `Scope.cognition` projection run exactly as today; exclusion applies only to which authorized entries become packet `entries`. The returned `revision` is the entry's own stored revision and discloses nothing beyond what a `get` of the same entry would return to the same caller.
 
-**Shape validation.** `entry_id` non-empty, `revision` an integer `>= 0` representable exactly. A repeated `entry_id` with the same `revision` is harmless; a repeated `entry_id` with different revisions is `INVALID_INPUT`, because the caller cannot hold one entry at two revisions.
+**Shape validation.** `entry_id` non-empty, `revision` an integer `>= 0` representable exactly. Nothing else about the list is rejected: repeated `entry_id` values at equal or different revisions are ordinary input.
 
 **What stays product-local.** `snapshot_state`, `dirty_overlay`, `base_snapshot_ref`, KV-cache state and prefixes, token budgeting, and packet caching are host-internal mechanisms. Whether a host uses `exclude_injected` to protect a cache prefix is its own affair and never crosses the wire. No cache vocabulary enters any schema.
 
@@ -47,6 +55,7 @@ exclude_injected?: Array<{ entry_id: string; revision: integer }>;
 
 - **A baseline optional member with a silent-ignore fallback.** Rejected. A caller could never learn whether its list was honoured, so it would have to diff the returned packet against its own holdings on every turn — the work the member exists to remove. The capability flag makes support negotiable and the refusal explicit.
 - **No `revision` on `AssembleEntry`; the caller looks each entry up.** Rejected. It costs one `get` per returned entry to learn the revision, and a lookup after the packet can already observe a newer revision than the one injected, which would make the next exclusion list stale by construction.
+- **One pair per `entry_id`, with a different revision for the same `entry_id` rejected as `INVALID_INPUT`.** Rejected. A caller that accumulates returned revisions across turns legitimately holds several pairs per entry — the previous packet's and the one before it — and forcing it to prune the list would move the bookkeeping back onto the caller. Evaluating each pair independently needs no such rule.
 - **A cache-shaped member (`cached_entries`, `kv_prefix_length`, `snapshot_state`).** Rejected. It asserts host state from a request, ties the wire to one reuse mechanism, and turns `AssembleRequest` into a compute carrier the wire-only boundary forbids.
 - **Exclude by `entry_id` alone.** Rejected. It would suppress an entry the caller holds at a stale revision, so the model would keep reasoning from outdated content with no signal.
 - **Exclude if the listed revision is `>=` the candidate's.** Rejected for the same reason in the other direction: it hides a host-side rollback or a lower current revision.
@@ -56,17 +65,21 @@ exclude_injected?: Array<{ entry_id: string; revision: integer }>;
 
 ## Acceptance criteria
 
-- A host without negotiated `spoke-assemble-exclusion` refuses a request carrying a non-empty `exclude_injected` with `capability_missing` before the handler runs and without side effects; the same request with the member absent or `[]` succeeds as today, and its `AssembleEntry` items carry no `revision`.
+- A host without negotiated `spoke-assemble-exclusion` refuses a request carrying a non-empty `exclude_injected` with `capability_missing` before the handler runs and without side effects; the same request with the member absent or `[]` succeeds as today, and its `AssembleEntry` items carry no `revision` when `spoke-knowledge-view` is not negotiated either.
 - On a host with the flag, a request whose `exclude_injected` names the exact `(entry_id, revision)` of an in-scope authorized entry returns a packet whose `entries` omit it; the same request without the member returns it. A host with the flag that returns an exact pair is non-conformant.
 - With the flag negotiated, every returned `AssembleEntry` carries `revision` equal to the revision the host injected, whether or not the request carried `exclude_injected`; a caller using those values as the next turn's `exclude_injected` observes every unchanged entry excluded.
+- A list containing one `entry_id` at revisions 3 and 4, where the current candidate is at 4, returns no entry for that `entry_id`; with the candidate at 5 it returns the entry at 5; a list containing the same pair twice behaves exactly as the list containing it once.
+- A list carrying revisions from three consecutive prior packets excludes every entry whose current revision is among them and returns every entry that has moved past all of them, each with its current `revision`.
 - A pair whose `revision` is one below or one above the candidate's returns the entry at the candidate's revision, and the returned `revision` is that candidate's.
 - `AssemblePacket` schema and `assemble-response.schema.json` are unchanged; the response carries no exclusion echo; the only `AssembleEntry` change is the capability-gated optional `revision`.
+- A packet from a host with both `spoke-assemble-exclusion` and `spoke-knowledge-view` negotiated carries `revision` once on every entry and `summary`/`layers`/`outline` only when `knowledge_view` was requested; a packet from a host with neither negotiated carries none of these members and is byte-identical to today's.
 - A listed `entry_id` that is private to another viewer, outside scope or absent yields no entry and no error, and the `Scope.cognition` projection is identical to the request without the member.
-- A list with one `entry_id` at two revisions returns `INVALID_INPUT`; a negative or non-integer `revision` returns `INVALID_INPUT`.
+- A negative or non-integer `revision` returns `INVALID_INPUT`; a repeated `entry_id` at any revisions does not.
 - No schema member named `cache`, `cached`, `kv_*`, `snapshot_state`, `dirty_overlay` or `base_snapshot_ref` exists on any assemble request or packet.
 
 ## Risks
 
-- A caller that reports the wrong revision for what it holds silently gets a duplicate injection or, if it reports the current revision while holding older bytes, keeps stale content. The returned `revision` removes the guessing but not the caller's duty to track what it actually holds.
+- A caller that reports a revision it does not actually hold silently keeps an entry out of the packet. The returned `revision` removes the guessing but not the caller's duty to track what it holds; an accumulated list makes a wrong exclusion more likely, not less, so a caller should prune pairs for content it has dropped.
+- An accumulated list grows with every turn until the caller prunes it. The host evaluates each pair independently and never depends on list length for correctness, but the request carries the bytes.
 - Excluding an entry from `entries` does not remove it from the cognition projection or from `modules.placement`, so a caller that excludes an entry may still receive its current cognition. That is intended — the projection is a current view — but it means exclusion is not a byte-for-byte saving.
-- The flag name is provisional; a future record may rename it when implemented. The decision is the capability gate, the exact-match rule and the returned `revision`, not the name.
+- The flag name is provisional; a future record may rename it when implemented. The decision is the capability gate, the per-pair exact-match rule and the returned `revision`, not the name.

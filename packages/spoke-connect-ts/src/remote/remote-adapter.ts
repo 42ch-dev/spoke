@@ -176,11 +176,8 @@ import {
   isValidAdoptSuccessPayload,
   isValidRevisionSnapshot,
   isValidSuccessPayload,
+  type HistorySuccessContext,
 } from "./payload.js";
-import {
-  isValidHistoryDiffSuccess,
-  isValidHistoryListSuccess,
-} from "./serve_ports.js";
 import type { EnvelopeBytes, Transport } from "./transport.js";
 
 const DEFAULT_INVOKE_TIMEOUT_MS = 5000;
@@ -1061,26 +1058,15 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
     if (cursor !== undefined) {
       request.cursor = cursor;
     }
-    const result = await this.#invokeMapped<Record<string, unknown>>(
+    return this.#invokeMapped<HistoryRevisionList>(
       HISTORY_OPS.listHistoryRevisions,
       request,
-    );
-    if (!result.ok) {
-      return result;
-    }
-    if (
-      !isValidHistoryListSuccess(
-        result.value,
-        { scope, entityKind, entityId, limit },
+      {
+        kind: "list",
+        binding: { scope, entityKind, entityId, limit },
         limit,
-      )
-    ) {
-      return internalError(
-        "transport",
-        "history.revisions.list response does not match the request selectors",
-      );
-    }
-    return spokeOk(result.value as unknown as HistoryRevisionList);
+      },
+    );
   }
 
   async diffHistoryRevisions(
@@ -1098,20 +1084,11 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
       to_revision: toRevision,
       scope,
     };
-    const result = await this.#invokeMapped<Record<string, unknown>>(
+    return this.#invokeMapped<HistoryRevisionDiff>(
       HISTORY_OPS.diffHistoryRevisions,
       request,
+      { kind: "diff", fromRevision, toRevision },
     );
-    if (!result.ok) {
-      return result;
-    }
-    if (!isValidHistoryDiffSuccess(result.value, fromRevision, toRevision)) {
-      return internalError(
-        "transport",
-        "history.revisions.diff response does not match the request selectors",
-      );
-    }
-    return spokeOk(result.value as unknown as HistoryRevisionDiff);
   }
 
   async adoptKnowledgeEntry(
@@ -1611,6 +1588,7 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
   async #invokeMapped<T>(
     op: string,
     payload: Record<string, unknown>,
+    historyContext?: HistorySuccessContext,
   ): Promise<SpokeResult<T>> {
     try {
       const response = await this.#invokeOp(op, payload);
@@ -1644,7 +1622,7 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
       // Success-payload shape gate (Rust parity, contract §8.2): a malformed
       // payload must reject with `INTERNAL_ERROR` `details.kind = "transport"`
       // instead of surfacing `spokeOk(garbage)`.
-      if (!isValidSuccessPayload(op, response.payload)) {
+      if (!isValidSuccessPayload(op, response.payload, historyContext)) {
         return internalError(
           "transport",
           `response payload decode failed: payload does not match the ${op} success shape`,

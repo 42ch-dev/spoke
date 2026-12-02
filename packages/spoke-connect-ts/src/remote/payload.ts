@@ -15,7 +15,12 @@
  * schema package's job and is intentionally not duplicated here.
  */
 
-import { isRevisionInteger, isStrictTimestamp } from "@42ch/spoke-operations";
+import {
+  decodeHistoryCursor,
+  isRevisionInteger,
+  isStrictTimestamp,
+  type HistoryCursorBinding,
+} from "@42ch/spoke-operations";
 
 type FieldKind =
   | "string"
@@ -921,7 +926,206 @@ function isValidRelationDeep(entity: Record<string, unknown>): boolean {
   );
 }
 
-function isValidHistorySuccessPayload(op: string, value: unknown): boolean {
+/** Request context a caller must supply to validate a list/diff success. */
+export type HistorySuccessContext =
+  | {
+      readonly kind: "list";
+      readonly binding: HistoryCursorBinding;
+      readonly limit: number;
+    }
+  | {
+      readonly kind: "diff";
+      readonly fromRevision: number;
+      readonly toRevision: number;
+    };
+
+/** Largest integral magnitude allowed inside a patch `value` (`2^53 - 1`). */
+const PATCH_VALUE_EXACT_BOUND = 2 ** 53 - 1;
+
+/**
+ * Stack-safe exact-number walk over one patch `value`: rejects non-finite
+ * numbers and integers outside `[-(2^53 - 1), 2^53 - 1]` at any depth.
+ * Iterative so deeply nested provider JSON cannot exhaust the call stack.
+ */
+function isValidPatchValue(root: unknown): boolean {
+  const stack: unknown[] = [root];
+  while (stack.length > 0) {
+    const value = stack.pop();
+    if (typeof value === "number") {
+      if (!Number.isFinite(value)) {
+        return false;
+      }
+      if (
+        Number.isInteger(value) &&
+        Math.abs(value) > PATCH_VALUE_EXACT_BOUND
+      ) {
+        return false;
+      }
+      continue;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        stack.push(item);
+      }
+      continue;
+    }
+    if (isRecord(value)) {
+      for (const item of Object.values(value)) {
+        stack.push(item);
+      }
+    }
+  }
+  return true;
+}
+
+/** RFC 6901 pointer: the empty root pointer or `/`-prefixed segments whose
+ * only escape is `~0` / `~1`. */
+const JSON_POINTER_PATTERN = /^(?:\/(?:[^~]|~[01])*)*$/;
+
+/**
+ * Whether a provider's `history.revisions.list` success value is the exact
+ * page the request binds: ascending revision integers at or above
+ * `floor_revision`, at most `limit` entries, `created_at` within the schema
+ * string cap, and a present `next_cursor` that decodes against `binding`
+ * and names the last returned revision (spoke-history contract §Connect
+ * operations). Absence of `next_cursor` on a non-final page is a provider
+ * truthfulness obligation, not checked.
+ */
+export function isValidHistoryListSuccess(
+  value: unknown,
+  binding: HistoryCursorBinding,
+  limit: number,
+): boolean {
+  if (!isRecord(value)) {
+    return false;
+  }
+  for (const key of Object.keys(value)) {
+    if (
+      key !== "revisions" &&
+      key !== "floor_revision" &&
+      key !== "next_cursor"
+    ) {
+      return false;
+    }
+  }
+  const revisions = value.revisions;
+  const floorRevision = value.floor_revision;
+  if (!Array.isArray(revisions) || revisions.length > limit) {
+    return false;
+  }
+  if (!isRevisionInteger(floorRevision)) {
+    return false;
+  }
+  let previous = -1;
+  for (const entry of revisions) {
+    if (!isRecord(entry)) {
+      return false;
+    }
+    for (const key of Object.keys(entry)) {
+      if (key !== "revision" && key !== "created_at") {
+        return false;
+      }
+    }
+    const revision = entry.revision;
+    if (
+      !isRevisionInteger(revision) ||
+      revision < floorRevision ||
+      revision <= previous
+    ) {
+      return false;
+    }
+    if (
+      entry.created_at !== undefined &&
+      (typeof entry.created_at !== "string" ||
+        [...entry.created_at].length > 64)
+    ) {
+      return false;
+    }
+    previous = revision;
+  }
+  if (value.next_cursor !== undefined) {
+    if (typeof value.next_cursor !== "string" || revisions.length === 0) {
+      return false;
+    }
+    const decoded = decodeHistoryCursor(value.next_cursor, binding);
+    if (!decoded.ok || decoded.value !== previous) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Whether a provider's `history.revisions.diff` success value answers the
+ * request: both endpoint revisions echo the request, an equal-endpoint diff
+ * carries no operations, operations use the closed `add`/`remove`/`replace`
+ * vocabulary with absolute RFC 6901 paths (the empty root pointer allowed),
+ * `value` is present iff `op !== "remove"`, and every number inside a patch
+ * value is finite and within the exact range (spoke-history contract
+ * §Connect operations).
+ */
+export function isValidHistoryDiffSuccess(
+  value: unknown,
+  fromRevision: number,
+  toRevision: number,
+): boolean {
+  if (!isRecord(value)) {
+    return false;
+  }
+  for (const key of Object.keys(value)) {
+    if (
+      key !== "from_revision" &&
+      key !== "to_revision" &&
+      key !== "operations"
+    ) {
+      return false;
+    }
+  }
+  if (
+    value.from_revision !== fromRevision ||
+    value.to_revision !== toRevision ||
+    !Array.isArray(value.operations)
+  ) {
+    return false;
+  }
+  if (fromRevision === toRevision && value.operations.length > 0) {
+    return false;
+  }
+  for (const operation of value.operations) {
+    if (!isRecord(operation)) {
+      return false;
+    }
+    for (const key of Object.keys(operation)) {
+      if (key !== "op" && key !== "path" && key !== "value") {
+        return false;
+      }
+    }
+    const op = operation.op;
+    if (op !== "add" && op !== "remove" && op !== "replace") {
+      return false;
+    }
+    if (
+      typeof operation.path !== "string" ||
+      !JSON_POINTER_PATTERN.test(operation.path)
+    ) {
+      return false;
+    }
+    const hasValue = operation.value !== undefined;
+    if (op === "remove" ? hasValue : !hasValue) {
+      return false;
+    }
+    if (hasValue && !isValidPatchValue(operation.value)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isValidHistorySuccessPayload(
+  op: string,
+  value: unknown,
+  context: HistorySuccessContext | undefined,
+): boolean {
   if (op === "history.revisions.get") {
     return (
       isRecord(value) &&
@@ -938,41 +1142,15 @@ function isValidHistorySuccessPayload(op: string, value: unknown): boolean {
         isRevisionInteger(value.floor_revision))
     );
   }
-  // list/diff: the cursor binding and request revisions live at the call
-  // site, so this gate keeps the context-free shape only; the serving face
-  // and RemoteAdapter apply the full validators (`serve_ports`).
   if (op === "history.revisions.list") {
     return (
-      isRecord(value) &&
-      Array.isArray(value.revisions) &&
-      value.revisions.every(
-        (entry) =>
-          isRecord(entry) &&
-          isRevisionInteger(entry.revision) &&
-          (entry.created_at === undefined ||
-            typeof entry.created_at === "string") &&
-          Object.keys(entry).every(
-            (key) => key === "revision" || key === "created_at",
-          ),
-      ) &&
-      isRevisionInteger(value.floor_revision) &&
-      (value.next_cursor === undefined ||
-        typeof value.next_cursor === "string")
+      context?.kind === "list" &&
+      isValidHistoryListSuccess(value, context.binding, context.limit)
     );
   }
   return (
-    isRecord(value) &&
-    isRevisionInteger(value.from_revision) &&
-    isRevisionInteger(value.to_revision) &&
-    Array.isArray(value.operations) &&
-    value.operations.every(
-      (operation) =>
-        isRecord(operation) &&
-        (operation.op === "add" ||
-          operation.op === "remove" ||
-          operation.op === "replace") &&
-        typeof operation.path === "string",
-    )
+    context?.kind === "diff" &&
+    isValidHistoryDiffSuccess(value, context.fromRevision, context.toRevision)
   );
 }
 
@@ -1070,14 +1248,18 @@ export function isValidAdoptSuccessPayload(value: unknown): boolean {
   );
 }
 
-export function isValidSuccessPayload(op: string, value: unknown): boolean {
+export function isValidSuccessPayload(
+  op: string,
+  value: unknown,
+  historyContext?: HistorySuccessContext,
+): boolean {
   if (
     op === "history.revisions.get" ||
     op === "history.revisions.prune" ||
     op === "history.revisions.list" ||
     op === "history.revisions.diff"
   ) {
-    return isValidHistorySuccessPayload(op, value);
+    return isValidHistorySuccessPayload(op, value, historyContext);
   }
   const shape = SUCCESS_SHAPES[op];
   if (shape === undefined) {

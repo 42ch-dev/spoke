@@ -956,8 +956,55 @@ describe("signed member domain (Rust core/jcs.rs parity)", () => {
         }),
       ),
     ).rejects.toMatchObject({ kind: "envelope_auth_invalid" });
-    // Patch values are not revision-typed: the generic exact-number bound
-    // still refuses an unrepresentable integer there.
+  });
+
+  it("signs a HISTORY_TRUNCATED floor_revision at the endpoint", async () => {
+    const refusal = {
+      code: "HISTORY_TRUNCATED",
+      message: "revision below the retained floor",
+      details: { floor_revision: ENDPOINT },
+      extensions: {},
+    };
+    const transport = await authenticateInvokeResponse(
+      EMITTER_SEED,
+      {
+        session_id: SESSION_ID,
+        sequence: 0,
+        request_id: "req-0001",
+        error: refusal,
+      },
+      {},
+      "history.revisions.list",
+    );
+    await expect(
+      verifyInvokeResponseAuth(
+        EMITTER_PUBKEY,
+        transport,
+        SESSION_ID,
+        "history.revisions.list",
+      ),
+    ).resolves.toBeUndefined();
+    const served = await authenticateInvokeResponse(
+      EMITTER_SEED,
+      {
+        session_id: SESSION_ID,
+        sequence: 0,
+        request_id: "req-0001",
+        payload: { error: refusal },
+      },
+      {},
+      "history.revisions.diff",
+    );
+    await expect(
+      verifyInvokeResponseAuth(
+        EMITTER_PUBKEY,
+        served,
+        SESSION_ID,
+        "history.revisions.diff",
+      ),
+    ).resolves.toBeUndefined();
+    // The endpoint floor is revision-typed only on that refusal and only for
+    // a history read; other codes and ops keep the generic bound.
     await expect(
       authenticateInvokeResponse(
         EMITTER_SEED,
@@ -965,14 +1012,28 @@ describe("signed member domain (Rust core/jcs.rs parity)", () => {
           session_id: SESSION_ID,
           sequence: 0,
           request_id: "req-0001",
-          payload: {
-            from_revision: 1,
-            to_revision: 2,
-            operations: [{ op: "add", path: "/a", value: ENDPOINT + 2 }],
+          error: {
+            code: "INVALID_INPUT",
+            message: "bad input",
+            details: { floor_revision: ENDPOINT },
+            extensions: {},
           },
         },
         {},
-        "history.revisions.diff",
+        "history.revisions.list",
+      ),
+    ).rejects.toMatchObject({ kind: "envelope_auth_invalid" });
+    await expect(
+      authenticateInvokeResponse(
+        EMITTER_SEED,
+        {
+          session_id: SESSION_ID,
+          sequence: 0,
+          request_id: "req-0001",
+          error: refusal,
+        },
+        {},
+        "check",
       ),
     ).rejects.toMatchObject({ kind: "envelope_auth_invalid" });
   });

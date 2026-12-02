@@ -29,6 +29,8 @@ import {
 import {
   isRevisionInteger,
   isValidExtensionMap,
+  isValidHistoryDiffSuccess,
+  isValidHistoryListSuccess,
   isValidKnowledgeEntryDeep,
   isValidRevisionSnapshot,
   isWellFormedAdoptionAnchor,
@@ -658,7 +660,10 @@ export class HistoryPortService implements RemoteHistoryService {
       if (call.cursor !== undefined) {
         const decoded = decodeHistoryCursor(call.cursor, binding);
         if (!decoded.ok) {
-          return decoded;
+          return spokeReject(decoded.code, decoded.message, {
+            ...decoded.details,
+            op,
+          });
         }
       }
       const result = await this.#port.listHistoryRevisions(
@@ -827,146 +832,10 @@ function validServedPruneResult(value: unknown): SpokeResult<unknown> {
   });
 }
 
-/** Largest exact integer inside a patch `value` (`2^53 - 1`). */
-const DIFF_EXACT_INTEGER_BOUND = 2 ** 53 - 1;
-
-function integersWithinExactRange(value: unknown): boolean {
-  if (typeof value === "number") {
-    return (
-      !Number.isInteger(value) || Math.abs(value) <= DIFF_EXACT_INTEGER_BOUND
-    );
-  }
-  if (Array.isArray(value)) {
-    return value.every(integersWithinExactRange);
-  }
-  if (isJsonObject(value)) {
-    return Object.values(value).every(integersWithinExactRange);
-  }
-  return true;
-}
-
-/**
- * Whether a provider's `history.revisions.list` success value is the exact
- * page the request binds: ascending revision integers at or above
- * `floor_revision`, at most `limit` entries, and a present `next_cursor`
- * that decodes against `binding` and names the last returned revision
- * (spoke-history contract §Connect operations). Absence of `next_cursor`
- * on a non-final page is a provider truthfulness obligation, not checked.
- */
-export function isValidHistoryListSuccess(
-  value: unknown,
-  binding: HistoryCursorBinding,
-  limit: number,
-): boolean {
-  if (!isJsonObject(value)) {
-    return false;
-  }
-  for (const key of Object.keys(value)) {
-    if (key !== "revisions" && key !== "floor_revision" && key !== "next_cursor") {
-      return false;
-    }
-  }
-  const revisions = value.revisions;
-  const floorRevision = value.floor_revision;
-  if (!Array.isArray(revisions) || revisions.length > limit) {
-    return false;
-  }
-  if (!isRevisionInteger(floorRevision)) {
-    return false;
-  }
-  let previous = -1;
-  for (const entry of revisions) {
-    if (!isJsonObject(entry)) {
-      return false;
-    }
-    for (const key of Object.keys(entry)) {
-      if (key !== "revision" && key !== "created_at") {
-        return false;
-      }
-    }
-    const revision = entry.revision;
-    if (
-      !isRevisionInteger(revision) ||
-      revision < floorRevision ||
-      revision <= previous
-    ) {
-      return false;
-    }
-    if (entry.created_at !== undefined && typeof entry.created_at !== "string") {
-      return false;
-    }
-    previous = revision;
-  }
-  if (value.next_cursor !== undefined) {
-    if (typeof value.next_cursor !== "string" || revisions.length === 0) {
-      return false;
-    }
-    const decoded = decodeHistoryCursor(value.next_cursor, binding);
-    if (!decoded.ok || decoded.value !== previous) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/**
- * Whether a provider's `history.revisions.diff` success value answers the
- * request: both endpoint revisions echo the request, operations use the
- * closed `add`/`remove`/`replace` vocabulary with string paths, `value` is
- * present iff `op !== "remove"`, and every integer inside a patch value
- * stays within the exact range (spoke-history contract §Connect
- * operations).
- */
-export function isValidHistoryDiffSuccess(
-  value: unknown,
-  fromRevision: number,
-  toRevision: number,
-): boolean {
-  if (!isJsonObject(value)) {
-    return false;
-  }
-  for (const key of Object.keys(value)) {
-    if (
-      key !== "from_revision" &&
-      key !== "to_revision" &&
-      key !== "operations"
-    ) {
-      return false;
-    }
-  }
-  if (
-    value.from_revision !== fromRevision ||
-    value.to_revision !== toRevision ||
-    !Array.isArray(value.operations)
-  ) {
-    return false;
-  }
-  for (const operation of value.operations) {
-    if (!isJsonObject(operation)) {
-      return false;
-    }
-    for (const key of Object.keys(operation)) {
-      if (key !== "op" && key !== "path" && key !== "value") {
-        return false;
-      }
-    }
-    const op = operation.op;
-    if (op !== "add" && op !== "remove" && op !== "replace") {
-      return false;
-    }
-    if (typeof operation.path !== "string") {
-      return false;
-    }
-    const hasValue = operation.value !== undefined;
-    if (op === "remove" ? hasValue : !hasValue) {
-      return false;
-    }
-    if (hasValue && !integersWithinExactRange(operation.value)) {
-      return false;
-    }
-  }
-  return true;
-}
+export {
+  isValidHistoryDiffSuccess,
+  isValidHistoryListSuccess,
+} from "./payload.js";
 
 /**
  * Admission context: maps the authenticated connect peer to the

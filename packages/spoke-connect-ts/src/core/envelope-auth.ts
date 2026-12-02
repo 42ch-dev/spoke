@@ -335,6 +335,29 @@ const ADOPTION_SERVED_CONFLICT_PATH: RevisionPath = [
   "details",
   "adopted_revision",
 ];
+const HISTORY_TRUNCATED_CODE = "HISTORY_TRUNCATED";
+const HISTORY_TRUNCATED_ERROR_PATH: RevisionPath = [
+  "error",
+  "details",
+  "floor_revision",
+];
+const HISTORY_TRUNCATED_SERVED_PATH: RevisionPath = [
+  "payload",
+  "error",
+  "details",
+  "floor_revision",
+];
+const HISTORY_REVISION_READ_OPS: Readonly<Record<string, true>> = {
+  "history.revisions.get": true,
+  "history.revisions.list": true,
+  "history.revisions.diff": true,
+};
+
+function codeOf(value: unknown): unknown {
+  return typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>).code
+    : undefined;
+}
 
 function adoptionConflictPaths(
   signedObject: Record<string, unknown>,
@@ -343,10 +366,6 @@ function adoptionConflictPaths(
   if (op !== "knowledge.adopt") {
     return NO_REVISION_PATHS;
   }
-  const codeOf = (value: unknown): unknown =>
-    typeof value === "object" && value !== null
-      ? (value as Record<string, unknown>).code
-      : undefined;
   const paths: RevisionPath[] = [];
   if (codeOf(signedObject.error) === ADOPTION_CONFLICT_CODE) {
     paths.push(ADOPTION_TRANSPORT_CONFLICT_PATH);
@@ -358,6 +377,34 @@ function adoptionConflictPaths(
     codeOf((payload as Record<string, unknown>).error) === ADOPTION_CONFLICT_CODE
   ) {
     paths.push(ADOPTION_SERVED_CONFLICT_PATH);
+  }
+  return paths;
+}
+
+/**
+ * `HISTORY_TRUNCATED` carries the retained floor in `details.floor_revision`
+ * — a revision-typed number, so the endpoint `2^53` is legal there while it
+ * stays out of the generic number domain. Only the three history reads may
+ * own that refusal; any other op or code keeps the generic bound.
+ */
+function historyTruncationPaths(
+  signedObject: Record<string, unknown>,
+  op: string | undefined,
+): readonly RevisionPath[] {
+  if (op === undefined || HISTORY_REVISION_READ_OPS[op] !== true) {
+    return NO_REVISION_PATHS;
+  }
+  const paths: RevisionPath[] = [];
+  if (codeOf(signedObject.error) === HISTORY_TRUNCATED_CODE) {
+    paths.push(HISTORY_TRUNCATED_ERROR_PATH);
+  }
+  const payload = signedObject.payload;
+  if (
+    typeof payload === "object" &&
+    payload !== null &&
+    codeOf((payload as Record<string, unknown>).error) === HISTORY_TRUNCATED_CODE
+  ) {
+    paths.push(HISTORY_TRUNCATED_SERVED_PATH);
   }
   return paths;
 }
@@ -389,7 +436,10 @@ function revisionPaths(
       "result",
       ...path.slice(1),
     ]);
-    const exceptions = adoptionConflictPaths(signedObject, op);
+    const exceptions = [
+      ...adoptionConflictPaths(signedObject, op),
+      ...historyTruncationPaths(signedObject, op),
+    ];
     return [...paths, ...served, ...exceptions];
   }
   return [];

@@ -5,7 +5,8 @@
 
 use crate::result::{spoke_ok, spoke_reject, SpokeRejectCode, SpokeResult};
 use serde::{Deserialize, Serialize};
-use spoke_schemas::RevisionSnapshot;
+use serde_json::Value;
+use spoke_schemas::{RevisionSnapshot, Scope};
 
 /// `history.revisions.prune` success value (spoke-history contract
 /// §Checkpoints, pruning, and `floor_revision`): a plain object — the
@@ -55,6 +56,277 @@ pub fn revision_snapshots_equal_canonical(
         }
     };
     spoke_ok(left == right)
+}
+
+/// One listed revision: its number and the stored entity's `created_at`, if any.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryRevisionEntry {
+    pub revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+}
+
+/// `history.revisions.list` success value (spoke-history ADR §Proposal).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryRevisionList {
+    pub revisions: Vec<HistoryRevisionEntry>,
+    pub floor_revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+/// JSON Patch operation kind; the generator never emits `move`, `copy` or `test`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JsonPatchOp {
+    Add,
+    Remove,
+    Replace,
+}
+
+/// One JSON Patch operation. `value` is `Some` iff `op` is not `remove`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JsonPatchOperation {
+    pub op: JsonPatchOp,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<Value>,
+}
+
+/// `history.revisions.diff` success value (spoke-history ADR §Proposal).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HistoryRevisionDiff {
+    pub from_revision: u64,
+    pub to_revision: u64,
+    pub operations: Vec<JsonPatchOperation>,
+}
+
+/// `limit` used when a list request omits it.
+pub const HISTORY_LIST_DEFAULT_LIMIT: u64 = 100;
+/// Largest accepted list `limit`; a larger value refuses, never clamps.
+pub const HISTORY_LIST_MAX_LIMIT: u64 = 1000;
+
+/// Cursor schema version carried as the `v` member.
+pub const HISTORY_CURSOR_VERSION: u64 = 1;
+/// Maximum cursor length in UTF-8 bytes, `h1.` prefix included.
+pub const HISTORY_CURSOR_MAX_BYTES: usize = 4096;
+
+const HISTORY_CURSOR_PREFIX: &str = "h1.";
+const HISTORY_CURSOR_KEYS: [&str; 6] =
+    ["after", "entity_id", "entity_kind", "limit", "scope", "v"];
+/// Largest revision both stacks represent exactly (`2^53`).
+const MAX_REVISION: u64 = 1 << 53;
+
+/// The selectors and page size a cursor is bound to.
+#[derive(Debug, Clone)]
+pub struct HistoryCursorBinding {
+    pub scope: Scope,
+    pub entity_kind: String,
+    pub entity_id: String,
+    pub limit: u64,
+}
+
+fn invalid_input<T>(message: impl Into<String>) -> SpokeResult<T> {
+    spoke_reject(SpokeRejectCode::InvalidInput, message, None)
+}
+
+/// Encode a list cursor: `h1.` plus the RFC 8785 canonical JSON of the
+/// binding and the last returned revision. Refuses `INVALID_INPUT` when the
+/// result exceeds [`HISTORY_CURSOR_MAX_BYTES`] UTF-8 bytes.
+pub fn encode_history_cursor(
+    binding: &HistoryCursorBinding,
+    after: u64,
+) -> SpokeResult<String> {
+    if after > MAX_REVISION || binding.limit > MAX_REVISION {
+        return invalid_input("cursor position must be a revision integer");
+    }
+    let payload = serde_json::json!({
+        "after": after,
+        "entity_id": binding.entity_id,
+        "entity_kind": binding.entity_kind,
+        "limit": binding.limit,
+        "scope": &binding.scope,
+        "v": HISTORY_CURSOR_VERSION,
+    });
+    let body = match serde_jcs::to_string(&payload) {
+        Ok(body) => body,
+        Err(error) => {
+            return invalid_input(format!(
+                "cursor is not canonicalizable (RFC 8785): {error}"
+            ));
+        }
+    };
+    let cursor = format!("{HISTORY_CURSOR_PREFIX}{body}");
+    if cursor.len() > HISTORY_CURSOR_MAX_BYTES {
+        return invalid_input(format!(
+            "cursor exceeds {HISTORY_CURSOR_MAX_BYTES} UTF-8 bytes"
+        ));
+    }
+    spoke_ok(cursor)
+}
+
+/// Decode a list cursor, refusing `INVALID_INPUT` unless it is the exact
+/// canonical encoding of this binding and a revision position.
+pub fn decode_history_cursor(
+    cursor: &str,
+    binding: &HistoryCursorBinding,
+) -> SpokeResult<u64> {
+    let Some(body) = cursor.strip_prefix(HISTORY_CURSOR_PREFIX) else {
+        return invalid_input("cursor prefix is not h1.");
+    };
+    if cursor.len() > HISTORY_CURSOR_MAX_BYTES {
+        return invalid_input(format!(
+            "cursor exceeds {HISTORY_CURSOR_MAX_BYTES} UTF-8 bytes"
+        ));
+    }
+    let parsed: Value = match serde_json::from_str(body) {
+        Ok(parsed) => parsed,
+        Err(_) => return invalid_input("cursor body is not JSON"),
+    };
+    let Some(object) = parsed.as_object() else {
+        return invalid_input("cursor body is not an object");
+    };
+    if object.len() != HISTORY_CURSOR_KEYS.len()
+        || HISTORY_CURSOR_KEYS
+            .iter()
+            .any(|key| !object.contains_key(*key))
+    {
+        return invalid_input("cursor carries an unexpected member");
+    }
+    match serde_jcs::to_string(&parsed) {
+        Ok(canonical) if canonical == body => {}
+        Ok(_) => return invalid_input("cursor body is not canonical (RFC 8785)"),
+        Err(error) => {
+            return invalid_input(format!(
+                "cursor is not canonicalizable (RFC 8785): {error}"
+            ));
+        }
+    }
+    if object.get("v").and_then(Value::as_u64) != Some(HISTORY_CURSOR_VERSION) {
+        return invalid_input("cursor version is not 1");
+    }
+    let (Some(after), Some(limit)) = (
+        object.get("after").and_then(Value::as_u64),
+        object.get("limit").and_then(Value::as_u64),
+    ) else {
+        return invalid_input("cursor position must be a revision integer");
+    };
+    if after > MAX_REVISION || limit > MAX_REVISION {
+        return invalid_input("cursor position must be a revision integer");
+    }
+    if object.get("entity_kind").and_then(Value::as_str)
+        != Some(binding.entity_kind.as_str())
+        || object.get("entity_id").and_then(Value::as_str)
+            != Some(binding.entity_id.as_str())
+        || limit != binding.limit
+    {
+        return invalid_input("cursor is bound to another selector or limit");
+    }
+    let scope_matches = match (object.get("scope"), serde_jcs::to_vec(&binding.scope)) {
+        (Some(scope), Ok(bound)) => serde_jcs::to_vec(scope)
+            .map(|bytes| bytes == bound)
+            .unwrap_or(false),
+        _ => false,
+    };
+    if !scope_matches {
+        return invalid_input("cursor is bound to another scope");
+    }
+    spoke_ok(after)
+}
+
+fn diff_at(
+    path: &str,
+    from: &Value,
+    to: &Value,
+    operations: &mut Vec<JsonPatchOperation>,
+) {
+    match (from, to) {
+        (Value::Object(left), Value::Object(right)) => {
+            let mut keys: Vec<&String> = left.keys().chain(right.keys()).collect();
+            // RFC 8785 sorts keys by UTF-16 code units, not UTF-8 bytes.
+            keys.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+            keys.dedup_by(|next, prior| next.as_str() == prior.as_str());
+            for key in keys {
+                let child = format!(
+                    "{path}/{}",
+                    key.replace('~', "~0").replace('/', "~1")
+                );
+                match (left.get(key), right.get(key)) {
+                    (Some(_), None) => operations.push(JsonPatchOperation {
+                        op: JsonPatchOp::Remove,
+                        path: child,
+                        value: None,
+                    }),
+                    (None, Some(value)) => operations.push(JsonPatchOperation {
+                        op: JsonPatchOp::Add,
+                        path: child,
+                        value: Some(value.clone()),
+                    }),
+                    (Some(left_value), Some(right_value)) => {
+                        diff_at(&child, left_value, right_value, operations);
+                    }
+                    (None, None) => {}
+                }
+            }
+        }
+        (Value::Array(left), Value::Array(right)) => {
+            let common = left.len().min(right.len());
+            for index in 0..common {
+                diff_at(
+                    &format!("{path}/{index}"),
+                    &left[index],
+                    &right[index],
+                    operations,
+                );
+            }
+            // Descending removals then ascending additions keep every index valid.
+            for index in (right.len()..left.len()).rev() {
+                operations.push(JsonPatchOperation {
+                    op: JsonPatchOp::Remove,
+                    path: format!("{path}/{index}"),
+                    value: None,
+                });
+            }
+            for index in left.len()..right.len() {
+                operations.push(JsonPatchOperation {
+                    op: JsonPatchOp::Add,
+                    path: format!("{path}/{index}"),
+                    value: Some(right[index].clone()),
+                });
+            }
+        }
+        (Value::Null, Value::Null)
+        | (Value::Bool(_), Value::Bool(_))
+        | (Value::Number(_), Value::Number(_))
+        | (Value::String(_), Value::String(_)) => {
+            let equal = matches!(
+                (serde_jcs::to_vec(from), serde_jcs::to_vec(to)),
+                (Ok(left), Ok(right)) if left == right
+            );
+            if !equal {
+                operations.push(JsonPatchOperation {
+                    op: JsonPatchOp::Replace,
+                    path: path.to_owned(),
+                    value: Some(to.clone()),
+                });
+            }
+        }
+        _ => operations.push(JsonPatchOperation {
+            op: JsonPatchOp::Replace,
+            path: path.to_owned(),
+            value: Some(to.clone()),
+        }),
+    }
+}
+
+/// Total, deterministic JSON Patch generator over two decoded JSON values
+/// (spoke-history ADR §Diff). Emits only `add`, `remove` and `replace`, with
+/// absolute RFC 6901 paths; scalars compare by canonical bytes and object
+/// keys visit in RFC 8785 UTF-16 order.
+pub fn diff_json_values(from: &Value, to: &Value) -> Vec<JsonPatchOperation> {
+    let mut operations = Vec::new();
+    diff_at("", from, to, &mut operations);
+    operations
 }
 
 #[cfg(test)]
@@ -141,5 +413,130 @@ mod tests {
         })
         .expect("serialize");
         assert_eq!(value, serde_json::json!({"deleted": 0, "floor_revision": null}));
+    }
+
+    fn fixture(name: &str) -> Value {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/history-conformance")
+            .join(name);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("fixture {name} reads: {error}"));
+        serde_json::from_str(&text)
+            .unwrap_or_else(|error| panic!("fixture {name} parses: {error}"))
+    }
+
+    fn cursor_binding(value: &Value) -> HistoryCursorBinding {
+        HistoryCursorBinding {
+            scope: serde_json::from_value(value["scope"].clone()).expect("scope"),
+            entity_kind: value["entity_kind"]
+                .as_str()
+                .expect("entity_kind")
+                .to_owned(),
+            entity_id: value["entity_id"].as_str().expect("entity_id").to_owned(),
+            limit: value["limit"].as_u64().expect("limit"),
+        }
+    }
+
+    #[test]
+    fn cursor_vectors_match_shared_fixture() {
+        let fixture = fixture("revision-list.json");
+        for vector in fixture["vectors"].as_array().expect("vectors") {
+            let id = vector["id"].as_str().expect("id");
+            let binding = cursor_binding(&vector["binding"]);
+            let after = vector["after"].as_u64().expect("after");
+            match vector["encode"].as_str() {
+                Some("accept") => {
+                    let cursor = match encode_history_cursor(&binding, after) {
+                        SpokeResult::Ok(cursor) => cursor,
+                        SpokeResult::Reject(reject) => {
+                            panic!("{id}: encode refused: {reject:?}");
+                        }
+                    };
+                    assert_eq!(
+                        cursor,
+                        vector["cursor"].as_str().expect("cursor"),
+                        "{id}"
+                    );
+                }
+                Some("reject") => assert!(
+                    matches!(
+                        encode_history_cursor(&binding, after),
+                        SpokeResult::Reject(reject)
+                            if reject.code == SpokeRejectCode::InvalidInput
+                    ),
+                    "{id}: encode must refuse"
+                ),
+                _ => {}
+            }
+            let replay = match vector.get("replay_binding") {
+                Some(value) => cursor_binding(value),
+                None => binding,
+            };
+            let cursor = vector["cursor"].as_str().expect("cursor");
+            match vector["decode"].as_str() {
+                Some("accept") => {
+                    match decode_history_cursor(cursor, &replay) {
+                        SpokeResult::Ok(position) => assert_eq!(position, after, "{id}"),
+                        SpokeResult::Reject(reject) => {
+                            panic!("{id}: decode refused: {reject:?}");
+                        }
+                    }
+                }
+                Some("reject") => assert!(
+                    matches!(
+                        decode_history_cursor(cursor, &replay),
+                        SpokeResult::Reject(reject)
+                            if reject.code == SpokeRejectCode::InvalidInput
+                    ),
+                    "{id}: decode must refuse"
+                ),
+                _ => panic!("{id}: vector must state a decode outcome"),
+            }
+        }
+    }
+
+    #[test]
+    fn cursor_byte_cap_counts_the_whole_cursor() {
+        let fixture = fixture("revision-list.json");
+        let vectors = fixture["vectors"].as_array().expect("vectors");
+        for (id, expected) in [
+            ("byte-cap-exact", HISTORY_CURSOR_MAX_BYTES),
+            ("byte-cap-exceeded-non-bmp", HISTORY_CURSOR_MAX_BYTES + 1),
+        ] {
+            let vector = vectors
+                .iter()
+                .find(|vector| vector["id"] == id)
+                .unwrap_or_else(|| panic!("{id} vector"));
+            assert_eq!(vector["cursor"].as_str().expect("cursor").len(), expected, "{id}");
+        }
+    }
+
+    #[test]
+    fn diff_vectors_match_shared_fixture() {
+        let fixture = fixture("revision-diff.json");
+        for vector in fixture["vectors"].as_array().expect("vectors") {
+            let id = vector["id"].as_str().expect("id");
+            let operations = diff_json_values(&vector["from"], &vector["to"]);
+            let canonical = serde_jcs::to_string(&operations).expect("operations canonicalize");
+            assert_eq!(
+                canonical,
+                vector["operations"].as_str().expect("operations"),
+                "{id}"
+            );
+            for operation in &operations {
+                assert!(
+                    matches!(
+                        operation.op,
+                        JsonPatchOp::Add | JsonPatchOp::Remove | JsonPatchOp::Replace
+                    ),
+                    "{id}"
+                );
+                assert_eq!(
+                    operation.op == JsonPatchOp::Remove,
+                    operation.value.is_none(),
+                    "{id}"
+                );
+            }
+        }
     }
 }

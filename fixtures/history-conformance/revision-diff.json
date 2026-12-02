@@ -1,0 +1,198 @@
+{
+  "contract": "spoke-history ADR §Diff — pure generator vectors",
+  "note": "`operations` is the exact RFC 8785 canonical JSON text of the expected operations[] output. Applying the operations in order to `from` yields `to`.",
+  "vectors": [
+    {
+      "id": "array-element-replace",
+      "what": "ADR example: one array element replaced",
+      "from": [
+        1,
+        2
+      ],
+      "to": [
+        1,
+        3
+      ],
+      "operations": "[{\"op\":\"replace\",\"path\":\"/1\",\"value\":3}]"
+    },
+    {
+      "id": "object-nested-add-remove",
+      "what": "ADR example: nested object add/remove in sorted key order",
+      "from": {
+        "a": {
+          "x": 1,
+          "y": 2
+        },
+        "b": 1
+      },
+      "to": {
+        "a": {
+          "x": 1,
+          "z": 3
+        },
+        "c": 2
+      },
+      "operations": "[{\"op\":\"remove\",\"path\":\"/a/y\"},{\"op\":\"add\",\"path\":\"/a/z\",\"value\":3},{\"op\":\"remove\",\"path\":\"/b\"},{\"op\":\"add\",\"path\":\"/c\",\"value\":2}]"
+    },
+    {
+      "id": "array-shrink",
+      "what": "ADR example: array shrink removes descending",
+      "from": [
+        1,
+        2,
+        3
+      ],
+      "to": [
+        1
+      ],
+      "operations": "[{\"op\":\"remove\",\"path\":\"/2\"},{\"op\":\"remove\",\"path\":\"/1\"}]"
+    },
+    {
+      "id": "array-grow",
+      "what": "ADR example: array growth adds ascending",
+      "from": [
+        1
+      ],
+      "to": [
+        1,
+        2,
+        3
+      ],
+      "operations": "[{\"op\":\"add\",\"path\":\"/1\",\"value\":2},{\"op\":\"add\",\"path\":\"/2\",\"value\":3}]"
+    },
+    {
+      "id": "type-change-object-to-array",
+      "what": "ADR example: a type change replaces the root",
+      "from": {},
+      "to": [],
+      "operations": "[{\"op\":\"replace\",\"path\":\"\",\"value\":[]}]"
+    },
+    {
+      "id": "pointer-escape-replace",
+      "what": "RFC 6901: keys containing / and ~ escape in paths",
+      "from": {
+        "a/b": 1,
+        "c~d": 2
+      },
+      "to": {
+        "a/b": 9,
+        "c~d": 2
+      },
+      "operations": "[{\"op\":\"replace\",\"path\":\"/a~1b\",\"value\":9}]"
+    },
+    {
+      "id": "pointer-escape-remove",
+      "what": "RFC 6901: a removed escaped key uses its escaped path",
+      "from": {
+        "a/b": 1,
+        "c~d": 2
+      },
+      "to": {
+        "c~d": 2
+      },
+      "operations": "[{\"op\":\"remove\",\"path\":\"/a~1b\"}]"
+    },
+    {
+      "id": "array-shrink-and-change",
+      "what": "an array that both changes an element and shrinks",
+      "from": [
+        1,
+        2,
+        3
+      ],
+      "to": [
+        1,
+        9
+      ],
+      "operations": "[{\"op\":\"replace\",\"path\":\"/1\",\"value\":9},{\"op\":\"remove\",\"path\":\"/2\"}]"
+    },
+    {
+      "id": "type-change-scalar",
+      "what": "a scalar type change replaces the member",
+      "from": {
+        "v": 1
+      },
+      "to": {
+        "v": "1"
+      },
+      "operations": "[{\"op\":\"replace\",\"path\":\"/v\",\"value\":\"1\"}]"
+    },
+    {
+      "id": "type-change-null-to-object",
+      "what": "null to object replaces the member",
+      "from": {
+        "v": null
+      },
+      "to": {
+        "v": {
+          "a": 1
+        }
+      },
+      "operations": "[{\"op\":\"replace\",\"path\":\"/v\",\"value\":{\"a\":1}}]"
+    },
+    {
+      "id": "equal-ranges",
+      "what": "from_revision == to_revision yields no operations",
+      "from": {
+        "a": [
+          1,
+          {
+            "b": 2
+          }
+        ],
+        "c": null
+      },
+      "to": {
+        "a": [
+          1,
+          {
+            "b": 2
+          }
+        ],
+        "c": null
+      },
+      "operations": "[]"
+    },
+    {
+      "id": "number-forms-equal",
+      "what": "1 and 1.0 are one canonical value",
+      "from": 1,
+      "to": 1.0,
+      "operations": "[]"
+    },
+    {
+      "id": "unicode-key-order",
+      "what": "object keys visit in RFC 8785 UTF-16 order: the astral key precedes U+E000",
+      "from": {
+        "😀": 1,
+        "": 2
+      },
+      "to": {
+        "😀": 2,
+        "": 3
+      },
+      "operations": "[{\"op\":\"replace\",\"path\":\"/😀\",\"value\":2},{\"op\":\"replace\",\"path\":\"/\",\"value\":3}]"
+    },
+    {
+      "id": "root-scalar-replace",
+      "what": "a scalar root change replaces the empty path",
+      "from": 1,
+      "to": "1",
+      "operations": "[{\"op\":\"replace\",\"path\":\"\",\"value\":\"1\"}]"
+    },
+    {
+      "id": "array-add-object",
+      "what": "array growth appends an object value",
+      "from": [
+        1
+      ],
+      "to": [
+        1,
+        {
+          "a": 2
+        }
+      ],
+      "operations": "[{\"op\":\"add\",\"path\":\"/1\",\"value\":{\"a\":2}}]"
+    }
+  ]
+}

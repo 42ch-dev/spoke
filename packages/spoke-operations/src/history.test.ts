@@ -1,8 +1,20 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import canonicalize from "canonicalize";
 import { describe, expect, it } from "vitest";
 
-import type { RevisionSnapshot } from "@42ch/spoke-schemas";
+import type { RevisionSnapshot, Scope } from "@42ch/spoke-schemas";
 
-import { revisionSnapshotsEqualCanonical } from "./history.js";
+import {
+  HISTORY_CURSOR_MAX_BYTES,
+  decodeHistoryCursor,
+  diffJsonValues,
+  encodeHistoryCursor,
+  revisionSnapshotsEqualCanonical,
+  type HistoryCursorBinding,
+} from "./history.js";
 
 function snapshot(): RevisionSnapshot {
   return {
@@ -91,4 +103,111 @@ describe("revision snapshot wire presence", () => {
       value: true,
     });
   });
+});
+
+const fixtureDir = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../fixtures/history-conformance",
+);
+
+interface CursorBindingFixture {
+  scope: Scope;
+  entity_kind: string;
+  entity_id: string;
+  limit: number;
+}
+
+interface CursorVector {
+  id: string;
+  what: string;
+  binding: CursorBindingFixture;
+  after: number;
+  encode?: "accept" | "reject";
+  cursor: string;
+  replay_binding?: CursorBindingFixture;
+  decode: "accept" | "reject";
+}
+
+function cursorBinding(fixture: CursorBindingFixture): HistoryCursorBinding {
+  return {
+    scope: fixture.scope,
+    entityKind: fixture.entity_kind,
+    entityId: fixture.entity_id,
+    limit: fixture.limit,
+  };
+}
+
+const cursorVectors = (
+  JSON.parse(
+    readFileSync(join(fixtureDir, "revision-list.json"), "utf8"),
+  ) as { vectors: CursorVector[] }
+).vectors;
+
+describe("history cursor fixtures", () => {
+  for (const vector of cursorVectors) {
+    it(vector.id, () => {
+      const binding = cursorBinding(vector.binding);
+      if (vector.encode === "accept") {
+        expect(encodeHistoryCursor(binding, vector.after)).toEqual({
+          ok: true,
+          value: vector.cursor,
+        });
+      } else if (vector.encode === "reject") {
+        const encoded = encodeHistoryCursor(binding, vector.after);
+        expect(encoded.ok).toBe(false);
+        if (!encoded.ok) expect(encoded.code).toBe("INVALID_INPUT");
+      }
+
+      const replay = cursorBinding(vector.replay_binding ?? vector.binding);
+      const decoded = decodeHistoryCursor(vector.cursor, replay);
+      if (vector.decode === "accept") {
+        expect(decoded).toEqual({ ok: true, value: vector.after });
+      } else {
+        expect(decoded.ok).toBe(false);
+        if (!decoded.ok) expect(decoded.code).toBe("INVALID_INPUT");
+      }
+    });
+  }
+
+  it("counts the byte cap over the whole cursor", () => {
+    const exact = cursorVectors.find((vector) => vector.id === "byte-cap-exact");
+    const over = cursorVectors.find(
+      (vector) => vector.id === "byte-cap-exceeded-non-bmp",
+    );
+    expect(exact).toBeDefined();
+    expect(over).toBeDefined();
+    expect(new TextEncoder().encode(exact!.cursor).length).toBe(
+      HISTORY_CURSOR_MAX_BYTES,
+    );
+    expect(new TextEncoder().encode(over!.cursor).length).toBe(
+      HISTORY_CURSOR_MAX_BYTES + 1,
+    );
+  });
+});
+
+interface DiffVector {
+  id: string;
+  what: string;
+  from: unknown;
+  to: unknown;
+  operations: string;
+}
+
+const diffVectors = (
+  JSON.parse(
+    readFileSync(join(fixtureDir, "revision-diff.json"), "utf8"),
+  ) as { vectors: DiffVector[] }
+).vectors;
+
+describe("json patch generator fixtures", () => {
+  for (const vector of diffVectors) {
+    it(vector.id, () => {
+      const operations = diffJsonValues(vector.from, vector.to);
+      expect(canonicalize(operations)).toBe(vector.operations);
+      for (const operation of operations) {
+        expect(["add", "remove", "replace"]).toContain(operation.op);
+        expect("value" in operation).toBe(operation.op !== "remove");
+      }
+    });
+  }
 });

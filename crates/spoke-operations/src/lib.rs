@@ -14,6 +14,7 @@ mod knowledge_entry;
 mod judgment;
 mod memory;
 mod mind_state;
+mod narrative;
 mod occ;
 mod promote;
 mod relate;
@@ -48,6 +49,10 @@ pub use knowledge_entry::{
     transition_knowledge_entry_status, AssertUniqueActiveKnowledgeEntryInput,
 };
 pub use mind_state::validate_mind_state;
+pub use narrative::{
+    validate_slot_item, validate_slot_items, KnownMentalSlots, KnownSlotInventory, NarrativeModule,
+    NarrativePackId, SlotItemScope,
+};
 pub use cognition::{
     cognition_record_matches_filter, project_cognition_records, select_cognition_records,
     validate_cognition_content, validate_cognition_filter, validate_cognition_module,

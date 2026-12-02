@@ -294,25 +294,6 @@ export type PrincipalRef = string;
  * @generated
  */
 export type Digest = string;
-export type AuthorityHostId1 = string;
-export type EnginePolicyVersion1 = string;
-export type ReceiptId2 = string;
-export type ReceiptSummaryOp1 = string;
-/**
- * Opaque correlation label — never credentials or tokens.
- * @generated
- */
-export type RequesterPrincipalRef1 = string;
-export type IdempotencyKey1 = string;
-export type PayloadDigest1 = string;
-export type Status3 = "committed" | "pending" | "failed";
-export type GrantId1 = string;
-export type SubjectId5 = string;
-/**
- * Opaque correlation label — never credentials or tokens.
- * @generated
- */
-export type PrincipalRef1 = string;
 
 /**
  * Logical transfer artifact for a space or subject export, reassembled from MemoryExportChunks (§6.11, §6.13). Secrets, credentials, and capability tokens MUST NOT appear anywhere in a bundle.
@@ -380,6 +361,11 @@ export interface MemoryExportBundle {
   digest: Digest;
   extensions: ExtensionMap;
 }
+/**
+ * This interface was referenced by `MemoryExportBundle`'s JSON-Schema
+ * via the `definition` "Source".
+ * @generated
+ */
 export interface Source {
   authority_host_id: AuthorityHostId;
   authority_generation: number;
@@ -1423,6 +1409,10 @@ export interface ProfileDocument {
    * @generated
    */
   profile_kind: string;
+  /**
+   * Trusted author-maintained content (§10).
+   * @generated
+   */
   document: Document;
   /**
    * principal_id; provider-populated from the authenticated context.
@@ -1447,7 +1437,8 @@ export interface ProfileDocument {
   extensions: ExtensionMap;
 }
 /**
- * Trusted author-maintained content (§10).
+ * This interface was referenced by `ProfileDocument`'s JSON-Schema
+ * via the `definition` "Document".
  * @generated
  */
 export interface Document {
@@ -1622,6 +1613,11 @@ export interface Document1 {
   format: "markdown" | "json";
   body: string;
 }
+/**
+ * This interface was referenced by `MemoryExportBundle`'s JSON-Schema
+ * via the `definition` "ReceiptSummary".
+ * @generated
+ */
 export interface ReceiptSummary {
   receipt_id: ReceiptId1;
   op: ReceiptSummaryOp;
@@ -1635,60 +1631,15 @@ export interface ReceiptSummary {
    */
   created_at: string;
 }
-export interface GrantSummary {
-  grant_id: GrantId;
-  subject_id?: SubjectId4;
-  principal_ref: PrincipalRef;
-  /**
-   * @minItems 1
-   * @generated
-   */
-  capabilities: [string, ...string[]];
-  /**
-   * @minItems 1
-   * @generated
-   */
-  context_ids?: [string, ...string[]];
-  shared_access?: boolean;
-  revision: number;
-}
-/**
- * This interface was referenced by `MemoryExportBundle`'s JSON-Schema
- * via the `definition` "Source".
- * @generated
- */
-export interface Source1 {
-  authority_host_id: AuthorityHostId1;
-  authority_generation: number;
-  engine_policy_version: EnginePolicyVersion1;
-}
-/**
- * This interface was referenced by `MemoryExportBundle`'s JSON-Schema
- * via the `definition` "ReceiptSummary".
- * @generated
- */
-export interface ReceiptSummary1 {
-  receipt_id: ReceiptId2;
-  op: ReceiptSummaryOp1;
-  requester_principal_ref: RequesterPrincipalRef1;
-  idempotency_key?: IdempotencyKey1;
-  payload_digest: PayloadDigest1;
-  status: Status3;
-  /**
-   * RFC 3339 UTC datetime string.
-   * @generated
-   */
-  created_at: string;
-}
 /**
  * This interface was referenced by `MemoryExportBundle`'s JSON-Schema
  * via the `definition` "GrantSummary".
  * @generated
  */
-export interface GrantSummary1 {
-  grant_id: GrantId1;
-  subject_id?: SubjectId5;
-  principal_ref: PrincipalRef1;
+export interface GrantSummary {
+  grant_id: GrantId;
+  subject_id?: SubjectId4;
+  principal_ref: PrincipalRef;
   /**
    * @minItems 1
    * @generated

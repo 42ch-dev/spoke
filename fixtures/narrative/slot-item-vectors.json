@@ -1360,6 +1360,537 @@
       "expect": {
         "accept": true
       }
+    },
+    {
+      "id": "delta-previous-null-structure",
+      "kind": "delta",
+      "delta": {
+        "path": "/modules/mental/goals/user.goal",
+        "previous": null,
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "delta-next-null-structure",
+      "kind": "delta",
+      "delta": {
+        "path": "/modules/mental/goals/user.goal",
+        "previous": {
+          "item_key": "goal_1",
+          "origin": "o"
+        },
+        "next": null
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "delta-escaped-slash-object-insert-with-key",
+      "kind": "delta",
+      "delta": {
+        "path": "/modules/mental/goals/user~1goal",
+        "item_key": "goal_1",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
+      }
+    },
+    {
+      "id": "delta-escaped-slash-object-insert-without-key",
+      "kind": "delta",
+      "delta": {
+        "path": "/modules/mental/goals/user~1goal",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
+      }
+    },
+    {
+      "id": "delta-escaped-slash-object-remove-with-key",
+      "kind": "delta",
+      "delta": {
+        "path": "/modules/mental/goals/user~1goal",
+        "item_key": "goal_1",
+        "previous": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
+      }
+    },
+    {
+      "id": "delta-escaped-slash-object-remove-without-key",
+      "kind": "delta",
+      "delta": {
+        "path": "/modules/mental/goals/user~1goal",
+        "previous": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
+      }
+    },
+    {
+      "id": "delta-escaped-slash-index-insert-with-key",
+      "kind": "delta",
+      "delta": {
+        "path": "/modules/mental/goals/user~1goal/2",
+        "item_key": "goal_1",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
+      }
+    },
+    {
+      "id": "delta-escaped-slash-index-insert-without-key",
+      "kind": "delta",
+      "delta": {
+        "path": "/modules/mental/goals/user~1goal/2",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
+      }
+    },
+    {
+      "id": "delta-escaped-slash-index-remove-with-key",
+      "kind": "delta",
+      "delta": {
+        "path": "/modules/mental/goals/user~1goal/2",
+        "item_key": "goal_1",
+        "previous": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
+      }
+    },
+    {
+      "id": "delta-escaped-slash-index-remove-without-key",
+      "kind": "delta",
+      "delta": {
+        "path": "/modules/mental/goals/user~1goal/2",
+        "previous": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
+      }
+    },
+    {
+      "id": "delta-escaped-tilde-object-insert-with-key",
+      "kind": "delta",
+      "delta": {
+        "path": "/modules/mental/goals/user~0goal",
+        "item_key": "goal_1",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
+      }
+    },
+    {
+      "id": "delta-escaped-tilde-object-insert-without-key",
+      "kind": "delta",
+      "delta": {
+        "path": "/modules/mental/goals/user~0goal",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
+      }
+    },
+    {
+      "id": "delta-escaped-tilde-object-remove-with-key",
+      "kind": "delta",
+      "delta": {
+        "path": "/modules/mental/goals/user~0goal",
+        "item_key": "goal_1",
+        "previous": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
+      }
+    },
+    {
+      "id": "delta-escaped-tilde-object-remove-without-key",
+      "kind": "delta",
+      "delta": {
+        "path": "/modules/mental/goals/user~0goal",
+        "previous": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
+      }
+    },
+    {
+      "id": "delta-escaped-tilde-index-insert-with-key",
+      "kind": "delta",
+      "delta": {
+        "path": "/modules/mental/goals/user~0goal/2",
+        "item_key": "goal_1",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
+      }
+    },
+    {
+      "id": "delta-escaped-tilde-index-insert-without-key",
+      "kind": "delta",
+      "delta": {
+        "path": "/modules/mental/goals/user~0goal/2",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
+      }
+    },
+    {
+      "id": "delta-escaped-tilde-index-remove-with-key",
+      "kind": "delta",
+      "delta": {
+        "path": "/modules/mental/goals/user~0goal/2",
+        "item_key": "goal_1",
+        "previous": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
+      }
+    },
+    {
+      "id": "delta-escaped-tilde-index-remove-without-key",
+      "kind": "delta",
+      "delta": {
+        "path": "/modules/mental/goals/user~0goal/2",
+        "previous": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
+      }
+    },
+    {
+      "id": "delta-escaped-bare-known-field-no-key",
+      "kind": "delta",
+      "delta": {
+        "path": "/modules/mental/goals",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      },
+      "inventory": {
+        "mental": {
+          "identity": [],
+          "beliefs": ["belief.claim"],
+          "attention": [],
+          "goals": ["user.goal", "user/goal", "user~goal"],
+          "intentions": [],
+          "emotions": [],
+          "dispositions": [],
+          "norms": [],
+          "constraints": []
+        },
+        "dyadic": ["relationship.promise"],
+        "shared": ["world.event"]
+      }
     }
   ]
 }

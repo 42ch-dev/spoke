@@ -4,6 +4,8 @@
 //! snapshot / deltas types. Wire shape only — mental transition and ToM
 //! inference stay product-owned.
 
+use std::borrow::Cow;
+
 use crate::narrative::{KnownSlotInventory, NARRATIVE_PACK_INVENTORY};
 use crate::result::{spoke_ok_unit, spoke_reject, SpokeRejectCode, SpokeResult};
 use serde_json::{json, Map, Value};
@@ -144,10 +146,17 @@ fn requires_item_key(delta: &Map<String, Value>, known_slots: &KnownSlotInventor
     let Some(slot) = rest.first() else {
         return false;
     };
+    // RFC 6901 reference token: `~1` → `/` then `~0` → `~`, in that order, so
+    // `user~1goal` and `user~0goal` look up `user/goal` and `user~goal`.
+    let slot = if slot.contains('~') {
+        Cow::Owned(slot.replace("~1", "/").replace("~0", "~"))
+    } else {
+        Cow::Borrowed(*slot)
+    };
     let known = known_slots
         .mental
         .slots(field)
-        .is_some_and(|slots| slots.iter().any(|known| known == slot));
+        .is_some_and(|slots| slots.iter().any(|known| known.as_str() == slot));
     if !known {
         return false;
     }
@@ -609,7 +618,7 @@ mod tests {
         let fixture: Value = serde_json::from_str(&raw)
             .unwrap_or_else(|error| panic!("failed to parse {}: {error}", path.display()));
         // Omitted `inventory` means the shipped default; `"inventory": "empty"`
-        // is the explicit opt-out the vector names.
+        // is the explicit opt-out; an object is a caller-supplied inventory.
         let empty_inventory = KnownSlotInventory::default();
 
         for vector in fixture["vectors"].as_array().expect("vectors") {
@@ -617,8 +626,15 @@ mod tests {
                 continue;
             }
             let id = vector["id"].as_str().expect("vector id");
-            let known_slots =
-                (vector["inventory"] == "empty").then_some(&empty_inventory);
+            let custom_inventory = vector["inventory"].as_object().map(|_| {
+                serde_json::from_value::<KnownSlotInventory>(vector["inventory"].clone())
+                    .unwrap_or_else(|error| panic!("vector {id} inventory: {error}"))
+            });
+            let known_slots = if vector["inventory"] == "empty" {
+                Some(&empty_inventory)
+            } else {
+                custom_inventory.as_ref()
+            };
             let mut state = valid_mind_state();
             state
                 .as_object_mut()

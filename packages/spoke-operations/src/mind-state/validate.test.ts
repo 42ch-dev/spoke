@@ -41,7 +41,7 @@ const narrativeVectors = JSON.parse(
   vectors: {
     id: string;
     kind: string;
-    inventory?: "empty";
+    inventory?: "empty" | KnownSlotInventory;
     delta?: unknown;
     expect: { accept: boolean };
   }[];
@@ -70,7 +70,10 @@ const EMPTY_INVENTORY: KnownSlotInventory = {
 function vectorInventory(
   vector: (typeof deltaVectors)[number],
 ): KnownSlotInventory | undefined {
-  return vector.inventory === "empty" ? EMPTY_INVENTORY : undefined;
+  if (vector.inventory === "empty") {
+    return EMPTY_INVENTORY;
+  }
+  return vector.inventory;
 }
 
 const validState: MindState = {

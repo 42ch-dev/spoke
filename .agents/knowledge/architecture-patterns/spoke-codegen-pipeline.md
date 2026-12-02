@@ -50,6 +50,17 @@ Hand-authored JSON Schema must produce both TypeScript (`@42ch/spoke-schemas`) a
 
 Typify's default `HashMap` field uses `#[serde(default, skip_serializing_if = "HashMap::is_empty")]`, so a present `{}` serializes as absent. When that distinction is wire-significant, add the schema to `PRESENCE_SENSITIVE_MAP_SCHEMAS` in `tooling/codegen/rust-gen/src/main.rs`. The post-processor emits `Option<M>` for the optional map fields in that module; flattened catch-all maps do not match the rule. `ops/knowledge-adopt-request.schema.json` is the precedent, and `narrative-slot-item` plus the three Pack schemas use it for `SlotItem` / `DyadicSlotItem.extensions`. Wire tests pin present-empty, absent and invalid-null behavior.
 
+## Narrative wire-member normalization
+
+`NARRATIVE_WIRE_SCHEMAS` and `normalize_narrative_wire_members` in `tooling/codegen/rust-gen/src/main.rs` carry one narrow typed-path rule for `narrative-slot-item` and the three Pack schemas:
+
+- `supersedes_item_key`, `valid_from` and `valid_until` decode through `deserialize_presence_sensitive`, so absence stays `None` and a present `null` is invalid instead of collapsing to absence.
+- `valid_from` / `valid_until` use `Option<WireTimestamp>`. `WireTimestamp` validates with the shared strict parser but stores and re-emits the original string, preserving nonzero offsets and fractional precision beyond `chrono`'s nanoseconds.
+- The rewrite covers public wire structs, inline enum struct variants and builder field/setter types. It fails generation if an expected field is missing or a `DateTime<Utc>` wire type remains.
+- History replay's `StoredTimestamp` normalization stays separate and unchanged; the narrative rule is not a global optional-field policy.
+
+`crates/spoke-schemas/tests/narrative_pack_wire.rs` pins absent, explicit-null and valid values on `SlotItem`, `DyadicSlotItem` and every Pack root, plus exact timestamp spelling through typed decode → encode.
+
 ## Contract definition exports
 
 The generated barrels publish the schema title plus an explicit list of contract definitions. `CONTRACT_DEFINITION_EXPORTS` in `tooling/codegen/src/run.mjs` and its Rust mirror in `tooling/codegen/rust-gen/src/main.rs` currently name `DyadicSlotItem` and `SlotItemProvenance`. Do not use `export *` or a rule over every titled `definitions` member: both leak auxiliary and `declareExternallyReferenced` copies that are not public contract names.

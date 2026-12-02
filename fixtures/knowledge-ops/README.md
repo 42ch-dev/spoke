@@ -36,8 +36,9 @@ surviving entries. Composition `entry_members` includes the baseline `snippet`.
   surviving order.
 - `byte_size` is measured in UTF-8 bytes, `byte_range` is half-open, and
   `digest` is SHA-256 over the exact section bytes.
-- View `layers` are canonical `["l0"]` or `["l0", "l1"]` regardless of request
-  order; `outline` is present exactly when L1 is requested.
+- L1 includes L0: singleton `["l1"]` is accepted and normalized to
+  `["l0", "l1"]`; view `layers` are canonical `["l0"]` or `["l0", "l1"]`
+  regardless of request order, and `outline` is present exactly when L1 is requested.
 - Connect vectors use valid scoped requests. `expected.paths` records provider
   calls for the responder path and raw-handler calls for the Rust raw-node
   path; a capability refusal records zero calls on both paths.
@@ -88,6 +89,7 @@ const requiredIds = [
   'exclusion.out-of-scope-noop',
   'view.get.l0',
   'view.get.l1',
+  'view.get.singleton-l1',
   'view.list.l1',
   'view.sectionless.l1',
   'view.l2.get',
@@ -172,6 +174,10 @@ assert.deepEqual(byId.get('view.get.l0').expected.response.layers, ['l0']);
 assert.equal(byId.get('view.get.l0').expected.outline_present, false);
 assert.deepEqual(byId.get('view.get.l1').expected.response.layers, ['l0', 'l1']);
 assert.equal(byId.get('view.get.l1').expected.outline_present, true);
+assert.deepEqual(byId.get('view.get.singleton-l1').input.request.layers, ['l1']);
+assert.equal(byId.get('view.get.singleton-l1').expected.bare_response, true);
+assert.deepEqual(byId.get('view.get.singleton-l1').expected.response.layers, ['l0', 'l1']);
+assert.equal(byId.get('view.get.singleton-l1').expected.outline_present, true);
 assert.deepEqual(byId.get('view.sectionless.l1').expected.response.outline, []);
 assert.deepEqual(byId.get('view.list.l1').expected.response[0].layers, ['l0', 'l1']);
 for (const id of ['view.l2.get', 'view.l2.list', 'view.l2.assemble']) {
@@ -270,5 +276,5 @@ NODE
 Expected output:
 
 ```text
-OK: 45 vectors across 8 groups; UTF-8 handles and scoped expectations verified
+OK: 46 vectors across 8 groups; UTF-8 handles and scoped expectations verified
 ```

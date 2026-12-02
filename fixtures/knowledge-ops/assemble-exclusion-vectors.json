@@ -574,6 +574,30 @@
       }
     },
     {
+      "id": "view.get.singleton-l1",
+      "group": "view-shape",
+      "surface": "knowledge.get",
+      "input": {
+        "capabilities": ["spoke-knowledge-view"],
+        "candidate_ids": ["entry-utf8"],
+        "request": { "layers": ["l1"] }
+      },
+      "expected": {
+        "success": true,
+        "bare_response": true,
+        "response": {
+          "entry_id": "entry-utf8",
+          "entry_type": "note",
+          "canonical_name": "UTF-8",
+          "revision": 4,
+          "summary": "UTF-8 handle fixture",
+          "layers": ["l0", "l1"]
+        },
+        "outline_present": true,
+        "outline_from_catalog": "utf8-r4"
+      }
+    },
+    {
       "id": "view.list.l1",
       "group": "view-shape",
       "surface": "knowledge.list",

@@ -25,8 +25,8 @@ Exact `spoke-history` membership admits the core row. A request whose `scope.cog
 | `op` | Request | Success value | Idempotency |
 |------|---------|---------------|-------------|
 | `history.revisions.get` | `HistoryRevisionsGetRequest` — `entity_kind`, `entity_id`, `revision`; optional `scope`, `extensions` | `RevisionSnapshot` | Read-only; no idempotency key |
-| `history.revisions.list` | `HistoryRevisionsListRequest` — `entity_kind`, `entity_id`; optional `scope`, `extensions`, `limit`, `cursor` | `HistoryRevisionList` with `revisions`, `floor_revision`, and optional `next_cursor` | Read-only; no idempotency key |
-| `history.revisions.diff` | `HistoryRevisionsDiffRequest` — `entity_kind`, `entity_id`, `from_revision`, `to_revision`; optional `scope`, `extensions` | `HistoryRevisionDiff` with `from_revision`, `to_revision`, and `operations` | Read-only; no idempotency key |
+| `history.revisions.list` | `HistoryRevisionsListRequest` — `entity_kind`, `entity_id`; optional `scope`, `extensions`, `limit`, `cursor` | `HistoryRevisionList` with `revisions`, `floor_revision`, and optional `next_cursor` | Read-only |
+| `history.revisions.diff` | `HistoryRevisionsDiffRequest` — `entity_kind`, `entity_id`, `from_revision`, `to_revision`; optional `scope`, `extensions` | `HistoryRevisionDiff` with `from_revision`, `to_revision`, and `operations` | Read-only |
 | `history.revisions.prune` | `HistoryRevisionsPruneRequest` — `entity_kind`, `entity_id`, `keep`, `idempotency_key`; optional `scope`, `extensions` | `HistoryPruneResult` with `deleted` and `floor_revision` | Required |
 
 All four operations travel the existing opaque Connect payload and response envelopes. `idempotency_key` contains 1–128 Unicode code points; the length is counted in code points, not UTF-16 code units or UTF-8 bytes.

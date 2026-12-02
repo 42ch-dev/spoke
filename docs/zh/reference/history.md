@@ -25,8 +25,8 @@ title: 历史参考
 | `op` | 请求 | 成功值 | 幂等性 |
 |------|------|--------|--------|
 | `history.revisions.get` | `HistoryRevisionsGetRequest` —— `entity_kind`、`entity_id`、`revision`；可选 `scope`、`extensions` | `RevisionSnapshot` | 只读；无幂等键 |
-| `history.revisions.list` | `HistoryRevisionsListRequest` —— `entity_kind`、`entity_id`；可选 `scope`、`extensions`、`limit`、`cursor` | `HistoryRevisionList`，含 `revisions`、`floor_revision` 与可选 `next_cursor` | 只读；无幂等键 |
-| `history.revisions.diff` | `HistoryRevisionsDiffRequest` —— `entity_kind`、`entity_id`、`from_revision`、`to_revision`；可选 `scope`、`extensions` | `HistoryRevisionDiff`，含 `from_revision`、`to_revision` 与 `operations` | 只读；无幂等键 |
+| `history.revisions.list` | `HistoryRevisionsListRequest` —— `entity_kind`、`entity_id`；可选 `scope`、`extensions`、`limit`、`cursor` | `HistoryRevisionList`，含 `revisions`、`floor_revision` 与可选 `next_cursor` | 只读 |
+| `history.revisions.diff` | `HistoryRevisionsDiffRequest` —— `entity_kind`、`entity_id`、`from_revision`、`to_revision`；可选 `scope`、`extensions` | `HistoryRevisionDiff`，含 `from_revision`、`to_revision` 与 `operations` | 只读 |
 | `history.revisions.prune` | `HistoryRevisionsPruneRequest` —— `entity_kind`、`entity_id`、`keep`、`idempotency_key`；可选 `scope`、`extensions` | `HistoryPruneResult`，含 `deleted` 与 `floor_revision` | 必需 |
 
 四个操作都走既有的不透明 Connect 载荷与响应信封。`idempotency_key` 含 1–128 个 Unicode 码点；长度按码点计，不按 UTF-16 代码单元或 UTF-8 字节计。

@@ -37,12 +37,10 @@ const narrativeVectors = JSON.parse(
     "utf8",
   ),
 ) as {
-  inventory: KnownSlotInventory;
   vectors: {
     id: string;
     kind: string;
-    use_inventory?: boolean;
-    extra_mental?: Record<string, string[]>;
+    inventory?: "empty";
     delta?: unknown;
     expect: { accept: boolean };
   }[];
@@ -52,21 +50,26 @@ const deltaVectors = narrativeVectors.vectors.filter(
   (vector) => vector.kind === "delta",
 );
 
+const EMPTY_INVENTORY: KnownSlotInventory = {
+  mental: {
+    identity: [],
+    beliefs: [],
+    attention: [],
+    goals: [],
+    intentions: [],
+    emotions: [],
+    dispositions: [],
+    norms: [],
+    constraints: [],
+  },
+  dyadic: [],
+  shared: [],
+};
+
 function vectorInventory(
   vector: (typeof deltaVectors)[number],
 ): KnownSlotInventory | undefined {
-  if (!vector.use_inventory) {
-    return undefined;
-  }
-  if (vector.extra_mental === undefined) {
-    return narrativeVectors.inventory;
-  }
-  const inventory: KnownSlotInventory = {
-    ...narrativeVectors.inventory,
-    mental: { ...narrativeVectors.inventory.mental },
-  };
-  Object.assign(inventory.mental, vector.extra_mental);
-  return inventory;
+  return vector.inventory === "empty" ? EMPTY_INVENTORY : undefined;
 }
 
 const validState: MindState = {
@@ -226,6 +229,21 @@ describe("validateMindState", () => {
 });
 
 describe("validateMindState narrative item_key rule", () => {
+  it("defaults to the shipped inventory when none is supplied", () => {
+    const delta = {
+      path: "/modules/mental/goals/user.goal",
+      next: { item_key: "goal_1", origin: "o" },
+    };
+
+    expect(validateMindState({ ...validState, deltas: [delta] })).toBe(false);
+    expect(
+      validateMindState({ ...validState, deltas: [{ ...delta, item_key: "goal_1" }] }),
+    ).toBe(true);
+    expect(
+      validateMindState({ ...validState, deltas: [delta] }, EMPTY_INVENTORY),
+    ).toBe(true);
+  });
+
   it("accepts every accepted delta in the shared narrative vectors", () => {
     for (const vector of deltaVectors) {
       if (!vector.expect.accept) {

@@ -7,8 +7,8 @@ import {
 } from "../result.js";
 
 /**
- * Narrative Pack identity. This plan only defines the type; the shipped
- * constant arrives with the Pack-validation plan.
+ * Narrative Pack identity. The shipped ids, versions and inventory live in
+ * `./packs.js`.
  */
 export type NarrativePackId = "participant" | "dyadic" | "shared";
 
@@ -50,6 +50,12 @@ const SLOT_ITEM_KEYS: Record<string, true> = {
   provenance: true,
   origin: true,
   extensions: true,
+};
+
+/** The relational envelope adds the carrier counterpart member. */
+const RELATIONAL_SLOT_ITEM_KEYS: Record<string, true> = {
+  ...SLOT_ITEM_KEYS,
+  counterparty_entry_id: true,
 };
 
 const PROVENANCE_KEYS: Record<string, true> = {
@@ -196,9 +202,12 @@ function checkProvenance(value: unknown): string | undefined {
 /**
  * Frozen rule order (compass D31): object, item_key, known-member shapes in
  * member-name UTF-16 order, first unknown direct member in UTF-16 order,
- * provenance-or-origin.
+ * provenance-or-origin, then the relational counterparty rule.
  */
-function checkSlotItem(value: unknown): SlotItemCheck {
+function checkSlotItem(
+  value: unknown,
+  scope: SlotItemScope,
+): SlotItemCheck {
   if (!isPlainObject(value)) {
     return { ok: false, problem: { reason: "invalid_slot_item" } };
   }
@@ -241,7 +250,10 @@ function checkSlotItem(value: unknown): SlotItemCheck {
       };
     }
   }
-  const unknown = firstUnknownKey(value, SLOT_ITEM_KEYS);
+  const unknown = firstUnknownKey(
+    value,
+    scope.module === "relational" ? RELATIONAL_SLOT_ITEM_KEYS : SLOT_ITEM_KEYS,
+  );
   if (unknown !== undefined) {
     return {
       ok: false,
@@ -250,6 +262,22 @@ function checkSlotItem(value: unknown): SlotItemCheck {
   }
   if (value.provenance === undefined && value.origin === undefined) {
     return { ok: false, problem: { reason: "missing_provenance_or_origin" } };
+  }
+  if (scope.module === "relational") {
+    const counterparty = value.counterparty_entry_id;
+    if (
+      typeof counterparty !== "string" ||
+      counterparty.length === 0 ||
+      counterparty === scope.holder_entry_id
+    ) {
+      return {
+        ok: false,
+        problem: {
+          reason: "invalid_slot_item",
+          field: "counterparty_entry_id",
+        },
+      };
+    }
   }
   return { ok: true, itemKey: value.item_key };
 }
@@ -274,14 +302,15 @@ function rejectItem(problem: ItemProblem, prefix: string): SpokeReject {
 
 /**
  * Validates one structured slot item: closed envelope, non-empty `item_key`,
- * provenance-or-origin and the product `extensions` bag shape. Payload content
- * is never read. Pure wire-shape validation only.
+ * provenance-or-origin, the product `extensions` bag shape and, for a
+ * `relational` scope, the required non-self `counterparty_entry_id`. Payload
+ * content is never read. Pure wire-shape validation only.
  */
 export function validateSlotItem(
   value: unknown,
   scope: SlotItemScope,
 ): SpokeResult<void> {
-  const check = checkSlotItem(value);
+  const check = checkSlotItem(value, scope);
   return check.ok ? spokeOk() : rejectItem(check.problem, "");
 }
 
@@ -298,7 +327,7 @@ export function validateSlotItems(
   }
   const seen = new Set<string>();
   for (let index = 0; index < value.length; index += 1) {
-    const check = checkSlotItem(value[index]);
+    const check = checkSlotItem(value[index], scope);
     if (!check.ok) {
       return rejectItem(check.problem, `[${index}]`);
     }

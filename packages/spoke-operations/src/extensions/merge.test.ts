@@ -1,3 +1,8 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import type { ModuleMap } from "@42ch/spoke-schemas";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -176,6 +181,26 @@ describe("mergeModuleMaps", () => {
     (result.placement as unknown[]).push({ entry_id: "z" });
 
     expect(base.placement).toEqual([{ entry_id: "a" }]);
+  });
+});
+
+describe("preserveModuleMaps narrative round-trip cases", () => {
+  const fixture = JSON.parse(
+    readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        "../../../../fixtures/narrative/round-trip-cases.json",
+      ),
+      "utf8",
+    ),
+  ) as { cases: { id: string; source: ModuleMap; target: ModuleMap }[] };
+
+  it("round-trips every case byte-identically", () => {
+    for (const { id, source, target } of fixture.cases) {
+      expect(JSON.stringify(preserveModuleMaps(source, target)), id).toBe(
+        JSON.stringify(source),
+      );
+    }
   });
 });
 

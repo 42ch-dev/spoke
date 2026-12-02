@@ -1,0 +1,155 @@
+{
+  "contract": "preserveModuleMaps(source, target) must equal source byte for byte; target carries only the typed decoded subset, so any loss shows up as a difference.",
+  "cases": [
+    {
+      "id": "relational-recognized-with-extension-slot",
+      "source": {
+        "relational": {
+          "pack_version": 1,
+          "relationship.position": {
+            "item_key": "position_1",
+            "counterparty_entry_id": "kb_tw_alice",
+            "origin": "product:dyad",
+            "extensions": {
+              "toy": {
+                "item_key": "payload_key",
+                "pack_version": "payload_version",
+                "nested": {
+                  "list": [1, { "counterparty_entry_id": "inner" }],
+                  "flag": true
+                },
+                "dotted.key": { "a": [null] },
+                "hyphen-key": "ok"
+              }
+            }
+          },
+          "product.custom": {
+            "item_key": "custom_1",
+            "extensions": {
+              "toy": {
+                "arr": [[1, 2], { "x": null }]
+              }
+            }
+          }
+        }
+      },
+      "target": {
+        "relational": {
+          "pack_version": 1,
+          "relationship.position": {
+            "item_key": "position_1",
+            "counterparty_entry_id": "kb_tw_alice",
+            "origin": "product:dyad"
+          }
+        }
+      }
+    },
+    {
+      "id": "shared-recognized-with-payload",
+      "source": {
+        "shared": {
+          "pack_version": 1,
+          "memory.emotional_event": {
+            "item_key": "event_1",
+            "origin": "product:world",
+            "extensions": {
+              "world": {
+                "storyworld.open_loop": { "nested": true },
+                "list": [{ "a": 1 }, "b"]
+              }
+            }
+          },
+          "storyworld.state": "calm",
+          "product.ritual": {
+            "steps": ["a", "b"],
+            "0": "zero"
+          }
+        }
+      },
+      "target": {
+        "shared": {
+          "pack_version": 1,
+          "memory.emotional_event": {
+            "item_key": "event_1",
+            "origin": "product:world"
+          },
+          "storyworld.state": "calm"
+        }
+      }
+    },
+    {
+      "id": "participant-recognized-with-payload",
+      "source": {
+        "mental": {
+          "goals": {
+            "pack_version": 1,
+            "psychometric_profile": "profile_a",
+            "velocity_tier": "slow",
+            "user.goal": {
+              "item_key": "goal_1",
+              "origin": "product:toy",
+              "extensions": {
+                "toy": {
+                  "goal.trace": { "steps": [1, 2] },
+                  "valid_until": "not-a-timestamp"
+                }
+              }
+            }
+          },
+          "intentions": {
+            "product.style": {
+              "k": [null, { "nested": { "deep": true } }]
+            }
+          }
+        }
+      },
+      "target": {
+        "mental": {
+          "goals": {
+            "pack_version": 1,
+            "psychometric_profile": "profile_a",
+            "velocity_tier": "slow",
+            "user.goal": {
+              "item_key": "goal_1",
+              "origin": "product:toy"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "mental-legacy-container-preserved-verbatim",
+      "source": {
+        "mental": {
+          "goals": {
+            "pack_version": "legacy-version",
+            "psychometric_profile": { "note": "not a string" },
+            "stray": [1, { "item_key": "legacy" }]
+          }
+        }
+      },
+      "target": {
+        "mental": {
+          "goals": {
+            "pack_version": "legacy-version",
+            "psychometric_profile": { "note": "not a string" },
+            "stray": [1, { "item_key": "legacy" }]
+          }
+        }
+      }
+    },
+    {
+      "id": "unrecognized-extension-only-container",
+      "source": {
+        "relational": {
+          "product.only": {
+            "nested": [{ "item_key": "x" }]
+          }
+        }
+      },
+      "target": {
+        "relational": {}
+      }
+    }
+  ]
+}

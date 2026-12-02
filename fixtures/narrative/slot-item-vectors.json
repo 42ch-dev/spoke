@@ -1045,7 +1045,7 @@
       "id": "delta-other-field-group-slot",
       "kind": "delta",
       "delta": {
-        "path": "/modules/mental/goals/belief.claim",
+        "path": "/modules/mental/goals/user.reality.context",
         "next": {
           "item_key": "belief_1",
           "origin": "o"
@@ -1138,6 +1138,22 @@
       },
       "expect": {
         "accept": true
+      }
+    },
+    {
+      "id": "delta-empty-inventory-present-invalid-key",
+      "kind": "delta",
+      "inventory": "empty",
+      "delta": {
+        "path": "/modules/mental/goals/user.goal/2",
+        "item_key": "",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
       }
     },
     {

@@ -150,6 +150,35 @@
       "target": {
         "relational": {}
       }
+    },
+    {
+      "id": "relational-nested-proto-member",
+      "source": {
+        "relational": {
+          "__proto__": { "container_level": true },
+          "relationship.position": {
+            "item_key": "position_proto",
+            "counterparty_entry_id": "kb_tw_alice",
+            "origin": "o",
+            "extensions": {
+              "toy": {
+                "__proto__": { "payload_level": [1, 2] },
+                "normal": "kept"
+              }
+            }
+          }
+        }
+      },
+      "target": {
+        "relational": {
+          "__proto__": { "container_level": true },
+          "relationship.position": {
+            "item_key": "position_proto",
+            "counterparty_entry_id": "kb_tw_alice",
+            "origin": "o"
+          }
+        }
+      }
     }
   ]
 }

@@ -197,10 +197,61 @@ describe("preserveModuleMaps narrative round-trip cases", () => {
 
   it("round-trips every case byte-identically", () => {
     for (const { id, source, target } of fixture.cases) {
-      expect(JSON.stringify(preserveModuleMaps(source, target)), id).toBe(
-        JSON.stringify(source),
+      const sourceSnapshot = structuredClone(source);
+      const targetSnapshot = structuredClone(target);
+
+      const result = preserveModuleMaps(source, target);
+
+      expect(JSON.stringify(result), id).toBe(
+        JSON.stringify(sourceSnapshot),
+      );
+      expect(JSON.stringify(source), `${id} source mutated`).toBe(
+        JSON.stringify(sourceSnapshot),
+      );
+      expect(JSON.stringify(target), `${id} target mutated`).toBe(
+        JSON.stringify(targetSnapshot),
       );
     }
+  });
+
+  it("does not alias nested output values to either input", () => {
+    const source = {
+      relational: {
+        "relationship.position": {
+          item_key: "position_alias",
+          extensions: {
+            toy: { list: [1], nested: { flag: true } },
+          },
+        },
+      },
+    };
+    const target = {
+      relational: {
+        "product.only_target": { nested: { list: [2] } },
+      },
+    };
+    const sourceSnapshot = structuredClone(source);
+    const targetSnapshot = structuredClone(target);
+
+    type AliasedPosition = {
+      extensions: { toy: { list: number[]; nested: { flag: boolean } } };
+    };
+    type AliasedTarget = { nested: { list: number[] } };
+
+    const result = preserveModuleMaps(source, target) as unknown as {
+      relational: Record<string, unknown>;
+    };
+    const position = result.relational[
+      "relationship.position"
+    ] as AliasedPosition;
+    const onlyTarget = result.relational["product.only_target"] as AliasedTarget;
+
+    position.extensions.toy.list.push(99);
+    position.extensions.toy.nested.flag = false;
+    onlyTarget.nested.list.push(98);
+
+    expect(source).toEqual(sourceSnapshot);
+    expect(target).toEqual(targetSnapshot);
   });
 });
 

@@ -10,50 +10,38 @@ function cloneValue(value: unknown): unknown {
   }
 
   if (isPlainObject(value)) {
-    const cloned: Record<string, unknown> = {};
-
-    for (const [key, nested] of Object.entries(value)) {
-      cloned[key] = cloneValue(nested);
-    }
-
-    return cloned;
+    // Object.fromEntries defines own data properties, so an own `__proto__`
+    // member survives instead of being swallowed by ordinary assignment.
+    return Object.fromEntries(
+      Object.entries(value).map(([key, nested]) => [key, cloneValue(nested)]),
+    );
   }
 
   return value;
-}
-
-function cloneNamespace(
-  namespace: Record<string, unknown> | undefined,
-): Record<string, unknown> {
-  if (!namespace) {
-    return {};
-  }
-
-  return cloneValue(namespace) as Record<string, unknown>;
 }
 
 function deepMergeRecords(
   base: Record<string, unknown> | undefined,
   overlay: Record<string, unknown> | undefined,
 ): Record<string, unknown> {
-  const result = cloneNamespace(base);
+  const merged = new Map<string, unknown>();
 
-  if (!overlay) {
-    return result;
+  for (const [key, value] of Object.entries(base ?? {})) {
+    merged.set(key, cloneValue(value));
   }
 
-  for (const [key, overlayValue] of Object.entries(overlay)) {
-    const baseValue = result[key];
+  for (const [key, overlayValue] of Object.entries(overlay ?? {})) {
+    const baseValue = merged.get(key);
 
-    if (isPlainObject(baseValue) && isPlainObject(overlayValue)) {
-      result[key] = deepMergeRecords(baseValue, overlayValue);
-      continue;
-    }
-
-    result[key] = cloneValue(overlayValue);
+    merged.set(
+      key,
+      isPlainObject(baseValue) && isPlainObject(overlayValue)
+        ? deepMergeRecords(baseValue, overlayValue)
+        : cloneValue(overlayValue),
+    );
   }
 
-  return result;
+  return Object.fromEntries(merged);
 }
 
 function mergeJsonValues(base: unknown, overlay: unknown): unknown {

@@ -20,19 +20,19 @@ export type NarrativeModule = "mental" | "relational" | "shared";
  * plus sorted dyadic and shared arrays.
  */
 export interface KnownSlotInventory {
-  mental: {
-    identity: readonly string[];
-    beliefs: readonly string[];
-    attention: readonly string[];
-    goals: readonly string[];
-    intentions: readonly string[];
-    emotions: readonly string[];
-    dispositions: readonly string[];
-    norms: readonly string[];
-    constraints: readonly string[];
+  readonly mental: {
+    readonly identity: readonly string[];
+    readonly beliefs: readonly string[];
+    readonly attention: readonly string[];
+    readonly goals: readonly string[];
+    readonly intentions: readonly string[];
+    readonly emotions: readonly string[];
+    readonly dispositions: readonly string[];
+    readonly norms: readonly string[];
+    readonly constraints: readonly string[];
   };
-  dyadic: readonly string[];
-  shared: readonly string[];
+  readonly dyadic: readonly string[];
+  readonly shared: readonly string[];
 }
 
 /** Identity scope of one validated slot: holder, module namespace and slot. */

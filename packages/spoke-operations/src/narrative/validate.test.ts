@@ -1,0 +1,101 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { describe, expect, it } from "vitest";
+
+import type {
+  NarrativeContainerPartition,
+  NarrativeValidationContext,
+} from "./validate.js";
+import { validateNarrativeModule } from "./validate.js";
+import type { NarrativeModule, NarrativePackId } from "./slot-item.js";
+
+type RejectExpect = {
+  reason: string;
+  field: string | null;
+  pack?: NarrativePackId;
+  version?: number;
+  item_key?: string;
+};
+
+type Vector = {
+  id: string;
+  holder_entry_id: string;
+  module: NarrativeModule;
+  declared_packs: Record<NarrativePackId, number[]>;
+  input: unknown;
+  expect:
+    | { accept: { containers: NarrativeContainerPartition[] } }
+    | { reject: RejectExpect };
+};
+
+const MODULE_PACKS: Record<NarrativeModule, NarrativePackId> = {
+  mental: "participant",
+  relational: "dyadic",
+  shared: "shared",
+};
+
+const fixture = JSON.parse(
+  readFileSync(
+    join(
+      dirname(fileURLToPath(import.meta.url)),
+      "../../../../fixtures/narrative/pack-validation-vectors.json",
+    ),
+    "utf8",
+  ),
+) as { vectors: Vector[] };
+
+function contextOf(vector: Vector): NarrativeValidationContext {
+  return {
+    holder_entry_id: vector.holder_entry_id,
+    module: vector.module,
+    declared_packs: vector.declared_packs,
+  };
+}
+
+describe("validateNarrativeModule", () => {
+  it("accepts every accepted vector with its full partition", () => {
+    for (const vector of fixture.vectors) {
+      if (!("accept" in vector.expect)) {
+        continue;
+      }
+      const result = validateNarrativeModule(vector.input, contextOf(vector));
+
+      expect(result.ok, vector.id).toBe(true);
+      if (!result.ok) {
+        continue;
+      }
+      expect(result.value.module, vector.id).toBe(vector.module);
+      expect(result.value.pack, vector.id).toBe(MODULE_PACKS[vector.module]);
+      expect(result.value.containers, vector.id).toEqual(
+        vector.expect.accept.containers,
+      );
+    }
+  });
+
+  it("rejects every rejected vector with the frozen diagnostics", () => {
+    for (const vector of fixture.vectors) {
+      if (!("reject" in vector.expect)) {
+        continue;
+      }
+      const expected = vector.expect.reject;
+      const result = validateNarrativeModule(vector.input, contextOf(vector));
+
+      expect(result.ok, vector.id).toBe(false);
+      if (result.ok) {
+        continue;
+      }
+      expect(result.code, vector.id).toBe("INVALID_INPUT");
+      expect(result.details?.reason, vector.id).toBe(expected.reason);
+      if (expected.field === null) {
+        expect(result.details?.field, vector.id).toBeUndefined();
+      } else {
+        expect(result.details?.field, vector.id).toBe(expected.field);
+      }
+      expect(result.details?.pack, vector.id).toBe(expected.pack);
+      expect(result.details?.version, vector.id).toBe(expected.version);
+      expect(result.details?.item_key, vector.id).toBe(expected.item_key);
+    }
+  });
+});

@@ -87,6 +87,12 @@ export {
   type SlotItemScope,
 } from "./narrative/slot-item.js";
 export {
+  validateNarrativeModule,
+  type NarrativeContainerPartition,
+  type NarrativeModulePartition,
+  type NarrativeValidationContext,
+} from "./narrative/validate.js";
+export {
   DYADIC_PACK_VERSION,
   DYADIC_RESERVED_METADATA,
   NARRATIVE_PACK_IDS,

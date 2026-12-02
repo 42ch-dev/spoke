@@ -388,7 +388,15 @@ fn decode_knowledge_call(
                         }
                     }
                 }
-                if let Some(anchor) = members.get("source_anchor").and_then(Value::as_object) {
+                if let Some(source_anchor) = members.get("source_anchor") {
+                    if !source_anchor.is_object() {
+                        return spoke_reject(
+                            SpokeRejectCode::InvalidInput,
+                            "invalid port.knowledge.put payload: entry.source_anchor must be an object",
+                            None,
+                        );
+                    }
+                    let anchor = source_anchor.as_object().expect("checked object");
                     // Serde would also decode these objects from a sequence
                     // by field order; the wire declares objects only.
                     for pin in ["span_digest", "source_snapshot"] {
@@ -3831,6 +3839,30 @@ mod tests {
                 })
             ));
         }
+    }
+
+    /// A positional array for the anchor itself likewise decodes by field
+    /// order in Serde; the wire guard requires the declared object.
+    #[test]
+    fn scoped_put_refuses_array_source_anchor() {
+        let mut entry = minimal_put_entry();
+        entry["source_anchor"] = json!([
+            {},
+            Value::Null,
+            Value::Null,
+            1,
+            "src_1",
+            Value::Null,
+            Value::Null,
+            Value::Null
+        ]);
+        assert!(matches!(
+            decode_put(entry),
+            SpokeResult::Reject(SpokeReject {
+                code: SpokeRejectCode::InvalidInput,
+                ..
+            })
+        ));
     }
 
     use super::*;

@@ -466,6 +466,22 @@ mod tests {
             }),
         );
         assert!(validate_mind_state(&state).is_reject());
+
+        let mut state = valid_mind_state();
+        state.as_object_mut().unwrap().insert(
+            "source_anchor".into(),
+            json!([
+                {},
+                Value::Null,
+                Value::Null,
+                1,
+                "src_1",
+                Value::Null,
+                Value::Null,
+                Value::Null
+            ]),
+        );
+        assert!(validate_mind_state(&state).is_reject());
     }
 
     #[test]

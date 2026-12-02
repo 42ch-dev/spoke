@@ -101,6 +101,10 @@ pub(crate) fn validate_source_anchor(anchor: &Value) -> SpokeResult<()> {
         spoke_reject(SpokeRejectCode::InvalidInput, message, Some(details))
     };
 
+    if !anchor.is_object() {
+        return reject("source_anchor must be an object");
+    }
+
     for pin in ["span_digest", "source_snapshot"] {
         if anchor.get(pin).is_some_and(|value| !value.is_object()) {
             return reject(&format!("source_anchor.{pin} must be an object"));

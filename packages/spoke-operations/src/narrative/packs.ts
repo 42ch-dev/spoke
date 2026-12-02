@@ -26,11 +26,26 @@ export const DYADIC_RESERVED_METADATA: readonly string[] = ["pack_version"];
 export const SHARED_RESERVED_METADATA: readonly string[] = ["pack_version"];
 
 /**
+ * Freezes the inventory at every level. `readonly` only constrains the
+ * TypeScript view; a JavaScript consumer could otherwise rewrite the shipped
+ * default and change later omitted-inventory validation.
+ */
+function freezeInventory(inventory: KnownSlotInventory): KnownSlotInventory {
+  for (const slots of Object.values(inventory.mental)) {
+    Object.freeze(slots);
+  }
+  Object.freeze(inventory.mental);
+  Object.freeze(inventory.dyadic);
+  Object.freeze(inventory.shared);
+  return Object.freeze(inventory);
+}
+
+/**
  * Shipped known-slot inventory: 25 Participant slots across the nine mental
  * fields plus 10 Dyadic and 5 Shared slots. Arrays are sorted in UTF-16
  * code-unit order (`specs/narrative-packs.md` § Runtime inventory).
  */
-export const NARRATIVE_PACK_INVENTORY: KnownSlotInventory = {
+export const NARRATIVE_PACK_INVENTORY: KnownSlotInventory = freezeInventory({
   mental: {
     identity: ["avatar.identity", "role.identity", "user.self.view"],
     beliefs: [
@@ -75,4 +90,4 @@ export const NARRATIVE_PACK_INVENTORY: KnownSlotInventory = {
     "storyworld.open_loop",
     "storyworld.state",
   ],
-};
+});

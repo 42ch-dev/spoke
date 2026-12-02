@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { MindState } from "@42ch/spoke-schemas";
 import { describe, expect, it } from "vitest";
 
+import { NARRATIVE_PACK_INVENTORY } from "../narrative/packs.js";
 import type { KnownSlotInventory } from "../narrative/slot-item.js";
 import { validateMindState } from "./validate.js";
 
@@ -241,6 +242,46 @@ describe("validateMindState narrative item_key rule", () => {
     ).toBe(true);
     expect(
       validateMindState({ ...validState, deltas: [delta] }, EMPTY_INVENTORY),
+    ).toBe(true);
+  });
+
+  it("cannot be mutated through the exported inventory", () => {
+    type MutableInventory = {
+      mental: Record<string, string[]>;
+      dyadic: string[];
+      shared: string[];
+    };
+    const leaked = NARRATIVE_PACK_INVENTORY as unknown as MutableInventory;
+
+    expect(() => {
+      leaked.mental.goals = [];
+    }).toThrow(TypeError);
+    expect(() => {
+      leaked.mental.goals.push("user.extra");
+    }).toThrow(TypeError);
+    expect(() => {
+      leaked.dyadic.push("relationship.extra");
+    }).toThrow(TypeError);
+
+    const delta = {
+      path: "/modules/mental/goals/user.goal",
+      next: { item_key: "goal_1", origin: "o" },
+    };
+    expect(validateMindState({ ...validState, deltas: [delta] })).toBe(false);
+  });
+
+  it("ignores a colliding mental.records entry for a cognition path", () => {
+    const inventory = {
+      ...EMPTY_INVENTORY,
+      mental: { ...EMPTY_INVENTORY.mental, records: ["rec_1"] },
+    } as unknown as KnownSlotInventory;
+    const delta = {
+      path: "/modules/cognition/records/rec_1",
+      next: { record_id: "rec_1" },
+    };
+
+    expect(
+      validateMindState({ ...validState, deltas: [delta] }, inventory),
     ).toBe(true);
   });
 

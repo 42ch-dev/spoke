@@ -59,7 +59,7 @@ title: MindState
 
 ## 槽位条目与 Pack 校验
 
-已知 Pack 槽位下的结构化值是一个封闭槽位条目：`item_key`（不透明，在持有者/模块/槽位内唯一），以及 `provenance` 或 `origin` 至少其一；另含命名空间化的 `extensions` 载荷袋、仅在 Dyadic 条目上出现的可选 `counterparty_entry_id`，以及可选的 `supersedes_item_key` / `valid_from` / `valid_until`。Pack 容器由至少一个已知槽位键识别；`pack_version` 为保留元数据，Participant 容器还可携带保留的 `psychometric_profile` / `velocity_tier`。声明该 Pack 的主机校验存储版本并报告已知 / 保留 / 扩展分区；lineage 限定在同一 `(holder entry, module, slot)` 内，且协议不选择当前视图。原始 `ModuleMap` 合并是值等价的，已知槽位的条目数组在 `item_key` 序列一致时逐项合并，生成类型中显式 `extensions: {}` 与缺失袋保持可区分。校验契约见 [Pack 校验画像](https://github.com/42ch-dev/spoke/blob/main/.agents/specs/domain-profiles/domain-profile-narrative-pack-validation.md)。
+已知 Pack 槽位下的结构化值是一个封闭槽位条目：`item_key`（不透明，在持有者/模块/槽位内唯一），以及 `provenance` 或 `origin` 至少其一；另含命名空间化的 `extensions` 载荷袋、Dyadic 条目上必填且其他条目上禁止的 `counterparty_entry_id`，以及可选的 `supersedes_item_key` / `valid_from` / `valid_until`。Pack 容器由属于该 Pack（Participant 容器则为该字段槽位组）的至少一个已知槽位键识别；`pack_version` 为保留元数据，Participant 容器还可携带保留的 `psychometric_profile` / `velocity_tier`。声明该 Pack 的主机校验存储版本并报告已知 / 保留 / 扩展分区；lineage 限定在同一 `(holder entry, module, slot)` 内，且协议不选择当前视图。原始 `ModuleMap` 合并是值等价的，已知槽位的条目数组在 `item_key` 序列一致时逐项合并，生成类型中显式 `extensions: {}` 与缺失袋保持可区分。校验契约见 [Pack 校验画像](https://github.com/42ch-dev/spoke/blob/main/.agents/specs/domain-profiles/domain-profile-narrative-pack-validation.md)。
 
 ## `spoke-cognition` 能力
 

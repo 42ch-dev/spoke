@@ -51,8 +51,8 @@ A delta is an insert when `next` is present and `previous` is absent, and a remo
 
 | `path` ends in | Value present in the delta | Addresses | `item_key` |
 |---|---|---|---|
-| a known slot of that field's group | an object | one structured item | required |
-| an array index directly under a known slot of that field's group | anything | one array element | required |
+| a known slot of that field's group | an object | one structured item | required on insert/remove |
+| an array index directly under a known slot of that field's group | anything | one array element | required on insert/remove |
 | a known slot of that field's group | anything but an object | text, the whole slot or a non-item value | optional |
 | any other key, including a known slot of another field group | anything | a legacy value | optional |
 | anything below a slot item, such as `/goals/user.goal/2/item_key` or `/goals/user.goal/2/extensions/toy/goal/statement` | anything | an envelope member or a product payload member | optional |

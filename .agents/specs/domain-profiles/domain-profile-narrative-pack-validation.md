@@ -21,7 +21,7 @@ The validator receives:
 
 - `holder_entry_id`: the holder whose module is validated.
 - `module`: the module namespace being validated.
-- `declared_packs`: all three Pack ids required, each mapped to the integer versions the host serves; an empty array is the explicit opt-out for that Pack. A context that omits a Pack key is malformed — omission is not an opt-out.
+- `declared_packs`: all three Pack ids required, each mapped to the integer versions the host serves; an empty array is the explicit opt-out for that Pack. The context is complete before module validation runs: a missing key is refused at the boundary as `invalid_declared_packs` (§ Diagnostics), and omission is not an opt-out.
 - The module value, including sibling items required for lineage checks.
 
 The context contains no manifest object, peer list, router, storage handle or I/O capability.
@@ -60,7 +60,7 @@ The value comes first and the context second, like `validateUpsertKnowledgeEntry
 
 ### Validation order
 
-Containers are visited in result order; the first failure is returned and nothing after it is validated.
+The context boundary runs first: all three `declared_packs` keys must be present, and a missing one is refused as `invalid_declared_packs` before any container is visited. Containers are then visited in result order; the first failure is returned and nothing after it is validated.
 
 1. A container with no known slot key is legacy: record it and stop.
 2. A container whose Pack the host does not declare: record its partitions and stop. No version, reserved metadata or slot is validated.
@@ -102,6 +102,7 @@ Every refusal is `INVALID_INPUT` (`SpokeRejectCode.INVALID_INPUT`, `SpokeRejectC
 
 | `details.reason` | `details.field` | Other details | Raised by |
 |---|---|---|---|
+| `invalid_declared_packs` | `declared_packs.<pack>` for the first missing key in `participant`, `dyadic`, `shared` order | — | context boundary before `validateNarrativeModule` |
 | `missing_item_key` | item path, `item_key` | — | `validateSlotItem` |
 | `missing_provenance_or_origin` | omitted | — | `validateSlotItem` |
 | `invalid_slot_item` | failing member, the first unknown direct member in UTF-16 order, the offending `extensions` namespace, or omitted for a root failure | — | item and module validators |
@@ -116,7 +117,7 @@ The container path is the field name for Participant and empty for Dyadic and Sh
 
 ### Shared vectors
 
-`fixtures/narrative/pack-validation-vectors.json` is `{ "vectors": [...] }`. Each vector carries `id`, `holder_entry_id`, `module`, `declared_packs`, `input` and `expect`; `expect` is `{ "accept": { "containers": [...] } }` with the full expected partition, or `{ "reject": { "reason", "field", ... } }` with `field` `null` when omitted. `fixtures/narrative/slot-item-vectors.json` uses the same envelope with `scope` in place of the validation context.
+`fixtures/narrative/pack-validation-vectors.json` is `{ "vectors": [...] }`. Each vector carries `id`, `holder_entry_id`, `module`, `declared_packs`, `input` and `expect`; every vector's `declared_packs` is complete, with all three Pack keys, and `expect` is `{ "accept": { "containers": [...] } }` with the full expected partition, or `{ "reject": { "reason", "field", ... } }` with `field` `null` when omitted. `fixtures/narrative/slot-item-vectors.json` uses the same envelope with `scope` in place of the validation context.
 
 ### TypeScript/Rust parity rules
 

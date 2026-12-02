@@ -4011,6 +4011,76 @@ async fn wire_adapter_refuses_a_rebound_cursor_instead_of_dropping_the_replay_gu
     }
 }
 
+/// A rebound caller cursor is the caller's own `INVALID_INPUT`: the adapter
+/// decodes it before the peer is consulted, so a peer failure or timeout can
+/// never mask the local refusal.
+#[tokio::test]
+async fn wire_adapter_refuses_a_rebound_cursor_without_consulting_the_peer() {
+    struct FailingFace {
+        calls: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl RemoteHistoryService for FailingFace {
+        async fn invoke(&self, _peer: &str, _op: &str, _payload: Value) -> SpokeResult<Value> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            spoke_reject(SpokeRejectCode::InternalError, "peer failed", None)
+        }
+    }
+
+    let binding = HistoryCursorBinding {
+        scope: scope(ADMITTED_SCOPE),
+        entity_kind: "knowledge_entry".to_string(),
+        entity_id: "ke_1".to_string(),
+        limit: 2,
+    };
+    let SpokeResult::Ok(rebound) = encode_history_cursor(
+        &HistoryCursorBinding {
+            limit: 3,
+            ..binding
+        },
+        2,
+    ) else {
+        panic!("cursor encodes")
+    };
+    let face = Arc::new(FailingFace {
+        calls: AtomicUsize::new(0),
+    });
+    let service: Arc<dyn RemoteHistoryService> = face.clone();
+    let host = dial_host(
+        Some(service),
+        &HOST_CAPABILITIES,
+        &CLIENT_CAPABILITIES,
+        None,
+        None,
+        &[],
+    )
+    .await;
+    let client_peer = derive_peer_id_from_ed25519_pubkey(&pubkey_client());
+    let result = HistoryPort::list_history_revisions(
+        host.client.as_ref(),
+        &principal(&client_peer),
+        &scope(ADMITTED_SCOPE),
+        "knowledge_entry",
+        "ke_1",
+        2,
+        Some(&rebound),
+    )
+    .await;
+    host.close();
+    match result {
+        SpokeResult::Reject(reject) => {
+            assert_eq!(reject.code, SpokeRejectCode::InvalidInput, "{reject:?}");
+        }
+        SpokeResult::Ok(value) => panic!("rebound cursor must refuse, served {value:?}"),
+    }
+    assert_eq!(
+        face.calls.load(Ordering::SeqCst),
+        0,
+        "the peer must not be consulted for a local cursor refusal"
+    );
+}
+
 /// The closed success schemas carry no response metadata: `extensions` on a
 /// served success is a transport decode error at the adapter.
 #[tokio::test]

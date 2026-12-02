@@ -5717,6 +5717,28 @@ mod history_tests {
             )
             .is_err()
         );
+        // The bare transport error form encloses the map in two containers,
+        // so a capped map always parses there too — only the wrapped form
+        // consumes the whole receive-frame budget.
+        let bare_error = |member_depth: usize| {
+            json!({ "error": { "details": details(member_depth) } })
+        };
+        assert!(
+            crate::remote::parse_json_frame(
+                &serde_json::to_vec(&bare_error(deepest_accepted)).expect("frame serializes")
+            )
+            .is_ok()
+        );
+        // Above the shared cap both forms are refused by the serving gate,
+        // and the reject gate is not the broader success gate: a map the
+        // success cap accepts is already too deep as reject details.
+        assert!(!reject_details_within_depth_cap(&details(
+            deepest_accepted + 1
+        )));
+        assert!(json_within_depth_cap(
+            &Value::Object(details(deepest_accepted + 1)),
+            HISTORY_SUCCESS_MAX_DEPTH
+        ));
     }
 
     /// A1-D5: the adoption admission sees the request's declared destination

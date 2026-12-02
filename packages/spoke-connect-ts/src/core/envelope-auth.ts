@@ -409,58 +409,40 @@ function historyTruncationPaths(
   return paths;
 }
 
-const NO_ENDPOINT_OWNERS: ReadonlySet<object> = new Set();
-
 /**
  * Owner decision D17: a complete stored-entity diff from `2^53 - 1` to
  * `2^53` emits a `/revision` update whose value is the endpoint itself. The
  * signed walk admits that number only at those operation values, never at
  * another path or endpoint. The target and the operations array must come
  * from the same shape: a bare success keeps both under `payload`, the
- * reverse-invoke success wrapper at `payload.result`.
+ * reverse-invoke success wrapper at `payload.result`. The path is matched by
+ * occurrence, so an operation object shared into an unrelated position keeps
+ * the generic bound there.
  */
-function historyDiffEndpointOwners(
+function historyDiffEndpointPath(
   signedObject: Record<string, unknown>,
   op: string | undefined,
-): ReadonlySet<object> {
+): RevisionPath | undefined {
   if (op !== "history.revisions.diff") {
-    return NO_ENDPOINT_OWNERS;
+    return undefined;
   }
   const payload = signedObject.payload;
   if (typeof payload !== "object" || payload === null) {
-    return NO_ENDPOINT_OWNERS;
+    return undefined;
   }
   const bare = payload as Record<string, unknown>;
   const served = bare.result;
-  const owner =
-    bare.to_revision === EXACT_INTEGER_BOUND
-      ? bare
-      : typeof served === "object" &&
-          served !== null &&
-          (served as Record<string, unknown>).to_revision === EXACT_INTEGER_BOUND
-        ? (served as Record<string, unknown>)
-        : undefined;
-  if (owner === undefined) {
-    return NO_ENDPOINT_OWNERS;
+  if (bare.to_revision === EXACT_INTEGER_BOUND) {
+    return ["payload", "operations"];
   }
-  const owners = new Set<object>();
-  const operations = owner.operations;
-  if (Array.isArray(operations)) {
-    for (const operation of operations) {
-      if (typeof operation !== "object" || operation === null) {
-        continue;
-      }
-      const candidate = operation as Record<string, unknown>;
-      if (
-        (candidate.op === "add" || candidate.op === "replace") &&
-        candidate.path === "/revision" &&
-        candidate.value === EXACT_INTEGER_BOUND
-      ) {
-        owners.add(operation);
-      }
-    }
+  if (
+    typeof served === "object" &&
+    served !== null &&
+    (served as Record<string, unknown>).to_revision === EXACT_INTEGER_BOUND
+  ) {
+    return ["payload", "result", "operations"];
   }
-  return owners;
+  return undefined;
 }
 
 function revisionPaths(
@@ -506,13 +488,17 @@ type RevisionWork =
       readonly paths: readonly RevisionPath[];
       readonly depth: number;
       readonly revision: boolean;
+      /** Members left on the diff endpoint operations path. */
+      readonly endpointPath?: RevisionPath;
+      /** This object is one element of that path's operations array. */
+      readonly endpointCandidate?: boolean;
     }
   | { readonly kind: "leave"; readonly value: object };
 
 function assertRevisionDomain(
   root: unknown,
   rootPaths: readonly RevisionPath[],
-  endpointOwners: ReadonlySet<object> = NO_ENDPOINT_OWNERS,
+  endpointPath: RevisionPath | undefined = undefined,
 ): void {
   // Iterative so a deeply nested history patch value in a signed payload
   // never exhausts the call stack; arrays stay transparent to depth.
@@ -525,6 +511,7 @@ function assertRevisionDomain(
       paths: rootPaths,
       depth: 0,
       revision: false,
+      endpointPath,
     },
   ];
   const ancestors = new Set<object>();
@@ -562,6 +549,9 @@ function assertRevisionDomain(
     ancestors.add(value);
     stack.push({ kind: "leave", value });
     if (Array.isArray(value)) {
+      // An empty remaining path marks the owning operations array: only
+      // elements reached through it are endpoint candidates.
+      const endpointCandidate = work.endpointPath?.length === 0;
       for (const element of value) {
         stack.push({
           kind: "visit",
@@ -569,12 +559,18 @@ function assertRevisionDomain(
           paths,
           depth,
           revision: false,
+          endpointCandidate,
         });
       }
       continue;
     }
-    const endpointOperation = endpointOwners.has(value);
-    for (const [key, member] of Object.entries(value)) {
+    const members = value as Record<string, unknown>;
+    const endpointOperation =
+      work.endpointCandidate === true &&
+      (members.op === "add" || members.op === "replace") &&
+      members.path === "/revision" &&
+      members.value === EXACT_INTEGER_BOUND;
+    for (const [key, member] of Object.entries(members)) {
       if (endpointOperation && key === "value") {
         stack.push({
           kind: "visit",
@@ -585,6 +581,10 @@ function assertRevisionDomain(
         });
         continue;
       }
+      const nextEndpointPath =
+        work.endpointPath !== undefined && work.endpointPath[0] === key
+          ? work.endpointPath.slice(1)
+          : undefined;
       const continuations: RevisionPath[] = [];
       let terminal = false;
       for (const path of paths) {
@@ -604,6 +604,7 @@ function assertRevisionDomain(
           paths: NO_REVISION_PATHS,
           depth: depth + 1,
           revision: true,
+          endpointPath: nextEndpointPath,
         });
       } else if (continuations.length === 0) {
         stack.push({
@@ -612,6 +613,7 @@ function assertRevisionDomain(
           paths: NO_REVISION_PATHS,
           depth: 0,
           revision: false,
+          endpointPath: nextEndpointPath,
         });
       } else {
         stack.push({
@@ -620,6 +622,7 @@ function assertRevisionDomain(
           paths: continuations,
           depth: depth + 1,
           revision: false,
+          endpointPath: nextEndpointPath,
         });
       }
     }
@@ -633,7 +636,7 @@ function jcsBytes(
   assertRevisionDomain(
     signedObject,
     revisionPaths(signedObject, op),
-    historyDiffEndpointOwners(signedObject, op),
+    historyDiffEndpointPath(signedObject, op),
   );
   const jcs = canonicalize(signedObject);
   if (jcs === undefined) {

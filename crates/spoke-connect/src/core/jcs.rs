@@ -595,7 +595,9 @@ fn diff_endpoint_operations(signed: &Value) -> Option<RevisionPath> {
 /// tails only apply inside the reverse-invoke wrapper `payload.result`.
 /// `diff_operations` names the operations path of a signed diff response whose
 /// target is the `2^53` endpoint, so the one `/revision` endpoint patch value
-/// is admitted in the form that carries that target.
+/// is admitted in the form that carries that target. The walk carries the
+/// still-unmatched tail of that path, so only the complete matched prefix
+/// grants the exception.
 fn respell_paths_with(
     value: Value,
     paths: &[RevisionPath],
@@ -609,7 +611,7 @@ fn respell_paths_with(
         depth: usize,
         revision: bool,
         in_payload: bool,
-        diff_operations: Option<RevisionPath>,
+        diff_pending: Option<RevisionPath>,
     ) -> Result<Value, serde_json::Error> {
         match value {
             Value::Number(number) => {
@@ -625,7 +627,7 @@ fn respell_paths_with(
             // are not wire members.
             Value::Array(items) => items
                 .into_iter()
-                .map(|item| walk(item, owners, depth, false, false, diff_operations))
+                .map(|item| walk(item, owners, depth, false, false, None))
                 .collect::<Result<Vec<_>, _>>()
                 .map(Value::Array),
             Value::Object(members) => {
@@ -653,7 +655,7 @@ fn respell_paths_with(
                             depth + 1,
                             true,
                             false,
-                            diff_operations,
+                            None,
                         )?;
                         walked.push((key, member));
                         continue;
@@ -699,10 +701,15 @@ fn respell_paths_with(
                     } else {
                         &served_continuations
                     };
-                    let operations_entry = diff_operations.is_some_and(|path| {
-                        path.len() == depth + 1
-                            && matches!(path.get(depth), Some(component) if *component == key.as_str())
-                    });
+                    // Only a member reached through the complete matched
+                    // `payload` / `result` prefix owns the operations array;
+                    // an unrelated member of the same name does not.
+                    let (operations_entry, diff_next) = match diff_pending {
+                        Some(path) if path.first() == Some(&key.as_str()) => {
+                            (path.len() == 1, Some(&path[1..]))
+                        }
+                        _ => (false, None),
+                    };
                     // A member no path owns keeps no path state, but its own
                     // subtree still faces the endpoint refusal.
                     let member = if operations_entry {
@@ -717,7 +724,7 @@ fn respell_paths_with(
                             depth + 1,
                             false,
                             false,
-                            diff_operations,
+                            None,
                         )?
                     } else if terminal {
                         walk(
@@ -731,7 +738,7 @@ fn respell_paths_with(
                             depth + 1,
                             true,
                             false,
-                            diff_operations,
+                            None,
                         )?
                     } else {
                         walk(
@@ -745,7 +752,7 @@ fn respell_paths_with(
                             depth + 1,
                             false,
                             payload_entry,
-                            diff_operations,
+                            diff_next,
                         )?
                     };
                     walked.push((key, member));
@@ -934,6 +941,33 @@ mod tests {
             Some("history.revisions.diff"),
         )
         .is_ok());
+        // Only the complete `payload` / `result` prefix owns the operations
+        // array: an unrelated member of that name keeps the generic bound.
+        assert!(signed(
+            &json!({
+                "payload": {"to_revision": ENDPOINT, "operations": []},
+                "shadow": {
+                    "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT}],
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_err());
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "result": {
+                        "to_revision": ENDPOINT,
+                        "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT}],
+                    },
+                    "shadow": {
+                        "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT}],
+                    },
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_err());
         // The endpoint target in one form never admits the other form's
         // operations: a bare target does not own a wrapped operations array.
         assert!(signed(

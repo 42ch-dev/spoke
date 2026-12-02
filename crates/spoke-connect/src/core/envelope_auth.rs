@@ -2299,6 +2299,28 @@ mod tests {
         )
         .expect_err("a wrapped non-endpoint target owns no endpoint patch value");
         assert!(matches!(error, CoreError::Jcs(_)), "{error:?}");
+
+        let wrong_owner = authenticate_invoke_response_with_op(
+            &emitter_seed(),
+            &InvokeResponseSignInput::Success {
+                session_id: SESSION_ID.to_string(),
+                sequence: 0,
+                request_id: "req-0001".to_string(),
+                payload: serde_json::json!({
+                    "result": {
+                        "to_revision": ENDPOINT,
+                        "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT}],
+                    },
+                    "shadow": {
+                        "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT}],
+                    },
+                }),
+            },
+            Default::default(),
+            OP,
+        )
+        .expect_err("an unrelated operations member at the same depth owns nothing");
+        assert!(matches!(wrong_owner, CoreError::Jcs(_)), "{wrong_owner:?}");
     }
 
     /// A3-D4 — the create receipt carries `result.revision` (the

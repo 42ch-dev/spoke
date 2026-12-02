@@ -2317,6 +2317,67 @@ describe("history list/diff over the loopback responder", () => {
     );
   });
 
+  it("refuses an over-cap success or reject details at the responder boundary", async () => {
+    const nested = (depth: number) => {
+      let deep: unknown = 0;
+      for (let level = 0; level < depth; level += 1) {
+        deep = [deep];
+      }
+      return deep;
+    };
+    let next: SpokeResult<unknown> = spokeOk(nested(254));
+    const rawService: RemoteHistoryService = {
+      invoke: async () => next,
+    };
+    const host = await dialHistoryHost({
+      clientCapabilities: ["spoke-history"],
+      ports: { asHistory: () => rawService },
+    });
+    const list = () =>
+      host.client.listHistoryRevisions(
+        PRINCIPAL_A,
+        SCOPE_A,
+        "knowledge_entry",
+        "ke_1",
+        2,
+      );
+    try {
+      // At the shared success cap the responder forwards the value, so the
+      // failure is the client's own shape decode, never the depth gate.
+      expect(await list()).toMatchObject({
+        ok: false,
+        code: "INTERNAL_ERROR",
+        message: expect.stringContaining("response payload decode failed"),
+      });
+      next = spokeOk(nested(255));
+      expect(await list()).toMatchObject({
+        ok: false,
+        code: "INTERNAL_ERROR",
+        message: expect.stringContaining(
+          "history response exceeds the transport depth cap",
+        ),
+      });
+      // Reject details: a capped map passes the peer refusal through
+      // unchanged, one level deeper becomes the transport rejection.
+      next = spokeReject("INVALID_INPUT", "peer refused", {
+        deep: nested(252),
+      });
+      expect(await list()).toMatchObject({ ok: false, code: "INVALID_INPUT" });
+      next = spokeReject("INVALID_INPUT", "peer refused", {
+        deep: nested(253),
+      });
+      expect(await list()).toMatchObject({
+        ok: false,
+        code: "INTERNAL_ERROR",
+        message: expect.stringContaining(
+          "history rejection details exceed the transport depth cap",
+        ),
+      });
+    } finally {
+      host.close();
+    }
+  });
+
   it("refuses a rebound continuation cursor instead of dropping the replay guard", async () => {
     const binding = {
       scope: SCOPE_A,

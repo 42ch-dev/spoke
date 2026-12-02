@@ -193,17 +193,25 @@ describe("preserveModuleMaps narrative round-trip cases", () => {
       ),
       "utf8",
     ),
-  ) as { cases: { id: string; source: ModuleMap; target: ModuleMap }[] };
+  ) as {
+    cases: {
+      id: string;
+      source: ModuleMap;
+      target: ModuleMap;
+      expected?: ModuleMap;
+    }[];
+  };
 
-  it("round-trips every case byte-identically", () => {
-    for (const { id, source, target } of fixture.cases) {
+  it("round-trips every case to its expected value", () => {
+    for (const { id, source, target, expected } of fixture.cases) {
       const sourceSnapshot = structuredClone(source);
       const targetSnapshot = structuredClone(target);
+      const expectedValue = expected ?? sourceSnapshot;
 
       const result = preserveModuleMaps(source, target);
 
       expect(JSON.stringify(result), id).toBe(
-        JSON.stringify(sourceSnapshot),
+        JSON.stringify(expectedValue),
       );
       expect(JSON.stringify(source), `${id} source mutated`).toBe(
         JSON.stringify(sourceSnapshot),
@@ -293,5 +301,288 @@ describe("preserveModuleMaps", () => {
     const result = preserveModuleMaps(source, target);
 
     expect(result.placement).toEqual([{ entry_id: "new" }]);
+  });
+});
+
+describe("narrative slot item arrays", () => {
+  const source = {
+    relational: {
+      pack_version: 1,
+      "relationship.position": [
+        {
+          item_key: "position_1",
+          counterparty_entry_id: "kb_tw_alice",
+          origin: "product:dyad",
+          extensions: { toy: { opaque: { deep: [1, { item_key: "nested" }] } } },
+        },
+        {
+          item_key: "position_2",
+          counterparty_entry_id: "kb_tw_bob",
+          origin: "product:dyad",
+          provenance: { acquisition: "imported" },
+        },
+      ],
+    },
+    shared: {
+      "storyworld.state": [
+        {
+          item_key: "state_1",
+          origin: "product:world",
+          extensions: { world: { kept: [true] } },
+        },
+      ],
+    },
+    mental: {
+      goals: {
+        "user.goal": [
+          {
+            item_key: "goal_1",
+            origin: "product:toy",
+            extensions: { toy: { kept: 1 } },
+          },
+        ],
+      },
+    },
+  };
+  const target = {
+    relational: {
+      pack_version: 1,
+      "relationship.position": [
+        {
+          item_key: "position_1",
+          counterparty_entry_id: "kb_tw_alice",
+          origin: "product:dyad",
+        },
+        {
+          item_key: "position_2",
+          counterparty_entry_id: "kb_tw_bob",
+          origin: "product:dyad",
+        },
+      ],
+    },
+    shared: {
+      "storyworld.state": [{ item_key: "state_1", origin: "product:world" }],
+    },
+    mental: {
+      goals: {
+        "user.goal": [{ item_key: "goal_1", origin: "product:toy" }],
+      },
+    },
+  };
+
+  it("pairs known-slot item arrays and keeps source-only members", () => {
+    expect(preserveModuleMaps(source, target)).toEqual(source);
+    expect(mergeModuleMaps(source, target)).toEqual(source);
+  });
+
+  it("lets the target win on members it carries in a paired item", () => {
+    const itemSource = {
+      relational: {
+        "relationship.position": [
+          {
+            item_key: "position_1",
+            counterparty_entry_id: "kb_tw_alice",
+            origin: "source",
+            extensions: { toy: { kept: true } },
+          },
+        ],
+      },
+    };
+    const itemTarget = {
+      relational: {
+        "relationship.position": [
+          {
+            item_key: "position_1",
+            counterparty_entry_id: "kb_tw_alice",
+            origin: "target",
+          },
+        ],
+      },
+    };
+
+    expect(preserveModuleMaps(itemSource, itemTarget)).toEqual({
+      relational: {
+        "relationship.position": [
+          {
+            item_key: "position_1",
+            counterparty_entry_id: "kb_tw_alice",
+            origin: "target",
+            extensions: { toy: { kept: true } },
+          },
+        ],
+      },
+    });
+  });
+
+  it("falls back to target replacement when pairing does not apply", () => {
+    // Different length.
+    expect(
+      preserveModuleMaps(
+        {
+          relational: {
+            "relationship.position": [
+              {
+                item_key: "position_1",
+                counterparty_entry_id: "kb_tw_alice",
+                origin: "source",
+                extensions: { toy: { kept: true } },
+              },
+            ],
+          },
+        },
+        {
+          relational: {
+            "relationship.position": [
+              {
+                item_key: "position_1",
+                counterparty_entry_id: "kb_tw_alice",
+                origin: "target",
+              },
+              {
+                item_key: "position_2",
+                counterparty_entry_id: "kb_tw_bob",
+                origin: "target",
+              },
+            ],
+          },
+        },
+      ),
+    ).toEqual({
+      relational: {
+        "relationship.position": [
+          {
+            item_key: "position_1",
+            counterparty_entry_id: "kb_tw_alice",
+            origin: "target",
+          },
+          {
+            item_key: "position_2",
+            counterparty_entry_id: "kb_tw_bob",
+            origin: "target",
+          },
+        ],
+      },
+    });
+
+    // Different item_key sequence.
+    expect(
+      preserveModuleMaps(
+        {
+          shared: {
+            "storyworld.open_loop": [
+              {
+                item_key: "loop_source",
+                origin: "source",
+                extensions: { toy: { kept: true } },
+              },
+            ],
+          },
+        },
+        {
+          shared: {
+            "storyworld.open_loop": [
+              { item_key: "loop_target", origin: "target" },
+            ],
+          },
+        },
+      ),
+    ).toEqual({
+      shared: {
+        "storyworld.open_loop": [
+          { item_key: "loop_target", origin: "target" },
+        ],
+      },
+    });
+
+    // Slot name from another group.
+    expect(
+      preserveModuleMaps(
+        {
+          shared: {
+            "relationship.milestone": [
+              {
+                item_key: "milestone_1",
+                counterparty_entry_id: "kb_tw_alice",
+                origin: "source",
+                extensions: { toy: { kept: true } },
+              },
+            ],
+          },
+        },
+        {
+          shared: {
+            "relationship.milestone": [
+              {
+                item_key: "milestone_1",
+                counterparty_entry_id: "kb_tw_alice",
+                origin: "target",
+              },
+            ],
+          },
+        },
+      ),
+    ).toEqual({
+      shared: {
+        "relationship.milestone": [
+          {
+            item_key: "milestone_1",
+            counterparty_entry_id: "kb_tw_alice",
+            origin: "target",
+          },
+        ],
+      },
+    });
+
+    // Item-shaped arrays inside extensions are payload, never paired.
+    expect(
+      preserveModuleMaps(
+        {
+          relational: {
+            "relationship.position": {
+              item_key: "position_1",
+              counterparty_entry_id: "kb_tw_alice",
+              origin: "product:dyad",
+              extensions: {
+                toy: {
+                  items: [{ item_key: "inner", note: "source-only" }],
+                  nested: {
+                    items: [{ item_key: "deep", note: "source-only" }],
+                  },
+                },
+              },
+            },
+          },
+        },
+        {
+          relational: {
+            "relationship.position": {
+              item_key: "position_1",
+              counterparty_entry_id: "kb_tw_alice",
+              origin: "product:dyad",
+              extensions: {
+                toy: {
+                  items: [{ item_key: "inner" }],
+                  nested: { items: [{ item_key: "deep" }] },
+                },
+              },
+            },
+          },
+        },
+      ),
+    ).toEqual({
+      relational: {
+        "relationship.position": {
+          item_key: "position_1",
+          counterparty_entry_id: "kb_tw_alice",
+          origin: "product:dyad",
+          extensions: {
+            toy: {
+              items: [{ item_key: "inner" }],
+              nested: { items: [{ item_key: "deep" }] },
+            },
+          },
+        },
+      },
+    });
   });
 });

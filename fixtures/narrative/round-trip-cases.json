@@ -1,5 +1,5 @@
 {
-  "contract": "preserveModuleMaps(source, target) must equal source byte for byte; target carries only the typed decoded subset, so any loss shows up as a difference.",
+  "contract": "preserveModuleMaps(source, target) must equal the case's `expected` value (default: source) byte for byte; target carries only the typed decoded subset, so any loss shows up as a difference.",
   "cases": [
     {
       "id": "relational-recognized-with-extension-slot",
@@ -228,6 +228,384 @@
             "item_key": "position_top",
             "counterparty_entry_id": "kb_tw_alice",
             "origin": "o"
+          }
+        }
+      }
+    },
+    {
+      "id": "dyadic-item-array-preserves-source-members",
+      "source": {
+        "relational": {
+          "pack_version": 1,
+          "relationship.position": [
+            {
+              "item_key": "position_1",
+              "counterparty_entry_id": "kb_tw_alice",
+              "origin": "product:dyad",
+              "extensions": {
+                "toy": { "opaque": { "deep": [1, { "item_key": "nested" }] } }
+              }
+            },
+            {
+              "item_key": "position_2",
+              "counterparty_entry_id": "kb_tw_bob",
+              "origin": "product:dyad",
+              "provenance": {
+                "acquisition": "imported",
+                "references": [{ "kind": "world", "id": "w1" }]
+              }
+            }
+          ]
+        }
+      },
+      "target": {
+        "relational": {
+          "pack_version": 1,
+          "relationship.position": [
+            {
+              "item_key": "position_1",
+              "counterparty_entry_id": "kb_tw_alice",
+              "origin": "product:dyad"
+            },
+            {
+              "item_key": "position_2",
+              "counterparty_entry_id": "kb_tw_bob",
+              "origin": "product:dyad"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "shared-item-array-preserves-source-members",
+      "source": {
+        "shared": {
+          "pack_version": 1,
+          "memory.emotional_event": [
+            {
+              "item_key": "event_1",
+              "origin": "product:world",
+              "extensions": {
+                "world": { "kept": [true, { "item_key": "inner" }] }
+              }
+            },
+            {
+              "item_key": "event_2",
+              "origin": "product:world"
+            }
+          ],
+          "storyworld.state": "calm"
+        }
+      },
+      "target": {
+        "shared": {
+          "pack_version": 1,
+          "memory.emotional_event": [
+            {
+              "item_key": "event_1",
+              "origin": "product:world"
+            },
+            {
+              "item_key": "event_2",
+              "origin": "product:world"
+            }
+          ],
+          "storyworld.state": "calm"
+        }
+      }
+    },
+    {
+      "id": "participant-mental-item-array-preserves-source-members",
+      "source": {
+        "mental": {
+          "goals": {
+            "pack_version": 1,
+            "psychometric_profile": "profile_a",
+            "velocity_tier": "slow",
+            "user.goal": [
+              {
+                "item_key": "goal_1",
+                "origin": "product:toy",
+                "extensions": {
+                  "toy": { "trace": { "steps": [1, 2] } }
+                }
+              }
+            ]
+          },
+          "beliefs": {
+            "user.psychology.pattern": [
+              {
+                "item_key": "pattern_1",
+                "origin": "product:toy",
+                "provenance": { "acquisition": "inferred" }
+              }
+            ]
+          }
+        }
+      },
+      "target": {
+        "mental": {
+          "goals": {
+            "pack_version": 1,
+            "psychometric_profile": "profile_a",
+            "velocity_tier": "slow",
+            "user.goal": [
+              { "item_key": "goal_1", "origin": "product:toy" }
+            ]
+          },
+          "beliefs": {
+            "user.psychology.pattern": [
+              { "item_key": "pattern_1", "origin": "product:toy" }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "dyadic-item-array-length-mismatch-replaced",
+      "source": {
+        "relational": {
+          "pack_version": 1,
+          "relationship.position": [
+            {
+              "item_key": "position_1",
+              "counterparty_entry_id": "kb_tw_alice",
+              "origin": "product:dyad",
+              "extensions": { "toy": { "kept": true } }
+            }
+          ]
+        }
+      },
+      "target": {
+        "relational": {
+          "pack_version": 1,
+          "relationship.position": [
+            {
+              "item_key": "position_1",
+              "counterparty_entry_id": "kb_tw_alice",
+              "origin": "product:dyad"
+            },
+            {
+              "item_key": "position_2",
+              "counterparty_entry_id": "kb_tw_bob",
+              "origin": "product:dyad"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "relational": {
+          "pack_version": 1,
+          "relationship.position": [
+            {
+              "item_key": "position_1",
+              "counterparty_entry_id": "kb_tw_alice",
+              "origin": "product:dyad"
+            },
+            {
+              "item_key": "position_2",
+              "counterparty_entry_id": "kb_tw_bob",
+              "origin": "product:dyad"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "shared-item-array-item-key-mismatch-replaced",
+      "source": {
+        "shared": {
+          "storyworld.open_loop": [
+            {
+              "item_key": "loop_source",
+              "origin": "source",
+              "extensions": { "toy": { "kept": true } }
+            }
+          ]
+        }
+      },
+      "target": {
+        "shared": {
+          "storyworld.open_loop": [
+            { "item_key": "loop_target", "origin": "target" }
+          ]
+        }
+      },
+      "expected": {
+        "shared": {
+          "storyworld.open_loop": [
+            { "item_key": "loop_target", "origin": "target" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "shared-wrong-group-slot-array-replaced",
+      "source": {
+        "shared": {
+          "relationship.milestone": [
+            {
+              "item_key": "milestone_1",
+              "counterparty_entry_id": "kb_tw_alice",
+              "origin": "source",
+              "extensions": { "toy": { "kept": true } }
+            }
+          ]
+        }
+      },
+      "target": {
+        "shared": {
+          "relationship.milestone": [
+            {
+              "item_key": "milestone_1",
+              "counterparty_entry_id": "kb_tw_alice",
+              "origin": "target"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "shared": {
+          "relationship.milestone": [
+            {
+              "item_key": "milestone_1",
+              "counterparty_entry_id": "kb_tw_alice",
+              "origin": "target"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "dyadic-extension-slot-item-array-replaced",
+      "source": {
+        "relational": {
+          "relationship.position": {
+            "item_key": "position_1",
+            "counterparty_entry_id": "kb_tw_alice",
+            "origin": "product:dyad",
+            "extensions": {
+              "toy": {
+                "items": [{ "item_key": "inner", "note": "source-only" }]
+              }
+            }
+          }
+        }
+      },
+      "target": {
+        "relational": {
+          "relationship.position": {
+            "item_key": "position_1",
+            "counterparty_entry_id": "kb_tw_alice",
+            "origin": "product:dyad",
+            "extensions": {
+              "toy": {
+                "items": [{ "item_key": "inner" }]
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "relational": {
+          "relationship.position": {
+            "item_key": "position_1",
+            "counterparty_entry_id": "kb_tw_alice",
+            "origin": "product:dyad",
+            "extensions": {
+              "toy": {
+                "items": [{ "item_key": "inner" }]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "shared-payload-internal-item-array-replaced",
+      "source": {
+        "shared": {
+          "memory.emotional_event": {
+            "item_key": "event_1",
+            "origin": "product:world",
+            "extensions": {
+              "world": {
+                "events": [{ "item_key": "inner", "at": "source" }]
+              }
+            }
+          }
+        }
+      },
+      "target": {
+        "shared": {
+          "memory.emotional_event": {
+            "item_key": "event_1",
+            "origin": "product:world",
+            "extensions": {
+              "world": {
+                "events": [{ "item_key": "inner", "at": "target" }]
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "shared": {
+          "memory.emotional_event": {
+            "item_key": "event_1",
+            "origin": "product:world",
+            "extensions": {
+              "world": {
+                "events": [{ "item_key": "inner", "at": "target" }]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "raw-null-empty-bag-and-empty-slot-array-preserved",
+      "source": {
+        "relational": {
+          "relationship.position": {
+            "item_key": "position_empty",
+            "counterparty_entry_id": "kb_tw_alice",
+            "origin": "product:dyad",
+            "extensions": {
+              "toy": {
+                "note": null,
+                "list": [],
+                "nested": { "value": null }
+              }
+            }
+          },
+          "relationship.milestone": []
+        },
+        "mental": {
+          "goals": {
+            "user.goal": {
+              "item_key": "goal_empty",
+              "origin": "product:toy",
+              "extensions": {}
+            }
+          }
+        }
+      },
+      "target": {
+        "relational": {
+          "relationship.position": {
+            "item_key": "position_empty",
+            "counterparty_entry_id": "kb_tw_alice",
+            "origin": "product:dyad"
+          },
+          "relationship.milestone": []
+        },
+        "mental": {
+          "goals": {
+            "user.goal": {
+              "item_key": "goal_empty",
+              "origin": "product:toy"
+            }
           }
         }
       }

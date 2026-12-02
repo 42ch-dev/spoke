@@ -1,7 +1,7 @@
 //! Promote acceptance validation and apply.
 
 use crate::result::{spoke_ok, spoke_ok_unit, spoke_reject, SpokeRejectCode, SpokeResult};
-use crate::util::{validate_anchor_schema_versions, validate_revision_wire};
+use crate::util::{validate_anchor_schema_versions, validate_revision_wire, validate_source_anchor};
 use serde_json::{json, Map, Value};
 use spoke_schemas::integers::{REVISION_MAX, SCHEMA_VERSION_MAX};
 use spoke_schemas::knowledge_entry::KnowledgeEntry;
@@ -190,8 +190,25 @@ pub fn validate_promote_request_wire(wire: &Value) -> SpokeResult<()> {
         }
     };
 
+    if !candidate_wire.is_object() {
+        // The declared candidate is an object; the derived struct decoder
+        // would also accept a positional sequence, skipping the raw gates.
+        return spoke_reject(
+            SpokeRejectCode::InvalidInput,
+            "PromoteRequest candidate must be an object",
+            None,
+        );
+    }
+
     if let SpokeResult::Reject(reject) = validate_revision(candidate_wire) {
         return SpokeResult::Reject(reject);
+    }
+
+    if let Some(source_anchor) = candidate_wire.get("source_anchor") {
+        let validated = validate_source_anchor(source_anchor);
+        if validated.is_reject() {
+            return validated;
+        }
     }
 
     let request: PromoteRequest = match serde_json::from_value(wire.clone()) {
@@ -475,6 +492,148 @@ mod tests {
             request.candidate.revision = Some(REVISION_MAX);
         }));
         assert!(result.is_reject());
+    }
+
+    /// The promote request decode is the SourceAnchor validator on this
+    /// path: closed object, `sha256` enum, 64-hex digest and non-empty
+    /// snapshot strings (TS `isValidSourceAnchor`).
+    #[test]
+    fn source_anchor_vectors_match_closed_shape() {
+        let hex = "a".repeat(64);
+        let anchor = |extra: Value| {
+            let mut anchor = json!({
+                "schema_version": 1,
+                "source_id": "src_1",
+                "extensions": {},
+            });
+            anchor
+                .as_object_mut()
+                .expect("anchor object")
+                .extend(extra.as_object().expect("extra object").clone());
+            anchor
+        };
+        let digest = |value: &str| json!({ "algorithm": "sha256", "value": value });
+        let check = |anchor: Value| {
+            let wire = candidate_wire(|candidate| {
+                candidate.insert("source_anchor".into(), anchor);
+            });
+            validate_promote_request_wire(&wire)
+        };
+
+        for accepted in [
+            anchor(json!({})),
+            anchor(json!({ "span_digest": digest(&hex) })),
+            anchor(json!({ "source_snapshot": { "system": "git", "revision": "4f3c1a0" } })),
+            anchor(json!({ "source_snapshot": { "revision": "v1.2.3" } })),
+            anchor(json!({
+                "span": { "start": 0, "end": 12 },
+                "label": "Act I",
+                "mime_type": "text/plain",
+                "span_digest": digest(&hex),
+                "source_snapshot": { "system": "git", "revision": "4f3c1a0" },
+            })),
+        ] {
+            assert!(check(accepted).is_ok());
+        }
+
+        for refused in [
+            anchor(json!({ "span_digest": digest(&"A".repeat(64)) })),
+            anchor(json!({ "span_digest": digest(&"a".repeat(63)) })),
+            anchor(json!({ "span_digest": digest(&"a".repeat(65)) })),
+            anchor(json!({ "span_digest": { "value": hex.clone() } })),
+            anchor(json!({ "span_digest": { "algorithm": "md5", "value": hex.clone() } })),
+            anchor(json!({ "span_digest": { "algorithm": "sha256" } })),
+            anchor(json!({ "span_digest": { "algorithm": "sha256", "value": hex.clone(), "salt": "x" } })),
+            anchor(json!({ "source_snapshot": { "system": "git" } })),
+            anchor(json!({ "source_snapshot": { "revision": "" } })),
+            anchor(json!({ "source_snapshot": { "system": "", "revision": "abc" } })),
+            anchor(json!({ "source_snapshot": { "system": "git", "revision": "abc", "ref": "main" } })),
+            anchor(json!({ "span": { "start": 0, "end": 1, "unit": "char" } })),
+            anchor(json!({ "content_digest": "x" })),
+            anchor(json!({ "source_id": 7 })),
+            anchor(json!({ "span_digest": ["sha256", hex.clone()] })),
+            anchor(json!({ "source_snapshot": ["4f3c1a0", "git"] })),
+            anchor(json!({ "span_digest": null })),
+            anchor(json!({ "span": [1.0, 2.0] })),
+            anchor(json!({ "source_snapshot": { "revision": "v1", "system": null } })),
+            anchor(json!({ "span_digest": { "algorithm": { "sha256": null }, "value": hex.clone() } })),
+            anchor(json!({ "schema_version": 0 })),
+            anchor(json!({ "extensions": null })),
+            anchor(json!({ "extensions": { "Product": {} } })),
+            anchor(json!({ "extensions": { "product": "x" } })),
+            json!({ "schema_version": 1, "source_id": "src_1" }),
+            json!([]),
+        ] {
+            assert!(check(refused.clone()).is_reject(), "accepted: {refused}");
+        }
+    }
+
+    /// A positional `candidate` sequence skips the named revision and anchor
+    /// lookups; the enclosing shape is required before them.
+    #[test]
+    fn refuses_positional_candidate_with_malformed_anchor() {
+        const CANDIDATE_MEMBERS: [&str; 15] = [
+            "adoption_anchor",
+            "body",
+            "canonical_name",
+            "created_at",
+            "disclosure",
+            "entry_id",
+            "entry_type",
+            "extensions",
+            "modules",
+            "owner",
+            "revision",
+            "schema_version",
+            "source_anchor",
+            "status",
+            "updated_at",
+        ];
+        let wire = |candidate: Value| json!({ "candidate": candidate, "extensions": {} });
+        let positional = |anchor: Value| {
+            let mut candidate = candidate_wire(|_| {});
+            candidate["candidate"]
+                .as_object_mut()
+                .expect("candidate object")
+                .extend([
+                    ("modules".into(), json!({})),
+                    ("source_anchor".into(), anchor),
+                ]);
+            let candidate = candidate["candidate"].clone();
+            Value::Array(
+                CANDIDATE_MEMBERS
+                    .map(|member| candidate.get(member).cloned().unwrap_or(Value::Null))
+                    .into(),
+            )
+        };
+
+        for anchor in [
+            Value::Null,
+            json!([
+                {},
+                Value::Null,
+                Value::Null,
+                1,
+                "src_1",
+                Value::Null,
+                Value::Null,
+                Value::Null
+            ]),
+        ] {
+            let candidate = positional(anchor);
+            let decoded = serde_json::from_value::<PromoteRequest>(wire(candidate.clone()));
+            assert!(
+                decoded.is_ok(),
+                "the positional wire form must decode, or this vector proves nothing: {decoded:?}"
+            );
+            assert!(
+                validate_promote_request_wire(&wire(candidate)).is_reject(),
+                "a positional candidate must refuse before the typed decode"
+            );
+        }
+
+        // Preservation control: the declared object envelope still passes.
+        assert!(validate_promote_request_wire(&candidate_wire(|_| {})).is_ok());
     }
 
     /// The provenance anchors carry their own `schema_version` members;

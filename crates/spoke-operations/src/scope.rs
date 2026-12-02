@@ -538,7 +538,9 @@ mod tests {
                 mime_type: None,
                 schema_version: spoke_schemas::knowledge_entry::Shared1(NonZeroU64::new(1).unwrap()),
                 source_id: "manuscript_1".into(),
+                source_snapshot: None,
                 span: None,
+                span_digest: None,
             });
         });
 
@@ -557,7 +559,9 @@ mod tests {
                 mime_type: None,
                 schema_version: spoke_schemas::knowledge_entry::Shared1(NonZeroU64::new(1).unwrap()),
                 source_id: "manuscript_1".into(),
+                source_snapshot: None,
                 span: None,
+                span_digest: None,
             });
         });
 
@@ -584,7 +588,9 @@ mod tests {
                 mime_type: None,
                 schema_version: spoke_schemas::knowledge_entry::Shared1(NonZeroU64::new(1).unwrap()),
                 source_id: "manuscript_1".into(),
+                source_snapshot: None,
                 span: None,
+                span_digest: None,
             });
         });
 
@@ -611,7 +617,9 @@ mod tests {
                 mime_type: None,
                 schema_version: spoke_schemas::knowledge_entry::Shared1(NonZeroU64::new(1).unwrap()),
                 source_id: "manuscript_1".into(),
+                source_snapshot: None,
                 span: None,
+                span_digest: None,
             });
         });
 
@@ -638,7 +646,9 @@ mod tests {
                 mime_type: None,
                 schema_version: spoke_schemas::knowledge_entry::Shared1(NonZeroU64::new(1).unwrap()),
                 source_id: "manuscript_1".into(),
+                source_snapshot: None,
                 span: None,
+                span_digest: None,
             });
         });
 
@@ -661,7 +671,9 @@ mod tests {
                 mime_type: None,
                 schema_version: spoke_schemas::knowledge_entry::Shared1(NonZeroU64::new(1).unwrap()),
                 source_id: "manuscript_1".into(),
+                source_snapshot: None,
                 span: None,
+                span_digest: None,
             });
         });
 

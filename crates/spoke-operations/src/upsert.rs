@@ -376,6 +376,76 @@ mod tests {
         .is_reject());
     }
 
+    /// The typed decode is the upsert-side SourceAnchor validator: it
+    /// enforces the closed object, the `sha256` enum, the 64-hex pattern
+    /// and non-empty snapshot strings (TS `isValidSourceAnchor`).
+    #[test]
+    fn source_anchor_vectors_match_closed_shape() {
+        let hex = "a".repeat(64);
+        let anchor = |extra: Value| {
+            let mut anchor = json!({
+                "schema_version": 1,
+                "source_id": "src_1",
+                "extensions": {},
+            });
+            anchor
+                .as_object_mut()
+                .expect("anchor object")
+                .extend(extra.as_object().expect("extra object").clone());
+            anchor
+        };
+        let digest = |value: &str| json!({ "algorithm": "sha256", "value": value });
+        let decode = |anchor: Value| {
+            let mut wire = serde_json::to_value(make_knowledge_entry(|entry| {
+                entry.entry_id = "kb_new".into();
+            }))
+            .expect("serializable");
+            wire["source_anchor"] = anchor;
+            serde_json::from_value::<KnowledgeEntry>(wire)
+        };
+
+        for accepted in [
+            anchor(json!({})),
+            anchor(json!({ "span_digest": digest(&hex) })),
+            anchor(json!({ "source_snapshot": { "system": "git", "revision": "4f3c1a0" } })),
+            anchor(json!({ "source_snapshot": { "revision": "v1.2.3" } })),
+            anchor(json!({
+                "span": { "start": 0, "end": 12 },
+                "label": "Act I",
+                "mime_type": "text/plain",
+                "span_digest": digest(&hex),
+                "source_snapshot": { "system": "git", "revision": "4f3c1a0" },
+            })),
+        ] {
+            assert!(decode(accepted).is_ok());
+        }
+
+        for refused in [
+            anchor(json!({ "span_digest": digest(&"A".repeat(64)) })),
+            anchor(json!({ "span_digest": digest(&"a".repeat(63)) })),
+            anchor(json!({ "span_digest": digest(&"a".repeat(65)) })),
+            anchor(json!({ "span_digest": { "value": hex.clone() } })),
+            anchor(json!({ "span_digest": { "algorithm": "md5", "value": hex.clone() } })),
+            anchor(json!({ "span_digest": { "algorithm": "sha256" } })),
+            anchor(json!({ "span_digest": { "algorithm": "sha256", "value": hex.clone(), "salt": "x" } })),
+            anchor(json!({ "source_snapshot": { "system": "git" } })),
+            anchor(json!({ "source_snapshot": { "revision": "" } })),
+            anchor(json!({ "source_snapshot": { "system": "", "revision": "abc" } })),
+            anchor(json!({ "source_snapshot": { "system": "git", "revision": "abc", "ref": "main" } })),
+            anchor(json!({ "span": { "start": 0, "end": 1, "unit": "char" } })),
+            anchor(json!({ "content_digest": "x" })),
+            anchor(json!({ "source_id": 7 })),
+            anchor(json!({ "schema_version": 0 })),
+            anchor(json!({ "extensions": null })),
+            anchor(json!({ "extensions": { "Product": {} } })),
+            anchor(json!({ "extensions": { "product": "x" } })),
+            json!({ "schema_version": 1, "source_id": "src_1" }),
+            json!([]),
+        ] {
+            assert!(decode(refused.clone()).is_err(), "accepted: {refused}");
+        }
+    }
+
     /// The provenance anchors carry their own `schema_version` members; the
     /// entry's SchemaVersion ceiling binds them — `2^53` is refused by the
     /// generated carrier decode, `2^53-1` is accepted.

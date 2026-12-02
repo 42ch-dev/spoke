@@ -2100,6 +2100,61 @@ describe("ke remote", () => {
           },
         ],
       },
+      {
+        run_id: "run-1",
+        sources: [
+          {
+            schema_version: 1,
+            source_id: "s",
+            extensions: {},
+            span_digest: null,
+          },
+        ],
+      },
+      {
+        run_id: "run-1",
+        sources: [
+          {
+            schema_version: 1,
+            source_id: "s",
+            extensions: {},
+            source_snapshot: null,
+          },
+        ],
+      },
+      {
+        run_id: "run-1",
+        sources: [
+          {
+            schema_version: 1,
+            source_id: "s",
+            extensions: {},
+            source_snapshot: { system: null, revision: "abc" },
+          },
+        ],
+      },
+      {
+        run_id: "run-1",
+        sources: [
+          {
+            schema_version: 1,
+            source_id: "s",
+            extensions: {},
+            span_digest: { algorithm: "sha256", value: "A".repeat(64) },
+          },
+        ],
+      },
+      {
+        run_id: "run-1",
+        sources: [
+          {
+            schema_version: 1,
+            source_id: "s",
+            extensions: {},
+            span_digest: { algorithm: "sha256", value: "a".repeat(64), salt: "x" },
+          },
+        ],
+      },
     ];
     for (const payload of malformedPayloads) {
       const reject = validateExtractRequestPayload(payload);
@@ -2109,6 +2164,29 @@ describe("ke remote", () => {
     expect(
       validateExtractRequestPayload(sampleExtractRequest("run-valid")),
     ).toBeNull();
+  });
+
+  it("accepts extract sources carrying a digest and snapshot pin", () => {
+    const request: ExtractRequest = {
+      run_id: "run-pinned",
+      sources: [
+        {
+          schema_version: 1,
+          source_id: "src-pinned",
+          span: { start: 0, end: 12 },
+          span_digest: { algorithm: "sha256", value: "a".repeat(64) },
+          source_snapshot: { system: "git", revision: "4f3c1a0" },
+          extensions: {},
+        },
+        {
+          schema_version: 1,
+          source_id: "src-snapshot-only",
+          source_snapshot: { revision: "v1.2.3" },
+          extensions: {},
+        },
+      ],
+    };
+    expect(validateExtractRequestPayload(request)).toBeNull();
   });
 
   it("distinguishes missing scope from present-but-non-object scope in reject messages", () => {

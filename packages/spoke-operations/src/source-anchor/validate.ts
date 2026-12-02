@@ -3,7 +3,8 @@ import { isSchemaVersion } from "../wire-scalars.js";
 /**
  * Closed-shape predicate for `SourceAnchor` (schemas/data/source-anchor.schema.json).
  *
- * A member that is present but `null`/`undefined` is malformed: the wire
+ * Wire members must be own enumerable properties: a value inherited from the
+ * prototype (or an own `null`/`undefined`) never satisfies a member. The wire
  * object is closed, so absent members must be omitted rather than spelled
  * with a nullish value.
  */
@@ -49,9 +50,13 @@ function isExtensionMap(value: unknown): boolean {
 }
 
 function isSourceSpan(value: unknown): boolean {
+  if (!isPlainObject(value) || !hasOnlyKeys(value, SOURCE_SPAN_KEYS)) {
+    return false;
+  }
+  const own = new Set(Object.keys(value));
   return (
-    isPlainObject(value) &&
-    hasOnlyKeys(value, SOURCE_SPAN_KEYS) &&
+    own.has("start") &&
+    own.has("end") &&
     typeof value.start === "number" &&
     Number.isFinite(value.start) &&
     typeof value.end === "number" &&
@@ -60,9 +65,13 @@ function isSourceSpan(value: unknown): boolean {
 }
 
 function isByteDigest(value: unknown): boolean {
+  if (!isPlainObject(value) || !hasOnlyKeys(value, BYTE_DIGEST_KEYS)) {
+    return false;
+  }
+  const own = new Set(Object.keys(value));
   return (
-    isPlainObject(value) &&
-    hasOnlyKeys(value, BYTE_DIGEST_KEYS) &&
+    own.has("algorithm") &&
+    own.has("value") &&
     value.algorithm === "sha256" &&
     typeof value.value === "string" &&
     SHA256_HEX.test(value.value)
@@ -70,11 +79,14 @@ function isByteDigest(value: unknown): boolean {
 }
 
 function isSourceSnapshot(value: unknown): boolean {
+  if (!isPlainObject(value) || !hasOnlyKeys(value, SOURCE_SNAPSHOT_KEYS)) {
+    return false;
+  }
+  const own = new Set(Object.keys(value));
   return (
-    isPlainObject(value) &&
-    hasOnlyKeys(value, SOURCE_SNAPSHOT_KEYS) &&
+    own.has("revision") &&
     isNonEmptyString(value.revision) &&
-    (!("system" in value) || isNonEmptyString(value.system))
+    (!own.has("system") || isNonEmptyString(value.system))
   );
 }
 
@@ -82,24 +94,28 @@ export function isValidSourceAnchor(anchor: unknown): boolean {
   if (!isPlainObject(anchor) || !hasOnlyKeys(anchor, SOURCE_ANCHOR_KEYS)) {
     return false;
   }
+  const own = new Set(Object.keys(anchor));
   if (
+    !own.has("schema_version") ||
+    !own.has("source_id") ||
+    !own.has("extensions") ||
     !isSchemaVersion(anchor.schema_version) ||
     typeof anchor.source_id !== "string" ||
     !isExtensionMap(anchor.extensions)
   ) {
     return false;
   }
-  if ("span" in anchor && !isSourceSpan(anchor.span)) {
+  if (own.has("span") && !isSourceSpan(anchor.span)) {
     return false;
   }
-  if ("label" in anchor && typeof anchor.label !== "string") {
+  if (own.has("label") && typeof anchor.label !== "string") {
     return false;
   }
-  if ("mime_type" in anchor && typeof anchor.mime_type !== "string") {
+  if (own.has("mime_type") && typeof anchor.mime_type !== "string") {
     return false;
   }
-  if ("span_digest" in anchor && !isByteDigest(anchor.span_digest)) {
+  if (own.has("span_digest") && !isByteDigest(anchor.span_digest)) {
     return false;
   }
-  return !("source_snapshot" in anchor) || isSourceSnapshot(anchor.source_snapshot);
+  return !own.has("source_snapshot") || isSourceSnapshot(anchor.source_snapshot);
 }

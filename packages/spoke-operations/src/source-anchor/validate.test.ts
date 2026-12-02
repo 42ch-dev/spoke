@@ -72,4 +72,20 @@ describe("isValidSourceAnchor", () => {
   ])("rejects %s", (_label, value) => {
     expect(isValidSourceAnchor(value)).toBe(false);
   });
+
+  it("rejects a digest whose required members are inherited getters", () => {
+    const inheritedDigest = Object.create({
+      get algorithm() {
+        return "sha256";
+      },
+      get value() {
+        return "a".repeat(64);
+      },
+    });
+    expect(isValidSourceAnchor(anchor({ span_digest: inheritedDigest }))).toBe(false);
+  });
+
+  it("rejects an optional member explicitly set to undefined", () => {
+    expect(isValidSourceAnchor(anchor({ label: undefined }))).toBe(false);
+  });
 });

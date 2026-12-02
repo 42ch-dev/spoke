@@ -1,17 +1,19 @@
 //! Narrative Pack slot identity validators.
 //!
 //! Mirrors `validateSlotItem` / `validateSlotItems` (TypeScript): closed
-//! `SlotItem` envelope, non-empty opaque `item_key`, provenance-or-origin and
-//! the product `extensions` bag shape. Payload content is never read. Pure
-//! wire-shape validation only — no reference resolution, storage or I/O.
+//! `SlotItem` envelope, non-empty opaque `item_key`, provenance-or-origin, the
+//! product `extensions` bag shape, same-slot lineage members and the validity
+//! interval. Payload content is never read. Pure wire-shape validation only —
+//! no reference resolution, storage or I/O.
 
 use crate::result::{spoke_ok_unit, spoke_reject, SpokeRejectCode, SpokeResult};
 use serde_json::{json, Map, Value};
+use std::cmp::Ordering;
 use std::collections::HashSet;
 
 /// Narrative Pack identity. The shipped ids, versions and inventory live in
 /// [`crate::narrative::packs`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NarrativePackId {
     Participant,
@@ -20,7 +22,7 @@ pub enum NarrativePackId {
 }
 
 /// Narrative module namespace a slot item lives under.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NarrativeModule {
     Mental,
@@ -76,14 +78,25 @@ pub struct SlotItemScope {
     pub slot: String,
 }
 
-const SLOT_ITEM_KEYS: [&str; 4] = ["item_key", "provenance", "origin", "extensions"];
-
-/// The relational envelope adds the carrier counterpart member.
-const RELATIONAL_SLOT_ITEM_KEYS: [&str; 5] = [
+const SLOT_ITEM_KEYS: [&str; 7] = [
     "item_key",
     "provenance",
     "origin",
     "extensions",
+    "supersedes_item_key",
+    "valid_from",
+    "valid_until",
+];
+
+/// The relational envelope adds the carrier counterpart member.
+const RELATIONAL_SLOT_ITEM_KEYS: [&str; 8] = [
+    "item_key",
+    "provenance",
+    "origin",
+    "extensions",
+    "supersedes_item_key",
+    "valid_from",
+    "valid_until",
     "counterparty_entry_id",
 ];
 
@@ -145,7 +158,7 @@ fn is_member_name(value: &str) -> bool {
         && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
-fn render_member(name: &str) -> String {
+pub(crate) fn render_member(name: &str) -> String {
     if is_member_name(name) {
         name.to_string()
     } else {
@@ -153,7 +166,7 @@ fn render_member(name: &str) -> String {
     }
 }
 
-fn join_member(prefix: &str, problem: Option<&str>) -> String {
+pub(crate) fn join_member(prefix: &str, problem: Option<&str>) -> String {
     let Some(problem) = problem else {
         return prefix.to_string();
     };
@@ -259,6 +272,83 @@ fn check_provenance(value: &Value) -> Option<String> {
     None
 }
 
+/// Gregorian day count for an RFC 3339 calendar date (Howard Hinnant's
+/// `days_from_civil`), so interval comparison uses integer arithmetic instead
+/// of a platform date-time value.
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = year - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let year_of_era = y - era * 400;
+    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146097 + day_of_era - 719468
+}
+
+/// Whole seconds and the fractional digit string of a timestamp that already
+/// cleared the strict grammar gate.
+fn timestamp_parts(value: &str) -> (i64, &str) {
+    let bytes = value.as_bytes();
+    let number = |start: usize, end: usize| -> i64 {
+        value[start..end]
+            .parse()
+            .expect("validated timestamp digits")
+    };
+    let mut index = 19;
+    let fraction = if bytes.get(index) == Some(&b'.') {
+        let start = index + 1;
+        index = start;
+        while bytes.get(index).is_some_and(u8::is_ascii_digit) {
+            index += 1;
+        }
+        &value[start..index]
+    } else {
+        ""
+    };
+    let offset_seconds = match bytes[index] {
+        b'Z' | b'z' => 0,
+        sign => {
+            let magnitude = number(index + 1, index + 3) * 3600 + number(index + 4, index + 6) * 60;
+            if sign == b'-' {
+                -magnitude
+            } else {
+                magnitude
+            }
+        }
+    };
+    let seconds = days_from_civil(number(0, 4), number(5, 7), number(8, 10)) * 86400
+        + number(11, 13) * 3600
+        + number(14, 16) * 60
+        + number(17, 19)
+        - offset_seconds;
+    (seconds, fraction)
+}
+
+/// Orders two strict RFC 3339 timestamps: whole seconds by integer arithmetic,
+/// then fractional digits as zero-padded decimal strings. Mirrors
+/// `compareTimestamps` (TypeScript) exactly; callers pass values that already
+/// cleared the strict timestamp gate.
+fn compare_timestamps(left: &str, right: &str) -> Ordering {
+    let (seconds_left, fraction_left) = timestamp_parts(left);
+    let (seconds_right, fraction_right) = timestamp_parts(right);
+    match seconds_left.cmp(&seconds_right) {
+        Ordering::Equal => {
+            let width = fraction_left.len().max(fraction_right.len());
+            let a = fraction_left.as_bytes();
+            let b = fraction_right.as_bytes();
+            for index in 0..width {
+                let left_digit = a.get(index).copied().unwrap_or(b'0');
+                let right_digit = b.get(index).copied().unwrap_or(b'0');
+                match left_digit.cmp(&right_digit) {
+                    Ordering::Equal => {}
+                    other => return other,
+                }
+            }
+            Ordering::Equal
+        }
+        other => other,
+    }
+}
+
 /// Frozen rule order (compass D31): object, item_key, known-member shapes in
 /// member-name UTF-16 order, first unknown direct member in UTF-16 order,
 /// provenance-or-origin, then the relational counterparty rule.
@@ -293,6 +383,29 @@ fn check_slot_item<'a>(value: &'a Value, scope: &SlotItemScope) -> Result<&'a st
             return Err(ItemProblem::invalid(Some(field)));
         }
     }
+    if let Some(supersedes) = item.get("supersedes_item_key") {
+        if !supersedes.as_str().is_some_and(|key| !key.is_empty()) {
+            return Err(ItemProblem::invalid(Some(
+                "supersedes_item_key".to_string(),
+            )));
+        }
+    }
+    if let Some(valid_from) = item.get("valid_from") {
+        if !valid_from
+            .as_str()
+            .is_some_and(|value| spoke_schemas::timestamp::parse_strict(value).is_ok())
+        {
+            return Err(ItemProblem::invalid(Some("valid_from".to_string())));
+        }
+    }
+    if let Some(valid_until) = item.get("valid_until") {
+        if !valid_until
+            .as_str()
+            .is_some_and(|value| spoke_schemas::timestamp::parse_strict(value).is_ok())
+        {
+            return Err(ItemProblem::invalid(Some("valid_until".to_string())));
+        }
+    }
     let known_keys: &[&str] = if scope.module == NarrativeModule::Relational {
         &RELATIONAL_SLOT_ITEM_KEYS
     } else {
@@ -313,6 +426,17 @@ fn check_slot_item<'a>(value: &'a Value, scope: &SlotItemScope) -> Result<&'a st
             });
         if !counterparty_ok {
             return Err(ItemProblem::invalid(Some("counterparty_entry_id".to_string())));
+        }
+    }
+    if let (Some(valid_from), Some(valid_until)) = (
+        item.get("valid_from").and_then(Value::as_str),
+        item.get("valid_until").and_then(Value::as_str),
+    ) {
+        if compare_timestamps(valid_from, valid_until) == Ordering::Greater {
+            return Err(ItemProblem::new(
+                "invalid_validity_interval",
+                Some("valid_until".to_string()),
+            ));
         }
     }
     Ok(item_key)

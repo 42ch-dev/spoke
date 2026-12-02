@@ -2,6 +2,7 @@
 
 mod packs;
 mod slot_item;
+mod validate;
 
 pub use packs::{
     DYADIC_PACK_VERSION, DYADIC_RESERVED_METADATA, NARRATIVE_PACK_IDS, NARRATIVE_PACK_INVENTORY,
@@ -11,4 +12,8 @@ pub use packs::{
 pub use slot_item::{
     validate_slot_item, validate_slot_items, KnownMentalSlots, KnownSlotInventory, NarrativeModule,
     NarrativePackId, SlotItemScope,
+};
+pub use validate::{
+    validate_narrative_module, NarrativeContainerPartition, NarrativeModulePartition,
+    NarrativeValidationContext,
 };

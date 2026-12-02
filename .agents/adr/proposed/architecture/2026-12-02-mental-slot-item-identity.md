@@ -17,11 +17,11 @@ The structured mental state described by the research baseline is built from ite
 
 | Value | What it is | Carries item metadata? |
 |---|---|---|
-| Profile container | An object with at least one known slot key for its carrier/field group (plus its reserved `pack_version`) | No. It is not a slot item and needs no `item_key`, `provenance` or `origin` |
+| Profile container | An object with at least one known slot key for its carrier/field group (plus reserved metadata when the host interprets the Pack) | No. It is not a slot item and needs no `item_key`, `provenance` or `origin` |
 | Text slot value | A string under a known slot key | No |
 | Structured slot value | An object under a known slot key | Yes. It **is** a slot item and must satisfy the rules below |
 | Array under a known slot key | An array of slot items for that slot | Yes, per element. Every element is a slot item and every element is validated; an empty array is valid |
-| Legacy value | A scalar, string, array or object under no known slot key — outside any recognized profile container, or at an unknown key inside one | No. It stays valid as it is today |
+| Legacy value | A scalar, string, array or object under no known slot key — outside any recognized profile container, or at an extension key inside one | No. It stays valid as it is today |
 
 A **structured slot item** is therefore an object value under a known slot key inside a `modules.mental`, `modules.relational` or `modules.shared` profile container, or an element of an array under such a key. Every structured slot item carries:
 
@@ -46,7 +46,7 @@ Legacy values — including unkeyed arrays that sit under no known slot key — 
 
 Which member is present decides how the item may be *resolved*: an item with `provenance` resolves to a `CognitionReference` drawn from its own `provenance.references`; an item with only `origin` resolves by an inline resolution value, never by a fabricated reference. `2026-12-02-open-loop-lifecycle.md` applies this rule to open-loop resolution.
 
-**Unknown keys are not items.** A key inside a recognized container that is not a known slot is an extension slot. It round-trips verbatim, and the validator neither demands item metadata of it nor interprets an object or array there as slot items.
+**Unknown keys are not items; reserved keys are neither.** A key inside a recognized container that is neither a known slot nor reserved container/profile metadata is an extension slot (`pack_version`, and on a Participant container `psychometric_profile` and `velocity_tier`, are reserved metadata — `2026-12-02-narrative-mental-state-packs.md`). An extension slot round-trips verbatim, and the validator neither demands item metadata of it nor interprets an object or array there as slot items. Reserved metadata is never a slot or an extension slot and is validated only by a host that declares the Pack; an opted-out host preserves it verbatim.
 
 **Authority.** Items are authority on the holder's module. `MindState.snapshot` and `MindDelta` remain derivative: a `MindState` may copy or reference an item by `item_key`, but a `MindState` write never changes the item and no `item_key` is minted on `MindState`.
 
@@ -73,7 +73,7 @@ Which member is present decides how the item may be *resolved*: an item with `pr
 - For an array under a known slot key: every element with `item_key` and either member is accepted; an array with two elements sharing one `item_key` is rejected; an array with one element lacking `provenance` and `origin` is rejected while its other elements are reported valid; an array with one element whose `provenance.references` holds a bare id is rejected; an empty array is accepted.
 - Two items with the same `item_key` in different slots or on different holders are both valid.
 - A recognized profile container with no `item_key`, `provenance` or `origin` of its own is accepted; a legacy `modules.mental.identity` object with no known slot key is accepted without item metadata; a string under a known slot key is accepted without item metadata.
-- An unkeyed array under no known slot key — a legacy field value, or a value at an unknown key inside a recognized container — is accepted without item metadata and is preserved verbatim on round-trip, and none of its elements is validated as a slot item.
+- An unkeyed array under no known slot key — a legacy field value, or a value at an extension key (neither a known slot nor reserved metadata) inside a recognized container — is accepted without item metadata and is preserved verbatim on round-trip, and none of its elements is validated as a slot item.
 - Existing `modules.mental` values without any structured slot value validate unchanged, and an unkeyed text field never fails for lacking `item_key`.
 - A `MindDelta` that inserts a structured item without `item_key` is rejected by `validateMindState` / `validate_mind_state`; a delta carrying both `path` and `item_key` validates against the existing pointer roots.
 - No validator resolves a provenance reference, reads storage or performs I/O.

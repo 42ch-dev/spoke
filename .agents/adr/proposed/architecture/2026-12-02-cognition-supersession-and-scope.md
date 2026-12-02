@@ -34,7 +34,7 @@ Validation is pure and offline, in the existing validator family, and rejects a 
 |---|---|
 | Same holder | The predecessor is not in the same carrier of the same holder entry (`record_id` and `item_key` are carrier-local and are never compared across carriers) |
 | Same target | For closed records, target identity `(carrier, kind, target_id, assessment_context.context_id, assessment_context.fork_id)` differs (data contract line 62); for slot items, the predecessor is not in the same `(entry, module, slot)` |
-| Same context | `assessment_context` differs |
+| Same context (closed records only) | On a closed cognition record, `assessment_context` differs. Slot items have no `assessment_context`; their lineage is scoped by `(entry, module, slot)` in the rows above and requires no context field. |
 | Acyclic | Following the lineage member from the new record reaches the new record or a record already on the path |
 | Single predecessor | A record's lineage member is absent or is one non-empty id; the member is one id, never a list |
 | Interval | `valid_from > valid_until`, or either bound fails the existing timestamp grammar |
@@ -57,7 +57,7 @@ Supersession never removes a record from an authorized source set: a superseded 
 ## Acceptance criteria
 
 - Schema and generated types in both languages carry `supersedes_record_id` and the validity members on closed cognition records, `supersedes_item_key` and the validity members on Pack slot items, and neither on `WorldFactRecord` or `Memory.Content.cognition`; absent members leave every existing record byte-identical.
-- A pure validator accepts a two-record lineage and a two-item lineage, and rejects each of: a missing predecessor, a predecessor on another holder entry, a closed-record predecessor with another target identity, a slot-item predecessor in another slot, a predecessor in another `assessment_context`, a two-node cycle, a self-reference, `valid_from > valid_until`, and a member on the wrong record kind; each rejection is deterministic and performs no I/O.
+- A pure validator accepts a two-record lineage and a two-item lineage, and rejects each of: a missing predecessor, a predecessor on another holder entry, a closed-record predecessor with another target identity, a closed-record predecessor in another `assessment_context`, a slot-item predecessor in another `(entry, module, slot)`, a two-node cycle, a self-reference, `valid_from > valid_until`, and a member on the wrong record kind; each rejection is deterministic and performs no I/O, and slot-item validation never reads an `assessment_context`.
 - Writing a successor leaves the superseded record's stored bytes, attribution and `q` unchanged in a `history.revisions.get` snapshot of the earlier revision.
 - Two records that each supersede the same predecessor are both valid and both remain in a filtered authorized source set.
 - A `CognitionSelection` with a policy that ignores lineage returns the same projection as before the members existed, and `selection.input_record_ids` still lists the superseded record.

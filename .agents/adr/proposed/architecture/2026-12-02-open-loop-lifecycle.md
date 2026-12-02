@@ -11,19 +11,17 @@ On the wire the lifecycle cannot be expressed at all. The nine `modules.mental` 
 
 ## Proposal
 
-**Record.** An `OpenLoop` is a structured slot item (`2026-12-02-mental-slot-item-identity.md`) held on the holder's module — the Participant Pack's open-loop slot on `modules.mental`, a Dyadic Pack slot on `modules.relational` where the loop binds two participants (`2026-12-02-relational-state-carrier.md`), or a Shared Pack slot where a group holds it; the three Packs are defined in `2026-12-02-narrative-mental-state-packs.md`. It adds to the slot-item members:
+**Record.** An `OpenLoop` is a structured slot item (`2026-12-02-mental-slot-item-identity.md`) held on the holder's module in the taxonomy's two open-loop slots (`2026-12-02-narrative-mental-state-packs.md`): `relationship.open_loop` on `modules.relational`, where the loop binds this holder and one counterpart (`2026-12-02-relational-state-carrier.md`), and `storyworld.open_loop` on `modules.shared`, where a group or world holds it. The Participant Pack has no open-loop slot; a participant's own unanswered question is a Dyadic or Shared loop whose `scope_kind` names it. It adds to the slot-item members:
 
 ```ts
 interface OpenLoop extends SlotItem {
   status: "open" | "resolved" | "cancelled" | "invalidated";
-  scope_kind?: SubjectKind;  // { ns, id } — the same open namespaced shape as Memory Subject.kind
+  scope_kind: SubjectKind;   // required; { ns, id } — the same open namespaced shape as Memory Subject.kind
   statement: string;         // the commitment, in text
   resolution?: CognitionReference | { text: string };
   closed_at?: Timestamp;
 }
 ```
-
-The loop's identity is the slot-item `item_key`; there is no second id. Authority is the holder's module. A `MindState` may present a loop and its status but never changes it.
 
 **One-way status.** Four statuses, three terminal. The transition table is total and admits no return:
 
@@ -40,7 +38,7 @@ The loop's identity is the slot-item `item_key`; there is no second id. Authorit
 
 **Helper.** Pure, in `spoke-operations`, following the Finding-lifecycle pattern (`isValidFindingStatusTransition` / `transitionFindingStatus`, `spoke-operations.md` § Finding lifecycle): `isOpenLoopStatusTransition(from, to)` and `transitionOpenLoopStatus(loop, to, closedAt)` return a new record with `status` and `closed_at` set and never mutate the input. The protocol supplies no detector that decides a loop is closed; closing is a product or author decision expressed through the helper.
 
-**Scope is an open namespaced kind.** `scope_kind` reuses the `{ ns, id }` shape of Memory `Subject.kind` (`.agents/specs/memory/spoke-memory.md` §6.3), not a closed enum. The three Packs name conventional values (`participant.<id>`, `dyadic.<id>`, `shared.<id>`) as Pack vocabulary; a product may add its own namespace. No `subject_plane` enum is introduced.
+**Scope is a required, open namespaced kind.** `scope_kind` is part of the record contract, not optional metadata: a loop always says what it binds. It reuses the `{ ns, id }` shape of Memory `Subject.kind` (`.agents/specs/memory/spoke-memory.md` §6.3), not a closed enum. The three Packs name conventional values (`participant.<id>`, `dyadic.<id>`, `shared.<id>`) as Pack vocabulary; a product may add its own namespace. No `subject_plane` enum is introduced.
 
 **Recall priority is product policy.** Whether, when and with what weight a loop enters an assembled context is a product decision. The protocol carries status so that a product *can* make recall conditional; it defines no recall rule, ranking or threshold, and `assemble` keeps its wire-only boundary (`spoke-ops.md` § `assemble` wire-only boundary).
 
@@ -59,7 +57,7 @@ The loop's identity is the slot-item `item_key`; there is no second id. Authorit
 
 ## Acceptance criteria
 
-- A pure validator accepts an `OpenLoop` in each of the four statuses and rejects: a status outside the four values, a `scope_kind` whose `ns` fails `^[a-z][a-z0-9_-]*$`, a terminal loop without `closed_at`, an `open` loop with `closed_at`, a `resolution` on a `cancelled` or `invalidated` loop, a record carrying any member named `loop_id`, and each provenance/resolution mismatch.
+- A pure validator accepts an `OpenLoop` in each of the four statuses and rejects: a missing `scope_kind`, a status outside the four values, a `scope_kind` whose `ns` fails `^[a-z][a-z0-9_-]*$`, a terminal loop without `closed_at`, an `open` loop with `closed_at`, a `resolution` on a `cancelled` or `invalidated` loop, a record carrying any member named `loop_id`, and each provenance/resolution mismatch.
 - `isOpenLoopStatusTransition` returns `true` for exactly the three `open → …` edges and `false` for the other thirteen ordered pairs; `transitionOpenLoopStatus` leaves the input unchanged in memory, sets `status` and `closed_at` on the result, and returns an error for each refused edge, including every terminal → terminal and terminal → `open` pair.
 - A host without the owning Pack round-trips the loop verbatim through the module preserve helpers.
 - No `check` response, `Finding.kind`, `Relation.relation_type` or assemble ranking field is introduced for loops, and no helper decides that a loop is closed.
@@ -67,6 +65,6 @@ The loop's identity is the slot-item `item_key`; there is no second id. Authorit
 ## Risks
 
 - Status is only as current as the last write; a discharged loop that nobody closed is still recalled as open. The product owns closing, and the protocol deliberately supplies no inference to do it.
-- Three Packs can each carry loops, so one narrative commitment may exist as several records on several holders. The scope kind tells a reader which; the protocol does not deduplicate across holders.
+- Two Packs can each carry loops, so one narrative commitment may exist as several records on several holders. The scope kind tells a reader which; the protocol does not deduplicate across holders.
 - Four statuses cost one more vocabulary value than a reader may need; a product that does not distinguish `cancelled` from `invalidated` reads both as "closed".
 - The research baseline does not isolate the open-loop effect, so a product that makes recall conditional should measure it rather than assume the bundled result transfers.

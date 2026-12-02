@@ -75,7 +75,36 @@ struct SeededEntity {
     checkpoints: Vec<u64>,
     /// Retained floor accumulated by prior prunes (0 = nothing truncated).
     floor: u64,
+    /// The entity's live head. A revision at or above it is a row, not a
+    /// reconstructable historical revision.
+    live_revision: Option<u64>,
+    /// Revisions the provider explicitly declares unreconstructable even
+    /// though a checkpoint above them exists.
+    gaps: Vec<u64>,
+    /// An existing entity the caller may not see; reads answer the same
+    /// generic NOT_FOUND as an absent entity.
+    hidden: bool,
     stored_snapshot: Value,
+}
+
+impl SeededEntity {
+    /// A stored revision the provider can reconstruct: at or above the
+    /// floor, below the live head, not a declared gap, and covered by a
+    /// retained checkpoint.
+    fn reconstructable(&self, revision: u64) -> bool {
+        revision >= self.floor
+            && !self.gaps.contains(&revision)
+            && self.checkpoints.iter().any(|checkpoint| *checkpoint >= revision)
+    }
+
+    /// The declared why for a NOT_RETAINED refusal at `revision`.
+    fn retention_reason(&self, revision: u64) -> &'static str {
+        if self.gaps.contains(&revision) {
+            "declared retention gap"
+        } else {
+            "retention gap above the newest checkpoint"
+        }
+    }
 }
 
 /// Scripted `HistoryPort`: checkpoint/floor semantics from the contract's
@@ -102,7 +131,27 @@ impl ScriptedHistoryPort {
                 })
                 .unwrap_or_default();
             let stored_snapshot = entity["stored_snapshot"].clone();
-            seeded.insert((kind, id), SeededEntity { checkpoints, floor: 0, stored_snapshot });
+            let live_revision = entity["live_revision"].as_u64();
+            let gaps = entity["retention_gaps"]
+                .as_array()
+                .map(|gaps| {
+                    gaps.iter()
+                        .map(|gap| gap.as_u64().expect("retention gap revision"))
+                        .collect::<Vec<u64>>()
+                })
+                .unwrap_or_default();
+            let hidden = entity["hidden"].as_bool().unwrap_or(false);
+            seeded.insert(
+                (kind, id),
+                SeededEntity {
+                    checkpoints,
+                    floor: 0,
+                    live_revision,
+                    gaps,
+                    hidden,
+                    stored_snapshot,
+                },
+            );
         }
         Arc::new(Self {
             entities: Mutex::new(seeded),
@@ -159,6 +208,11 @@ impl HistoryPort for ScriptedHistoryPort {
             );
         }
         let floor = entity.floor_revision();
+        // Non-disclosure collapses into the same generic absence as a
+        // missing entity — no floor or retention detail leaks.
+        if entity.hidden {
+            return spoke_reject(SpokeRejectCode::NotFound, "no such entity", None);
+        }
         if revision < floor {
             return spoke_reject(
                 SpokeRejectCode::HistoryTruncated,
@@ -170,13 +224,9 @@ impl HistoryPort for ScriptedHistoryPort {
             );
         }
         // Reconstructable from the nearest retained checkpoint at or above
-        // the requested revision; above the newest checkpoint is a
-        // declared retention gap.
-        if entity
-            .checkpoints
-            .iter()
-            .any(|cp| *cp >= revision)
-        {
+        // the requested revision; a declared gap or a revision above the
+        // newest checkpoint is HISTORY_NOT_RETAINED.
+        if entity.reconstructable(revision) {
             let mut doc = entity.stored_snapshot.clone();
             doc["revision"] = json!(revision);
             doc["snapshot"]["revision"] = json!(revision);
@@ -189,7 +239,7 @@ impl HistoryPort for ScriptedHistoryPort {
                 "revision cannot be reconstructed from retained checkpoints",
                 Some(serde_json::Map::from_iter([(
                     "retention_reason".into(),
-                    Value::String("retention gap above the newest checkpoint".into()),
+                    Value::String(entity.retention_reason(revision).into()),
                 )])),
             )
         }
@@ -256,13 +306,24 @@ impl HistoryPort for ScriptedHistoryPort {
         let Some(entity) = entities.get(&(entity_kind.to_string(), entity_id.to_string())) else {
             return spoke_reject(SpokeRejectCode::NotFound, "no such entity", None);
         };
+        // Non-disclosure collapses into the same generic absence as a
+        // missing entity.
+        if entity.hidden {
+            return spoke_reject(SpokeRejectCode::NotFound, "no such entity", None);
+        }
         let floor = entity.floor_revision();
-        let mut revisions: Vec<u64> = entity
-            .checkpoints
-            .iter()
-            .copied()
-            .filter(|revision| *revision >= floor && *revision > after)
-            .collect();
+        // Every stored revision the provider can reconstruct, up to the
+        // newest retained checkpoint and below the live head; declared
+        // gaps are never listed.
+        let mut revisions: Vec<u64> = Vec::new();
+        if let Some(newest) = entity.checkpoints.last().copied() {
+            let upper = entity
+                .live_revision
+                .map_or(newest, |live| newest.min(live.saturating_sub(1)));
+            revisions = (floor.max(1)..=upper)
+                .filter(|revision| entity.reconstructable(*revision) && *revision > after)
+                .collect();
+        }
         let take = usize::try_from(limit).unwrap_or(usize::MAX);
         let has_more = revisions.len() > take;
         revisions.truncate(take);
@@ -316,6 +377,11 @@ impl HistoryPort for ScriptedHistoryPort {
         let Some(entity) = entities.get(&(entity_kind.to_string(), entity_id.to_string())) else {
             return spoke_reject(SpokeRejectCode::NotFound, "no such entity", None);
         };
+        // Non-disclosure collapses into the same generic absence as a
+        // missing entity.
+        if entity.hidden {
+            return spoke_reject(SpokeRejectCode::NotFound, "no such entity", None);
+        }
         let floor = entity.floor_revision();
         for revision in [from_revision, to_revision] {
             if revision < floor {
@@ -328,13 +394,13 @@ impl HistoryPort for ScriptedHistoryPort {
                     )])),
                 );
             }
-            if !entity.checkpoints.iter().any(|checkpoint| *checkpoint >= revision) {
+            if !entity.reconstructable(revision) {
                 return spoke_reject(
                     SpokeRejectCode::HistoryNotRetained,
                     "revision cannot be reconstructed from retained checkpoints",
                     Some(serde_json::Map::from_iter([(
                         "retention_reason".into(),
-                        Value::String("retention gap above the newest checkpoint".into()),
+                        Value::String(entity.retention_reason(revision).into()),
                     )])),
                 );
             }
@@ -809,6 +875,13 @@ fn check_expect(
                 "case {case_id}: details {want} not contained in {have:?}"
             );
         }
+        if expect.get("no_details").and_then(Value::as_bool) == Some(true) {
+            assert!(
+                reject.details.as_ref().is_none_or(serde_json::Map::is_empty),
+                "case {case_id}: refusal must carry no distinguishing details, got {:?}",
+                reject.details
+            );
+        }
     } else {
         assert!(
             expect.get("success").and_then(Value::as_bool) == Some(true),
@@ -915,16 +988,19 @@ fn load_scenarios() -> Vec<Scenario> {
         .collect()
 }
 
-const REQUIRED_SCENARIOS: [&str; 4] = [
+const REQUIRED_SCENARIOS: [&str; 6] = [
     "canonical-snapshot",
     "dedup-replay",
     "prune-floor",
     "refusals",
+    "revision-diff",
+    "revision-list",
 ];
 
-const EXPECT_KEYS: [&str; 8] = [
+const EXPECT_KEYS: [&str; 9] = [
     "error_code",
     "details",
+    "no_details",
     "success",
     "state",
     "present",
@@ -936,9 +1012,15 @@ const EXPECT_KEYS: [&str; 8] = [
 #[test]
 fn corpus_integrity() {
     let scenarios = load_scenarios();
-    let ids: Vec<&str> = scenarios.iter().map(|s| s.id.as_str()).collect();
     for required in REQUIRED_SCENARIOS {
-        assert!(ids.contains(&required), "scenario {required} missing");
+        let scenario = scenarios
+            .iter()
+            .find(|scenario| scenario.id == required)
+            .unwrap_or_else(|| panic!("scenario {required} missing"));
+        assert!(
+            !scenario.cases.is_empty(),
+            "scenario {required} carries no cases"
+        );
     }
     let mut seen_ids = std::collections::BTreeSet::new();
     for scenario in &scenarios {
@@ -1668,7 +1750,14 @@ async fn list_decodes_the_default_limit_and_rejects_out_of_range_limits() {
     };
     assert_eq!(
         page["revisions"],
-        json!([{"revision": 1}, {"revision": 3}, {"revision": 5}])
+        json!([
+            {"revision": 1},
+            {"revision": 2},
+            {"revision": 3},
+            {"revision": 4},
+            {"revision": 5}
+        ]),
+        "the provider enumerates every reconstructable revision, not only checkpoints"
     );
     assert_eq!(page["floor_revision"], json!(0));
     assert_eq!(page.get("next_cursor"), None);
@@ -1715,14 +1804,21 @@ async fn list_pages_with_a_cursor_bound_to_the_request() {
         .invoke(
             "peer-a",
             HISTORY_OP_LIST,
-            json!({"entity_kind": "knowledge_entry", "entity_id": "ke_1", "limit": 2}),
+            json!({"entity_kind": "knowledge_entry", "entity_id": "ke_1", "limit": 3}),
         )
         .await
     {
         SpokeResult::Ok(value) => value,
         SpokeResult::Reject(reject) => panic!("first page refuses: {reject:?}"),
     };
-    assert_eq!(first["revisions"], json!([{"revision": 1}, {"revision": 3}]));
+    assert_eq!(
+        first["revisions"],
+        json!([
+            {"revision": 1},
+            {"revision": 2},
+            {"revision": 3}
+        ])
+    );
     let cursor = first["next_cursor"]
         .as_str()
         .expect("a non-final page carries a cursor")
@@ -1735,7 +1831,7 @@ async fn list_pages_with_a_cursor_bound_to_the_request() {
             json!({
                 "entity_kind": "knowledge_entry",
                 "entity_id": "ke_1",
-                "limit": 2,
+                "limit": 3,
                 "cursor": cursor,
             }),
         )
@@ -1744,7 +1840,10 @@ async fn list_pages_with_a_cursor_bound_to_the_request() {
         SpokeResult::Ok(value) => value,
         SpokeResult::Reject(reject) => panic!("second page refuses: {reject:?}"),
     };
-    assert_eq!(second["revisions"], json!([{"revision": 5}]));
+    assert_eq!(
+        second["revisions"],
+        json!([{"revision": 4}, {"revision": 5}])
+    );
     assert_eq!(second.get("next_cursor"), None);
     assert_eq!(port.calls(), 2);
 
@@ -1753,13 +1852,13 @@ async fn list_pages_with_a_cursor_bound_to_the_request() {
         json!({
             "entity_kind": "knowledge_entry",
             "entity_id": "ke_1",
-            "limit": 3,
+            "limit": 4,
             "cursor": cursor,
         }),
         json!({
             "entity_kind": "knowledge_entry",
             "entity_id": "ke_2",
-            "limit": 2,
+            "limit": 3,
             "cursor": cursor,
         }),
     ] {
@@ -2103,7 +2202,7 @@ async fn wire_list_and_diff_round_trip_and_capability_gate() {
             &scope,
             "knowledge_entry",
             "ke_1",
-            2,
+            3,
             None,
         )
         .await,
@@ -2113,7 +2212,7 @@ async fn wire_list_and_diff_round_trip_and_capability_gate() {
             .iter()
             .map(|entry| entry.revision)
             .collect::<Vec<_>>(),
-        vec![1, 3]
+        vec![1, 2, 3]
     );
     let cursor = page.next_cursor.expect("the first page carries a cursor");
     let second = expect_ok(
@@ -2123,7 +2222,7 @@ async fn wire_list_and_diff_round_trip_and_capability_gate() {
             &scope,
             "knowledge_entry",
             "ke_1",
-            2,
+            3,
             Some(&cursor),
         )
         .await,
@@ -2134,7 +2233,7 @@ async fn wire_list_and_diff_round_trip_and_capability_gate() {
             .iter()
             .map(|entry| entry.revision)
             .collect::<Vec<_>>(),
-        vec![5]
+        vec![4, 5]
     );
 
     let diff = expect_ok(

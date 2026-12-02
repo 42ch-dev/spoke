@@ -2127,7 +2127,7 @@ describe("history-conformance list/diff vectors", () => {
     id: string;
     binding: CursorBinding;
     after: number;
-    encode: "accept" | "reject";
+    encode?: "accept" | "reject";
     cursor: string;
     decode: "accept" | "reject";
     replay_binding?: CursorBinding;
@@ -2168,28 +2168,34 @@ describe("history-conformance list/diff vectors", () => {
     expect(listCorpus.vectors.length).toBeGreaterThan(0);
     for (const vector of listCorpus.vectors) {
       const binding = toBinding(vector.binding);
-      if (vector.encode === "accept") {
+      const encode: unknown = vector.encode;
+      if (encode === "accept") {
         expect(encodeHistoryCursor(binding, vector.after), vector.id).toEqual({
           ok: true,
           value: vector.cursor,
         });
-      } else if (vector.encode === "reject") {
+      } else if (encode === "reject") {
         expect(
           encodeHistoryCursor(binding, vector.after),
           vector.id,
         ).toMatchObject({ ok: false, code: "INVALID_INPUT" });
+      } else if (encode !== undefined) {
+        throw new Error(`vector ${vector.id}: unknown encode ${String(encode)}`);
       }
       const decoded = decodeHistoryCursor(
         vector.cursor,
         toBinding(vector.replay_binding ?? vector.binding),
       );
-      if (vector.decode === "accept") {
+      const decode: unknown = vector.decode;
+      if (decode === "accept") {
         expect(decoded, vector.id).toEqual({ ok: true, value: vector.after });
-      } else {
+      } else if (decode === "reject") {
         expect(decoded, vector.id).toMatchObject({
           ok: false,
           code: "INVALID_INPUT",
         });
+      } else {
+        throw new Error(`vector ${vector.id}: unknown decode ${String(decode)}`);
       }
     }
   });

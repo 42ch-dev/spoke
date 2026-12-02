@@ -389,6 +389,17 @@ fn decode_knowledge_call(
                     }
                 }
                 if let Some(anchor) = members.get("source_anchor").and_then(Value::as_object) {
+                    // Serde would also decode these objects from a sequence
+                    // by field order; the wire declares objects only.
+                    for pin in ["span_digest", "source_snapshot"] {
+                        if anchor.get(pin).is_some_and(|value| !value.is_object()) {
+                            return spoke_reject(
+                                SpokeRejectCode::InvalidInput,
+                                format!("invalid port.knowledge.put payload: entry.source_anchor.{pin} must be an object"),
+                                None,
+                            );
+                        }
+                    }
                     for (parent, keys) in [
                         ("span", &["start", "end"][..]),
                         ("span_digest", &["algorithm", "value"][..]),
@@ -3777,6 +3788,37 @@ mod tests {
                 "source_id": "src_1",
                 "extensions": {},
                 "source_snapshot": { "system": Value::Null, "revision": "abc" },
+            }),
+        ] {
+            let mut entry = minimal_put_entry();
+            entry["source_anchor"] = anchor;
+            assert!(matches!(
+                decode_put(entry),
+                SpokeResult::Reject(SpokeReject {
+                    code: SpokeRejectCode::InvalidInput,
+                    ..
+                })
+            ));
+        }
+    }
+
+    /// A sequence is not a declared pin object: Serde would decode these
+    /// members by field order, so the wire guard rejects populated arrays
+    /// (TS `isSourceSnapshot` / `isByteDigest`).
+    #[test]
+    fn scoped_put_refuses_array_source_anchor_pins() {
+        for anchor in [
+            json!({
+                "schema_version": 1,
+                "source_id": "src_1",
+                "extensions": {},
+                "span_digest": ["sha256", "a".repeat(64)],
+            }),
+            json!({
+                "schema_version": 1,
+                "source_id": "src_1",
+                "extensions": {},
+                "source_snapshot": ["4f3c1a0", "git"],
             }),
         ] {
             let mut entry = minimal_put_entry();

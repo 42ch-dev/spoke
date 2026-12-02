@@ -454,6 +454,18 @@ mod tests {
             }),
         );
         assert!(validate_mind_state(&state).is_reject());
+
+        let mut state = valid_mind_state();
+        state.as_object_mut().unwrap().insert(
+            "source_anchor".into(),
+            json!({
+                "schema_version": 1,
+                "source_id": "src_1",
+                "extensions": {},
+                "source_snapshot": ["4f3c1a0", "git"],
+            }),
+        );
+        assert!(validate_mind_state(&state).is_reject());
     }
 
     #[test]

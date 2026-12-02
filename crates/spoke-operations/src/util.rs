@@ -90,29 +90,29 @@ pub(crate) fn validate_anchor_schema_versions(entry: &KnowledgeEntry) -> SpokeRe
 ///
 /// The generated typed decode rejects unknown keys, the non-`sha256`
 /// algorithm, a non-64-hex digest, empty snapshot strings and missing
-/// members. The standalone carrier's `schema_version` decoder already
-/// bounds the value, but the ceiling is asserted again so a generator
-/// change cannot widen the wire.
+/// members. The pin objects are checked for object shape before decode:
+/// Serde also accepts a sequence by field order, which TypeScript refuses.
+/// The ceiling is read from the decoded `schema_version`, so integral
+/// spellings such as `1.0` / `1e0` are accepted like the TypeScript gate.
 pub(crate) fn validate_source_anchor(anchor: &Value) -> SpokeResult<()> {
-    if serde_json::from_value::<SourceAnchor>(anchor.clone()).is_err() {
+    let reject = |message: &str| {
         let mut details = Map::new();
         details.insert("field".into(), Value::String("source_anchor".into()));
-        return spoke_reject(
-            SpokeRejectCode::InvalidInput,
-            "source_anchor must match the closed SourceAnchor shape",
-            Some(details),
-        );
+        spoke_reject(SpokeRejectCode::InvalidInput, message, Some(details))
+    };
+
+    for pin in ["span_digest", "source_snapshot"] {
+        if anchor.get(pin).is_some_and(|value| !value.is_object()) {
+            return reject(&format!("source_anchor.{pin} must be an object"));
+        }
     }
 
-    let schema_version = anchor.get("schema_version").and_then(Value::as_u64);
-    if !matches!(schema_version, Some(version) if version <= SCHEMA_VERSION_MAX) {
-        let mut details = Map::new();
-        details.insert("field".into(), Value::String("source_anchor".into()));
-        return spoke_reject(
-            SpokeRejectCode::InvalidInput,
-            "source_anchor schema_version must be an integer in [1, 2^53-1]",
-            Some(details),
-        );
+    let decoded = match serde_json::from_value::<SourceAnchor>(anchor.clone()) {
+        Ok(decoded) => decoded,
+        Err(_) => return reject("source_anchor must match the closed SourceAnchor shape"),
+    };
+    if decoded.schema_version.get() > SCHEMA_VERSION_MAX {
+        return reject("source_anchor schema_version must be an integer in [1, 2^53-1]");
     }
 
     spoke_ok_unit()
@@ -199,6 +199,25 @@ mod tests {
     }
 
     #[test]
+    fn source_anchor_accepts_integral_schema_version_spellings() {
+        for value in [
+            anchor(json!({ "schema_version": 1.0 })),
+            serde_json::from_str::<Value>(
+                r#"{"schema_version":1e0,"source_id":"src_1","extensions":{}}"#,
+            )
+            .expect("1e0 spelling"),
+        ] {
+            assert!(validate_source_anchor(&value).is_ok(), "{value}");
+        }
+
+        let above = serde_json::from_str::<Value>(
+            r#"{"schema_version":9007199254740992,"source_id":"src_1","extensions":{}}"#,
+        )
+        .expect("2^53 spelling");
+        assert!(validate_source_anchor(&above).is_reject());
+    }
+
+    #[test]
     fn source_anchor_rejects_malformed_closed_shapes() {
         let hex = "a".repeat(64);
         for value in [
@@ -212,6 +231,8 @@ mod tests {
             anchor(json!({ "source_snapshot": { "revision": "" } })),
             anchor(json!({ "source_snapshot": { "system": "", "revision": "abc" } })),
             anchor(json!({ "source_snapshot": { "system": "git", "revision": "abc", "ref": "main" } })),
+            anchor(json!({ "span_digest": ["sha256", hex.clone()] })),
+            anchor(json!({ "source_snapshot": ["4f3c1a0", "git"] })),
             anchor(json!({ "span": { "start": 0, "end": 1, "unit": "char" } })),
             anchor(json!({ "content_digest": "x" })),
             anchor(json!({ "source_id": 7 })),

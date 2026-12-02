@@ -77,8 +77,9 @@ pub const CAPABILITY_SPOKE_KNOWLEDGE_SCOPED: &str = "spoke-knowledge-scoped";
 /// `Scope.cognition` selection slot (`common.schema.json` → `Scope`):
 /// `assemble` / `check`, the three `port.*` Scope ops, `port.knowledge.get` /
 /// `put` (optional scope, A2), and
-/// `history.revisions.get` / `history.revisions.prune`.
-const SCOPE_COGNITION_OPS: [&str; 9] = [
+/// `history.revisions.get` / `history.revisions.list` /
+/// `history.revisions.diff` / `history.revisions.prune`.
+const SCOPE_COGNITION_OPS: [&str; 11] = [
     "check",
     "assemble",
     "port.scope.list_knowledge_entries",
@@ -87,6 +88,8 @@ const SCOPE_COGNITION_OPS: [&str; 9] = [
     "port.knowledge.get",
     "port.knowledge.put",
     "history.revisions.get",
+    "history.revisions.list",
+    "history.revisions.diff",
     "history.revisions.prune",
 ];
 
@@ -190,11 +193,12 @@ pub fn required_capability(op: &str) -> Option<&str> {
         "memory.reflections.state"
         | "memory.reflections.list"
         | "memory.reflections.generate" => Some(CAPABILITY_SPOKE_MEMORY_REFLECTION),
-        // History family (spoke-history contract §Connect operations): two
-        // rows, exact `spoke-history` membership — no other flag implies it.
-        "history.revisions.get" | "history.revisions.prune" => {
-            Some(CAPABILITY_SPOKE_HISTORY)
-        }
+        // History family (spoke-history contract §Connect operations): exact
+        // `spoke-history` membership — no other flag implies it.
+        "history.revisions.get"
+        | "history.revisions.prune"
+        | "history.revisions.list"
+        | "history.revisions.diff" => Some(CAPABILITY_SPOKE_HISTORY),
         // Adoption family (spoke-knowledge-adoption contract §Connect
         // operation): one row — the mandatory co-capability
         // `spoke-knowledge` is asserted by `dispatch_allowed`, never by
@@ -418,6 +422,35 @@ mod tests {
                 cognition_requirement_field(op, &json!({ "scope": { "cognition": {} } })),
                 Some("scope.cognition"),
                 "{op}: a declared cognition selection must demand the family"
+            );
+            assert!(
+                !cognition_requirement_present(op, &json!({ "scope": { "scope_id": "s" } })),
+                "{op}: a scope without the selection declares no requirement"
+            );
+        }
+    }
+
+    #[test]
+    fn history_read_ops_require_exactly_the_history_capability() {
+        for op in [
+            "history.revisions.get",
+            "history.revisions.list",
+            "history.revisions.diff",
+            "history.revisions.prune",
+        ] {
+            assert_eq!(required_capability(op), Some(CAPABILITY_SPOKE_HISTORY));
+            assert!(dispatch_allowed(op, &caps(&["spoke-history"])), "{op}");
+            assert!(
+                !dispatch_allowed(op, &caps(&["spoke-baseline", "spoke-knowledge"])),
+                "{op}: no other flag implies spoke-history"
+            );
+        }
+        // The two new reads carry the `Scope.cognition` selection slot.
+        for op in ["history.revisions.list", "history.revisions.diff"] {
+            assert_eq!(
+                cognition_requirement_field(op, &json!({ "scope": { "cognition": {} } })),
+                Some("scope.cognition"),
+                "{op}"
             );
             assert!(
                 !cognition_requirement_present(op, &json!({ "scope": { "scope_id": "s" } })),

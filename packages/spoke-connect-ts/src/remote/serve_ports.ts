@@ -7,11 +7,15 @@ import type {
   Scope,
 } from "@42ch/spoke-schemas";
 import {
+  decodeHistoryCursor,
+  HISTORY_LIST_DEFAULT_LIMIT,
+  HISTORY_LIST_MAX_LIMIT,
   jcsSha256Hex,
   SpokeRejectCode,
   spokeOk,
   spokeReject,
   type AdoptionPort,
+  type HistoryCursorBinding,
   type HistoryPort,
   type SpokeReject,
   type SpokeResult,
@@ -25,6 +29,8 @@ import {
 import {
   isRevisionInteger,
   isValidExtensionMap,
+  isValidHistoryDiffSuccess,
+  isValidHistoryListSuccess,
   isValidKnowledgeEntryDeep,
   isValidRevisionSnapshot,
   isWellFormedAdoptionAnchor,
@@ -48,6 +54,8 @@ export type HistoryAdmission = (
 
 export const HISTORY_OP_GET = "history.revisions.get";
 export const HISTORY_OP_PRUNE = "history.revisions.prune";
+export const HISTORY_OP_LIST = "history.revisions.list";
+export const HISTORY_OP_DIFF = "history.revisions.diff";
 
 /**
  * One decoded `history.*` dispatch: the validated arguments produced by
@@ -72,6 +80,22 @@ export type HistoryCall =
       readonly entityId: string;
       readonly keep: number;
       readonly idempotencyKey: string;
+    }
+  | {
+      readonly kind: "list";
+      readonly scope: Scope | undefined;
+      readonly entityKind: string;
+      readonly entityId: string;
+      readonly limit: number;
+      readonly cursor: string | undefined;
+    }
+  | {
+      readonly kind: "diff";
+      readonly scope: Scope | undefined;
+      readonly entityKind: string;
+      readonly entityId: string;
+      readonly fromRevision: number;
+      readonly toRevision: number;
     };
 
 function historyInputReject(op: string, detail: string): SpokeReject {
@@ -121,6 +145,22 @@ const HISTORY_PRUNE_WIRE_KEYS = new Set([
   "scope",
   "extensions",
 ]);
+const HISTORY_LIST_WIRE_KEYS = new Set([
+  "entity_kind",
+  "entity_id",
+  "limit",
+  "cursor",
+  "scope",
+  "extensions",
+]);
+const HISTORY_DIFF_WIRE_KEYS = new Set([
+  "entity_kind",
+  "entity_id",
+  "from_revision",
+  "to_revision",
+  "scope",
+  "extensions",
+]);
 
 /**
  * Decode and validate one `history.*` op payload against the closed
@@ -141,7 +181,11 @@ export function decodeHistoryCall(
       ? HISTORY_GET_WIRE_KEYS
       : op === HISTORY_OP_PRUNE
         ? HISTORY_PRUNE_WIRE_KEYS
-        : undefined;
+        : op === HISTORY_OP_LIST
+          ? HISTORY_LIST_WIRE_KEYS
+          : op === HISTORY_OP_DIFF
+            ? HISTORY_DIFF_WIRE_KEYS
+            : undefined;
   if (allowedKeys === undefined) {
     return spokeReject(
       SpokeRejectCode.CAPABILITY_PORT_MISSING,
@@ -221,6 +265,62 @@ export function decodeHistoryCall(
         entityId,
         keep: payload.keep,
         idempotencyKey: key,
+      });
+    }
+    case HISTORY_OP_LIST: {
+      let limit = HISTORY_LIST_DEFAULT_LIMIT;
+      if (payload.limit !== undefined) {
+        if (
+          !isRevisionInteger(payload.limit) ||
+          payload.limit < 1 ||
+          payload.limit > HISTORY_LIST_MAX_LIMIT
+        ) {
+          return historyInputReject(
+            op,
+            `limit must be an integer within [1, ${HISTORY_LIST_MAX_LIMIT}]`,
+          );
+        }
+        limit = payload.limit;
+      }
+      let cursor: string | undefined;
+      if (payload.cursor !== undefined) {
+        if (typeof payload.cursor !== "string" || payload.cursor.length === 0) {
+          return historyInputReject(op, "cursor must be a non-empty string");
+        }
+        cursor = payload.cursor;
+      }
+      return spokeOk({
+        kind: "list",
+        scope,
+        entityKind,
+        entityId,
+        limit,
+        cursor,
+      });
+    }
+    case HISTORY_OP_DIFF: {
+      if (
+        !isRevisionInteger(payload.from_revision) ||
+        !isRevisionInteger(payload.to_revision)
+      ) {
+        return historyInputReject(
+          op,
+          "from_revision and to_revision must be non-negative integers within [0, 2^53]",
+        );
+      }
+      if (payload.from_revision > payload.to_revision) {
+        return historyInputReject(
+          op,
+          "from_revision must not exceed to_revision",
+        );
+      }
+      return spokeOk({
+        kind: "diff",
+        scope,
+        entityKind,
+        entityId,
+        fromRevision: payload.from_revision,
+        toRevision: payload.to_revision,
       });
     }
     default:
@@ -525,14 +625,14 @@ export class HistoryPortService implements RemoteHistoryService {
       const scopeEqual =
         canonicalize(call.scope) === canonicalize(admittedScope);
       if (!scopeEqual) {
-        return call.kind === "get"
+        return call.kind === "prune"
           ? spokeReject(
-              SpokeRejectCode.NOT_FOUND,
-              "history entity not found in the admitted scope",
-            )
-          : spokeReject(
               SpokeRejectCode.NOT_AUTHORIZED,
               "history prune denied: scope outside admission",
+            )
+          : spokeReject(
+              SpokeRejectCode.NOT_FOUND,
+              "history entity not found in the admitted scope",
             );
       }
     }
@@ -549,6 +649,71 @@ export class HistoryPortService implements RemoteHistoryService {
         return result;
       }
       return validServedSnapshot(result.value, call);
+    }
+    if (call.kind === "list") {
+      const binding: HistoryCursorBinding = {
+        scope: effectiveScope,
+        entityKind: call.entityKind,
+        entityId: call.entityId,
+        limit: call.limit,
+      };
+      let after: number | undefined;
+      if (call.cursor !== undefined) {
+        const decoded = decodeHistoryCursor(call.cursor, binding);
+        if (!decoded.ok) {
+          return spokeReject(decoded.code, decoded.message, {
+            ...decoded.details,
+            op,
+          });
+        }
+        after = decoded.value;
+      }
+      const result = await this.#port.listHistoryRevisions(
+        principal,
+        effectiveScope,
+        call.entityKind,
+        call.entityId,
+        call.limit,
+        call.cursor,
+      );
+      if (!result.ok) {
+        return result;
+      }
+      if (!isValidHistoryListSuccess(result.value, binding, call.limit, after)) {
+        return spokeReject(
+          SpokeRejectCode.INTERNAL_ERROR,
+          "provider returned a malformed HistoryRevisionList",
+          { kind: "transport" },
+        );
+      }
+      return spokeOk(result.value);
+    }
+    if (call.kind === "diff") {
+      const result = await this.#port.diffHistoryRevisions(
+        principal,
+        effectiveScope,
+        call.entityKind,
+        call.entityId,
+        call.fromRevision,
+        call.toRevision,
+      );
+      if (!result.ok) {
+        return result;
+      }
+      if (
+        !isValidHistoryDiffSuccess(
+          result.value,
+          call.fromRevision,
+          call.toRevision,
+        )
+      ) {
+        return spokeReject(
+          SpokeRejectCode.INTERNAL_ERROR,
+          "provider returned a malformed HistoryRevisionDiff",
+          { kind: "transport" },
+        );
+      }
+      return spokeOk(result.value);
     }
     return this.#invokePrune(principal, effectiveScope, op, payload, call);
   }
@@ -668,6 +833,11 @@ function validServedPruneResult(value: unknown): SpokeResult<unknown> {
     floor_revision: value.floor_revision,
   });
 }
+
+export {
+  isValidHistoryDiffSuccess,
+  isValidHistoryListSuccess,
+} from "./payload.js";
 
 /**
  * Admission context: maps the authenticated connect peer to the

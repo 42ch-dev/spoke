@@ -9,14 +9,17 @@ plan_id: 2026-07-30-modules-wire-ship
 tags:
   - modules
   - capability-flag
+  - narrative-modules
   - narrative-packs
   - module-map
   - extension-map
   - preserve
   - value-identity
   - codegen
+  - wire
+  - ops
 applies_when:
-  - adding an optional cross-product functional-dialect bag to SPOKE durable objects behind a capability flag
+  - adding an optional cross-product functional-dialect bag (or any optional open namespace bag) to SPOKE durable objects behind a capability flag
   - changing raw ModuleMap preserve behavior for narrative Pack known slots
 ---
 

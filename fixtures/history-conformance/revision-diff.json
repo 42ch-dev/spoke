@@ -1,0 +1,624 @@
+{
+  "id": "revision-diff",
+  "contract": "spoke-history ADR §Diff — pure generator vectors",
+  "note": "`operations` is the exact RFC 8785 canonical JSON text of the expected operations[] output. Applying the operations in order to `from` yields `to`.",
+  "vectors": [
+    {
+      "id": "array-element-replace",
+      "what": "ADR example: one array element replaced",
+      "from": [
+        1,
+        2
+      ],
+      "to": [
+        1,
+        3
+      ],
+      "operations": "[{\"op\":\"replace\",\"path\":\"/1\",\"value\":3}]"
+    },
+    {
+      "id": "object-nested-add-remove",
+      "what": "ADR example: nested object add/remove in sorted key order",
+      "from": {
+        "a": {
+          "x": 1,
+          "y": 2
+        },
+        "b": 1
+      },
+      "to": {
+        "a": {
+          "x": 1,
+          "z": 3
+        },
+        "c": 2
+      },
+      "operations": "[{\"op\":\"remove\",\"path\":\"/a/y\"},{\"op\":\"add\",\"path\":\"/a/z\",\"value\":3},{\"op\":\"remove\",\"path\":\"/b\"},{\"op\":\"add\",\"path\":\"/c\",\"value\":2}]"
+    },
+    {
+      "id": "array-shrink",
+      "what": "ADR example: array shrink removes descending",
+      "from": [
+        1,
+        2,
+        3
+      ],
+      "to": [
+        1
+      ],
+      "operations": "[{\"op\":\"remove\",\"path\":\"/2\"},{\"op\":\"remove\",\"path\":\"/1\"}]"
+    },
+    {
+      "id": "array-grow",
+      "what": "ADR example: array growth adds ascending",
+      "from": [
+        1
+      ],
+      "to": [
+        1,
+        2,
+        3
+      ],
+      "operations": "[{\"op\":\"add\",\"path\":\"/1\",\"value\":2},{\"op\":\"add\",\"path\":\"/2\",\"value\":3}]"
+    },
+    {
+      "id": "type-change-object-to-array",
+      "what": "ADR example: a type change replaces the root",
+      "from": {},
+      "to": [],
+      "operations": "[{\"op\":\"replace\",\"path\":\"\",\"value\":[]}]"
+    },
+    {
+      "id": "pointer-escape-replace",
+      "what": "RFC 6901: keys containing / and ~ escape in paths",
+      "from": {
+        "a/b": 1,
+        "c~d": 2
+      },
+      "to": {
+        "a/b": 9,
+        "c~d": 2
+      },
+      "operations": "[{\"op\":\"replace\",\"path\":\"/a~1b\",\"value\":9}]"
+    },
+    {
+      "id": "pointer-escape-remove",
+      "what": "RFC 6901: a removed escaped key uses its escaped path",
+      "from": {
+        "a/b": 1,
+        "c~d": 2
+      },
+      "to": {
+        "c~d": 2
+      },
+      "operations": "[{\"op\":\"remove\",\"path\":\"/a~1b\"}]"
+    },
+    {
+      "id": "array-shrink-and-change",
+      "what": "an array that both changes an element and shrinks",
+      "from": [
+        1,
+        2,
+        3
+      ],
+      "to": [
+        1,
+        9
+      ],
+      "operations": "[{\"op\":\"replace\",\"path\":\"/1\",\"value\":9},{\"op\":\"remove\",\"path\":\"/2\"}]"
+    },
+    {
+      "id": "type-change-scalar",
+      "what": "a scalar type change replaces the member",
+      "from": {
+        "v": 1
+      },
+      "to": {
+        "v": "1"
+      },
+      "operations": "[{\"op\":\"replace\",\"path\":\"/v\",\"value\":\"1\"}]"
+    },
+    {
+      "id": "type-change-null-to-object",
+      "what": "null to object replaces the member",
+      "from": {
+        "v": null
+      },
+      "to": {
+        "v": {
+          "a": 1
+        }
+      },
+      "operations": "[{\"op\":\"replace\",\"path\":\"/v\",\"value\":{\"a\":1}}]"
+    },
+    {
+      "id": "equal-ranges",
+      "what": "from_revision == to_revision yields no operations",
+      "from": {
+        "a": [
+          1,
+          {
+            "b": 2
+          }
+        ],
+        "c": null
+      },
+      "to": {
+        "a": [
+          1,
+          {
+            "b": 2
+          }
+        ],
+        "c": null
+      },
+      "operations": "[]"
+    },
+    {
+      "id": "number-forms-equal",
+      "what": "1 and 1.0 are one canonical value",
+      "from": 1,
+      "to": 1.0,
+      "operations": "[]"
+    },
+    {
+      "id": "unicode-key-order",
+      "what": "object keys visit in RFC 8785 UTF-16 order: the astral key precedes U+E000",
+      "from": {
+        "😀": 1,
+        "": 2
+      },
+      "to": {
+        "😀": 2,
+        "": 3
+      },
+      "operations": "[{\"op\":\"replace\",\"path\":\"/😀\",\"value\":2},{\"op\":\"replace\",\"path\":\"/\",\"value\":3}]"
+    },
+    {
+      "id": "root-scalar-replace",
+      "what": "a scalar root change replaces the empty path",
+      "from": 1,
+      "to": "1",
+      "operations": "[{\"op\":\"replace\",\"path\":\"\",\"value\":\"1\"}]"
+    },
+    {
+      "id": "array-add-object",
+      "what": "array growth appends an object value",
+      "from": [
+        1
+      ],
+      "to": [
+        1,
+        {
+          "a": 2
+        }
+      ],
+      "operations": "[{\"op\":\"add\",\"path\":\"/1\",\"value\":{\"a\":2}}]"
+    },
+    {
+      "id": "null-value-replace",
+      "what": "an explicit null value survives as value: null, not an absent member",
+      "from": {
+        "v": 1
+      },
+      "to": {
+        "v": null
+      },
+      "operations": "[{\"op\":\"replace\",\"path\":\"/v\",\"value\":null}]"
+    },
+    {
+      "id": "pointer-escape-both",
+      "what": "a key containing both / and ~ escapes to one RFC 6901 pointer",
+      "from": {
+        "a~/b": 1
+      },
+      "to": {
+        "a~/b": 2
+      },
+      "operations": "[{\"op\":\"replace\",\"path\":\"/a~0~1b\",\"value\":2}]"
+    },
+    {
+      "id": "extensions-change",
+      "what": "a change inside extensions grows its tags array",
+      "from": {
+        "body": {},
+        "extensions": {
+          "tags": [
+            "a"
+          ]
+        }
+      },
+      "to": {
+        "body": {},
+        "extensions": {
+          "tags": [
+            "a",
+            "b"
+          ]
+        }
+      },
+      "operations": "[{\"op\":\"add\",\"path\":\"/extensions/tags/1\",\"value\":\"b\"}]"
+    },
+    {
+      "id": "modules-change",
+      "what": "a change inside modules replaces a nested scalar",
+      "from": {
+        "modules": {
+          "cognition": {
+            "confidence": 1,
+            "notes": [
+              "x"
+            ]
+          }
+        }
+      },
+      "to": {
+        "modules": {
+          "cognition": {
+            "confidence": 2,
+            "notes": [
+              "x"
+            ]
+          }
+        }
+      },
+      "operations": "[{\"op\":\"replace\",\"path\":\"/modules/cognition/confidence\",\"value\":2}]"
+    }
+  ],
+  "cases": [
+    {
+      "id": "diff-below-floor-truncated",
+      "invariant": "§Proposal (retention floor)",
+      "surface": "wire",
+      "outcome": "identical",
+      "what": "after the {1,3,5} keep=2 prune a diff from revision 1 answers HISTORY_TRUNCATED with details.floor_revision 2",
+      "input": {
+        "entities": [
+          {
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_diff",
+            "checkpoints": [
+              1,
+              3,
+              5
+            ],
+            "stored_snapshot": {
+              "schema_version": 1,
+              "entity_kind": "knowledge_entry",
+              "entity_id": "ke_diff",
+              "revision": 1,
+              "snapshot": {
+                "schema_version": 1,
+                "entry_id": "ke_diff",
+                "entry_type": "note",
+                "canonical_name": "diff-fixture",
+                "status": "confirmed",
+                "revision": 1,
+                "body": {},
+                "extensions": {}
+              },
+              "extensions": {}
+            }
+          }
+        ]
+      },
+      "setup": [
+        {
+          "op": "history.revisions.prune",
+          "request": {
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_diff",
+            "keep": 2,
+            "idempotency_key": "prune-diff-floor"
+          }
+        }
+      ],
+      "op": "history.revisions.diff",
+      "request": {
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_diff",
+        "from_revision": 1,
+        "to_revision": 3
+      },
+      "expect": {
+        "error_code": "HISTORY_TRUNCATED",
+        "details": {
+          "floor_revision": 2
+        },
+        "provider_calls": 2
+      }
+    },
+    {
+      "id": "diff-retention-gap-not-retained",
+      "invariant": "§Proposal (retention floor)",
+      "surface": "wire",
+      "outcome": "identical",
+      "what": "an in-range revision 4 declared unreconstructable at or above the floor answers HISTORY_NOT_RETAINED with the declared reason",
+      "input": {
+        "entities": [
+          {
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_gap",
+            "checkpoints": [
+              1,
+              3,
+              5
+            ],
+            "retention_gaps": [
+              4
+            ],
+            "stored_snapshot": {
+              "schema_version": 1,
+              "entity_kind": "knowledge_entry",
+              "entity_id": "ke_gap",
+              "revision": 1,
+              "snapshot": {
+                "schema_version": 1,
+                "entry_id": "ke_gap",
+                "entry_type": "note",
+                "canonical_name": "diff-fixture",
+                "status": "confirmed",
+                "revision": 1,
+                "body": {},
+                "extensions": {}
+              },
+              "extensions": {}
+            }
+          }
+        ]
+      },
+      "setup": [
+        {
+          "op": "history.revisions.prune",
+          "request": {
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_gap",
+            "keep": 2,
+            "idempotency_key": "prune-diff-gap"
+          },
+          "expect": {
+            "success": true,
+            "provider_calls": 1
+          }
+        }
+      ],
+      "op": "history.revisions.diff",
+      "request": {
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_gap",
+        "from_revision": 2,
+        "to_revision": 4
+      },
+      "expect": {
+        "error_code": "HISTORY_NOT_RETAINED",
+        "details": {
+          "retention_reason": "declared retention gap"
+        },
+        "provider_calls": 2
+      }
+    },
+    {
+      "id": "diff-unsupported-kind",
+      "invariant": "§Proposal (entity kinds)",
+      "surface": "wire",
+      "outcome": "identical",
+      "what": "a diff for an open kind the provider does not serve answers HISTORY_ENTITY_UNSUPPORTED with the exact value",
+      "input": {},
+      "op": "history.revisions.diff",
+      "request": {
+        "entity_kind": "acme.custom_entity",
+        "entity_id": "acme_1",
+        "from_revision": 1,
+        "to_revision": 3
+      },
+      "expect": {
+        "error_code": "HISTORY_ENTITY_UNSUPPORTED",
+        "details": {
+          "entity_kind": "acme.custom_entity"
+        },
+        "provider_calls": 1
+      }
+    },
+    {
+      "id": "diff-missing-not-found",
+      "invariant": "§Proposal (entity kinds)",
+      "surface": "wire",
+      "outcome": "identical",
+      "what": "a diff for a missing core-kind entity answers the generic NOT_FOUND with no details",
+      "input": {},
+      "op": "history.revisions.diff",
+      "request": {
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_absent",
+        "from_revision": 1,
+        "to_revision": 3
+      },
+      "expect": {
+        "error_code": "NOT_FOUND",
+        "no_details": true,
+        "provider_calls": 1
+      }
+    },
+    {
+      "id": "diff-non-disclosable-not-found",
+      "invariant": "§Proposal (entity kinds)",
+      "surface": "wire",
+      "outcome": "identical",
+      "what": "an existing but undisclosed entity answers the same detail-free NOT_FOUND as a missing one",
+      "input": {
+        "entities": [
+          {
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_hidden",
+            "checkpoints": [
+              1,
+              3,
+              5
+            ],
+            "hidden": true,
+            "stored_snapshot": {
+              "schema_version": 1,
+              "entity_kind": "knowledge_entry",
+              "entity_id": "ke_hidden",
+              "revision": 1,
+              "snapshot": {
+                "schema_version": 1,
+                "entry_id": "ke_hidden",
+                "entry_type": "note",
+                "canonical_name": "hidden-fixture",
+                "status": "confirmed",
+                "revision": 1,
+                "body": {},
+                "extensions": {}
+              },
+              "extensions": {}
+            }
+          }
+        ]
+      },
+      "op": "history.revisions.diff",
+      "request": {
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_hidden",
+        "from_revision": 2,
+        "to_revision": 5
+      },
+      "expect": {
+        "error_code": "NOT_FOUND",
+        "no_details": true,
+        "provider_calls": 1
+      }
+    },
+    {
+      "id": "diff-reversed-range-invalid-input",
+      "invariant": "§Proposal (operations)",
+      "surface": "wire",
+      "outcome": "identical",
+      "what": "from_revision above to_revision answers INVALID_INPUT before the port",
+      "input": {},
+      "op": "history.revisions.diff",
+      "request": {
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_diff",
+        "from_revision": 5,
+        "to_revision": 2
+      },
+      "expect": {
+        "error_code": "INVALID_INPUT",
+        "details": {
+          "op": "history.revisions.diff"
+        },
+        "provider_calls": 0
+      }
+    },
+    {
+      "id": "diff-different-scope-not-found",
+      "invariant": "§Proposal (scope)",
+      "surface": "service",
+      "outcome": "identical",
+      "what": "a diff naming a scope outside the admission answers NOT_FOUND without invoking the port",
+      "input": {},
+      "op": "history.revisions.diff",
+      "request": {
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_diff",
+        "from_revision": 1,
+        "to_revision": 3,
+        "scope": {
+          "scope_id": "scope_b"
+        }
+      },
+      "expect": {
+        "error_code": "NOT_FOUND",
+        "provider_calls": 0
+      }
+    },
+    {
+      "id": "diff-endpoint-revision-patch",
+      "invariant": "§Proposal (operations) — owner decision D17",
+      "surface": "wire",
+      "outcome": "identical",
+      "what": "a complete entity diff from 2^53 - 1 to 2^53 emits and accepts /revision = 2^53",
+      "input": {
+        "entities": [
+          {
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_endpoint",
+            "checkpoints": [9007199254740991, 9007199254740992],
+            "stored_snapshot": {
+              "schema_version": 1,
+              "entity_kind": "knowledge_entry",
+              "entity_id": "ke_endpoint",
+              "revision": 9007199254740991,
+              "snapshot": {
+                "schema_version": 1,
+                "entry_id": "ke_endpoint",
+                "entry_type": "note",
+                "canonical_name": "endpoint-fixture",
+                "status": "confirmed",
+                "revision": 9007199254740991,
+                "body": {},
+                "extensions": {}
+              },
+              "extensions": {}
+            }
+          }
+        ]
+      },
+      "op": "history.revisions.diff",
+      "request": {
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_endpoint",
+        "from_revision": 9007199254740991,
+        "to_revision": 9007199254740992
+      },
+      "expect": {
+        "success": true,
+        "state": [
+          {
+            "path": "from_revision",
+            "equals": 9007199254740991
+          },
+          {
+            "path": "to_revision",
+            "equals": 9007199254740992
+          },
+          {
+            "path": "operations",
+            "equals": [
+              {
+                "op": "replace",
+                "path": "/revision",
+                "value": 9007199254740992
+              }
+            ]
+          }
+        ],
+        "provider_calls": 1
+      }
+    },
+    {
+      "id": "diff-positional-scope-invalid-input",
+      "invariant": "§Proposal (scope) — a present scope is a JSON object",
+      "surface": "service",
+      "outcome": "identical",
+      "what": "a positional scope sequence answers INVALID_INPUT before the port",
+      "input": {},
+      "op": "history.revisions.diff",
+      "request": {
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_diff",
+        "from_revision": 1,
+        "to_revision": 3,
+        "scope": [null, [], [], null, null, "scope_a", null, [], null, null]
+      },
+      "expect": {
+        "error_code": "INVALID_INPUT",
+        "details": {
+          "op": "history.revisions.diff"
+        },
+        "provider_calls": 0
+      }
+    }
+  ]
+}

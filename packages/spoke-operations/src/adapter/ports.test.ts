@@ -137,6 +137,14 @@ describe("adapter port exports", () => {
         message: "unsupported",
         details: { entity_kind: "profile_document" },
       }),
+      listHistoryRevisions: async () => ({
+        ok: true,
+        value: { revisions: [{ revision: 3 }], floor_revision: 1 },
+      }),
+      diffHistoryRevisions: async () => ({
+        ok: true,
+        value: { from_revision: 1, to_revision: 2, operations: [] },
+      }),
     };
     const get = await provider.getHistorySnapshot(
       { principal_id: "p1", extensions: {} },

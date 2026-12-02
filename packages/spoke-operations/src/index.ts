@@ -102,6 +102,7 @@ export {
   SHARED_PACK_VERSION,
   SHARED_RESERVED_METADATA,
 } from "./narrative/packs.js";
+export { isValidSourceAnchor } from "./source-anchor/validate.js";
 export { isStrictTimestamp } from "./timestamp.js";
 export {
   isRevisionInteger,
@@ -185,8 +186,21 @@ export {
 } from "./judgment.js";
 
 export {
+  HISTORY_CURSOR_MAX_BYTES,
+  HISTORY_CURSOR_VERSION,
+  HISTORY_LIST_DEFAULT_LIMIT,
+  HISTORY_LIST_MAX_LIMIT,
+  decodeHistoryCursor,
+  diffJsonValues,
+  encodeHistoryCursor,
   revisionSnapshotsEqualCanonical,
+  type HistoryCursorBinding,
   type HistoryPruneResult,
+  type HistoryRevisionDiff,
+  type HistoryRevisionEntry,
+  type HistoryRevisionList,
+  type JsonPatchOp,
+  type JsonPatchOperation,
 } from "./history.js";
 
 export {

@@ -14,6 +14,6 @@ pub use slot_item::{
     NarrativePackId, SlotItemScope,
 };
 pub use validate::{
-    validate_narrative_module, NarrativeContainerPartition, NarrativeModulePartition,
-    NarrativeValidationContext,
+    validate_narrative_module, NarrativeContainerPartition, NarrativeDeclaredPacks,
+    NarrativeModulePartition, NarrativeValidationContext,
 };

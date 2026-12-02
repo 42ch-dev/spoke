@@ -877,7 +877,7 @@
       "id": "dyadic-served-container",
       "holder_entry_id": "kb_tw_bo",
       "module": "relational",
-      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [1] },
+      "declared_packs": { "participant": [], "dyadic": [1], "shared": [] },
       "input": {
         "pack_version": 1,
         "relationship.gift": "ring",

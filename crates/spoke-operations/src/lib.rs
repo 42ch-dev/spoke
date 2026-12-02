@@ -51,9 +51,9 @@ pub use knowledge_entry::{
 pub use mind_state::validate_mind_state;
 pub use narrative::{
     validate_narrative_module, validate_slot_item, validate_slot_items, KnownMentalSlots,
-    KnownSlotInventory, NarrativeContainerPartition, NarrativeModule, NarrativeModulePartition,
-    NarrativePackId, NarrativeValidationContext, SlotItemScope, DYADIC_PACK_VERSION,
-    DYADIC_RESERVED_METADATA, NARRATIVE_PACK_IDS, NARRATIVE_PACK_INVENTORY,
+    KnownSlotInventory, NarrativeContainerPartition, NarrativeDeclaredPacks, NarrativeModule,
+    NarrativeModulePartition, NarrativePackId, NarrativeValidationContext, SlotItemScope,
+    DYADIC_PACK_VERSION, DYADIC_RESERVED_METADATA, NARRATIVE_PACK_IDS, NARRATIVE_PACK_INVENTORY,
     PARTICIPANT_PACK_VERSION, PARTICIPANT_RESERVED_METADATA, SHARED_PACK_VERSION,
     SHARED_RESERVED_METADATA,
 };

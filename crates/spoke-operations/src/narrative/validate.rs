@@ -20,6 +20,16 @@ use serde_json::{json, Map, Value};
 use spoke_schemas::integers::SCHEMA_VERSION_MAX;
 use std::collections::{HashMap, HashSet};
 
+/// Every Pack the host serves, keyed by the contract's three Pack ids. A host
+/// must state each one, matching the TypeScript `Record`; an empty array is the
+/// explicit opt-out for that Pack.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct NarrativeDeclaredPacks {
+    pub participant: Vec<u64>,
+    pub dyadic: Vec<u64>,
+    pub shared: Vec<u64>,
+}
+
 /// Caller-supplied validation context: the holder, the module namespace and the
 /// integer Pack versions the host serves. An empty array means the host does
 /// not declare that Pack.
@@ -27,7 +37,7 @@ use std::collections::{HashMap, HashSet};
 pub struct NarrativeValidationContext {
     pub holder_entry_id: String,
     pub module: NarrativeModule,
-    pub declared_packs: HashMap<NarrativePackId, Vec<u64>>,
+    pub declared_packs: NarrativeDeclaredPacks,
 }
 
 /// Reported key partition of one Pack container.
@@ -214,11 +224,11 @@ fn validate_container(
             .collect(),
     };
 
-    let declared = context
-        .declared_packs
-        .get(&pack)
-        .cloned()
-        .unwrap_or_default();
+    let declared: &[u64] = match pack {
+        NarrativePackId::Participant => &context.declared_packs.participant,
+        NarrativePackId::Dyadic => &context.declared_packs.dyadic,
+        NarrativePackId::Shared => &context.declared_packs.shared,
+    };
     if declared.is_empty() {
         return spoke_ok(partition);
     }
@@ -428,6 +438,24 @@ mod tests {
             "declared_packs": vector["declared_packs"],
         }))
         .expect("vector context")
+    }
+
+    #[test]
+    fn context_requires_every_declared_pack_key() {
+        let complete: NarrativeValidationContext = serde_json::from_value(json!({
+            "holder_entry_id": "kb_tw_bo",
+            "module": "relational",
+            "declared_packs": { "participant": [], "dyadic": [], "shared": [] },
+        }))
+        .expect("all three Pack keys decode");
+        assert!(complete.declared_packs.dyadic.is_empty());
+
+        let missing: Result<NarrativeValidationContext, _> = serde_json::from_value(json!({
+            "holder_entry_id": "kb_tw_bo",
+            "module": "mental",
+            "declared_packs": { "dyadic": [1], "shared": [1] },
+        }));
+        assert!(missing.is_err(), "an omitted Pack declaration must not decode");
     }
 
     #[test]

@@ -54,6 +54,22 @@ function contextOf(vector: Vector): NarrativeValidationContext {
   };
 }
 
+// The Rust harness compares the complete details map, so an uncontracted key
+// must fail here too; `field` is dropped only when the fixture omits it.
+function expectedDetails(expected: RejectExpect): Record<string, unknown> {
+  const details: Record<string, unknown> = { reason: expected.reason };
+  if (expected.field !== null) {
+    details.field = expected.field;
+  }
+  for (const key of ["pack", "version", "item_key"] as const) {
+    const value = expected[key];
+    if (value !== undefined) {
+      details[key] = value;
+    }
+  }
+  return details;
+}
+
 describe("validateNarrativeModule", () => {
   it("accepts every accepted vector with its full partition", () => {
     for (const vector of fixture.vectors) {
@@ -87,15 +103,7 @@ describe("validateNarrativeModule", () => {
         continue;
       }
       expect(result.code, vector.id).toBe("INVALID_INPUT");
-      expect(result.details?.reason, vector.id).toBe(expected.reason);
-      if (expected.field === null) {
-        expect(result.details?.field, vector.id).toBeUndefined();
-      } else {
-        expect(result.details?.field, vector.id).toBe(expected.field);
-      }
-      expect(result.details?.pack, vector.id).toBe(expected.pack);
-      expect(result.details?.version, vector.id).toBe(expected.version);
-      expect(result.details?.item_key, vector.id).toBe(expected.item_key);
+      expect(result.details, vector.id).toEqual(expectedDetails(expected));
     }
   });
 

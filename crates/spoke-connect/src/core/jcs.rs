@@ -384,6 +384,26 @@ const ADOPTION_TRANSPORT_CONFLICT_PATH: RevisionPath =
 const ADOPTION_SERVED_CONFLICT_PATH: RevisionPath =
     &["payload", "error", "details", "adopted_revision"];
 
+/// `HISTORY_TRUNCATED` carries the retained floor in `details.floor_revision`
+/// — a revision-typed number, so the `2^53` endpoint is legal there while it
+/// stays out of the generic number domain. Only the three history reads own
+/// that refusal (`history.revisions.prune` does not); any other op or code
+/// keeps the generic bound. Both error forms are owning: the transport error
+/// envelope at the root and the served error branch inside `payload`.
+const HISTORY_TRUNCATED_CODE: &str = "HISTORY_TRUNCATED";
+const HISTORY_TRUNCATED_ERROR_PATH: RevisionPath = &["error", "details", "floor_revision"];
+const HISTORY_TRUNCATED_SERVED_PATH: RevisionPath =
+    &["payload", "error", "details", "floor_revision"];
+
+/// Whether `op` is one of the history reads that may carry a
+/// `HISTORY_TRUNCATED` floor.
+fn is_history_revision_read_op(op: &str) -> bool {
+    matches!(
+        op,
+        "history.revisions.get" | "history.revisions.list" | "history.revisions.diff"
+    )
+}
+
 /// The reverse-invoke success wrapper (frozen §4): a served value sits at
 /// `payload.result`, so the op's declared paths apply with their tails
 /// indexed two components below the signed root.
@@ -454,6 +474,18 @@ fn revision_paths(
                 == Some(ADOPTION_CONFLICT_CODE)
             {
                 exceptions.push(ADOPTION_SERVED_CONFLICT_PATH);
+            }
+        }
+        if response_op.is_some_and(is_history_revision_read_op) {
+            if signed.pointer("/error/code").and_then(Value::as_str)
+                == Some(HISTORY_TRUNCATED_CODE)
+            {
+                exceptions.push(HISTORY_TRUNCATED_ERROR_PATH);
+            }
+            if signed.pointer("/payload/error/code").and_then(Value::as_str)
+                == Some(HISTORY_TRUNCATED_CODE)
+            {
+                exceptions.push(HISTORY_TRUNCATED_SERVED_PATH);
             }
         }
         // A reverse-invoke success wraps the served value as `payload.result`
@@ -660,65 +692,149 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// The two new history reads own the frozen revision paths: list owns no
-    /// request member, diff owns both endpoints; list owns the entry revisions
-    /// (arrays are transparent) and the floor, diff owns both endpoints.
-    #[test]
-    fn history_list_and_diff_revision_tables_match_the_frozen_contract() {
-        let request = |op: &str| {
-            let (paths, _, _) = revision_paths(&json!({ "op": op }), None);
-            paths
-        };
-        assert_eq!(request("history.revisions.list"), &[] as &[RevisionPath]);
-        assert_eq!(
-            request("history.revisions.diff"),
-            &[
-                &["payload", "from_revision"] as RevisionPath,
-                &["payload", "to_revision"] as RevisionPath,
-            ]
-        );
+    /// The inclusive `2^53` endpoint both stacks represent exactly.
+    const ENDPOINT: u64 = 9_007_199_254_740_992;
 
-        let response = |op: &str| {
-            let (paths, _, _) = revision_paths(&json!({ "payload": {} }), Some(op));
-            paths
-        };
-        assert_eq!(
-            response("history.revisions.list"),
-            &[
-                &["payload", "revisions", "revision"] as RevisionPath,
-                &["payload", "floor_revision"] as RevisionPath,
-            ]
-        );
-        assert_eq!(
-            response("history.revisions.diff"),
-            &[
-                &["payload", "from_revision"] as RevisionPath,
-                &["payload", "to_revision"] as RevisionPath,
-            ]
-        );
+    fn signed(value: &Value, response_op: Option<&str>) -> Result<Vec<u8>, serde_json::Error> {
+        canonical_bytes_with_op(value, response_op)
     }
 
-    /// Only the owning endpoints take the `2^53` re-spelling; a sibling
-    /// member keeps its own token and domain.
+    /// Behavioral request ownership: signing a list request owns no revision
+    /// member, while a diff request owns both endpoints — and only those.
     #[test]
-    fn history_diff_paths_respell_only_the_owning_endpoints() {
-        let (paths, _, _) = revision_paths(&json!({ "op": "history.revisions.diff" }), None);
-        let respelled = respell_paths(
-            json!({
-                "payload": {
-                    "from_revision": 9_007_199_254_740_992_u64,
-                    "to_revision": 9_007_199_254_740_992_u64,
-                    "note": 9_007_199_254_740_992_u64,
-                }
+    fn history_read_requests_own_only_their_frozen_revisions() {
+        assert!(signed(
+            &json!({
+                "op": "history.revisions.list",
+                "payload": {"entity_kind": "knowledge_entry", "entity_id": "ke_1", "limit": 3},
             }),
-            paths,
+            None,
         )
-        .expect("owning endpoints canonicalize");
-        assert!(respelled["payload"]["from_revision"].is_f64());
-        assert!(respelled["payload"]["to_revision"].is_f64());
-        assert!(
-            respelled["payload"]["note"].is_u64(),
-            "a non-owning member keeps its token"
-        );
+        .is_ok());
+
+        let diff = |payload: Value| {
+            signed(
+                &json!({"op": "history.revisions.diff", "payload": payload}),
+                None,
+            )
+        };
+        assert!(diff(json!({
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_1",
+            "from_revision": ENDPOINT,
+            "to_revision": ENDPOINT,
+        }))
+        .is_ok());
+        // A non-owning member at the same endpoint keeps the generic bound.
+        assert!(diff(json!({
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_1",
+            "from_revision": 1,
+            "to_revision": 2,
+            "note": ENDPOINT,
+        }))
+        .is_err());
+        // The first integer past the endpoint has no canonical identity.
+        assert!(diff(json!({
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_1",
+            "from_revision": ENDPOINT + 1,
+            "to_revision": ENDPOINT + 1,
+        }))
+        .is_err());
+        // The list request owns nothing, so the endpoint refuses there.
+        assert!(signed(
+            &json!({
+                "op": "history.revisions.list",
+                "payload": {
+                    "entity_kind": "knowledge_entry",
+                    "entity_id": "ke_1",
+                    "extensions": {"product": {"position": ENDPOINT}},
+                },
+            }),
+            None,
+        )
+        .is_err());
+    }
+
+    /// Behavioral success ownership: list entry revisions and the floor are
+    /// revisions (arrays transparent), diff owns both endpoints, and a patch
+    /// `value` stays outside the revision domain.
+    #[test]
+    fn history_read_success_owns_the_frozen_revisions() {
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "revisions": [{"revision": ENDPOINT}, {"revision": ENDPOINT}],
+                    "floor_revision": ENDPOINT,
+                },
+            }),
+            Some("history.revisions.list"),
+        )
+        .is_ok());
+        assert!(signed(
+            &json!({
+                "payload": {"from_revision": ENDPOINT, "to_revision": ENDPOINT, "operations": []},
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_ok());
+        // A patch value is opaque: the endpoint is out of the generic domain.
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "from_revision": 1,
+                    "to_revision": 2,
+                    "operations": [{"op": "add", "path": "/a", "value": ENDPOINT}],
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_err());
+    }
+
+    /// A `HISTORY_TRUNCATED` floor owns the endpoint only for the three
+    /// history reads and only under that code, in both error forms.
+    #[test]
+    fn history_truncated_error_owns_the_floor_only_for_history_reads() {
+        let served = json!({
+            "payload": {"error": {"code": "HISTORY_TRUNCATED", "details": {"floor_revision": ENDPOINT}}},
+        });
+        let transport = json!({
+            "error": {"code": "HISTORY_TRUNCATED", "details": {"floor_revision": ENDPOINT}},
+        });
+        for op in [
+            "history.revisions.get",
+            "history.revisions.list",
+            "history.revisions.diff",
+        ] {
+            assert!(signed(&served, Some(op)).is_ok(), "served {op}");
+            assert!(signed(&transport, Some(op)).is_ok(), "transport {op}");
+        }
+        for op in [
+            Some("history.revisions.prune"),
+            Some("memory.recall"),
+            None,
+        ] {
+            assert!(signed(&served, op).is_err(), "served {op:?}");
+            assert!(signed(&transport, op).is_err(), "transport {op:?}");
+        }
+        // Another refusal code keeps the generic bound.
+        for error in [
+            json!({"payload": {"error": {"code": "HISTORY_NOT_RETAINED", "details": {"floor_revision": ENDPOINT}}}}),
+            json!({"error": {"code": "HISTORY_NOT_RETAINED", "details": {"floor_revision": ENDPOINT}}}),
+        ] {
+            assert!(signed(&error, Some("history.revisions.list")).is_err());
+        }
+        // Another detail member under the owning code is not a revision.
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "error": {"code": "HISTORY_TRUNCATED", "details": {"other_revision": ENDPOINT}},
+                },
+            }),
+            Some("history.revisions.list"),
+        )
+        .is_err());
     }
 }

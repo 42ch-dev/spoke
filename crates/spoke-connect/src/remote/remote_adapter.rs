@@ -31,12 +31,13 @@ use async_trait::async_trait;
 use futures::future::{BoxFuture, FutureExt};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Map, Value};
+use crate::remote::serve_ports::exact_revision_u64;
 use spoke_operations::{
     from_error_envelope, parse_tool_capability_id, spoke_ok, spoke_reject, to_error_envelope,
     AdoptionPort, ComputablePort, FindingPort, ForkTimelineQueryPort, HistoryCursorBinding,
-    HistoryPort, HistoryRevisionDiff, HistoryRevisionList, HostManifestPort, KnowledgeEntryPort,
-    KnowledgeQueryPort, MemoryPort, RelationPort, RuleQueryPort, ScopeQueryPort, SpokeReject,
-    SpokeRejectCode, SpokeResult,
+    HistoryPort, HistoryRevisionDiff, HistoryRevisionEntry, HistoryRevisionList, HostManifestPort,
+    JsonPatchOperation, KnowledgeEntryPort, KnowledgeQueryPort, MemoryPort, RelationPort,
+    RuleQueryPort, ScopeQueryPort, SpokeReject, SpokeRejectCode, SpokeResult,
 };
 use spoke_schemas::connect::connect_hello::HostCapabilityManifest as ConnectHostCapabilityManifest;
 use spoke_schemas::connect::connect_invoke_request::ConnectInvokeRequest;
@@ -2002,6 +2003,55 @@ impl MemoryPort for RemoteAdapter {
     }
 }
 
+/// Decode a validated list success value, reading every revision member with
+/// the shared exact-integer rule: a peer's legal integral-float spelling
+/// (`2.0`, `9.007199254740992e15`) decodes exactly instead of failing a plain
+/// `u64` decode after the shared validator already accepted it.
+fn decode_history_revision_list(payload: Value) -> Option<HistoryRevisionList> {
+    let object = payload.as_object()?;
+    let floor_revision = object.get("floor_revision").and_then(exact_revision_u64)?;
+    let revisions = object.get("revisions")?.as_array()?;
+    let mut entries = Vec::with_capacity(revisions.len());
+    for entry in revisions {
+        let entry = entry.as_object()?;
+        entries.push(HistoryRevisionEntry {
+            revision: entry.get("revision").and_then(exact_revision_u64)?,
+            created_at: match entry.get("created_at") {
+                None => None,
+                Some(Value::String(created_at)) => Some(created_at.clone()),
+                Some(_) => return None,
+            },
+        });
+    }
+    let next_cursor = match object.get("next_cursor") {
+        None => None,
+        Some(Value::String(cursor)) => Some(cursor.clone()),
+        Some(_) => return None,
+    };
+    Some(HistoryRevisionList {
+        revisions: entries,
+        floor_revision,
+        next_cursor,
+    })
+}
+
+/// Decode a validated diff success value with the same exact-revision rule for
+/// both endpoints; the operations carry no revision member and decode as is.
+fn decode_history_revision_diff(payload: Value) -> Option<HistoryRevisionDiff> {
+    let Value::Object(mut object) = payload else {
+        return None;
+    };
+    let from_revision = object.get("from_revision").and_then(exact_revision_u64)?;
+    let to_revision = object.get("to_revision").and_then(exact_revision_u64)?;
+    let operations = object.remove("operations")?;
+    let operations: Vec<JsonPatchOperation> = serde_json::from_value(operations).ok()?;
+    Some(HistoryRevisionDiff {
+        from_revision,
+        to_revision,
+        operations,
+    })
+}
+
 /// Client `HistoryPort` over the session (spoke-history contract §Connect
 /// operations): `get` sends the request object and decodes the wrapped
 /// `snapshot` member; `prune` attaches the wire-required `idempotency_key`
@@ -2114,12 +2164,9 @@ impl HistoryPort for RemoteAdapter {
         {
             return SpokeResult::Reject(reject);
         }
-        match serde_json::from_value(payload) {
-            Ok(list) => spoke_ok(list),
-            Err(error) => internal_error(
-                "transport",
-                format!("history.revisions.list response decode failed: {error}"),
-            ),
+        match decode_history_revision_list(payload) {
+            Some(list) => spoke_ok(list),
+            None => internal_error("transport", "history.revisions.list response decode failed"),
         }
     }
 
@@ -2151,12 +2198,9 @@ impl HistoryPort for RemoteAdapter {
         {
             return SpokeResult::Reject(reject);
         }
-        match serde_json::from_value(payload) {
-            Ok(diff) => spoke_ok(diff),
-            Err(error) => internal_error(
-                "transport",
-                format!("history.revisions.diff response decode failed: {error}"),
-            ),
+        match decode_history_revision_diff(payload) {
+            Some(diff) => spoke_ok(diff),
+            None => internal_error("transport", "history.revisions.diff response decode failed"),
         }
     }
 }

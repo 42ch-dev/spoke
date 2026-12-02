@@ -825,15 +825,19 @@ fn load_scenarios() -> Vec<Scenario> {
         .filter_map(|path| {
             let value: Value =
                 serde_json::from_str(&fs::read_to_string(&path).expect("read vector"))
-                    .expect("json");
+                    .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
             // Pure-helper vector files (`vectors`, e.g. revision-list/-diff)
             // are not scenario files; only a file declaring `cases` joins the
             // corpus.
             let cases = value.get("cases")?;
-            Some(Scenario {
-                id: value["id"].as_str().expect("scenario id").to_string(),
-                cases: cases.as_array().cloned().unwrap_or_default(),
-            })
+            let cases = cases.as_array().cloned().unwrap_or_else(|| {
+                panic!("{}: cases must be an array", path.display())
+            });
+            let id = value["id"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{}: scenario id must be a string", path.display()))
+                .to_string();
+            Some(Scenario { id, cases })
         })
         .collect()
 }
@@ -1864,6 +1868,13 @@ async fn malformed_provider_page_and_patch_are_transport_errors() {
             path: "/a".to_string(),
             value: Some(json!(9_007_199_254_740_992_u64)),
         }],
+        // An integral float above `2^53 - 1` carries an integer identity at
+        // any depth; the strict patch domain refuses it (TS parity).
+        vec![JsonPatchOperation {
+            op: JsonPatchOp::Add,
+            path: "/a".to_string(),
+            value: Some(json!({"nested": [1e20]})),
+        }],
     ] {
         let malformed = MalformedHistoryPort {
             list: None,
@@ -2131,4 +2142,550 @@ async fn list_and_diff_serve_budget_is_a_plain_read_timeout() {
         .await,
     );
     host.close();
+}
+
+// ── Task 4 review regressions ────────────────────────────────────────────
+
+/// A present malformed `cursor` and a positional sequence payload refuse at
+/// the service boundary without invoking the provider (TS parity).
+#[tokio::test]
+async fn malformed_list_boundaries_never_reach_the_provider() {
+    let port = ScriptedHistoryPort::load(&[seeded_entity("ke_1")]);
+    let service = history_service(Arc::clone(&port), None);
+    let base = json!({"entity_kind": "knowledge_entry", "entity_id": "ke_1"});
+
+    for cursor in [Value::Null, json!(7), json!("")] {
+        let mut request = base.clone();
+        request["cursor"] = cursor.clone();
+        match service.invoke("peer-a", HISTORY_OP_LIST, request).await {
+            SpokeResult::Reject(reject) => {
+                assert!(invalid_input_op(&reject, HISTORY_OP_LIST), "cursor {cursor}: {reject:?}")
+            }
+            SpokeResult::Ok(value) => panic!("cursor {cursor} must refuse, served {value}"),
+        }
+    }
+    // Serde's positional sequence input is not a JSON object payload; TS
+    // rejects it, so the service must too.
+    for (op, payload) in [
+        (HISTORY_OP_LIST, json!(["ke_1", "knowledge_entry"])),
+        (
+            HISTORY_OP_DIFF,
+            json!(["ke_1", "knowledge_entry", {}, 2, null, 5]),
+        ),
+    ] {
+        match service.invoke("peer-a", op, payload.clone()).await {
+            SpokeResult::Reject(reject) => {
+                assert!(invalid_input_op(&reject, op), "{payload}: {reject:?}")
+            }
+            SpokeResult::Ok(value) => panic!("{payload} must refuse, served {value}"),
+        }
+    }
+    assert_eq!(port.calls(), 0, "no malformed request reaches the provider");
+}
+
+/// A present request scope outside the admission answers the read rule
+/// (`NOT_FOUND`) for both reads before any port call.
+#[tokio::test]
+async fn list_and_diff_scope_mismatch_is_not_found_without_a_port_call() {
+    let port = ScriptedHistoryPort::load(&[seeded_entity("ke_1")]);
+    let service = history_service(Arc::clone(&port), None);
+    let other_scope = json!({"scope_id": "spc_other", "extensions": {}});
+    for (op, request) in [
+        (
+            HISTORY_OP_LIST,
+            json!({
+                "entity_kind": "knowledge_entry",
+                "entity_id": "ke_1",
+                "limit": 2,
+                "scope": other_scope,
+            }),
+        ),
+        (
+            HISTORY_OP_DIFF,
+            json!({
+                "entity_kind": "knowledge_entry",
+                "entity_id": "ke_1",
+                "from_revision": 2,
+                "to_revision": 5,
+                "scope": other_scope,
+            }),
+        ),
+    ] {
+        match service.invoke("peer-a", op, request).await {
+            SpokeResult::Reject(reject) => {
+                assert_eq!(reject.code, SpokeRejectCode::NotFound, "{op}: {reject:?}")
+            }
+            SpokeResult::Ok(value) => panic!("{op} scope mismatch must refuse, served {value}"),
+        }
+    }
+    assert_eq!(port.calls(), 0);
+}
+
+/// A cursor issued against `limit = 2` replayed with the limit omitted binds
+/// the default limit instead, so it refuses before the port.
+#[tokio::test]
+async fn cursor_issued_at_limit_two_refuses_when_the_limit_is_omitted() {
+    let port = ScriptedHistoryPort::load(&[seeded_entity("ke_1")]);
+    let service = history_service(Arc::clone(&port), None);
+    let binding = HistoryCursorBinding {
+        scope: scope(ADMITTED_SCOPE),
+        entity_kind: "knowledge_entry".to_string(),
+        entity_id: "ke_1".to_string(),
+        limit: 2,
+    };
+    let cursor = match encode_history_cursor(&binding, 3) {
+        SpokeResult::Ok(cursor) => cursor,
+        SpokeResult::Reject(reject) => panic!("cursor encodes: {reject:?}"),
+    };
+    match service
+        .invoke(
+            "peer-a",
+            HISTORY_OP_LIST,
+            json!({"entity_kind": "knowledge_entry", "entity_id": "ke_1", "cursor": cursor}),
+        )
+        .await
+    {
+        SpokeResult::Reject(reject) => {
+            assert!(invalid_input_op(&reject, HISTORY_OP_LIST), "{reject:?}")
+        }
+        SpokeResult::Ok(value) => panic!("a misbound cursor must refuse, served {value}"),
+    }
+    assert_eq!(port.calls(), 0);
+}
+
+/// Diff endpoints outside the shared revision domain refuse before the port.
+#[tokio::test]
+async fn diff_out_of_domain_endpoints_are_invalid_input() {
+    let port = ScriptedHistoryPort::load(&[seeded_entity("ke_1")]);
+    let service = history_service(Arc::clone(&port), None);
+    for (from, to) in [
+        (json!(9_007_199_254_740_994_u64), json!(9_007_199_254_740_994_u64)),
+        (json!(1.5), json!(2)),
+        (json!(-1), json!(2)),
+        (json!("2"), json!(5)),
+    ] {
+        let request = json!({
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_1",
+            "from_revision": from,
+            "to_revision": to,
+        });
+        match service.invoke("peer-a", HISTORY_OP_DIFF, request).await {
+            SpokeResult::Reject(reject) => {
+                assert!(invalid_input_op(&reject, HISTORY_OP_DIFF), "{reject:?}")
+            }
+            SpokeResult::Ok(value) => panic!("endpoints {from}..{to} must refuse, served {value}"),
+        }
+    }
+    assert_eq!(port.calls(), 0);
+}
+
+/// A provider `HISTORY_TRUNCATED` floor at the legal `2^53` endpoint crosses
+/// the signed envelope and arrives at the adapter with code and floor intact.
+#[tokio::test]
+async fn wire_truncated_refusal_carries_the_exact_floor_endpoint() {
+    struct TruncatingFace;
+    #[async_trait]
+    impl RemoteHistoryService for TruncatingFace {
+        async fn invoke(&self, _peer: &str, _op: &str, _payload: Value) -> SpokeResult<Value> {
+            spoke_reject(
+                SpokeRejectCode::HistoryTruncated,
+                "requested revision is below the retained floor",
+                Some(serde_json::Map::from_iter([(
+                    "floor_revision".into(),
+                    json!(9_007_199_254_740_992_u64),
+                )])),
+            )
+        }
+    }
+
+    let service: Arc<dyn RemoteHistoryService> = Arc::new(TruncatingFace);
+    let host = dial_host(
+        Some(service),
+        &HOST_CAPABILITIES,
+        &CLIENT_CAPABILITIES,
+        None,
+        None,
+        &[],
+    )
+    .await;
+    let client_peer = derive_peer_id_from_ed25519_pubkey(&pubkey_client());
+    let principal = principal(&client_peer);
+    let scope = scope(ADMITTED_SCOPE);
+    fn refusal<T>(result: SpokeResult<T>) -> Option<SpokeReject> {
+        match result {
+            SpokeResult::Reject(reject) => Some(reject),
+            SpokeResult::Ok(_) => None,
+        }
+    }
+    let refusals = [
+        refusal(
+            HistoryPort::list_history_revisions(
+                host.client.as_ref(),
+                &principal,
+                &scope,
+                "knowledge_entry",
+                "ke_1",
+                2,
+                None,
+            )
+            .await,
+        ),
+        refusal(
+            HistoryPort::diff_history_revisions(
+                host.client.as_ref(),
+                &principal,
+                &scope,
+                "knowledge_entry",
+                "ke_1",
+                2,
+                5,
+            )
+            .await,
+        ),
+    ];
+    for reject in refusals {
+        let reject = reject.expect("a truncated provider must refuse");
+        assert_eq!(reject.code, SpokeRejectCode::HistoryTruncated, "{reject:?}");
+        let floor = reject
+            .details
+            .as_ref()
+            .and_then(|details| details.get("floor_revision"))
+            .and_then(Value::as_f64);
+        assert_eq!(
+            floor,
+            Some(9_007_199_254_740_992.0),
+            "the 2^53 floor crosses the envelope exactly"
+        );
+    }
+    host.close();
+}
+
+/// The adapter decodes legal integral-float revision spellings that the
+/// shared validator already accepted, including the `2^53` endpoint.
+#[tokio::test]
+async fn wire_adapter_accepts_integral_float_revision_spellings() {
+    struct FloatRevisionFace;
+    #[async_trait]
+    impl RemoteHistoryService for FloatRevisionFace {
+        async fn invoke(&self, _peer: &str, op: &str, _payload: Value) -> SpokeResult<Value> {
+            match op {
+                HISTORY_OP_LIST => spoke_ok(json!({
+                    "revisions": [
+                        {"revision": 2.0},
+                        {"revision": 9_007_199_254_740_992.0_f64},
+                    ],
+                    "floor_revision": 2.0,
+                })),
+                HISTORY_OP_DIFF => spoke_ok(json!({
+                    "from_revision": 2.0,
+                    "to_revision": 5.0,
+                    "operations": [],
+                })),
+                other => panic!("unexpected op {other}"),
+            }
+        }
+    }
+
+    let service: Arc<dyn RemoteHistoryService> = Arc::new(FloatRevisionFace);
+    let host = dial_host(
+        Some(service),
+        &HOST_CAPABILITIES,
+        &CLIENT_CAPABILITIES,
+        None,
+        None,
+        &[],
+    )
+    .await;
+    let client_peer = derive_peer_id_from_ed25519_pubkey(&pubkey_client());
+    let principal = principal(&client_peer);
+    let scope = scope(ADMITTED_SCOPE);
+
+    let page = expect_ok(
+        HistoryPort::list_history_revisions(
+            host.client.as_ref(),
+            &principal,
+            &scope,
+            "knowledge_entry",
+            "ke_1",
+            2,
+            None,
+        )
+        .await,
+    );
+    assert_eq!(page.floor_revision, 2);
+    assert_eq!(
+        page.revisions
+            .iter()
+            .map(|entry| entry.revision)
+            .collect::<Vec<_>>(),
+        vec![2, 9_007_199_254_740_992]
+    );
+    let diff = expect_ok(
+        HistoryPort::diff_history_revisions(
+            host.client.as_ref(),
+            &principal,
+            &scope,
+            "knowledge_entry",
+            "ke_1",
+            2,
+            5,
+        )
+        .await,
+    );
+    assert_eq!((diff.from_revision, diff.to_revision), (2, 5));
+    host.close();
+}
+
+/// Malformed success from a raw service face must be refused by the adapter
+/// itself — the serving face is not in the path.
+#[tokio::test]
+async fn wire_adapter_refuses_malformed_success_from_a_raw_face() {
+    struct MalformedFace;
+    #[async_trait]
+    impl RemoteHistoryService for MalformedFace {
+        async fn invoke(&self, _peer: &str, op: &str, _payload: Value) -> SpokeResult<Value> {
+            match op {
+                HISTORY_OP_LIST => spoke_ok(json!({
+                    "revisions": [{"revision": 5}, {"revision": 2}],
+                    "floor_revision": 0,
+                })),
+                HISTORY_OP_DIFF => spoke_ok(json!({
+                    "from_revision": 2,
+                    "to_revision": 5,
+                    "operations": [{"op": "remove", "path": "/a", "value": 1}],
+                })),
+                other => panic!("unexpected op {other}"),
+            }
+        }
+    }
+
+    let service: Arc<dyn RemoteHistoryService> = Arc::new(MalformedFace);
+    let host = dial_host(
+        Some(service),
+        &HOST_CAPABILITIES,
+        &CLIENT_CAPABILITIES,
+        None,
+        None,
+        &[],
+    )
+    .await;
+    let client_peer = derive_peer_id_from_ed25519_pubkey(&pubkey_client());
+    let principal = principal(&client_peer);
+    let scope = scope(ADMITTED_SCOPE);
+    let is_transport = |code: SpokeRejectCode, details: Option<&serde_json::Map<String, Value>>| {
+        code == SpokeRejectCode::InternalError
+            && details
+                .and_then(|details| details.get("kind"))
+                .and_then(Value::as_str)
+                == Some("transport")
+    };
+    match HistoryPort::list_history_revisions(
+        host.client.as_ref(),
+        &principal,
+        &scope,
+        "knowledge_entry",
+        "ke_1",
+        2,
+        None,
+    )
+    .await
+    {
+        SpokeResult::Reject(reject) => assert!(
+            is_transport(reject.code, reject.details.as_ref()),
+            "list: {reject:?}"
+        ),
+        SpokeResult::Ok(value) => panic!("descending page must refuse, served {value:?}"),
+    }
+    match HistoryPort::diff_history_revisions(
+        host.client.as_ref(),
+        &principal,
+        &scope,
+        "knowledge_entry",
+        "ke_1",
+        2,
+        5,
+    )
+    .await
+    {
+        SpokeResult::Reject(reject) => assert!(
+            is_transport(reject.code, reject.details.as_ref()),
+            "diff: {reject:?}"
+        ),
+        SpokeResult::Ok(value) => panic!("remove-with-value must refuse, served {value:?}"),
+    }
+    host.close();
+}
+
+/// An integral float above `2^53 - 1` inside a nested patch value is a
+/// provider defect the adapter itself refuses (TS `isValidPatchValue`).
+#[tokio::test]
+async fn wire_adapter_refuses_out_of_domain_patch_numbers() {
+    struct DomainFace;
+    #[async_trait]
+    impl RemoteHistoryService for DomainFace {
+        async fn invoke(&self, _peer: &str, op: &str, _payload: Value) -> SpokeResult<Value> {
+            assert_eq!(op, HISTORY_OP_DIFF);
+            spoke_ok(json!({
+                "from_revision": 2,
+                "to_revision": 5,
+                "operations": [{"op": "add", "path": "/a", "value": {"nested": [1e20]}}],
+            }))
+        }
+    }
+
+    let service: Arc<dyn RemoteHistoryService> = Arc::new(DomainFace);
+    let host = dial_host(
+        Some(service),
+        &HOST_CAPABILITIES,
+        &CLIENT_CAPABILITIES,
+        None,
+        None,
+        &[],
+    )
+    .await;
+    let client_peer = derive_peer_id_from_ed25519_pubkey(&pubkey_client());
+    match HistoryPort::diff_history_revisions(
+        host.client.as_ref(),
+        &principal(&client_peer),
+        &scope(ADMITTED_SCOPE),
+        "knowledge_entry",
+        "ke_1",
+        2,
+        5,
+    )
+    .await
+    {
+        SpokeResult::Reject(reject) => {
+            assert_eq!(reject.code, SpokeRejectCode::InternalError, "{reject:?}");
+            assert_eq!(
+                reject
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.get("kind"))
+                    .and_then(Value::as_str),
+                Some("transport")
+            );
+        }
+        SpokeResult::Ok(value) => panic!("1e20 in a patch must refuse, served {value:?}"),
+    }
+    host.close();
+}
+
+/// Deep provider patch values are validated and assembled without recursion;
+/// a rejected deep value is dropped iteratively.
+#[tokio::test]
+async fn deep_patch_values_cross_the_serving_boundary_without_recursion() {
+    fn deep_value() -> Value {
+        let mut nested = Value::from(0);
+        for _ in 0..20_000 {
+            nested = Value::Array(vec![nested]);
+        }
+        nested
+    }
+
+    struct DeepDiffPort {
+        op: JsonPatchOp,
+        value: Mutex<Option<Value>>,
+    }
+    #[async_trait]
+    impl HistoryPort for DeepDiffPort {
+        async fn get_history_snapshot(
+            &self,
+            _principal: &Principal,
+            _scope: &Scope,
+            _entity_kind: &str,
+            _entity_id: &str,
+            _revision: u64,
+        ) -> SpokeResult<RevisionSnapshot> {
+            unreachable!("diff-only fixture")
+        }
+        async fn prune_history(
+            &self,
+            _principal: &Principal,
+            _scope: &Scope,
+            _entity_kind: &str,
+            _entity_id: &str,
+            _keep: u64,
+        ) -> SpokeResult<HistoryPruneResult> {
+            unreachable!("diff-only fixture")
+        }
+        async fn list_history_revisions(
+            &self,
+            _principal: &Principal,
+            _scope: &Scope,
+            _entity_kind: &str,
+            _entity_id: &str,
+            _limit: u64,
+            _cursor: Option<&str>,
+        ) -> SpokeResult<HistoryRevisionList> {
+            unreachable!("diff-only fixture")
+        }
+        async fn diff_history_revisions(
+            &self,
+            _principal: &Principal,
+            _scope: &Scope,
+            _entity_kind: &str,
+            _entity_id: &str,
+            from_revision: u64,
+            to_revision: u64,
+        ) -> SpokeResult<HistoryRevisionDiff> {
+            let value = self.value.lock().expect("deep value").take();
+            spoke_ok(HistoryRevisionDiff {
+                from_revision,
+                to_revision,
+                operations: vec![JsonPatchOperation {
+                    op: self.op,
+                    path: "/deep".to_string(),
+                    value,
+                }],
+            })
+        }
+    }
+
+    let request = json!({
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_1",
+        "from_revision": 1,
+        "to_revision": 2,
+    });
+
+    // Accepted: shallow structure, deep opaque payload.
+    let accepted = Arc::new(DeepDiffPort {
+        op: JsonPatchOp::Add,
+        value: Mutex::new(Some(deep_value())),
+    });
+    let service = Arc::new(HistoryPortService::new(accepted, admission()));
+    match service.invoke("peer-a", HISTORY_OP_DIFF, request.clone()).await {
+        SpokeResult::Ok(value) => {
+            assert_eq!(value["operations"][0]["op"], json!("add"));
+            assert!(value["operations"][0]["value"].is_array());
+            // Deep values drop recursively; leak the accepted tree so only the
+            // serving path's traversal depth is measured.
+            std::mem::forget(value);
+        }
+        SpokeResult::Reject(reject) => panic!("deep valid patch must serve: {reject:?}"),
+    }
+
+    // Rejected: the same depth on a malformed operation must be dropped
+    // iteratively after the transport refusal, never by recursive Drop.
+    let rejected = Arc::new(DeepDiffPort {
+        op: JsonPatchOp::Remove,
+        value: Mutex::new(Some(deep_value())),
+    });
+    let service = Arc::new(HistoryPortService::new(rejected, admission()));
+    match service.invoke("peer-a", HISTORY_OP_DIFF, request).await {
+        SpokeResult::Reject(reject) => {
+            assert_eq!(reject.code, SpokeRejectCode::InternalError, "{reject:?}");
+            assert_eq!(
+                reject
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.get("kind"))
+                    .and_then(Value::as_str),
+                Some("transport")
+            );
+        }
+        SpokeResult::Ok(_) => panic!("remove-with-value must refuse"),
+    }
 }

@@ -43,8 +43,9 @@ use crate::core::jcs::{
 use spoke_operations::{
     decode_history_cursor, jcs_sha256_hex, spoke_ok, spoke_reject, AdoptionPort, BaselinePorts,
     ComputablePort, ForkTimelineQueryPort, HistoryCursorBinding, HistoryPort, HistoryPruneResult,
-    HistoryRevisionDiff, HistoryRevisionList, MemoryPort, ScopedKnowledgePort, SpokeReject,
-    SpokeRejectCode, SpokeResult, HISTORY_LIST_DEFAULT_LIMIT, HISTORY_LIST_MAX_LIMIT,
+    HistoryRevisionDiff, JsonPatchOp, MemoryPort, ScopedKnowledgePort,
+    SpokeReject, SpokeRejectCode, SpokeResult, HISTORY_LIST_DEFAULT_LIMIT,
+    HISTORY_LIST_MAX_LIMIT,
 };
 use spoke_schemas::data::revision_snapshot::RevisionSnapshotSnapshot;
 use spoke_schemas::integers::SCHEMA_VERSION_MAX;
@@ -693,79 +694,96 @@ fn decode_history_call(op: &str, payload: Value, scope: Option<Value>) -> SpokeR
                 history_input_details(op),
             ),
         },
-        HISTORY_OP_LIST => match serde_json::from_value::<HistoryRevisionsListRequest>(payload) {
-            Ok(request) => {
-                // The schema declares `[1, 1000]` but generated code is not
-                // relied on for the maximum; absent `limit` resolves to the
-                // default before the port sees a concrete page size.
-                let limit = match request.limit {
-                    Some(limit) if u64::from(limit) <= HISTORY_LIST_MAX_LIMIT => {
-                        u64::from(limit)
-                    }
-                    Some(_) => {
-                        return spoke_reject(
-                            SpokeRejectCode::InvalidInput,
-                            format!(
-                                "invalid {op} payload: limit must be an integer within [1, {HISTORY_LIST_MAX_LIMIT}]"
-                            ),
-                            history_input_details(op),
-                        )
-                    }
-                    None => HISTORY_LIST_DEFAULT_LIMIT,
-                };
-                let cursor = match request.cursor {
-                    Some(cursor) => {
-                        let cursor: String = cursor.into();
-                        if cursor.is_empty() {
-                            return spoke_reject(
-                                SpokeRejectCode::InvalidInput,
-                                format!("invalid {op} payload: cursor must be a non-empty string"),
-                                history_input_details(op),
-                            );
-                        }
-                        Some(cursor)
-                    }
-                    None => None,
-                };
-                spoke_ok(HistoryCall::List {
-                    scope,
-                    entity_kind: request.entity_kind.into(),
-                    entity_id: request.entity_id.into(),
-                    limit,
-                    cursor,
-                })
-            }
-            Err(error) => spoke_reject(
-                SpokeRejectCode::InvalidInput,
-                format!("invalid {op} payload: {error}"),
-                history_input_details(op),
-            ),
-        },
-        HISTORY_OP_DIFF => match serde_json::from_value::<HistoryRevisionsDiffRequest>(payload) {
-            Ok(request) => {
-                if request.from_revision > request.to_revision {
+        HISTORY_OP_LIST => {
+            let Some(object) = payload.as_object() else {
+                return spoke_reject(
+                    SpokeRejectCode::InvalidInput,
+                    format!("invalid {op} payload: payload must be an object"),
+                    history_input_details(op),
+                );
+            };
+            // Presence-sensitive: a present `cursor` is a non-empty string or a
+            // refusal. An explicit `null` must not collapse into absence (the
+            // generated `Option` would decode it as `None` and serve page one).
+            if let Some(cursor) = object.get("cursor") {
+                if !matches!(cursor, Value::String(cursor) if !cursor.is_empty()) {
                     return spoke_reject(
                         SpokeRejectCode::InvalidInput,
-                        format!(
-                            "invalid {op} payload: from_revision must not exceed to_revision"
-                        ),
+                        format!("invalid {op} payload: cursor must be a non-empty string"),
                         history_input_details(op),
                     );
                 }
-                spoke_ok(HistoryCall::Diff {
-                    scope,
-                    entity_kind: request.entity_kind.into(),
-                    entity_id: request.entity_id.into(),
-                    from_revision: request.from_revision,
-                    to_revision: request.to_revision,
-                })
             }
-            Err(error) => spoke_reject(
-                SpokeRejectCode::InvalidInput,
-                format!("invalid {op} payload: {error}"),
-                history_input_details(op),
-            ),
-        },
+            match serde_json::from_value::<HistoryRevisionsListRequest>(payload) {
+                Ok(request) => {
+                    // The schema declares `[1, 1000]` but generated code is not
+                    // relied on for the maximum; absent `limit` resolves to the
+                    // default before the port sees a concrete page size.
+                    let limit = match request.limit {
+                        Some(limit) if u64::from(limit) <= HISTORY_LIST_MAX_LIMIT => {
+                            u64::from(limit)
+                        }
+                        Some(_) => {
+                            return spoke_reject(
+                                SpokeRejectCode::InvalidInput,
+                                format!(
+                                    "invalid {op} payload: limit must be an integer within [1, {HISTORY_LIST_MAX_LIMIT}]"
+                                ),
+                                history_input_details(op),
+                            )
+                        }
+                        None => HISTORY_LIST_DEFAULT_LIMIT,
+                    };
+                    let cursor = request.cursor.map(String::from);
+                    spoke_ok(HistoryCall::List {
+                        scope,
+                        entity_kind: request.entity_kind.into(),
+                        entity_id: request.entity_id.into(),
+                        limit,
+                        cursor,
+                    })
+                }
+                Err(error) => spoke_reject(
+                    SpokeRejectCode::InvalidInput,
+                    format!("invalid {op} payload: {error}"),
+                    history_input_details(op),
+                ),
+            }
+        }
+        HISTORY_OP_DIFF => {
+            if !payload.is_object() {
+                return spoke_reject(
+                    SpokeRejectCode::InvalidInput,
+                    format!("invalid {op} payload: payload must be an object"),
+                    history_input_details(op),
+                );
+            }
+            match serde_json::from_value::<HistoryRevisionsDiffRequest>(payload) {
+                Ok(request) => {
+                    if request.from_revision > request.to_revision {
+                        return spoke_reject(
+                            SpokeRejectCode::InvalidInput,
+                            format!(
+                                "invalid {op} payload: from_revision must not exceed to_revision"
+                            ),
+                            history_input_details(op),
+                        );
+                    }
+                    spoke_ok(HistoryCall::Diff {
+                        scope,
+                        entity_kind: request.entity_kind.into(),
+                        entity_id: request.entity_id.into(),
+                        from_revision: request.from_revision,
+                        to_revision: request.to_revision,
+                    })
+                }
+                Err(error) => spoke_reject(
+                    SpokeRejectCode::InvalidInput,
+                    format!("invalid {op} payload: {error}"),
+                    history_input_details(op),
+                ),
+            }
+        }
         _ => SpokeResult::Reject(SpokeReject {
             code: SpokeRejectCode::CapabilityPortMissing,
             message: format!("unimplemented history op {op}"),
@@ -1114,6 +1132,87 @@ pub(crate) fn validate_history_prune_success(value: &Value) -> SpokeResult<()> {
     }
 }
 
+/// Largest integral magnitude allowed inside a patch `value` (`2^53 - 1`,
+/// the TypeScript `PATCH_VALUE_EXACT_BOUND`). Deliberately stricter than the
+/// adoption/prune exact-integer policy, which keeps its endpoint exceptions.
+const PATCH_VALUE_EXACT_BOUND: u64 = (1 << 53) - 1;
+
+/// Stack-safe check over one patch `value`: every number that carries an
+/// integral identity — integer token or integral float, at any depth — must
+/// sit inside `±(2^53 - 1)`. Integral floats such as `1e20` carry one, so the
+/// value-based rule refuses them exactly as both stacks must. Iterative so a
+/// deeply nested provider value cannot exhaust the call stack.
+fn patch_value_within_exact_range(root: &Value) -> bool {
+    let mut stack = vec![root];
+    while let Some(value) = stack.pop() {
+        match value {
+            Value::Number(number) => {
+                let integral_magnitude = if let Some(integer) = number.as_u64() {
+                    Some(integer)
+                } else if let Some(integer) = number.as_i64() {
+                    Some(integer.unsigned_abs())
+                } else {
+                    number
+                        .as_f64()
+                        .filter(|float| float.fract() == 0.0)
+                        .map(|float| float.abs() as u64)
+                };
+                // An integral float beyond u64's range saturates at u64::MAX,
+                // which is above the bound either way.
+                if integral_magnitude.is_some_and(|magnitude| magnitude > PATCH_VALUE_EXACT_BOUND) {
+                    return false;
+                }
+            }
+            Value::Array(items) => stack.extend(items.iter()),
+            Value::Object(members) => stack.extend(members.values()),
+            Value::Null | Value::Bool(_) | Value::String(_) => {}
+        }
+    }
+    true
+}
+
+/// Assemble one provider [`HistoryRevisionDiff`] as its wire response by
+/// MOVING each patch `value` — never re-serializing the typed tree, whose
+/// recursive `Serialize` would exhaust the stack on a deep provider value.
+fn history_diff_response_value(diff: HistoryRevisionDiff) -> Value {
+    let operations = diff
+        .operations
+        .into_iter()
+        .map(|operation| {
+            let op = match operation.op {
+                JsonPatchOp::Add => "add",
+                JsonPatchOp::Remove => "remove",
+                JsonPatchOp::Replace => "replace",
+            };
+            let mut encoded = Map::new();
+            encoded.insert("op".into(), Value::String(op.into()));
+            encoded.insert("path".into(), Value::String(operation.path));
+            if let Some(value) = operation.value {
+                encoded.insert("value".into(), value);
+            }
+            Value::Object(encoded)
+        })
+        .collect::<Vec<Value>>();
+    let mut response = Map::new();
+    response.insert("from_revision".into(), Value::from(diff.from_revision));
+    response.insert("to_revision".into(), Value::from(diff.to_revision));
+    response.insert("operations".into(), Value::Array(operations));
+    Value::Object(response)
+}
+
+/// Drop a JSON tree iteratively: `serde_json::Value` drops recursively, so a
+/// rejected, adversarially deep provider patch would exhaust the stack.
+fn drop_json_iteratively(value: Value) {
+    let mut stack = vec![value];
+    while let Some(value) = stack.pop() {
+        match value {
+            Value::Array(items) => stack.extend(items),
+            Value::Object(members) => stack.extend(members.into_values()),
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+        }
+    }
+}
+
 /// Linear RFC 6901 pointer check: the empty root pointer, or `/`-prefixed
 /// segments whose only escapes are `~0` / `~1` (TypeScript `isJsonPointer`
 /// parity). Multi-byte UTF-8 bytes are never `~`, so a byte walk is sound.
@@ -1319,7 +1418,7 @@ pub(crate) fn validate_history_diff(value: &Value, from: u64, to: u64) -> SpokeR
                     "malformed history.revisions.diff success value: remove must not carry a value",
                 )
             }
-            (_, Some(value)) if !integers_within_exact_range(value, false) => {
+            (_, Some(value)) if !patch_value_within_exact_range(value) => {
                 return history_transport_reject(
                     "malformed history.revisions.diff success value: value carries a number outside the exact-integer range",
                 )
@@ -1593,17 +1692,19 @@ impl RemoteHistoryService for HistoryPortService {
                     )
                     .await;
                 match result {
-                    SpokeResult::Ok(diff) => match serde_json::to_value(&diff) {
-                        Ok(value) => {
-                            match validate_history_diff(&value, from_revision, to_revision) {
-                                SpokeResult::Ok(()) => spoke_ok(value),
-                                SpokeResult::Reject(reject) => SpokeResult::Reject(reject),
+                    SpokeResult::Ok(diff) => {
+                        let value = history_diff_response_value(diff);
+                        match validate_history_diff(&value, from_revision, to_revision) {
+                            SpokeResult::Ok(()) => spoke_ok(value),
+                            SpokeResult::Reject(reject) => {
+                                // A provider-defect patch can be arbitrarily
+                                // deep; its recursive Drop would exhaust the
+                                // stack after the refusal.
+                                drop_json_iteratively(value);
+                                SpokeResult::Reject(reject)
                             }
                         }
-                        Err(error) => history_transport_reject(format!(
-                            "history diff response serialize failed: {error}"
-                        )),
-                    },
+                    }
                     SpokeResult::Reject(reject) => SpokeResult::Reject(reject),
                 }
             }
@@ -2571,7 +2672,7 @@ impl RemoteServePorts for RemoteServePortsComposite {
 mod history_tests {
     use super::*;
     use serde_json::json;
-    use spoke_operations::{spoke_ok_unit, HistoryPruneResult};
+    use spoke_operations::{spoke_ok_unit, HistoryPruneResult, HistoryRevisionList};
     use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
     fn scope(id: &str) -> Scope {
@@ -3243,17 +3344,36 @@ mod history_tests {
             validate_history_diff(&accepted, 2, 5),
             SpokeResult::Ok(())
         ));
-        // Equal endpoints carry an empty patch — and nothing else.
+        // Boundary control: a patch value may carry the largest JS-safe
+        // integer and any integral spelling inside the bound.
         assert!(matches!(
             validate_history_diff(
-                &json!({"from_revision": 3, "to_revision": 3, "operations": []}),
-                3,
-                3
+                &json!({
+                    "from_revision": 2,
+                    "to_revision": 5,
+                    "operations": [{"op": "add", "path": "/a", "value": {
+                        "bound": 9_007_199_254_740_991_u64,
+                        "negative": -9_007_199_254_740_991_i64,
+                        "float": 2.0,
+                        "nested": [[[2]]],
+                    }}],
+                }),
+                2,
+                5
             ),
             SpokeResult::Ok(())
         ));
+        // Equal endpoints carry an empty patch — and nothing else. The
+        // requested endpoints match so only the equal-endpoint rule refuses.
+        assert!(matches!(
+            validate_history_diff(
+                &json!({"from_revision": 3, "to_revision": 3, "operations": [{"op": "add", "path": "/a", "value": 1}]}),
+                3,
+                3
+            ),
+            SpokeResult::Reject(_)
+        ));
         for malformed in [
-            json!({"from_revision": 3, "to_revision": 3, "operations": [{"op": "add", "path": "/a", "value": 1}]}),
             json!({"from_revision": 2, "to_revision": 6, "operations": []}),
             json!({"from_revision": 2, "to_revision": 5, "operations": [{"op": "move", "path": "/a", "value": 1}]}),
             json!({"from_revision": 2, "to_revision": 5, "operations": [{"op": "add", "path": "a", "value": 1}]}),
@@ -3262,6 +3382,11 @@ mod history_tests {
             json!({"from_revision": 2, "to_revision": 5, "operations": [{"op": "add", "path": "/a"}]}),
             json!({"from_revision": 2, "to_revision": 5, "operations": [{"op": "add", "path": "/a", "value": 1, "extra": true}]}),
             json!({"from_revision": 2, "to_revision": 5, "operations": [{"op": "add", "path": "/a", "value": 9_007_199_254_740_992_u64}]}),
+            // Integral floats above 2^53 - 1 carry an integer identity too.
+            json!({"from_revision": 2, "to_revision": 5, "operations": [{"op": "add", "path": "/a", "value": 1e20}]}),
+            json!({"from_revision": 2, "to_revision": 5, "operations": [{"op": "add", "path": "/a", "value": 9_007_199_254_740_992.0_f64}]}),
+            json!({"from_revision": 2, "to_revision": 5, "operations": [{"op": "add", "path": "/a", "value": {"nested": [{"deep": 1e20}]}}]}),
+            json!({"from_revision": 2, "to_revision": 5, "operations": [{"op": "add", "path": "/a", "value": -1e20}]}),
         ] {
             assert!(
                 matches!(

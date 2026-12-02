@@ -1,6 +1,7 @@
 import type { MindState } from "@42ch/spoke-schemas";
 
 import { validateCognitionProjection } from "../cognition/validate.js";
+import type { KnownSlotInventory } from "../narrative/slot-item.js";
 import { isStrictTimestamp } from "../timestamp.js";
 
 const MIND_STATE_KEYS: Record<string, true> = {
@@ -54,6 +55,67 @@ function isValidMindDeltaPath(value: unknown): boolean {
   );
 }
 
+const ARRAY_INDEX_RE = /^(0|[1-9][0-9]*)$/;
+
+function isKnownSlot(
+  knownSlots: KnownSlotInventory,
+  field: string,
+  slot: string,
+): boolean {
+  const slots =
+    knownSlots.mental[field as keyof KnownSlotInventory["mental"]];
+  return Array.isArray(slots) && slots.includes(slot);
+}
+
+/**
+ * A delta addresses a structured item when its path ends in a known slot key
+ * with an object item value, or in an array index directly under a known slot
+ * key. Only insert/remove deltas on such paths require `item_key`.
+ */
+function requiresItemKey(
+  delta: Record<string, unknown>,
+  knownSlots: KnownSlotInventory,
+): boolean {
+  const isInsert = delta.next !== undefined && delta.previous === undefined;
+  const isRemove = delta.previous !== undefined && delta.next === undefined;
+  if (!isInsert && !isRemove) {
+    return false;
+  }
+  const segments = (delta.path as string).split("/");
+  const rest = segments.slice(4);
+  if (!isKnownSlot(knownSlots, segments[3], rest[0])) {
+    return false;
+  }
+  if (rest.length === 2) {
+    return ARRAY_INDEX_RE.test(rest[1]);
+  }
+  return (
+    rest.length === 1 && isPlainObject(isInsert ? delta.next : delta.previous)
+  );
+}
+
+function isValidMindDelta(
+  delta: unknown,
+  knownSlots: KnownSlotInventory | undefined,
+): boolean {
+  if (!isPlainObject(delta)) {
+    return false;
+  }
+  if (!isValidMindDeltaPath(delta.path)) {
+    return false;
+  }
+  if (
+    delta.item_key !== undefined &&
+    (typeof delta.item_key !== "string" || delta.item_key.length === 0)
+  ) {
+    return false;
+  }
+  if (knownSlots === undefined) {
+    return true;
+  }
+  return delta.item_key !== undefined || !requiresItemKey(delta, knownSlots);
+}
+
 function isNonEmptyTrimmedString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
@@ -69,11 +131,15 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * `holder_entry_id`, `extensions`), the closed envelope (no unknown
  * properties), `snapshot` / `deltas` types when present, RFC 6901 delta
  * paths rooted at `/modules/mental/<field>` or
- * `/modules/cognition/{records,world_facts}`, and the optional derivative
- * `cognition` CognitionProjection. Pure wire-shape validation only — mental
+ * `/modules/cognition/{records,world_facts}`, and, when a known-slot inventory
+ * is supplied, the D17 `item_key` rule for insert/remove deltas on structured
+ * items. Pure wire-shape validation only — mental
  * transition and ToM inference stay product-owned.
  */
-export function validateMindState(state: unknown): state is MindState {
+export function validateMindState(
+  state: unknown,
+  knownSlots?: KnownSlotInventory,
+): state is MindState {
   if (!isPlainObject(state)) {
     return false;
   }
@@ -127,12 +193,7 @@ export function validateMindState(state: unknown): state is MindState {
   if (state.deltas !== undefined) {
     if (
       !Array.isArray(state.deltas) ||
-      !state.deltas.every((delta) => {
-        if (!isPlainObject(delta)) {
-          return false;
-        }
-        return isValidMindDeltaPath(delta.path);
-      })
+      !state.deltas.every((delta) => isValidMindDelta(delta, knownSlots))
     ) {
       return false;
     }

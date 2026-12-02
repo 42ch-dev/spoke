@@ -1,0 +1,1081 @@
+{
+  "inventory": {
+    "mental": {
+      "identity": [],
+      "beliefs": [
+        "belief.claim"
+      ],
+      "attention": [],
+      "goals": [
+        "user.goal"
+      ],
+      "intentions": [],
+      "emotions": [],
+      "dispositions": [],
+      "norms": [],
+      "constraints": []
+    },
+    "dyadic": [
+      "relationship.promise"
+    ],
+    "shared": [
+      "world.event"
+    ]
+  },
+  "vectors": [
+    {
+      "id": "item-valid-origin",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_1",
+        "origin": "product:toy"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "item-valid-provenance",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_2",
+        "provenance": {
+          "references": [
+            {
+              "kind": "knowledge_entry",
+              "namespace": "kb",
+              "id": "entry_1"
+            }
+          ],
+          "acquisition": "Narration"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "item-missing-key",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "origin": "product:toy"
+      },
+      "expect": {
+        "reject": {
+          "reason": "missing_item_key",
+          "field": "item_key"
+        }
+      }
+    },
+    {
+      "id": "item-empty-key",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "",
+        "origin": "product:toy"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "item_key"
+        }
+      }
+    },
+    {
+      "id": "item-missing-provenance-and-origin",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_3"
+      },
+      "expect": {
+        "reject": {
+          "reason": "missing_provenance_or_origin",
+          "field": null
+        }
+      }
+    },
+    {
+      "id": "item-empty-references",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_4",
+        "provenance": {
+          "references": []
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "provenance.references"
+        }
+      }
+    },
+    {
+      "id": "item-incomplete-reference",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_5",
+        "provenance": {
+          "references": [
+            {
+              "kind": "knowledge_entry",
+              "id": "entry_1"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "provenance.references[0].namespace"
+        }
+      }
+    },
+    {
+      "id": "item-reference-kind-outside-vocabulary",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_6",
+        "provenance": {
+          "references": [
+            {
+              "kind": "rumour",
+              "namespace": "kb",
+              "id": "entry_1"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "provenance.references[0].kind"
+        }
+      }
+    },
+    {
+      "id": "item-acquisition-outside-vocabulary",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_7",
+        "provenance": {
+          "references": [
+            {
+              "kind": "principal",
+              "namespace": "kb",
+              "id": "principal_1"
+            }
+          ],
+          "acquisition": "Rumour"
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "provenance.acquisition"
+        }
+      }
+    },
+    {
+      "id": "item-text-value",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": "bo hid the marble",
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": null
+        }
+      }
+    },
+    {
+      "id": "item-legacy-object",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "claim": "bo hid the marble",
+        "confidence": 0.7
+      },
+      "expect": {
+        "reject": {
+          "reason": "missing_item_key",
+          "field": "item_key"
+        }
+      }
+    },
+    {
+      "id": "item-extension-slot-value",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "story": "false-belief-box-basket",
+        "phase": "pre-transfer"
+      },
+      "expect": {
+        "reject": {
+          "reason": "missing_item_key",
+          "field": "item_key"
+        }
+      }
+    },
+    {
+      "id": "item-extensions-payload",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_8",
+        "extensions": {
+          "toy": {
+            "goal_statement": "Bo wants the marble",
+            "steps": [
+              "walk",
+              "reach"
+            ],
+            "goal.trace": {
+              "note": "inner"
+            }
+          }
+        },
+        "origin": "product:toy"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "item-extensions-empty-bag",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_9",
+        "origin": "product:toy",
+        "extensions": {}
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "item-extensions-reserved-member-names",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_10",
+        "extensions": {
+          "toy": {
+            "item_key": "payload_key",
+            "supersedes_record_id": "rec_1",
+            "valid_until": "2099-01-01T00:00:00Z"
+          }
+        },
+        "origin": "product:toy"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "item-payload-variant-a",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_11",
+        "origin": "product:toy",
+        "extensions": {
+          "toy": {
+            "goal_statement": "Bo wants the marble"
+          }
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "item-payload-variant-b",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_11",
+        "origin": "product:toy",
+        "extensions": {
+          "toy": {
+            "goal_statement": "Bo wants the cup"
+          }
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "item-direct-member",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_12",
+        "origin": "product:toy",
+        "goal_statement": "x"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "goal_statement"
+        }
+      }
+    },
+    {
+      "id": "item-direct-members-dotted-first",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_13",
+        "origin": "product:toy",
+        "zebra": 1,
+        "alpha.beta": 2
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "[\"alpha.beta\"]"
+        }
+      }
+    },
+    {
+      "id": "item-direct-members-identifier-first",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_14",
+        "origin": "product:toy",
+        "zeta": 1,
+        "alpha": 2
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "alpha"
+        }
+      }
+    },
+    {
+      "id": "item-direct-member-without-provenance",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_15",
+        "goal_statement": "x"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "goal_statement"
+        }
+      }
+    },
+    {
+      "id": "item-extensions-array",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_16",
+        "origin": "o",
+        "extensions": []
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "extensions"
+        }
+      }
+    },
+    {
+      "id": "item-extensions-string",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_17",
+        "origin": "o",
+        "extensions": "payload"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "extensions"
+        }
+      }
+    },
+    {
+      "id": "item-extensions-bad-namespace",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_18",
+        "origin": "o",
+        "extensions": {
+          "Toy": {}
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "extensions.Toy"
+        }
+      }
+    },
+    {
+      "id": "item-extensions-non-object-namespace",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_19",
+        "origin": "o",
+        "extensions": {
+          "toy": "payload"
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "extensions.toy"
+        }
+      }
+    },
+    {
+      "id": "item-extensions-two-offending-namespaces",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_20",
+        "origin": "o",
+        "extensions": {
+          "zeta": 1,
+          "alpha": 2
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "extensions.alpha"
+        }
+      }
+    },
+    {
+      "id": "item-extensions-hyphenated-namespace",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "goal_21",
+        "origin": "o",
+        "extensions": {
+          "toy-1": "payload"
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "extensions[\"toy-1\"]"
+        }
+      }
+    },
+    {
+      "id": "item-equal-keys-different-slot",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.habit"
+      },
+      "input": {
+        "item_key": "shared_key",
+        "origin": "o"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "item-equal-keys-different-holder",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_alice",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "shared_key",
+        "origin": "o"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "items-empty",
+      "kind": "items",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": [],
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "items-valid",
+      "kind": "items",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": [
+        {
+          "item_key": "goal_a",
+          "origin": "o"
+        },
+        {
+          "item_key": "goal_b",
+          "provenance": {
+            "references": [
+              {
+                "kind": "timeline_event",
+                "namespace": "story",
+                "id": "event_1"
+              }
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "items-non-object-element",
+      "kind": "items",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": [
+        "plain text"
+      ],
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "[0]"
+        }
+      }
+    },
+    {
+      "id": "items-unkeyed-objects",
+      "kind": "items",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": [
+        {
+          "claim": "bo hid the marble"
+        }
+      ],
+      "expect": {
+        "reject": {
+          "reason": "missing_item_key",
+          "field": "[0].item_key"
+        }
+      }
+    },
+    {
+      "id": "items-duplicate-keys",
+      "kind": "items",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": [
+        {
+          "item_key": "dup",
+          "origin": "o"
+        },
+        {
+          "item_key": "dup",
+          "origin": "o2"
+        }
+      ],
+      "expect": {
+        "reject": {
+          "reason": "duplicate_item_key",
+          "field": "[1].item_key",
+          "item_key": "dup"
+        }
+      }
+    },
+    {
+      "id": "items-invalid-second-key",
+      "kind": "items",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": [
+        {
+          "item_key": "a",
+          "origin": "o"
+        },
+        {
+          "item_key": "",
+          "origin": "o"
+        }
+      ],
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "[1].item_key"
+        }
+      }
+    },
+    {
+      "id": "items-non-array",
+      "kind": "items",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "mental",
+        "slot": "user.goal"
+      },
+      "input": {
+        "item_key": "a",
+        "origin": "o"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": null
+        }
+      }
+    },
+    {
+      "id": "delta-insert-structured-with-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "delta": {
+        "path": "/modules/mental/goals/user.goal",
+        "item_key": "goal_1",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "delta-insert-structured-without-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "delta": {
+        "path": "/modules/mental/goals/user.goal",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      }
+    },
+    {
+      "id": "delta-remove-structured-with-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "delta": {
+        "path": "/modules/mental/goals/user.goal",
+        "item_key": "goal_1",
+        "previous": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "delta-remove-structured-without-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "delta": {
+        "path": "/modules/mental/goals/user.goal",
+        "previous": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      }
+    },
+    {
+      "id": "delta-array-index-with-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "delta": {
+        "path": "/modules/mental/goals/user.goal/2",
+        "item_key": "goal_1",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "delta-array-index-without-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "delta": {
+        "path": "/modules/mental/goals/user.goal/2",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      }
+    },
+    {
+      "id": "delta-whole-slot-array-insert",
+      "kind": "delta",
+      "use_inventory": true,
+      "delta": {
+        "path": "/modules/mental/goals/user.goal",
+        "next": [
+          {
+            "item_key": "goal_1",
+            "origin": "o"
+          }
+        ]
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "delta-text-value",
+      "kind": "delta",
+      "use_inventory": true,
+      "delta": {
+        "path": "/modules/mental/goals/user.goal",
+        "next": "plain text"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "delta-both-members",
+      "kind": "delta",
+      "use_inventory": true,
+      "delta": {
+        "path": "/modules/mental/goals/user.goal",
+        "previous": {
+          "item_key": "goal_1",
+          "origin": "o"
+        },
+        "next": {
+          "item_key": "goal_2",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "delta-below-envelope-member",
+      "kind": "delta",
+      "use_inventory": true,
+      "delta": {
+        "path": "/modules/mental/goals/user.goal/2/item_key",
+        "next": "goal_1"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "delta-below-payload-member",
+      "kind": "delta",
+      "use_inventory": true,
+      "delta": {
+        "path": "/modules/mental/goals/user.goal/2/extensions/toy/goal/statement",
+        "next": "Bo wants the marble"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "delta-other-field-group-slot",
+      "kind": "delta",
+      "use_inventory": true,
+      "delta": {
+        "path": "/modules/mental/goals/belief.claim",
+        "next": {
+          "item_key": "belief_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "delta-present-empty-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "delta": {
+        "path": "/modules/mental/goals/user.goal/2",
+        "item_key": "",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      }
+    },
+    {
+      "id": "delta-present-non-string-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "delta": {
+        "path": "/modules/mental/goals/user.goal/2",
+        "item_key": 5,
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      }
+    },
+    {
+      "id": "delta-legacy-index-only",
+      "kind": "delta",
+      "use_inventory": true,
+      "delta": {
+        "path": "/modules/mental/goals/0",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "delta-insert-optional-valid-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "delta": {
+        "path": "/modules/mental/goals/user.goal",
+        "item_key": "goal_9",
+        "next": "plain text"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "delta-no-inventory",
+      "kind": "delta",
+      "use_inventory": false,
+      "delta": {
+        "path": "/modules/mental/goals/user.goal",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "delta-relational-root",
+      "kind": "delta",
+      "use_inventory": true,
+      "delta": {
+        "path": "/modules/relational/relationship.promise",
+        "next": {
+          "item_key": "promise_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      }
+    },
+    {
+      "id": "delta-shared-root",
+      "kind": "delta",
+      "use_inventory": true,
+      "delta": {
+        "path": "/modules/shared/world.event",
+        "next": {
+          "item_key": "event_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      }
+    },
+    {
+      "id": "delta-cognition-path",
+      "kind": "delta",
+      "use_inventory": true,
+      "delta": {
+        "path": "/modules/cognition/records/rec_1",
+        "next": {
+          "record_id": "rec_1"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    }
+  ]
+}

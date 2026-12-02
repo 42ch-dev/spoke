@@ -1,0 +1,56 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://spoke42.invalid/schemas/ops/history-revisions-diff-request.schema.json",
+  "title": "HistoryRevisionsDiffRequest",
+  "description": "Diff two complete stored entities as history.revisions.get would return them (spoke-history). Requires the negotiated spoke-history capability; without it the connect gate answers op_unsupported / capability_missing. The response is the total deterministic RFC 6901 JSON Patch generator using only add, remove and replace. A from_revision or to_revision below the retained floor answers HISTORY_TRUNCATED with details.floor_revision; one at or above the floor that cannot be reconstructed answers HISTORY_NOT_RETAINED with details.retention_reason; from_revision > to_revision answers INVALID_INPUT; a revision a runtime cannot represent exactly answers INVALID_INPUT. from_revision == to_revision yields operations: []. An unserved entity_kind answers HISTORY_ENTITY_UNSUPPORTED; a missing or non-disclosable entity answers NOT_FOUND. Read-only; no idempotency_key.",
+  "type": "object",
+  "required": [
+    "entity_kind",
+    "entity_id",
+    "from_revision",
+    "to_revision"
+  ],
+  "properties": {
+    "entity_kind": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Open kind selector. Core vocabulary (documented, not enforced): knowledge_entry, relation."
+    },
+    "entity_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Opaque entity id within scope."
+    },
+    "from_revision": {
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0,
+      "maximum": 9007199254740992,
+      "description": "Exact base revision; must not exceed to_revision."
+    },
+    "to_revision": {
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0,
+      "maximum": 9007199254740992,
+      "description": "Exact target revision."
+    },
+    "scope": {
+      "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/Scope",
+      "description": "Scope in which entity lookup and disclosure are evaluated."
+    },
+    "extensions": {
+      "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/ExtensionMap",
+      "description": "Optional transport metadata."
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "entity_kind": "knowledge_entry",
+      "entity_id": "ke_mira_harbor",
+      "from_revision": 1,
+      "to_revision": 3
+    }
+  ]
+}

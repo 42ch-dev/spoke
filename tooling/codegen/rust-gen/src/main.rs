@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 use typify::{TypeSpace, TypeSpaceSettings};
 
-const EXPECTED_SCHEMA_COUNT: usize = 125;
+const EXPECTED_SCHEMA_COUNT: usize = 129;
 
 // typify breaks recursion cycles by boxing the child type id it finds in its
 // active set. When the cycle reaches a recursive struct through a *shared*
@@ -332,7 +332,7 @@ const WIRE_DATETIME: &str = ":: chrono :: DateTime < :: chrono :: offset :: Utc 
 const WIRE_OPTION_DATETIME: &str =
     ":: std :: option :: Option < :: chrono :: DateTime < :: chrono :: offset :: Utc > >";
 
-const REVISION_FIELDS: [&str; 7] = [
+const REVISION_FIELDS: [&str; 9] = [
     "revision",
     "keep",
     "deleted",
@@ -340,6 +340,8 @@ const REVISION_FIELDS: [&str; 7] = [
     "source_revision",
     "expected_base_revision",
     "expected_revision",
+    "from_revision",
+    "to_revision",
 ];
 
 /// `Judgment` is the one member narrowed below the revision ceiling.

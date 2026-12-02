@@ -1,0 +1,93 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://spoke42.invalid/schemas/ops/history-revisions-list-response.schema.json",
+  "title": "HistoryRevisionsListResponse",
+  "description": "HistoryRevisionList page or wire error. Use revisions OR error — not both. Codes documented for history.revisions.list: INVALID_INPUT, NOT_FOUND, HISTORY_ENTITY_UNSUPPORTED, plus the entity's existing read-authorization outcome. Dispatch-layer codes op_unsupported / capability_missing apply at the Connect boundary.",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": [
+        "revisions",
+        "floor_revision"
+      ],
+      "properties": {
+        "revisions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "revision"
+            ],
+            "properties": {
+              "revision": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "maximum": 9007199254740992,
+                "description": "Reconstructable revision number."
+              },
+              "created_at": {
+                "type": "string",
+                "maxLength": 64,
+                "description": "Stored entity's own created_at at that revision, copied verbatim; absent when the entity has none."
+              }
+            },
+            "additionalProperties": false
+          },
+          "description": "Ascending page; at most limit entries, each at or above floor_revision."
+        },
+        "floor_revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "maximum": 9007199254740992,
+          "description": "Current retained floor, so a short page is distinguishable from a truncated history."
+        },
+        "next_cursor": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Present exactly when more reconstructable revisions exist above the last returned one; absent on the last page."
+        },
+        "extensions": {
+          "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/ExtensionMap",
+          "description": "Optional transport metadata."
+        }
+      },
+      "additionalProperties": false,
+      "title": "OneOf"
+    },
+    {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "$ref": "https://spoke42.invalid/schemas/common/error-envelope.schema.json",
+          "description": "Failure: shared error envelope."
+        },
+        "extensions": {
+          "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/ExtensionMap",
+          "description": "Optional transport metadata."
+        }
+      },
+      "additionalProperties": false,
+      "title": "OneOf"
+    }
+  ],
+  "examples": [
+    {
+      "revisions": [
+        {
+          "revision": 2,
+          "created_at": "2026-11-20T08:15:00Z"
+        },
+        {
+          "revision": 3
+        }
+      ],
+      "floor_revision": 2,
+      "next_cursor": "h1.eyJhZnRlciI6MywiZW50aXR5X2lkIjoia2VfbWlyYV9oYXJib3IiLCJlbnRpdHlfa2luZCI6Imtub3dsZWRnZV9lbnRyeSIsImxpbWl0IjoyLCJzY29wZSI6e30sInYiOjF9"
+    }
+  ]
+}

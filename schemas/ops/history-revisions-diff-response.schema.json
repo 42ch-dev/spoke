@@ -1,0 +1,104 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://spoke42.invalid/schemas/ops/history-revisions-diff-response.schema.json",
+  "title": "HistoryRevisionsDiffResponse",
+  "description": "HistoryRevisionDiff or wire error. Use the success branch OR error — not both. operations[] is the total deterministic RFC 6901 JSON Patch of the two stored revisions, serialized as RFC 8785 canonical JSON; only add, remove and replace are emitted and every path is absolute. value is present exactly when op is add or replace (enforced by success validation). Codes documented for history.revisions.diff: INVALID_INPUT, NOT_FOUND, HISTORY_TRUNCATED, HISTORY_ENTITY_UNSUPPORTED, HISTORY_NOT_RETAINED, plus the entity's existing read-authorization outcome. Dispatch-layer codes op_unsupported / capability_missing apply at the Connect boundary.",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": [
+        "from_revision",
+        "to_revision",
+        "operations"
+      ],
+      "properties": {
+        "from_revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "maximum": 9007199254740992,
+          "description": "Base revision echoed from the request."
+        },
+        "to_revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "maximum": 9007199254740992,
+          "description": "Target revision echoed from the request."
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "op",
+              "path"
+            ],
+            "properties": {
+              "op": {
+                "type": "string",
+                "enum": [
+                  "add",
+                  "remove",
+                  "replace"
+                ],
+                "description": "Operation kind; move, copy and test are never emitted."
+              },
+              "path": {
+                "type": "string",
+                "description": "Absolute RFC 6901 JSON Pointer; the root is the empty string."
+              },
+              "value": {
+                "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/OpaqueJson",
+                "description": "Replacement or added value; present exactly when op is add or replace."
+              }
+            },
+            "additionalProperties": false
+          },
+          "description": "Ordered operations; array tail operations are emitted so the patch applies cleanly in emitted order."
+        },
+        "extensions": {
+          "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/ExtensionMap",
+          "description": "Optional transport metadata."
+        }
+      },
+      "additionalProperties": false,
+      "title": "OneOf"
+    },
+    {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "$ref": "https://spoke42.invalid/schemas/common/error-envelope.schema.json",
+          "description": "Failure: shared error envelope."
+        },
+        "extensions": {
+          "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/ExtensionMap",
+          "description": "Optional transport metadata."
+        }
+      },
+      "additionalProperties": false,
+      "title": "OneOf"
+    }
+  ],
+  "examples": [
+    {
+      "from_revision": 1,
+      "to_revision": 3,
+      "operations": [
+        {
+          "op": "replace",
+          "path": "/body/state/mood",
+          "value": "wary"
+        },
+        {
+          "op": "remove",
+          "path": "/body/attributes/old-note"
+        }
+      ]
+    }
+  ]
+}

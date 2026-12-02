@@ -1018,18 +1018,46 @@ function lineageCycle(
 }
 
 /**
+ * A module record passes when it is authority-placed and otherwise well
+ * shaped. A malformed lineage member is left to the lineage pass, which names
+ * the failing member instead of reducing it to a shape reject.
+ */
+function moduleRecordShapeOk(record: unknown): boolean {
+  if (validatePlacedRecord(record, "authority")) {
+    return true;
+  }
+  if (!isPlainObject(record) || lineageProblem(record) === undefined) {
+    return false;
+  }
+  const stripped: Record<string, unknown> = { ...record };
+  for (const key of Object.keys(LINEAGE_KEYS)) {
+    delete stripped[key];
+  }
+  return validatePlacedRecord(stripped, "authority");
+}
+
+/** Module wire shape and record placement, independent of lineage relations. */
+function isCognitionModuleShape(value: unknown): value is Record<string, unknown> {
+  return (
+    isPlainObject(value) &&
+    hasOnlyKeys(value, MODULE_KEYS) &&
+    Array.isArray(value.records) &&
+    value.records.every(moduleRecordShapeOk) &&
+    hasDistinctRecordIds(value.records as CognitionRecord[]) &&
+    Array.isArray(value.world_facts) &&
+    value.world_facts.every(isWorldFactRecord) &&
+    isExtensionMap(value.extensions)
+  );
+}
+
+/**
  * First lineage failure of a `modules.cognition` carrier in supplied `records`
  * order, or `undefined`. Shape comes first inside one record, then the
  * predecessor exists under the same holder, then the five-part identity, then
  * the supersedes chain is acyclic. Fields name `records[<index>].<member>`.
  */
-export function cognitionModuleProblem(
-  value: unknown,
-): CognitionModuleProblem | undefined {
-  if (!isPlainObject(value) || !Array.isArray(value.records)) {
-    return undefined;
-  }
-  const records = value.records;
+function moduleLineageProblem(value: Record<string, unknown>): CognitionModuleProblem | undefined {
+  const records = value.records as unknown[];
   const index = new Map<string, Record<string, unknown>>();
   for (const record of records) {
     if (
@@ -1073,22 +1101,29 @@ export function cognitionModuleProblem(
 }
 
 /**
+ * First lineage failure of a `modules.cognition` carrier, or `undefined`. A
+ * module that fails record placement or non-lineage shape reports no relation:
+ * only a structurally valid module can name a missing predecessor, a target
+ * mismatch or a cycle. A malformed lineage member or inverted interval is
+ * still named, because that member is the module's own lineage diagnosis.
+ */
+export function cognitionModuleProblem(
+  value: unknown,
+): CognitionModuleProblem | undefined {
+  return isCognitionModuleShape(value) ? moduleLineageProblem(value) : undefined;
+}
+
+/**
  * Wire-shape gate for the KnowledgeEntry `modules.cognition` carrier: closed
  * `{records, world_facts, extensions}` with current-view actor records and
- * order-0 world facts whose holder is kind = "world". After that shape and
- * placement pass, the module lineage pass reports its first failure through
- * {@link cognitionModuleProblem}.
+ * order-0 world facts whose holder is kind = "world". Shape and placement are
+ * decided before the module lineage pass, whose first failure is reported
+ * through {@link cognitionModuleProblem}.
  */
 export function validateCognitionModule(value: unknown): boolean {
-  if (!isPlainObject(value) || !hasOnlyKeys(value, MODULE_KEYS)) {
-    return false;
-  }
   return (
-    validateCarrierRecords(value.records, "authority") &&
-    Array.isArray(value.world_facts) &&
-    value.world_facts.every(isWorldFactRecord) &&
-    isExtensionMap(value.extensions) &&
-    cognitionModuleProblem(value) === undefined
+    isCognitionModuleShape(value) &&
+    moduleLineageProblem(value) === undefined
   );
 }
 

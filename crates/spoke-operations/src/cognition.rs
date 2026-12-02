@@ -1322,10 +1322,55 @@ fn module_lineage_problem(records: &[Value]) -> Option<(&'static str, String)> {
     None
 }
 
+/// A module record passes when it is authority-placed and otherwise well
+/// shaped. A malformed lineage member is left to the lineage pass, which names
+/// the failing member instead of reducing it to a shape reject.
+fn module_record_shape_ok(record: &Value) -> bool {
+    if validate_placed_record(record, Some(Placement::Authority)) {
+        return true;
+    }
+    let Some(object) = record.as_object() else {
+        return false;
+    };
+    if lineage_shape(object).is_none() {
+        return false;
+    }
+    let mut stripped = object.clone();
+    for key in ["supersedes_record_id", "valid_from", "valid_until"] {
+        stripped.remove(key);
+    }
+    validate_placed_record(&Value::Object(stripped), Some(Placement::Authority))
+}
+
+/// Module wire shape and record placement, independent of lineage relations.
+fn module_shape_ok(module: &Map<String, Value>) -> bool {
+    let Some(records) = module.get("records").and_then(Value::as_array) else {
+        return false;
+    };
+    let mut ids = Vec::with_capacity(records.len());
+    for record in records {
+        if !module_record_shape_ok(record) {
+            return false;
+        }
+        let Some(record_id) = record.get("record_id").and_then(Value::as_str) else {
+            return false;
+        };
+        ids.push(record_id);
+    }
+    all_distinct(ids)
+        && module
+            .get("world_facts")
+            .and_then(Value::as_array)
+            .is_some_and(|facts| facts.iter().all(is_world_fact_record))
+        && is_extension_map(module.get("extensions").unwrap_or(&Value::Null))
+}
+
 /// Wire-shape gate for the KnowledgeEntry `modules.cognition` carrier: closed
 /// `{records, world_facts, extensions}` with distinct-id current-view actor
-/// records and order-0 world facts whose holder is kind = "world". The module
-/// lineage pass reports its first failure as `details: {reason, field}`.
+/// records and order-0 world facts whose holder is kind = "world". Shape and
+/// placement are decided before the module lineage pass, whose first failure
+/// becomes `details: {reason, field}`; a module that fails shape reports no
+/// relation at all.
 pub fn validate_cognition_module(value: &Value) -> SpokeResult<()> {
     let Some(module) = value.as_object() else {
         return gate(false, "cognition module must be a non-null plain object");
@@ -1333,29 +1378,24 @@ pub fn validate_cognition_module(value: &Value) -> SpokeResult<()> {
     if !has_only_keys(module, &MODULE_KEYS) {
         return gate(false, "cognition module has unknown property");
     }
-    let records = module.get("records").and_then(Value::as_array);
-    let lineage = records.and_then(|records| module_lineage_problem(records));
-    if let Some((reason, field)) = lineage {
-        // Lineage details stay observable even when the record shape also fails.
-        let mut details = Map::new();
-        details.insert("reason".to_owned(), Value::from(reason));
-        details.insert("field".to_owned(), Value::from(field));
-        return spoke_reject(
-            SpokeRejectCode::InvalidInput,
-            "cognition module failed lineage validation",
-            Some(details),
-        );
+    if !module_shape_ok(module) {
+        return gate(false, "cognition module failed wire-shape validation");
     }
-    let records_ok = records
-        .is_some_and(|records| carrier_records_valid(records, Placement::Authority));
-    let world_facts_ok = module
-        .get("world_facts")
+    let Some((reason, field)) = module
+        .get("records")
         .and_then(Value::as_array)
-        .is_some_and(|facts| facts.iter().all(is_world_fact_record));
-    let ok = records_ok
-        && world_facts_ok
-        && is_extension_map(module.get("extensions").unwrap_or(&Value::Null));
-    gate(ok, "cognition module failed wire-shape validation")
+        .and_then(|records| module_lineage_problem(records))
+    else {
+        return spoke_ok_unit();
+    };
+    let mut details = Map::new();
+    details.insert("reason".to_owned(), Value::from(reason));
+    details.insert("field".to_owned(), Value::from(field));
+    spoke_reject(
+        SpokeRejectCode::InvalidInput,
+        "cognition module failed lineage validation",
+        Some(details),
+    )
 }
 
 /// Wire-shape gate for the TimelineEvent `modules.observation` carrier.

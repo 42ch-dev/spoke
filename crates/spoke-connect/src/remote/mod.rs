@@ -114,7 +114,12 @@ pub(crate) fn parse_json_frame(bytes: &[u8]) -> Result<Value, serde_json::Error>
     }
     let mut deserializer = serde_json::Deserializer::from_slice(bytes);
     deserializer.disable_recursion_limit();
-    Value::deserialize(&mut deserializer)
+    let value = Value::deserialize(&mut deserializer)?;
+    // One complete document plus optional trailing whitespace only — the
+    // recursion-disabled parse must not accept a valid prefix of a malformed
+    // or batched frame (parity with `serde_json::from_slice`).
+    deserializer.end()?;
+    Ok(value)
 }
 
 // ── `port.*` capability map (D4 catalogue) ────────────────────────────────
@@ -539,5 +544,69 @@ mod scope_declaration {
                 "{op}: a present null scope is never read as absent"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{frame_within_nesting_bound, parse_json_frame, MAX_FRAME_NESTING};
+
+    fn nested_json(depth: usize) -> Vec<u8> {
+        format!("{}{}", "[".repeat(depth), "]".repeat(depth)).into_bytes()
+    }
+
+    #[test]
+    fn frame_nesting_cap_admits_the_bound_and_refuses_the_next_level() {
+        let at_cap = nested_json(MAX_FRAME_NESTING);
+        assert!(frame_within_nesting_bound(&at_cap));
+        assert!(
+            parse_json_frame(&at_cap).is_ok(),
+            "a frame at the nesting bound parses"
+        );
+
+        let over_cap = nested_json(MAX_FRAME_NESTING + 1);
+        assert!(!frame_within_nesting_bound(&over_cap));
+        let error = parse_json_frame(&over_cap).expect_err("the next level refuses");
+        assert!(
+            error
+                .to_string()
+                .contains("frame nesting exceeds the transport bound"),
+            "the pre-scan must refuse before the recursion-disabled parse: {error}"
+        );
+    }
+
+    #[test]
+    fn frame_scanner_ignores_brackets_and_escaped_quotes_inside_strings() {
+        // More bracket characters than the cap, all inert inside one string
+        // value: the scanner must count zero of them.
+        let inert = "[{".repeat(MAX_FRAME_NESTING * 4);
+        let document = format!(
+            "{{\"text\":\"{inert}\",\"escaped\":\"\\\"{inert}\\\"\"}}"
+        );
+        assert!(frame_within_nesting_bound(document.as_bytes()));
+        assert!(parse_json_frame(document.as_bytes()).is_ok());
+
+        // An escaped quote does not close the string: the brackets that
+        // follow it stay inert.
+        let escaped = br#"{"text":"\"[[[[[","tail":1}"#;
+        assert!(frame_within_nesting_bound(escaped));
+        assert!(parse_json_frame(escaped).is_ok());
+    }
+
+    #[test]
+    fn frame_parser_accepts_one_complete_document_only() {
+        assert!(parse_json_frame(br#"{"a":1}"#).is_ok());
+        assert!(
+            parse_json_frame(b"{\"a\":1}\n\t ").is_ok(),
+            "trailing whitespace is allowed"
+        );
+        assert!(
+            parse_json_frame(br#"{"a":1} trailing"#).is_err(),
+            "trailing non-whitespace is malformed"
+        );
+        assert!(
+            parse_json_frame(br#"{"a":1}{"b":2}"#).is_err(),
+            "a second document is malformed"
+        );
     }
 }

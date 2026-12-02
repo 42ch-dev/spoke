@@ -2252,7 +2252,28 @@ impl ConnectResponder {
             return Ok(());
         };
         match result {
-            SpokeResult::Ok(value) => self.send_ok_response(doc, value).await?,
+            SpokeResult::Ok(value) => {
+                // The raw `RemoteHistoryService` face bypasses the typed
+                // service gate: enforce the shared patch-depth cap before the
+                // recursive signer/framer sees the value, and dispose of an
+                // over-deep tree iteratively.
+                if op == HISTORY_OP_DIFF
+                    && !crate::remote::serve_ports::history_diff_output_within_depth_cap(&value)
+                {
+                    crate::remote::serve_ports::drop_json_iteratively(value);
+                    let mut details = Map::new();
+                    details.insert("kind".into(), Value::from("transport"));
+                    self.send_reverse_error_envelope(
+                        doc,
+                        SpokeRejectCode::InternalError.as_str(),
+                        "history.revisions.diff response exceeds the transport patch-depth cap",
+                        Some(&details),
+                    )
+                    .await?;
+                } else {
+                    self.send_ok_response(doc, value).await?;
+                }
+            }
             SpokeResult::Reject(reject) => {
                 self.send_reverse_error_envelope(
                     doc,

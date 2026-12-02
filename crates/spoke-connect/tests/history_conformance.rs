@@ -3141,6 +3141,177 @@ async fn wire_patch_depth_cap_is_enforced_across_the_signed_boundary() {
     }
 }
 
+/// A raw `RemoteHistoryService` face can bypass `HistoryPortService`; the
+/// responder must still refuse an over-cap diff before the recursive signer
+/// sees it, dropping the rejected 20 000-level tree iteratively.
+#[tokio::test]
+async fn wire_responder_refuses_a_raw_over_cap_diff_without_recursing() {
+    struct DeepFace;
+
+    #[async_trait]
+    impl RemoteHistoryService for DeepFace {
+        async fn invoke(&self, _peer: &str, op: &str, _payload: Value) -> SpokeResult<Value> {
+            assert_eq!(op, HISTORY_OP_DIFF);
+            let mut nested = Value::from(0);
+            for _ in 0..20_000 {
+                nested = Value::Array(vec![nested]);
+            }
+            // Build the payload by hand: `json!` would serialize the deep
+            // value through `to_value`, which recurses.
+            let mut operation = serde_json::Map::new();
+            operation.insert("op".into(), Value::from("add"));
+            operation.insert("path".into(), Value::from("/deep"));
+            operation.insert("value".into(), nested);
+            let mut payload = serde_json::Map::new();
+            payload.insert("from_revision".into(), Value::from(2u64));
+            payload.insert("to_revision".into(), Value::from(5u64));
+            payload.insert("operations".into(), Value::Array(vec![Value::Object(operation)]));
+            spoke_ok(Value::Object(payload))
+        }
+    }
+
+    let service: Arc<dyn RemoteHistoryService> = Arc::new(DeepFace);
+    let host = dial_host(
+        Some(service),
+        &HOST_CAPABILITIES,
+        &CLIENT_CAPABILITIES,
+        None,
+        None,
+        &[],
+    )
+    .await;
+    let client_peer = derive_peer_id_from_ed25519_pubkey(&pubkey_client());
+    match HistoryPort::diff_history_revisions(
+        host.client.as_ref(),
+        &principal(&client_peer),
+        &scope(ADMITTED_SCOPE),
+        "knowledge_entry",
+        "ke_1",
+        2,
+        5,
+    )
+    .await
+    {
+        SpokeResult::Reject(reject) => {
+            assert_eq!(reject.code, SpokeRejectCode::InternalError, "{reject:?}");
+            assert_eq!(
+                reject
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.get("kind"))
+                    .and_then(Value::as_str),
+                Some("transport"),
+                "the responder answers a signed transport refusal"
+            );
+        }
+        SpokeResult::Ok(value) => panic!("over-cap raw diff must refuse, served {value:?}"),
+    }
+    host.close();
+}
+
+/// An integral-float spelling of the `2^53` target is the same D17 endpoint:
+/// the responder signs it and the client verifies and decodes it.
+#[tokio::test]
+async fn wire_diff_float_spelled_revision_endpoint_signs_and_verifies() {
+    const ENDPOINT: u64 = 9_007_199_254_740_992;
+    const ENDPOINT_FLOAT: f64 = 9_007_199_254_740_992.0;
+
+    struct FloatEndpointFace;
+
+    #[async_trait]
+    impl RemoteHistoryService for FloatEndpointFace {
+        async fn invoke(&self, _peer: &str, op: &str, _payload: Value) -> SpokeResult<Value> {
+            assert_eq!(op, HISTORY_OP_DIFF);
+            spoke_ok(json!({
+                "from_revision": ENDPOINT - 1,
+                "to_revision": ENDPOINT_FLOAT,
+                "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT_FLOAT}],
+            }))
+        }
+    }
+
+    let service: Arc<dyn RemoteHistoryService> = Arc::new(FloatEndpointFace);
+    let host = dial_host(
+        Some(service),
+        &HOST_CAPABILITIES,
+        &CLIENT_CAPABILITIES,
+        None,
+        None,
+        &[],
+    )
+    .await;
+    let client_peer = derive_peer_id_from_ed25519_pubkey(&pubkey_client());
+    let diff = expect_ok(
+        HistoryPort::diff_history_revisions(
+            host.client.as_ref(),
+            &principal(&client_peer),
+            &scope(ADMITTED_SCOPE),
+            "knowledge_entry",
+            "ke_1",
+            ENDPOINT - 1,
+            ENDPOINT,
+        )
+        .await,
+    );
+    assert_eq!(diff.from_revision, ENDPOINT - 1);
+    assert_eq!(diff.to_revision, ENDPOINT);
+    assert_eq!(
+        diff.operations[0].value.as_ref().and_then(Value::as_f64),
+        Some(ENDPOINT_FLOAT)
+    );
+    host.close();
+}
+
+/// An exact integer token above the endpoint stays out of the D17 exception:
+/// the responder cannot sign it, so the invoke is refused, never served.
+#[tokio::test]
+async fn wire_diff_above_endpoint_patch_token_is_refused() {
+    const ENDPOINT: u64 = 9_007_199_254_740_992;
+
+    struct AboveEndpointFace;
+
+    #[async_trait]
+    impl RemoteHistoryService for AboveEndpointFace {
+        async fn invoke(&self, _peer: &str, op: &str, _payload: Value) -> SpokeResult<Value> {
+            assert_eq!(op, HISTORY_OP_DIFF);
+            spoke_ok(json!({
+                "from_revision": ENDPOINT - 1,
+                "to_revision": ENDPOINT,
+                "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT + 1}],
+            }))
+        }
+    }
+
+    let service: Arc<dyn RemoteHistoryService> = Arc::new(AboveEndpointFace);
+    let host = dial_host(
+        Some(service),
+        &HOST_CAPABILITIES,
+        &CLIENT_CAPABILITIES,
+        None,
+        None,
+        &[],
+    )
+    .await;
+    let client_peer = derive_peer_id_from_ed25519_pubkey(&pubkey_client());
+    match HistoryPort::diff_history_revisions(
+        host.client.as_ref(),
+        &principal(&client_peer),
+        &scope(ADMITTED_SCOPE),
+        "knowledge_entry",
+        "ke_1",
+        ENDPOINT - 1,
+        ENDPOINT,
+    )
+    .await
+    {
+        SpokeResult::Reject(reject) => {
+            assert_eq!(reject.code, SpokeRejectCode::InternalError, "{reject:?}");
+        }
+        SpokeResult::Ok(value) => panic!("above-endpoint token must refuse, served {value:?}"),
+    }
+    host.close();
+}
+
 /// The serving gate refuses a continuation that repeats its input position.
 #[tokio::test]
 async fn serving_gate_refuses_a_page_that_does_not_advance() {

@@ -2347,6 +2347,58 @@ describe("history list/diff over the loopback responder", () => {
     }
   });
 
+  it("refuses a raw history face's over-cap diff before signing", async () => {
+    const nested = (depth: number) => {
+      let deep: unknown = 0;
+      for (let level = 0; level < depth; level += 1) {
+        deep = [deep];
+      }
+      return deep;
+    };
+    for (const [depth, accepted] of [
+      [128, true],
+      [129, false],
+    ] as const) {
+      const face = {
+        invoke: async (_peer: string, op: string) => {
+          expect(op).toBe("history.revisions.diff");
+          return spokeOk({
+            from_revision: 2,
+            to_revision: 5,
+            operations: [{ op: "add", path: "/deep", value: nested(depth) }],
+          });
+        },
+      };
+      const host = await dialHistoryHost({
+        clientCapabilities: ["spoke-history"],
+        ports: { asHistory: () => face },
+      });
+      try {
+        expect(
+          await host.client.diffHistoryRevisions(
+            PRINCIPAL_A,
+            SCOPE_A,
+            "knowledge_entry",
+            "ke_1",
+            2,
+            5,
+          ),
+          `raw face patch depth ${depth}`,
+        ).toMatchObject(
+          accepted
+            ? { ok: true }
+            : {
+                ok: false,
+                code: "INTERNAL_ERROR",
+                details: { kind: "transport" },
+              },
+        );
+      } finally {
+        host.close();
+      }
+    }
+  });
+
   it("preserves a HISTORY_TRUNCATED floor at the endpoint over the wire", async () => {
     const floor = 2 ** 53;
     const { port } = countingPort({

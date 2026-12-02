@@ -774,11 +774,12 @@ where
     let signed = serde_json::to_value(value)?;
     let (paths, extra, served) = revision_paths(&signed, response_op);
     // A diff response's `/revision` patch value may be the requested target
-    // endpoint (owner decision D17); every other response op owns no such
-    // exception.
+    // endpoint (owner decision D17), in either numeric spelling; every other
+    // response op owns no such exception.
     let diff_to_revision = (response_op == Some("history.revisions.diff"))
-        .then(|| signed.pointer("/payload/to_revision").and_then(Value::as_u64))
-        .flatten();
+        .then(|| signed.pointer("/payload/to_revision"))
+        .flatten()
+        .and_then(|target| is_endpoint_value(target).then_some(EXACT_INTEGER_BOUND));
     serde_jcs::to_vec(&respell_paths_with(
         signed,
         paths,
@@ -893,6 +894,44 @@ mod tests {
             Some("history.revisions.diff"),
         )
         .is_ok());
+        // QC2-05: an integral-float spelling of the target is the same
+        // endpoint — its canonical bytes must match the integer spelling.
+        let endpoint_float = ENDPOINT as f64;
+        let float_bytes = signed(
+            &json!({
+                "payload": {
+                    "from_revision": ENDPOINT - 1,
+                    "to_revision": endpoint_float,
+                    "operations": [{"op": "replace", "path": "/revision", "value": endpoint_float}],
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .expect("a float-spelled endpoint signs");
+        let integer_bytes = signed(
+            &json!({
+                "payload": {
+                    "from_revision": ENDPOINT - 1,
+                    "to_revision": ENDPOINT,
+                    "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT}],
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .expect("the integer endpoint signs");
+        assert_eq!(float_bytes, integer_bytes);
+        // An exact integer token above the endpoint stays refused.
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "from_revision": ENDPOINT,
+                    "to_revision": ENDPOINT,
+                    "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT + 1}],
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_err());
         assert!(signed(
             &json!({
                 "payload": {

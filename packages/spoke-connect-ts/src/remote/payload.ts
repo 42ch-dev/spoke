@@ -1027,6 +1027,62 @@ function isValidPatchValue(
 }
 
 /**
+ * Container-depth-only view of one patch `value`: the responder applies this
+ * to raw `history.revisions.diff` output before signing/framing, because a
+ * raw `RemoteHistoryService` bypasses the typed success validator. Acyclic
+ * shared subtrees are legal (active ancestors are released on leaving); a
+ * cyclic value is refused so the walk always terminates.
+ */
+export function isPatchValueWithinDepthCap(root: unknown): boolean {
+  const stack: PatchValueWork[] = [{ kind: "visit", value: root, depth: 1 }];
+  const ancestors = new Set<object>();
+  while (stack.length > 0) {
+    const work = stack.pop()!;
+    if (work.kind === "leave") {
+      ancestors.delete(work.value);
+      continue;
+    }
+    const { value, depth } = work;
+    if (typeof value !== "object" || value === null) {
+      continue;
+    }
+    if (ancestors.has(value) || depth > PATCH_VALUE_MAX_DEPTH) {
+      return false;
+    }
+    ancestors.add(value);
+    stack.push({ kind: "leave", value });
+    const members: Iterable<unknown> = Array.isArray(value)
+      ? (value as unknown[])
+      : Object.values(value);
+    for (const member of members) {
+      stack.push({ kind: "visit", value: member, depth: depth + 1 });
+    }
+  }
+  return true;
+}
+
+/**
+ * Depth cap over a raw `history.revisions.diff` success value: each
+ * operation `value` must stay within {@link PATCH_VALUE_MAX_DEPTH}. A value
+ * without the diff shape is left to the signer.
+ */
+export function isHistoryDiffOutputWithinDepthCap(value: unknown): boolean {
+  if (!isRecord(value)) {
+    return true;
+  }
+  const operations = value.operations;
+  if (!Array.isArray(operations)) {
+    return true;
+  }
+  return operations.every(
+    (operation) =>
+      !isRecord(operation) ||
+      operation.value === undefined ||
+      isPatchValueWithinDepthCap(operation.value),
+  );
+}
+
+/**
  * Linear RFC 6901 pointer check: the empty root pointer, or `/`-prefixed
  * segments whose only escapes are `~0` / `~1`.
  */

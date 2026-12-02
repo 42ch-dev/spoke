@@ -1165,6 +1165,47 @@ fn is_patch_value_endpoint(value: &Value) -> bool {
     }
 }
 
+/// Whether one patch `value` stays within the shared transport depth cap
+/// ([`PATCH_VALUE_MAX_DEPTH`] containers, the root counted as one). Iterative
+/// and allocation-free beyond the work stack; a `serde_json::Value` cannot be
+/// cyclic.
+pub(crate) fn patch_value_within_depth_cap(root: &Value) -> bool {
+    let mut stack = vec![(root, 1usize)];
+    while let Some((value, depth)) = stack.pop() {
+        match value {
+            Value::Array(items) => {
+                if depth > PATCH_VALUE_MAX_DEPTH {
+                    return false;
+                }
+                stack.extend(items.iter().map(|item| (item, depth + 1)));
+            }
+            Value::Object(members) => {
+                if depth > PATCH_VALUE_MAX_DEPTH {
+                    return false;
+                }
+                stack.extend(members.values().map(|member| (member, depth + 1)));
+            }
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+        }
+    }
+    true
+}
+
+/// Enforce the transport patch-depth cap on a raw `history.revisions.diff`
+/// output before the responder signs or frames it. A raw
+/// `RemoteHistoryService` face bypasses `HistoryPortService`, so the responder
+/// owns this check; a value without the diff shape is left to the signer.
+pub(crate) fn history_diff_output_within_depth_cap(value: &Value) -> bool {
+    let Some(operations) = value.get("operations").and_then(Value::as_array) else {
+        return true;
+    };
+    operations.iter().all(|operation| {
+        operation
+            .get("value")
+            .is_none_or(patch_value_within_depth_cap)
+    })
+}
+
 /// Stack-safe check over one patch `value`: every number that carries an
 /// integral identity — integer token or integral float, at any depth — must
 /// sit inside `±(2^53 - 1)`, and container nesting must stay within
@@ -1177,8 +1218,11 @@ fn patch_value_within_exact_range(root: &Value, allow_revision_endpoint: bool) -
     if allow_revision_endpoint && is_patch_value_endpoint(root) {
         return true;
     }
-    let mut stack = vec![(root, 1usize)];
-    while let Some((value, depth)) = stack.pop() {
+    if !patch_value_within_depth_cap(root) {
+        return false;
+    }
+    let mut stack = vec![root];
+    while let Some(value) = stack.pop() {
         match value {
             Value::Number(number) => {
                 let integral_magnitude = if let Some(integer) = number.as_u64() {
@@ -1197,18 +1241,8 @@ fn patch_value_within_exact_range(root: &Value, allow_revision_endpoint: bool) -
                     return false;
                 }
             }
-            Value::Array(items) => {
-                if depth > PATCH_VALUE_MAX_DEPTH {
-                    return false;
-                }
-                stack.extend(items.iter().map(|item| (item, depth + 1)));
-            }
-            Value::Object(members) => {
-                if depth > PATCH_VALUE_MAX_DEPTH {
-                    return false;
-                }
-                stack.extend(members.values().map(|member| (member, depth + 1)));
-            }
+            Value::Array(items) => stack.extend(items.iter()),
+            Value::Object(members) => stack.extend(members.values()),
             Value::Null | Value::Bool(_) | Value::String(_) => {}
         }
     }
@@ -1246,7 +1280,7 @@ fn history_diff_response_value(diff: HistoryRevisionDiff) -> Value {
 
 /// Drop a JSON tree iteratively: `serde_json::Value` drops recursively, so a
 /// rejected, adversarially deep provider patch would exhaust the stack.
-fn drop_json_iteratively(value: Value) {
+pub(crate) fn drop_json_iteratively(value: Value) {
     let mut stack = vec![value];
     while let Some(value) = stack.pop() {
         match value {

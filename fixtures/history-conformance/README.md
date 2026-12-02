@@ -36,8 +36,8 @@ there for byte parity.
 | `prune-floor.json` | 7 | `{1,3,5}` + `keep=2` worked example, below-floor `HISTORY_TRUNCATED`, at-floor reconstruction, no-op prune (`keep ≥ count`), `keep=0` deleting every checkpoint and reporting a new floor |
 | `refusals.json` | 9 | Capability gate without a port call, absent face, `INVALID_INPUT` matrix, `HISTORY_ENTITY_UNSUPPORTED`, `HISTORY_NOT_RETAINED`, scope-mismatch refusals |
 | `dedup-replay.json` | 4 | §9.1 recorded-outcome replay, `IDEMPOTENCY_CONFLICT`, `RECEIPT_EXPIRED` after eviction, absent `idempotency_key` |
-| `revision-list.json` | 5 | Cursor `vectors` (canonical encode/decode, rebinding, byte cap) plus the ADR `{1,3,5}` `keep=2` + live-row-6 worked pagination (`[2,3]` then `[4,5]`, wide page `[2,3,4,5]`), cursor rebinding refusal and floor reporting |
-| `revision-diff.json` | 7 | Generator `vectors` (every ADR example, RFC 6901 escaping, extensions/modules, equal ranges) plus below-floor, declared in-range retention-gap, unsupported-kind, missing/hidden, reversed-range and scope refusals |
+| `revision-list.json` | 6 | Cursor `vectors` (canonical encode/decode including the `2^53` endpoint, rebinding, byte cap) plus the ADR `{1,3,5}` `keep=2` + live-row-6 worked pagination (`[2,3]` then `[4,5]`, wide page `[2,3,4,5]`), cursor rebinding refusal, floor reporting and a positional-scope refusal |
+| `revision-diff.json` | 9 | Generator `vectors` (every ADR example, RFC 6901 escaping, extensions/modules, equal ranges) plus below-floor, declared in-range retention-gap, unsupported-kind, missing/hidden, reversed-range and scope refusals, the complete stored-entity `2^53` endpoint diff, and a positional-scope refusal |
 
 `revision-list.json` and `revision-diff.json` carry both arrays: `vectors`
 are the language-neutral pure-helper corpus (cursor encode/decode and
@@ -45,7 +45,7 @@ diff generation, asserted byte-for-byte by the TypeScript and Rust
 helpers), while `cases` are the loopback/service scenarios below. Files
 without `cases` are not scenario files.
 
-Totals: 38 cases — 30 wire, 8 service.
+Totals: 41 cases — 31 wire, 10 service.
 
 ## Case envelope
 

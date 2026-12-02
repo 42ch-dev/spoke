@@ -21,17 +21,19 @@ use spoke_schemas::data::cognition::{
     CognitionTarget, CognitiveView, ForkIdPredicate, LineageCognitionRecord, Representation,
     RepresentationPredicate, Shared1, Truth, TruthPredicate,
 };
-use spoke_schemas::timestamp::parse_strict;
+use spoke_schemas::timestamp::{compare_strict, parse_strict};
 use std::collections::HashMap;
 
 /// Placement of a standard record: holder-side current authority
-/// (`view = "current"`) or recorded-at-time Memory content
-/// (`view = "recorded_at"`). `None` means placement-agnostic shape
-/// validation (both views are enum-valid).
+/// (`view = "current"`), recorded-at-time Memory content (`view =
+/// "recorded_at"`, lineage refused) or a projection of explicitly supplied
+/// historical records (`view = "recorded_at"`, lineage accepted). `None`
+/// means placement-agnostic shape validation (both views are enum-valid).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Placement {
     Authority,
     Memory,
+    RecordedAt,
 }
 
 // Closed vocabularies (cognition.schema.json).
@@ -160,6 +162,9 @@ const BELIEF_KEYS: &[&str] = &[
     "content_type",
     "source",
     "context",
+    "supersedes_record_id",
+    "valid_from",
+    "valid_until",
 ];
 const EPISTEMIC_KEYS: &[&str] = &[
     "kind",
@@ -179,6 +184,9 @@ const EPISTEMIC_KEYS: &[&str] = &[
     "q",
     "metrics",
     "extensions",
+    "supersedes_record_id",
+    "valid_from",
+    "valid_until",
 ];
 const PERCEPTION_KEYS: &[&str] = &[
     "kind",
@@ -199,6 +207,9 @@ const PERCEPTION_KEYS: &[&str] = &[
     "q",
     "metrics",
     "extensions",
+    "supersedes_record_id",
+    "valid_from",
+    "valid_until",
 ];
 const WORLD_FACT_KEYS: &[&str] = &[
     "fact_id",
@@ -580,6 +591,48 @@ fn is_timestamp(value: &Value) -> bool {
     value.as_str().is_some_and(|timestamp| parse_strict(timestamp).is_ok())
 }
 
+/// Shape of the optional lineage members, in the fixed order the module pass
+/// reports them; an inverted interval names its end bound.
+enum LineageShape {
+    Member(&'static str),
+    IntervalOrder,
+}
+
+fn lineage_shape(record: &Map<String, Value>) -> Option<LineageShape> {
+    if record
+        .get("supersedes_record_id")
+        .is_some_and(|supersedes| {
+            !supersedes
+                .as_str()
+                .is_some_and(|record_id| !record_id.is_empty())
+        })
+    {
+        return Some(LineageShape::Member("supersedes_record_id"));
+    }
+    if record
+        .get("valid_from")
+        .is_some_and(|bound| !is_timestamp(bound))
+    {
+        return Some(LineageShape::Member("valid_from"));
+    }
+    if record
+        .get("valid_until")
+        .is_some_and(|bound| !is_timestamp(bound))
+    {
+        return Some(LineageShape::Member("valid_until"));
+    }
+    let from = record.get("valid_from").and_then(Value::as_str);
+    let until = record.get("valid_until").and_then(Value::as_str);
+    match (from, until) {
+        (Some(from), Some(until))
+            if matches!(compare_strict(from, until), Ok(ordering) if ordering.is_gt()) =>
+        {
+            Some(LineageShape::IntervalOrder)
+        }
+        _ => None,
+    }
+}
+
 // A single metric whose estimand is fixed by its enclosing metrics key.
 fn is_cognition_metric(value: &Value, estimand: &str) -> bool {
     let Some(metric) = value.as_object() else {
@@ -801,11 +854,19 @@ fn is_assessment_members(
         Some(view) if VIEWS.contains(&view) => match placement {
             None => true,
             Some(Placement::Authority) => view == "current",
-            Some(Placement::Memory) => view == "recorded_at",
+            Some(Placement::Memory | Placement::RecordedAt) => view == "recorded_at",
         },
         _ => false,
     };
     if !view_ok {
+        return false;
+    }
+    // Lineage is decided by source: only the Memory content placement refuses it.
+    if placement == Some(Placement::Memory)
+        && ["supersedes_record_id", "valid_from", "valid_until"]
+            .iter()
+            .any(|key| value.contains_key(*key))
+    {
         return false;
     }
     if let Some(criterion) = value.get("criterion") {
@@ -824,7 +885,9 @@ fn is_assessment_members(
             return false;
         }
     }
-    !duplicate_estimate(value, category) && is_extension_map(value.get("extensions").unwrap_or(&Value::Null))
+    lineage_shape(value).is_none()
+        && !duplicate_estimate(value, category)
+        && is_extension_map(value.get("extensions").unwrap_or(&Value::Null))
 }
 
 fn is_declared_probability(value: &Value, assertion: &str) -> bool {
@@ -1070,13 +1133,11 @@ fn all_distinct(mut ids: Vec<&str>) -> bool {
 }
 
 // One carrier's record list: every entry is a placed record of that carrier's
-// view and the ids are distinct, so the selection trace can name one record.
-fn carrier_records_valid(records: &[Value], view: &str) -> bool {
+// placement and the ids are distinct, so the selection trace can name one record.
+fn carrier_records_valid(records: &[Value], placement: Placement) -> bool {
     let mut ids = Vec::with_capacity(records.len());
     for record in records {
-        if !validate_placed_record(record, None)
-            || record.get("view").and_then(Value::as_str) != Some(view)
-        {
+        if !validate_placed_record(record, Some(placement)) {
             return false;
         }
         let Some(record_id) = record.get("record_id").and_then(Value::as_str) else {
@@ -1088,9 +1149,9 @@ fn carrier_records_valid(records: &[Value], view: &str) -> bool {
 }
 
 /// Wire-shape gate over Content-like values: when `cognition` is present,
-/// every entry must be a valid `CognitionRecord` with `view = "recorded_at"`
-/// and a distinct `record_id` within this carrier; when absent the guard
-/// accepts. No byte measurement, no persistence.
+/// every entry must be a valid lineage-free `CognitionRecord` with
+/// `view = "recorded_at"` and a distinct `record_id` within this carrier; when
+/// absent the guard accepts. No byte measurement, no persistence.
 pub fn validate_cognition_content(value: &Value) -> SpokeResult<()> {
     let Some(content) = value.as_object() else {
         return gate(false, "Content must be a non-null plain object");
@@ -1099,7 +1160,7 @@ pub fn validate_cognition_content(value: &Value) -> SpokeResult<()> {
         None => true,
         Some(records) => records
             .as_array()
-            .is_some_and(|records| carrier_records_valid(records, "recorded_at")),
+            .is_some_and(|records| carrier_records_valid(records, Placement::Memory)),
     };
     gate(ok, "Content cognition entries must be recorded-at-time records")
 }
@@ -1168,9 +1229,103 @@ fn is_world_fact_record(value: &Value) -> bool {
     target_chain_length(target) <= 3
 }
 
+fn lineage_target_part<'a>(
+    record: &'a Map<String, Value>,
+    key: &str,
+) -> Option<&'a Value> {
+    record
+        .get("target")
+        .and_then(Value::as_object)
+        .and_then(|target| target.get(key))
+}
+
+/// The five parts one lineage link must hold in common (D11).
+fn same_lineage_identity(a: &Map<String, Value>, b: &Map<String, Value>) -> bool {
+    lineage_target_part(a, "carrier") == lineage_target_part(b, "carrier")
+        && lineage_target_part(a, "kind") == lineage_target_part(b, "kind")
+        && lineage_target_part(a, "target_id") == lineage_target_part(b, "target_id")
+        && a.get("assessment_context") == b.get("assessment_context")
+}
+
+fn lineage_cycle(
+    length: usize,
+    index: &HashMap<&str, &Map<String, Value>>,
+    start: &Map<String, Value>,
+) -> bool {
+    let Some(start_id) = start.get("record_id").and_then(Value::as_str) else {
+        return false;
+    };
+    let mut current = start;
+    let mut seen: Vec<&str> = Vec::new();
+    for _ in 0..length {
+        let Some(next_id) = current
+            .get("supersedes_record_id")
+            .and_then(Value::as_str)
+        else {
+            return false;
+        };
+        if next_id == start_id || seen.contains(&next_id) {
+            return true;
+        }
+        seen.push(next_id);
+        let Some(next) = index.get(next_id).copied() else {
+            return false;
+        };
+        current = next;
+    }
+    false
+}
+
+/// First lineage failure of a `modules.cognition` carrier in supplied
+/// `records` order: shape, then the predecessor exists under the same holder,
+/// then the five-part identity, then the supersedes chain is acyclic.
+fn module_lineage_problem(records: &[Value]) -> Option<(&'static str, String)> {
+    let mut index: HashMap<&str, &Map<String, Value>> = HashMap::new();
+    for record in records {
+        let Some(object) = record.as_object() else {
+            continue;
+        };
+        if let Some(record_id) = object.get("record_id").and_then(Value::as_str) {
+            index.entry(record_id).or_insert(object);
+        }
+    }
+    for (position, record) in records.iter().enumerate() {
+        let Some(object) = record.as_object() else {
+            continue;
+        };
+        if let Some(shape) = lineage_shape(object) {
+            let (reason, member) = match shape {
+                LineageShape::Member(member) => ("lineage_member", member),
+                LineageShape::IntervalOrder => ("lineage_interval_order", "valid_until"),
+            };
+            return Some((reason, format!("records[{position}].{member}")));
+        }
+        let Some(supersedes) = object.get("supersedes_record_id").and_then(Value::as_str)
+        else {
+            continue;
+        };
+        let field = format!("records[{position}].supersedes_record_id");
+        // A predecessor on another holder entry is not this carrier's predecessor.
+        let Some(predecessor) = index.get(supersedes).copied() else {
+            return Some(("lineage_predecessor_missing", field));
+        };
+        if object.get("holder") != predecessor.get("holder") {
+            return Some(("lineage_predecessor_missing", field));
+        }
+        if !same_lineage_identity(object, predecessor) {
+            return Some(("lineage_target_mismatch", field));
+        }
+        if lineage_cycle(records.len(), &index, object) {
+            return Some(("lineage_cycle", field));
+        }
+    }
+    None
+}
+
 /// Wire-shape gate for the KnowledgeEntry `modules.cognition` carrier: closed
 /// `{records, world_facts, extensions}` with distinct-id current-view actor
-/// records and order-0 world facts whose holder is kind = "world".
+/// records and order-0 world facts whose holder is kind = "world". The module
+/// lineage pass reports its first failure as `details: {reason, field}`.
 pub fn validate_cognition_module(value: &Value) -> SpokeResult<()> {
     let Some(module) = value.as_object() else {
         return gate(false, "cognition module must be a non-null plain object");
@@ -1178,10 +1333,21 @@ pub fn validate_cognition_module(value: &Value) -> SpokeResult<()> {
     if !has_only_keys(module, &MODULE_KEYS) {
         return gate(false, "cognition module has unknown property");
     }
-    let records_ok = module
-        .get("records")
-        .and_then(Value::as_array)
-        .is_some_and(|records| carrier_records_valid(records, "current"));
+    let records = module.get("records").and_then(Value::as_array);
+    let lineage = records.and_then(|records| module_lineage_problem(records));
+    if let Some((reason, field)) = lineage {
+        // Lineage details stay observable even when the record shape also fails.
+        let mut details = Map::new();
+        details.insert("reason".to_owned(), Value::from(reason));
+        details.insert("field".to_owned(), Value::from(field));
+        return spoke_reject(
+            SpokeRejectCode::InvalidInput,
+            "cognition module failed lineage validation",
+            Some(details),
+        );
+    }
+    let records_ok = records
+        .is_some_and(|records| carrier_records_valid(records, Placement::Authority));
     let world_facts_ok = module
         .get("world_facts")
         .and_then(Value::as_array)
@@ -1653,7 +1819,7 @@ pub fn validate_cognition_projection(value: &Value) -> SpokeResult<()> {
     let placement = if view == "current" {
         Placement::Authority
     } else {
-        Placement::Memory
+        Placement::RecordedAt
     };
     let ok = items.iter().all(|item| {
         let with_selection = view == "current"
@@ -2223,7 +2389,24 @@ mod tests {
         match vector.get("shape").and_then(Value::as_str).expect("vector shape") {
             "cognition-content" => validate_cognition_content(input).is_ok(),
             "cognition-record" => validate_cognition_record(input).is_ok(),
-            "cognition-module" => validate_cognition_module(input).is_ok(),
+            "cognition-module" => {
+                let validation = validate_cognition_module(input);
+                // `problem` pins the first lineage failure a module reject
+                // reports; a case without it must reject without details.
+                let details = match &validation {
+                    SpokeResult::Ok(()) => None,
+                    SpokeResult::Reject(reject) => {
+                        reject.details.clone().map(Value::Object)
+                    }
+                };
+                assert_eq!(
+                    details.as_ref(),
+                    vector.get("problem"),
+                    "vector {:?} problem mismatch",
+                    vector.get("id")
+                );
+                validation.is_ok()
+            }
             "observation-module" => validate_observation_module(input).is_ok(),
             "cognition-filter" => validate_cognition_filter(input).is_ok(),
             "cognition-selection" => validate_cognition_selection(input).is_ok(),

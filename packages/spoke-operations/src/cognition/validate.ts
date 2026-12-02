@@ -1,6 +1,10 @@
 import type { CognitionRecord } from "@42ch/spoke-schemas";
 
-import { isStrictTimestamp } from "../timestamp.js";
+import {
+  compareStrictInstants,
+  isStrictTimestamp,
+  parseStrictInstant,
+} from "../timestamp.js";
 import {
   spokeOk,
   spokeReject,
@@ -9,7 +13,19 @@ import {
   type SpokeResult,
 } from "../result.js";
 
-type CognitionPlacement = "authority" | "memory";
+/**
+ * View a carrier or projection demands of its records. `memory` is the
+ * `Memory.Content.cognition` placement: recorded-at-view and lineage-free.
+ * `recorded_at` keeps that view check for projections of explicitly supplied
+ * historical records, which do carry lineage.
+ */
+type CognitionPlacement = "authority" | "memory" | "recorded_at";
+
+const PLACEMENT_VIEWS: Record<CognitionPlacement, string> = {
+  authority: "current",
+  memory: "recorded_at",
+  recorded_at: "recorded_at",
+};
 
 const REFERENCE_KINDS: Record<string, true> = {
   knowledge_entry: true,
@@ -177,6 +193,11 @@ const METRICS_KEYS: Record<string, true> = {
   k: true,
   r: true,
 };
+const LINEAGE_KEYS: Record<string, true> = {
+  supersedes_record_id: true,
+  valid_from: true,
+  valid_until: true,
+};
 const BELIEF_KEYS: Record<string, true> = {
   kind: true,
   record_id: true,
@@ -200,6 +221,7 @@ const BELIEF_KEYS: Record<string, true> = {
   content_type: true,
   source: true,
   context: true,
+  ...LINEAGE_KEYS,
 };
 const EPISTEMIC_KEYS: Record<string, true> = {
   kind: true,
@@ -219,6 +241,7 @@ const EPISTEMIC_KEYS: Record<string, true> = {
   q: true,
   metrics: true,
   extensions: true,
+  ...LINEAGE_KEYS,
 };
 const PERCEPTION_KEYS: Record<string, true> = {
   kind: true,
@@ -239,6 +262,7 @@ const PERCEPTION_KEYS: Record<string, true> = {
   q: true,
   metrics: true,
   extensions: true,
+  ...LINEAGE_KEYS,
 };
 const WORLD_FACT_KEYS: Record<string, true> = {
   fact_id: true,
@@ -539,6 +563,49 @@ function isTimestamp(value: unknown): boolean {
   return typeof value === "string" && isStrictTimestamp(value);
 }
 
+/** One lineage diagnosis; `field` is relative to the record holding it. */
+interface CognitionModuleProblem {
+  reason:
+    | "lineage_member"
+    | "lineage_interval_order"
+    | "lineage_predecessor_missing"
+    | "lineage_target_mismatch"
+    | "lineage_cycle";
+  field: string;
+}
+
+/**
+ * Shape of the optional lineage members, in the fixed order the module pass
+ * reports: `supersedes_record_id`, `valid_from`, `valid_until`, then the
+ * interval relation (an inverted interval names its end bound).
+ */
+function lineageProblem(record: Record<string, unknown>): CognitionModuleProblem | undefined {
+  if (
+    record.supersedes_record_id !== undefined &&
+    !isNonEmptyString(record.supersedes_record_id)
+  ) {
+    return { reason: "lineage_member", field: "supersedes_record_id" };
+  }
+  if (record.valid_from !== undefined && !isTimestamp(record.valid_from)) {
+    return { reason: "lineage_member", field: "valid_from" };
+  }
+  if (record.valid_until !== undefined && !isTimestamp(record.valid_until)) {
+    return { reason: "lineage_member", field: "valid_until" };
+  }
+  if (typeof record.valid_from === "string" && typeof record.valid_until === "string") {
+    const from = parseStrictInstant(record.valid_from);
+    const until = parseStrictInstant(record.valid_until);
+    if (
+      from !== undefined &&
+      until !== undefined &&
+      compareStrictInstants(from, until) > 0
+    ) {
+      return { reason: "lineage_interval_order", field: "valid_until" };
+    }
+  }
+  return undefined;
+}
+
 function isCognitionMetric(value: unknown, estimand: string): boolean {
   if (!isPlainObject(value) || !hasOnlyKeys(value, METRIC_KEYS)) {
     return false;
@@ -639,12 +706,20 @@ function isAssessmentMembers(
   if (
     typeof value.view !== "string" ||
     VIEWS[value.view] !== true ||
-    (placement === "authority" && value.view !== "current") ||
-    (placement === "memory" && value.view !== "recorded_at")
+    (placement !== undefined && value.view !== PLACEMENT_VIEWS[placement])
   ) {
     return false;
   }
-  if (value.criterion !== undefined && !isCognitionCriterion(value.criterion)) {
+  // Lineage is decided by source: only the Memory content placement refuses it.
+  if (
+    placement === "memory" &&
+    Object.keys(LINEAGE_KEYS).some((key) => value[key] !== undefined)
+  ) {
+    return false;
+  }
+  if (
+    value.criterion !== undefined && !isCognitionCriterion(value.criterion)
+  ) {
     return false;
   }
   if (!isDeclaredProbability(value.q, assertion)) {
@@ -656,7 +731,11 @@ function isAssessmentMembers(
   ) {
     return false;
   }
-  return !duplicateEstimate(value, category) && isExtensionMap(value.extensions);
+  return (
+    lineageProblem(value) === undefined &&
+    !duplicateEstimate(value, category) &&
+    isExtensionMap(value.extensions)
+  );
 }
 
 function isBeliefRecord(
@@ -845,13 +924,11 @@ function hasDistinctRecordIds(records: readonly CognitionRecord[]): boolean {
 
 function validateCarrierRecords(
   value: unknown,
-  view: "current" | "recorded_at",
+  placement: CognitionPlacement,
 ): boolean {
   return (
     Array.isArray(value) &&
-    value.every(
-      (record: unknown) => validateCognitionRecord(record) && record.view === view,
-    ) &&
+    value.every((record: unknown) => validatePlacedRecord(record, placement)) &&
     hasDistinctRecordIds(value as CognitionRecord[])
   );
 }
@@ -859,7 +936,7 @@ function validateCarrierRecords(
 export function validateCognitionContent(value: unknown): boolean {
   return isPlainObject(value) &&
     (value.cognition === undefined ||
-      validateCarrierRecords(value.cognition, "recorded_at"));
+      validateCarrierRecords(value.cognition, "memory"));
 }
 
 function isWorldFactRecord(value: unknown): boolean {
@@ -900,20 +977,118 @@ function isWorldFactRecord(value: unknown): boolean {
   return targetChainLength(value.target as Record<string, unknown>) <= 3;
 }
 
+/** The five parts one lineage link must hold in common (D11). */
+function sameLineageIdentity(
+  a: Record<string, unknown>,
+  b: Record<string, unknown>,
+): boolean {
+  const aTarget = isPlainObject(a.target) ? a.target : {};
+  const bTarget = isPlainObject(b.target) ? b.target : {};
+  return (
+    sameJson(aTarget.carrier, bTarget.carrier) &&
+    aTarget.kind === bTarget.kind &&
+    aTarget.target_id === bTarget.target_id &&
+    sameJson(a.assessment_context, b.assessment_context)
+  );
+}
+
+function lineageCycle(
+  length: number,
+  index: ReadonlyMap<string, Record<string, unknown>>,
+  start: Record<string, unknown>,
+): boolean {
+  let current = start;
+  const seen = new Set<string>();
+  for (let step = 0; step < length; step += 1) {
+    const nextId = current.supersedes_record_id;
+    if (typeof nextId !== "string") {
+      return false;
+    }
+    if (nextId === start.record_id || seen.has(nextId)) {
+      return true;
+    }
+    seen.add(nextId);
+    const next = index.get(nextId);
+    if (next === undefined) {
+      return false;
+    }
+    current = next;
+  }
+  return false;
+}
+
+/**
+ * First lineage failure of a `modules.cognition` carrier in supplied `records`
+ * order, or `undefined`. Shape comes first inside one record, then the
+ * predecessor exists under the same holder, then the five-part identity, then
+ * the supersedes chain is acyclic. Fields name `records[<index>].<member>`.
+ */
+export function cognitionModuleProblem(
+  value: unknown,
+): CognitionModuleProblem | undefined {
+  if (!isPlainObject(value) || !Array.isArray(value.records)) {
+    return undefined;
+  }
+  const records = value.records;
+  const index = new Map<string, Record<string, unknown>>();
+  for (const record of records) {
+    if (
+      isPlainObject(record) &&
+      typeof record.record_id === "string" &&
+      !index.has(record.record_id)
+    ) {
+      index.set(record.record_id, record);
+    }
+  }
+  for (let position = 0; position < records.length; position += 1) {
+    const record: unknown = records[position];
+    if (!isPlainObject(record)) {
+      continue;
+    }
+    const problem = lineageProblem(record);
+    if (problem !== undefined) {
+      return { ...problem, field: `records[${position}].${problem.field}` };
+    }
+    const supersedes = record.supersedes_record_id;
+    if (typeof supersedes !== "string") {
+      continue;
+    }
+    const field = `records[${position}].supersedes_record_id`;
+    const predecessor = index.get(supersedes);
+    // A predecessor on another holder entry is not this carrier's predecessor.
+    if (
+      predecessor === undefined ||
+      !sameJson(predecessor.holder, record.holder)
+    ) {
+      return { reason: "lineage_predecessor_missing", field };
+    }
+    if (!sameLineageIdentity(predecessor, record)) {
+      return { reason: "lineage_target_mismatch", field };
+    }
+    if (lineageCycle(records.length, index, record)) {
+      return { reason: "lineage_cycle", field };
+    }
+  }
+  return undefined;
+}
+
 /**
  * Wire-shape gate for the KnowledgeEntry `modules.cognition` carrier: closed
  * `{records, world_facts, extensions}` with current-view actor records and
- * order-0 world facts whose holder is kind = "world".
+ * order-0 world facts whose holder is kind = "world". After that shape and
+ * placement pass, the module lineage pass reports its first failure through
+ * {@link cognitionModuleProblem}.
  */
 export function validateCognitionModule(value: unknown): boolean {
   if (!isPlainObject(value) || !hasOnlyKeys(value, MODULE_KEYS)) {
     return false;
   }
   return (
-    validateCarrierRecords(value.records, "current") &&
+    validateCarrierRecords(value.records, "authority") &&
     Array.isArray(value.world_facts) &&
     value.world_facts.every(isWorldFactRecord) &&
-    isExtensionMap(value.extensions)
+    isExtensionMap(value.extensions) &&
+    cognitionModuleProblem(value) === undefined
   );
 }
 
@@ -1323,7 +1498,7 @@ export function validateCognitionProjection(value: unknown): boolean {
     return false;
   }
   const placement: CognitionPlacement =
-    value.view === "current" ? "authority" : "memory";
+    value.view === "current" ? "authority" : "recorded_at";
   return value.items.every((item) => {
     const withSelection =
       value.view === "current" &&

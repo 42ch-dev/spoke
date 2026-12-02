@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { validateMindState } from "../mind-state/validate.js";
 import type { SpokeResult } from "../result.js";
 import {
+  cognitionModuleProblem,
   validateCognitionContent,
   validateCognitionFilter,
   validateCognitionModule,
@@ -32,6 +33,7 @@ interface VectorCase {
   input: unknown;
   expected: "accept" | "reject";
   observation_state?: string;
+  problem?: { reason: string; field: string };
 }
 
 const SHAPES: Record<string, (input: unknown) => boolean> = {
@@ -80,6 +82,9 @@ describe("shared cognition validator vectors", () => {
         kind: "perception",
         q: { assertion: "actual_capture" },
       });
+    }
+    if (vector.shape === "cognition-module") {
+      expect(cognitionModuleProblem(vector.input)).toEqual(vector.problem);
     }
     expect(runVector(vector)).toBe(vector.expected === "accept");
   });

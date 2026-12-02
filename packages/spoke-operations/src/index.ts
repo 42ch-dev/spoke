@@ -87,6 +87,7 @@ export {
 } from "./wire-scalars.js";
 
 export {
+  cognitionModuleProblem,
   validateCognitionRecord,
   validateCognitionContent,
   validateCognitionModule,

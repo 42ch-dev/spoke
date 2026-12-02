@@ -132,6 +132,11 @@ fn requires_item_key(delta: &Map<String, Value>, known_slots: &KnownSlotInventor
     }
     let path = delta.get("path").and_then(Value::as_str).unwrap_or("");
     let segments: Vec<&str> = path.split('/').collect();
+    // Only `/modules/mental/<field>` paths can address slots; a cognition
+    // delta stays keyless even when the inventory carries a same-named key.
+    if segments.get(2) != Some(&"mental") {
+        return false;
+    }
     let Some(field) = segments.get(3) else {
         return false;
     };
@@ -602,8 +607,7 @@ mod tests {
             .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
         let fixture: Value = serde_json::from_str(&raw)
             .unwrap_or_else(|error| panic!("failed to parse {}: {error}", path.display()));
-        let inventory: KnownSlotInventory = serde_json::from_value(fixture["inventory"].clone())
-            .expect("narrative known-slot inventory");
+        let base_inventory = fixture["inventory"].clone();
 
         for vector in fixture["vectors"].as_array().expect("vectors") {
             if vector["kind"].as_str() != Some("delta") {
@@ -611,6 +615,26 @@ mod tests {
             }
             let id = vector["id"].as_str().expect("vector id");
             let use_inventory = vector["use_inventory"].as_bool().unwrap_or(false);
+            // A vector may overlay extra mental keys (for example `records`)
+            // to prove a cognition path stays keyless with the shipped
+            // inventory shape.
+            let known_slots = if use_inventory {
+                let mut inventory = base_inventory.clone();
+                if let Some(extra) = vector.get("extra_mental").and_then(Value::as_object) {
+                    let mental = inventory["mental"]
+                        .as_object_mut()
+                        .unwrap_or_else(|| panic!("vector {id} inventory.mental"));
+                    for (field, slots) in extra {
+                        mental.insert(field.clone(), slots.clone());
+                    }
+                }
+                Some(
+                    serde_json::from_value::<KnownSlotInventory>(inventory)
+                        .unwrap_or_else(|error| panic!("vector {id} inventory: {error}")),
+                )
+            } else {
+                None
+            };
             let mut state = valid_mind_state();
             state
                 .as_object_mut()
@@ -620,7 +644,7 @@ mod tests {
                 .as_bool()
                 .unwrap_or_else(|| panic!("vector {id} expect.accept"));
             assert_eq!(
-                validate_mind_state(&state, use_inventory.then_some(&inventory)).is_ok(),
+                validate_mind_state(&state, known_slots.as_ref()).is_ok(),
                 expected_accept,
                 "vector {id}"
             );
@@ -668,6 +692,43 @@ mod tests {
         let details = reject.details.expect("delta details");
         assert_eq!(details.get("field"), Some(&json!("deltas")));
         assert_eq!(details.get("index"), Some(&json!(0)));
+    }
+
+    #[test]
+    fn validate_mind_state_cognition_delta_ignores_extra_inventory_key() {
+        // The fixture overlay retains `mental.records`; a cognition path must
+        // stay keyless even though that key is a known mental slot name.
+        let inventory: KnownSlotInventory = serde_json::from_value(json!({
+            "mental": {
+                "identity": [],
+                "beliefs": [],
+                "attention": [],
+                "goals": [],
+                "intentions": [],
+                "emotions": [],
+                "dispositions": [],
+                "norms": [],
+                "constraints": [],
+                "records": ["rec_1"]
+            },
+            "dyadic": [],
+            "shared": []
+        }))
+        .expect("inventory with an extra mental key");
+        assert_eq!(
+            inventory.mental.slots("records"),
+            Some(&["rec_1".to_string()][..])
+        );
+
+        let mut state = valid_mind_state();
+        state.as_object_mut().unwrap().insert(
+            "deltas".into(),
+            json!([{
+                "path": "/modules/cognition/records/rec_1",
+                "next": { "record_id": "rec_1" }
+            }]),
+        );
+        assert!(validate_mind_state(&state, Some(&inventory)).is_ok());
     }
 
     #[test]

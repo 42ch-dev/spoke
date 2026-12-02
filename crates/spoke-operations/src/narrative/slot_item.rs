@@ -7,7 +7,7 @@
 
 use crate::result::{spoke_ok_unit, spoke_reject, SpokeRejectCode, SpokeResult};
 use serde_json::{json, Map, Value};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 /// Narrative Pack identity. This plan only defines the type; the shipped
 /// constant arrives with the Pack-validation plan.
@@ -29,6 +29,10 @@ pub enum NarrativeModule {
 }
 
 /// Caller-supplied known slots: one sorted slot-name array per mental field.
+///
+/// Callers may hand the shipped inventory over verbatim, so unknown mental
+/// keys are retained rather than dropped; the delta rule never consults them
+/// for non-mental paths.
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 pub struct KnownMentalSlots {
     pub identity: Vec<String>,
@@ -40,6 +44,8 @@ pub struct KnownMentalSlots {
     pub dispositions: Vec<String>,
     pub norms: Vec<String>,
     pub constraints: Vec<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Vec<String>>,
 }
 
 impl KnownMentalSlots {
@@ -54,7 +60,7 @@ impl KnownMentalSlots {
             "dispositions" => &self.dispositions,
             "norms" => &self.norms,
             "constraints" => &self.constraints,
-            _ => return None,
+            _ => self.extra.get(field)?,
         })
     }
 }
@@ -228,11 +234,15 @@ fn check_provenance(value: &Value) -> Option<String> {
         return Some("provenance.references".to_string());
     }
     for (index, reference) in references.iter().enumerate() {
-        let path = format!("provenance.references[{index}]");
         match check_reference(reference) {
             None => {}
-            Some(Problem::Root) => return Some(path),
-            Some(Problem::Member(member)) => return Some(join_member(&path, Some(&member))),
+            Some(Problem::Root) => return Some(format!("provenance.references[{index}]")),
+            Some(Problem::Member(member)) => {
+                return Some(join_member(
+                    &format!("provenance.references[{index}]"),
+                    Some(&member),
+                ));
+            }
         }
     }
     if let Some(acquisition) = provenance.get("acquisition") {
@@ -249,7 +259,7 @@ fn check_provenance(value: &Value) -> Option<String> {
 /// Frozen rule order (compass D31): object, item_key, known-member shapes in
 /// member-name UTF-16 order, first unknown direct member in UTF-16 order,
 /// provenance-or-origin.
-fn check_slot_item(value: &Value) -> Result<String, ItemProblem> {
+fn check_slot_item(value: &Value) -> Result<&str, ItemProblem> {
     let Some(item) = value.as_object() else {
         return Err(ItemProblem::invalid(None));
     };
@@ -286,7 +296,7 @@ fn check_slot_item(value: &Value) -> Result<String, ItemProblem> {
     if !item.contains_key("provenance") && !item.contains_key("origin") {
         return Err(ItemProblem::new("missing_provenance_or_origin", None));
     }
-    Ok(item_key.to_string())
+    Ok(item_key)
 }
 
 fn reject_item(problem: &ItemProblem, prefix: &str) -> SpokeResult<()> {
@@ -322,13 +332,13 @@ pub fn validate_slot_items(value: &Value, _scope: &SlotItemScope) -> SpokeResult
     let Some(items) = value.as_array() else {
         return reject_item(&ItemProblem::invalid(None), "");
     };
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut seen: HashSet<&str> = HashSet::new();
     for (index, item) in items.iter().enumerate() {
         let item_key = match check_slot_item(item) {
             Ok(item_key) => item_key,
             Err(problem) => return reject_item(&problem, &format!("[{index}]")),
         };
-        if seen.contains(&item_key) {
+        if !seen.insert(item_key) {
             let mut details = Map::new();
             details.insert("reason".into(), json!("duplicate_item_key"));
             details.insert("field".into(), json!(format!("[{index}]")));
@@ -339,7 +349,6 @@ pub fn validate_slot_items(value: &Value, _scope: &SlotItemScope) -> SpokeResult
                 Some(details),
             );
         }
-        seen.insert(item_key);
     }
     spoke_ok_unit()
 }

@@ -59,10 +59,10 @@ function categoricalMatches<V>(
 }
 
 /**
- * Parses the optional cutoff bound once per selection; `undefined` means the
- * filter carries no cutoff (or its validated `max` is unusable).
+ * Parses the optional cutoff bound of one filter; `undefined` means the filter
+ * carries no cutoff (or its `max` is unusable).
  */
-export function cognitionFilterBound(
+function parsedCognitionFilterBound(
   filter: CognitionFilter,
 ): StrictInstant | undefined {
   return filter.effective_at === undefined
@@ -71,18 +71,34 @@ export function cognitionFilterBound(
 }
 
 /**
+ * Prepared single-filter predicate: the cutoff bound is parsed once and stays
+ * tied to its source filter. Package-internal — not re-exported from the
+ * package index; public callers use {@link cognitionRecordMatchesFilter}.
+ */
+export function cognitionFilterPredicate(
+  filter: CognitionFilter,
+): (record: LineageCognitionRecord) => boolean {
+  const bound = parsedCognitionFilterBound(filter);
+  return (record) => recordMatchesFilter(record, filter, bound);
+}
+
+/**
  * One-record conjunction over the closed CognitionFilter grammar. Every
  * supplied predicate must hold on the same record; predicates never join
  * across records or targets. Reference predicates compare the complete
  * `(kind, namespace, id)` tuple — never bare ids or equal text.
- *
- * Callers that apply one filter to many records SHOULD pass the pre-parsed
- * {@link cognitionFilterBound} so `effective_at.max` is parsed once.
  */
 export function cognitionRecordMatchesFilter(
   record: LineageCognitionRecord,
   filter: CognitionFilter,
-  bound: StrictInstant | undefined = cognitionFilterBound(filter),
+): boolean {
+  return recordMatchesFilter(record, filter, parsedCognitionFilterBound(filter));
+}
+
+function recordMatchesFilter(
+  record: LineageCognitionRecord,
+  filter: CognitionFilter,
+  bound: StrictInstant | undefined,
 ): boolean {
   if (filter.holder !== undefined && !sameReference(record.holder, filter.holder)) {
     return false;
@@ -195,6 +211,29 @@ function unsupportedRequirement(rejection: SpokeReject): SpokeReject {
   });
 }
 
+type CheckedCognitionFilter =
+  | { ok: true; matches: (record: LineageCognitionRecord) => boolean }
+  | { ok: false; rejection: SpokeReject };
+
+/** Validation plus the parsed cutoff state, produced in one pass. */
+function checkCognitionFilter(
+  filter: CognitionFilter,
+): CheckedCognitionFilter {
+  const validation = validateCognitionFilter(filter);
+  return validation.ok
+    ? { ok: true, matches: cognitionFilterPredicate(filter) }
+    : { ok: false, rejection: unsupportedRequirement(validation) };
+}
+
+function checkCognitionSelection(
+  selection: CognitionSelection,
+): CheckedCognitionFilter {
+  const validation = validateCognitionSelection(selection);
+  return validation.ok
+    ? { ok: true, matches: cognitionFilterPredicate(selection.filter) }
+    : { ok: false, rejection: unsupportedRequirement(validation) };
+}
+
 /**
  * Filters an authorized source record set by the closed filter grammar.
  * Records are returned in input order. A filter that fails the wire-shape
@@ -205,16 +244,11 @@ export function selectCognitionRecords(
   records: readonly LineageCognitionRecord[],
   filter: CognitionFilter,
 ): SpokeResult<LineageCognitionRecord[]> {
-  const validation = validateCognitionFilter(filter);
-  if (!validation.ok) {
-    return unsupportedRequirement(validation);
+  const checked = checkCognitionFilter(filter);
+  if (!checked.ok) {
+    return checked.rejection;
   }
-  const bound = cognitionFilterBound(filter);
-  return spokeOk(
-    records.filter((record) =>
-      cognitionRecordMatchesFilter(record, filter, bound),
-    ),
-  );
+  return spokeOk(records.filter(checked.matches));
 }
 
 function groupKeyOf(record: LineageCognitionRecord): string {
@@ -266,16 +300,13 @@ export function projectCognitionRecords(
   selection: CognitionSelection,
   currentViewPolicy?: CurrentViewPolicy,
 ): SpokeResult<CognitionProjection> {
-  const validation = validateCognitionSelection(selection);
-  if (!validation.ok) {
-    return unsupportedRequirement(validation);
+  const checked = checkCognitionSelection(selection);
+  if (!checked.ok) {
+    return checked.rejection;
   }
   const filter = selection.filter;
-  const bound = cognitionFilterBound(filter);
   const matched = records.filter(
-    (record) =>
-      record.view === selection.view &&
-      cognitionRecordMatchesFilter(record, filter, bound),
+    (record) => record.view === selection.view && checked.matches(record),
   );
   const groups = new Map<string, LineageCognitionRecord[]>();
   for (const record of matched) {

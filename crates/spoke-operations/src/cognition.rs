@@ -2165,26 +2165,64 @@ fn unsupported_requirement_reject<T>(reject: SpokeReject) -> SpokeResult<T> {
     spoke_reject(reject.code, reject.message, Some(details))
 }
 
-fn filter_grammar(filter: &CognitionFilter) -> SpokeResult<()> {
-    match serde_json::to_value(filter) {
-        Ok(wire) => validate_cognition_filter(&wire),
-        Err(_) => spoke_reject(
-            SpokeRejectCode::InvalidInput,
-            "cognition filter failed wire-shape validation",
-            None,
-        ),
+/// Placeholder for the already strict-parsed typed cutoff when the rest of a
+/// typed carrier is re-checked by the raw four-digit wire grammar. A valid raw
+/// bound such as `9999-12-31T23:30:00-01:00` normalizes to a UTC year 10000
+/// spelling that the four-digit grammar must not re-judge.
+const RAW_GRAMMAR_TIMESTAMP_PLACEHOLDER: &str = "0001-01-01T00:00:00Z";
+
+fn mask_cutoff_at(holder: &mut Value) {
+    if let Some(effective_at) = holder
+        .get_mut("effective_at")
+        .and_then(Value::as_object_mut)
+    {
+        effective_at.insert(
+            "max".to_owned(),
+            Value::from(RAW_GRAMMAR_TIMESTAMP_PLACEHOLDER),
+        );
     }
 }
 
-fn selection_grammar(selection: &CognitionSelection) -> SpokeResult<()> {
-    match serde_json::to_value(selection) {
-        Ok(wire) => validate_cognition_selection(&wire),
-        Err(_) => spoke_reject(
-            SpokeRejectCode::InvalidInput,
-            "cognition selection failed wire-shape validation",
-            None,
-        ),
+/// Masks `effective_at.max` on a bare filter wire.
+pub(crate) fn mask_filter_cutoff_value(wire: &mut Value) {
+    mask_cutoff_at(wire);
+}
+
+/// Masks `filter.effective_at.max` on a selection wire.
+pub(crate) fn mask_selection_cutoff_value(wire: &mut Value) {
+    if let Some(filter) = wire.get_mut("filter") {
+        mask_cutoff_at(filter);
     }
+}
+
+fn filter_grammar(filter: &CognitionFilter) -> SpokeResult<()> {
+    let mut wire = match serde_json::to_value(filter) {
+        Ok(wire) => wire,
+        Err(_) => {
+            return spoke_reject(
+                SpokeRejectCode::InvalidInput,
+                "cognition filter failed wire-shape validation",
+                None,
+            )
+        }
+    };
+    mask_filter_cutoff_value(&mut wire);
+    validate_cognition_filter(&wire)
+}
+
+fn selection_grammar(selection: &CognitionSelection) -> SpokeResult<()> {
+    let mut wire = match serde_json::to_value(selection) {
+        Ok(wire) => wire,
+        Err(_) => {
+            return spoke_reject(
+                SpokeRejectCode::InvalidInput,
+                "cognition selection failed wire-shape validation",
+                None,
+            )
+        }
+    };
+    mask_selection_cutoff_value(&mut wire);
+    validate_cognition_selection(&wire)
 }
 
 /// Filters an authorized source record set by the closed filter grammar.
@@ -2794,6 +2832,33 @@ mod select_tests {
             .collect()
     }
 
+    // A typed decode failure means the generated carrier cannot represent the
+    // raw value; the raw pre-dispatch grammar is then the gate that must
+    // reject it. Assert that gate's code and carrier-relative field too.
+    fn assert_raw_grammar_matches(id: &str, validation: SpokeResult<()>, expected: &Value) {
+        let SpokeResult::Reject(reject) = validation else {
+            panic!("vector {id} typed decode failed but the raw grammar accepted the value");
+        };
+        if let Some(code) = expected.get("error").and_then(Value::as_str) {
+            assert_eq!(
+                reject.code.as_str(),
+                code,
+                "vector {id} raw reject code mismatch"
+            );
+        }
+        if let Some(field) = expected.get("field").and_then(Value::as_str) {
+            assert_eq!(
+                reject
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.get("field"))
+                    .and_then(Value::as_str),
+                Some(field),
+                "vector {id} raw reject field mismatch"
+            );
+        }
+    }
+
     fn run_select_vector(vector: &Value) {
         let id = vector.get("id").and_then(Value::as_str).expect("vector id");
         let records = vector_records(vector);
@@ -2801,15 +2866,11 @@ mod select_tests {
         let Some(filter_value) = vector.get("filter").cloned() else {
             panic!("vector {id} must carry a filter");
         };
-        let Ok(filter) = serde_json::from_value::<CognitionFilter>(filter_value) else {
+        let Ok(filter) = serde_json::from_value::<CognitionFilter>(filter_value.clone()) else {
             // A filter outside the closed grammar cannot be constructed;
             // both languages reject the whole request as an unsupported
             // cognition requirement.
-            assert_eq!(
-                expected.get("error").and_then(Value::as_str),
-                Some("INVALID_INPUT"),
-                "vector {id} filter must fail deserialization only for error vectors"
-            );
+            assert_raw_grammar_matches(id, validate_cognition_filter(&filter_value), expected);
             return;
         };
         let result = select_cognition_records(&records, &filter);
@@ -2902,12 +2963,11 @@ mod select_tests {
             .get("policy_selected_record_id")
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let Ok(selection) = serde_json::from_value::<CognitionSelection>(selection_value) else {
-            assert_eq!(
-                expected.get("error").and_then(Value::as_str),
-                Some("INVALID_INPUT"),
-                "vector {id} selection must fail deserialization only for error vectors"
-            );
+        let Ok(selection) = serde_json::from_value::<CognitionSelection>(selection_value.clone())
+        else {
+            // A selection outside the closed grammar cannot be constructed;
+            // the raw pre-dispatch grammar is the rejecting gate.
+            assert_raw_grammar_matches(id, validate_cognition_selection(&selection_value), expected);
             return;
         };
         let policy = match vector.get("policy_selects").and_then(Value::as_str) {

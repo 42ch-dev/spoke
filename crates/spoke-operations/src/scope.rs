@@ -7,7 +7,9 @@ use crate::knowledge_entry::knowledge_entry_visible_to_viewpoint;
 use crate::result::{spoke_ok, spoke_ok_unit, SpokeReject, SpokeRejectCode, SpokeResult};
 use serde_json::{Map, Value};
 use spoke_schemas::data::cognition::{
-    CognitionFilter as CognitionFilterWire, CognitionModule, CognitiveView, LineageCognitionRecord,
+    CognitionFilter as CognitionFilterWire,
+    CognitionFilterEffectiveAt as CognitionFilterEffectiveAtWire, CognitionModule, CognitiveView,
+    LineageCognitionRecord, Shared0,
 };
 use spoke_schemas::knowledge_entry::{KnowledgeEntry, KnowledgeEntryModulesValue};
 use spoke_schemas::{Scope, TimelineEvent};
@@ -232,11 +234,14 @@ pub fn assert_supported_cognition_selection(
     };
 
     // Generated Rust re-declares the cognition family per wire module; the
-    // established canonical-import rule converts at this boundary.
-    let wire = match serde_json::to_value(selection) {
+    // established canonical-import rule converts at this boundary. The typed
+    // cutoff is masked: it already passed the strict gate at decode, and its
+    // normalized UTC spelling may carry a five-digit year.
+    let mut wire = match serde_json::to_value(selection) {
         Ok(wire) => wire,
         Err(_) => return SpokeResult::Reject(unsupported_cognition_requirement(field_path)),
     };
+    crate::cognition::mask_selection_cutoff_value(&mut wire);
     if let SpokeResult::Reject(reject) = validate_cognition_selection(&wire) {
         let relative = reject
             .details
@@ -285,12 +290,28 @@ pub(crate) fn filter_knowledge_entries_by_scope_cognition<'a>(
     };
 
     // Generated Rust re-declares the cognition family per wire module; the
-    // established canonical-import rule converts at this boundary.
-    let filter: CognitionFilterWire =
-        match serde_json::to_value(filter).ok().and_then(|wire| serde_json::from_value(wire).ok()) {
-            Some(filter) => filter,
-            None => return SpokeResult::Reject(unsupported_cognition_requirement(field_path)),
-        };
+    // established canonical-import rule converts at this boundary. Mask the
+    // typed cutoff for the round-trip, then restore the already-parsed instant
+    // directly so a valid four-digit raw bound with a UTC year 10000 spelling
+    // is not re-judged by the four-digit wire grammar.
+    let cutoff = filter
+        .effective_at
+        .as_ref()
+        .map(|effective_at| effective_at.max.0.clone());
+    let mut wire_filter = match serde_json::to_value(filter) {
+        Ok(wire) => wire,
+        Err(_) => return SpokeResult::Reject(unsupported_cognition_requirement(field_path)),
+    };
+    crate::cognition::mask_filter_cutoff_value(&mut wire_filter);
+    let mut filter: CognitionFilterWire = match serde_json::from_value(wire_filter) {
+        Ok(filter) => filter,
+        Err(_) => return SpokeResult::Reject(unsupported_cognition_requirement(field_path)),
+    };
+    if let Some(cutoff) = cutoff {
+        filter.effective_at = Some(CognitionFilterEffectiveAtWire {
+            max: Shared0(cutoff),
+        });
+    }
 
     let mut kept = Vec::new();
     for entry in authorized_entries {
@@ -1240,6 +1261,36 @@ mod tests {
         assert_eq!(authorized_scope_entries(&entries, &absent_true).len(), 1);
     }
 
+
+    /// A valid four-digit raw bound can normalize to a UTC year 10000 spelling.
+    /// The typed Scope path must use the decoded instant directly instead of
+    /// re-judging its serialized form through the four-digit wire grammar.
+    #[test]
+    fn served_scope_filter_serves_four_digit_cutoff_crossing_utc_year_10000() {
+        let mut wire = serde_json::to_value(cognition_entry(false)).expect("entry serializes");
+        wire["modules"]["cognition"]["records"][0]["effective_at"] =
+            json!("9999-12-31T23:30:00-01:00");
+        let entry: KnowledgeEntry =
+            serde_json::from_value(wire).expect("boundary entry decodes");
+
+        let mut scope = base_scope();
+        scope.cognition = Some(
+            serde_json::from_value(json!({
+                "view": "current",
+                "filter": {
+                    "assessment_context": { "context_id": "ctx_main" },
+                    "effective_at": { "max": "9999-12-31T23:30:00-01:00" }
+                },
+                "selection_policy": { "policy_id": "pol_scope", "policy_version": "v1" }
+            }))
+            .expect("boundary selection decodes"),
+        );
+
+        let entries = [entry];
+        let kept = authorized_scope_entries(&entries, &scope);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].entry_id.as_str(), "kb_mira");
+    }
 
     fn cognition_entry(wire_owner: bool) -> KnowledgeEntry {
         let mut wire = json!({

@@ -3393,6 +3393,60 @@
       "expected": { "matched_record_ids": ["rec_before_bound", "rec_at_bound"] }
     },
     {
+      "id": "cutoff-four-digit-raw-year-crossing-utc-10000",
+      "case": "select",
+      "records": [
+        {
+          "kind": "belief",
+          "record_id": "rec_at_boundary",
+          "holder": { "kind": "principal", "namespace": "system_a", "id": "alice" },
+          "target": {
+            "carrier": { "kind": "knowledge_entry", "namespace": "system_a", "id": "ke_1" },
+            "target_id": "t_proposition_1",
+            "kind": "proposition"
+          },
+          "assessor": { "kind": "principal", "namespace": "system_a", "id": "assessor_1" },
+          "assessor_role": "holder_self_report",
+          "basis": {
+            "kind": "evidence",
+            "evidence": [{ "kind": "knowledge_entry", "namespace": "system_a", "id": "ke_1" }]
+          },
+          "assessment_context": { "context_id": "ctx_main", "fork_id": "fork_alpha" },
+          "effective_at": "9999-12-31T23:30:00-01:00",
+          "assessed_at": "9999-12-31T23:35:00-01:00",
+          "view": "current",
+          "order": 1,
+          "q": { "value": 0.9, "assertion": "belief_attribution", "method": "direct_report", "calibration": "uncalibrated" },
+          "extensions": {}
+        },
+        {
+          "kind": "belief",
+          "record_id": "rec_later_boundary",
+          "holder": { "kind": "principal", "namespace": "system_a", "id": "alice" },
+          "target": {
+            "carrier": { "kind": "knowledge_entry", "namespace": "system_a", "id": "ke_1" },
+            "target_id": "t_proposition_1",
+            "kind": "proposition"
+          },
+          "assessor": { "kind": "principal", "namespace": "system_a", "id": "assessor_2" },
+          "assessor_role": "external_judgment",
+          "basis": { "kind": "prior", "description": "independent prior" },
+          "assessment_context": { "context_id": "ctx_main", "fork_id": "fork_alpha" },
+          "effective_at": "9999-12-31T23:45:00-01:00",
+          "assessed_at": "9999-12-31T23:50:00-01:00",
+          "view": "current",
+          "order": 1,
+          "q": { "value": 0.4, "assertion": "belief_attribution", "method": "independent_review", "calibration": "uncalibrated" },
+          "extensions": {}
+        }
+      ],
+      "filter": {
+        "assessment_context": { "context_id": "ctx_main" },
+        "effective_at": { "max": "9999-12-31T23:30:00-01:00" }
+      },
+      "expected": { "matched_record_ids": ["rec_at_boundary"] }
+    },
+    {
       "id": "cutoff-ands-with-existing-predicate",
       "case": "select",
       "records": [

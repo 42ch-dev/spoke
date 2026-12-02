@@ -35,7 +35,7 @@ fn diff_value_preserves_explicit_null_and_omission() {
         "operations": [
             { "op": "add", "path": "/a", "value": null },
             { "op": "remove", "path": "/b" },
-            { "op": "replace", "path": "/c", "value": 2 }
+            { "op": "replace", "path": "/c", "value": null }
         ]
     }));
 
@@ -44,7 +44,7 @@ fn diff_value_preserves_explicit_null_and_omission() {
     };
     assert_eq!(operations[0].value, Some(Value::Null));
     assert_eq!(operations[1].value, None);
-    assert_eq!(operations[2].value, Some(json!(2)));
+    assert_eq!(operations[2].value, Some(Value::Null));
 
     let encoded = serde_json::to_value(HistoryRevisionsDiffResponse::Variant0 {
         from_revision: 1,
@@ -53,8 +53,21 @@ fn diff_value_preserves_explicit_null_and_omission() {
         extensions: None,
     })
     .expect("diff response encodes");
-    assert_eq!(encoded["operations"][0]["value"], Value::Null);
-    assert!(encoded["operations"][1].get("value").is_none());
+    assert_eq!(
+        encoded["operations"][0].get("value"),
+        Some(&Value::Null),
+        "explicit null on add must be serialized"
+    );
+    assert_eq!(
+        encoded["operations"][1].get("value"),
+        None,
+        "remove must omit value"
+    );
+    assert_eq!(
+        encoded["operations"][2].get("value"),
+        Some(&Value::Null),
+        "explicit null on replace must be serialized"
+    );
 }
 
 #[test]

@@ -895,6 +895,273 @@ describe("signed member domain (Rust core/jcs.rs parity)", () => {
     ).resolves.toBeUndefined();
   });
 
+  it("signs history list/diff responses at their frozen revision paths", async () => {
+    for (const [op, payload] of [
+      [
+        "history.revisions.list",
+        {
+          revisions: [{ revision: ENDPOINT }, { revision: ENDPOINT }],
+          floor_revision: ENDPOINT,
+        },
+      ],
+      [
+        "history.revisions.diff",
+        {
+          from_revision: ENDPOINT,
+          to_revision: ENDPOINT,
+          operations: [{ op: "replace", path: "/a", value: 1 }],
+        },
+      ],
+    ] as const) {
+      const response = await authenticateInvokeResponse(
+        EMITTER_SEED,
+        {
+          session_id: SESSION_ID,
+          sequence: 0,
+          request_id: "req-0001",
+          payload,
+        },
+        {},
+        op,
+      );
+      await expect(
+        verifyInvokeResponseAuth(EMITTER_PUBKEY, response, SESSION_ID, op),
+      ).resolves.toBeUndefined();
+    }
+  });
+
+  it("refuses list/diff numbers past the revision domain on their frozen paths", async () => {
+    await expect(
+      authenticateInvokeResponse(
+        EMITTER_SEED,
+        {
+          session_id: SESSION_ID,
+          sequence: 0,
+          request_id: "req-0001",
+          payload: {
+            revisions: [{ revision: ENDPOINT + 2 }],
+            floor_revision: 1,
+          },
+        },
+        {},
+        "history.revisions.list",
+      ),
+    ).rejects.toMatchObject({ kind: "envelope_auth_invalid" });
+    await expect(
+      authenticateInvokeRequest(
+        EMITTER_SEED,
+        requestInput({
+          op: "history.revisions.diff",
+          payload: { from_revision: ENDPOINT, to_revision: ENDPOINT + 2 },
+        }),
+      ),
+    ).rejects.toMatchObject({ kind: "envelope_auth_invalid" });
+  });
+
+  it("signs a HISTORY_TRUNCATED floor_revision at the endpoint", async () => {
+    const refusal = {
+      code: "HISTORY_TRUNCATED",
+      message: "revision below the retained floor",
+      details: { floor_revision: ENDPOINT },
+      extensions: {},
+    };
+    const transport = await authenticateInvokeResponse(
+      EMITTER_SEED,
+      {
+        session_id: SESSION_ID,
+        sequence: 0,
+        request_id: "req-0001",
+        error: refusal,
+      },
+      {},
+      "history.revisions.list",
+    );
+    await expect(
+      verifyInvokeResponseAuth(
+        EMITTER_PUBKEY,
+        transport,
+        SESSION_ID,
+        "history.revisions.list",
+      ),
+    ).resolves.toBeUndefined();
+    const served = await authenticateInvokeResponse(
+      EMITTER_SEED,
+      {
+        session_id: SESSION_ID,
+        sequence: 0,
+        request_id: "req-0001",
+        payload: { error: refusal },
+      },
+      {},
+      "history.revisions.diff",
+    );
+    await expect(
+      verifyInvokeResponseAuth(
+        EMITTER_PUBKEY,
+        served,
+        SESSION_ID,
+        "history.revisions.diff",
+      ),
+    ).resolves.toBeUndefined();
+    // The endpoint floor is revision-typed only on that refusal and only for
+    // a history read; other codes and ops keep the generic bound.
+    await expect(
+      authenticateInvokeResponse(
+        EMITTER_SEED,
+        {
+          session_id: SESSION_ID,
+          sequence: 0,
+          request_id: "req-0001",
+          error: {
+            code: "INVALID_INPUT",
+            message: "bad input",
+            details: { floor_revision: ENDPOINT },
+            extensions: {},
+          },
+        },
+        {},
+        "history.revisions.list",
+      ),
+    ).rejects.toMatchObject({ kind: "envelope_auth_invalid" });
+    await expect(
+      authenticateInvokeResponse(
+        EMITTER_SEED,
+        {
+          session_id: SESSION_ID,
+          sequence: 0,
+          request_id: "req-0001",
+          error: refusal,
+        },
+        {},
+        "check",
+      ),
+    ).rejects.toMatchObject({ kind: "envelope_auth_invalid" });
+  });
+
+  it("signs a deeply nested history patch value without exhausting the walk", async () => {
+    let value: unknown = 0;
+    for (let level = 0; level < 20_000; level += 1) {
+      value = [value];
+    }
+    const payload = {
+      from_revision: 1,
+      to_revision: 2,
+      operations: [{ op: "add", path: "/deep", value }],
+    };
+    const response = await authenticateInvokeResponse(
+      EMITTER_SEED,
+      {
+        session_id: SESSION_ID,
+        sequence: 0,
+        request_id: "req-0001",
+        payload,
+      },
+      {},
+      "history.revisions.diff",
+    );
+    await expect(
+      verifyInvokeResponseAuth(
+        EMITTER_PUBKEY,
+        response,
+        SESSION_ID,
+        "history.revisions.diff",
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it("refuses a cyclic signed payload and allows shared acyclic references", async () => {
+    const cyclic: Record<string, unknown> = {
+      from_revision: 1,
+      to_revision: 2,
+    };
+    cyclic.operations = [{ op: "add", path: "/a", value: cyclic }];
+    await expect(
+      authenticateInvokeResponse(
+        EMITTER_SEED,
+        {
+          session_id: SESSION_ID,
+          sequence: 0,
+          request_id: "req-0001",
+          payload: cyclic,
+        },
+        {},
+        "history.revisions.diff",
+      ),
+    ).rejects.toMatchObject({ kind: "envelope_auth_invalid" });
+
+    const shared = [1, 2];
+    const response = await authenticateInvokeResponse(
+      EMITTER_SEED,
+      {
+        session_id: SESSION_ID,
+        sequence: 0,
+        request_id: "req-0001",
+        payload: {
+          from_revision: 1,
+          to_revision: 2,
+          operations: [
+            { op: "add", path: "/a", value: shared },
+            { op: "add", path: "/b", value: shared },
+          ],
+        },
+      },
+      {},
+      "history.revisions.diff",
+    );
+    await expect(
+      verifyInvokeResponseAuth(
+        EMITTER_PUBKEY,
+        response,
+        SESSION_ID,
+        "history.revisions.diff",
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it("signs the `/revision` endpoint update only for the endpoint target", async () => {
+    const endpoint = 2 ** 53;
+    const payload = {
+      from_revision: endpoint - 1,
+      to_revision: endpoint,
+      operations: [{ op: "replace", path: "/revision", value: endpoint }],
+    };
+    const response = await authenticateInvokeResponse(
+      EMITTER_SEED,
+      {
+        session_id: SESSION_ID,
+        sequence: 0,
+        request_id: "req-0001",
+        payload,
+      },
+      {},
+      "history.revisions.diff",
+    );
+    await expect(
+      verifyInvokeResponseAuth(
+        EMITTER_PUBKEY,
+        response,
+        SESSION_ID,
+        "history.revisions.diff",
+      ),
+    ).resolves.toBeUndefined();
+    await expect(
+      authenticateInvokeResponse(
+        EMITTER_SEED,
+        {
+          session_id: SESSION_ID,
+          sequence: 0,
+          request_id: "req-0001",
+          payload: {
+            ...payload,
+            operations: [{ op: "replace", path: "/other", value: endpoint }],
+          },
+        },
+        {},
+        "history.revisions.diff",
+      ),
+    ).rejects.toMatchObject({ kind: "envelope_auth_invalid" });
+  });
+
   it("signs an unknown op whose name collides with `Object.prototype` (D-02)", async () => {
     const request = requestInput({
       op: "constructor",

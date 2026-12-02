@@ -61,7 +61,8 @@ use spoke_operations::{
     assert_revision_match, orchestrate_check, orchestrate_extract, orchestrate_upsert,
     parse_tool_capability_id, spoke_ok, spoke_reject, BaselinePorts, CheckRunInput, ComputablePort,
     ExtractRunInput, ExtractionPort, ExtractionResult, FindingPort, ForkTimelineQueryPort,
-    HistoryPort, HistoryPruneResult, HostManifestPort, KnowledgeEntryPort, KnowledgeQueryPort,
+    HistoryPort, HistoryPruneResult, HistoryRevisionDiff, HistoryRevisionList, HostManifestPort,
+    KnowledgeEntryPort, KnowledgeQueryPort,
     RelationPort, RuleQueryPort, ScopeQueryPort, ScopedKnowledgePort, SpokeReject, SpokeRejectCode,
     SpokeResult,
 };
@@ -8579,6 +8580,30 @@ impl HistoryPort for UnreachedHistoryPort {
         _entity_id: &str,
         _keep: u64,
     ) -> SpokeResult<HistoryPruneResult> {
+        spoke_reject(SpokeRejectCode::InternalError, "never admitted", None)
+    }
+
+    async fn list_history_revisions(
+        &self,
+        _principal: &Principal,
+        _scope: &Scope,
+        _entity_kind: &str,
+        _entity_id: &str,
+        _limit: u64,
+        _cursor: Option<&str>,
+    ) -> SpokeResult<HistoryRevisionList> {
+        spoke_reject(SpokeRejectCode::InternalError, "never admitted", None)
+    }
+
+    async fn diff_history_revisions(
+        &self,
+        _principal: &Principal,
+        _scope: &Scope,
+        _entity_kind: &str,
+        _entity_id: &str,
+        _from_revision: u64,
+        _to_revision: u64,
+    ) -> SpokeResult<HistoryRevisionDiff> {
         spoke_reject(SpokeRejectCode::InternalError, "never admitted", None)
     }
 }

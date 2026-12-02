@@ -38,7 +38,8 @@ use crate::remote::remote_adapter::{
     RemoteErrorKind as ResponderErrorKind, RemoteIdentity, ToolHandler,
 };
 use crate::remote::serve_ports::{
-    exact_revision_u64, schema_versions_in_domain, RemoteServePorts, HISTORY_OP_GET,
+    exact_revision_u64, schema_versions_in_domain, RemoteServePorts, HISTORY_OP_DIFF,
+    HISTORY_OP_GET, HISTORY_OP_LIST,
 };
 use crate::remote::transport::Transport;
 use crate::remote::{
@@ -929,6 +930,45 @@ fn history_panic_uncertain_reject() -> SpokeReject {
     }
 }
 
+/// The shallow transport refusal substituted for an over-depth raw history
+/// result (success value or reject details).
+fn history_depth_transport_reject() -> SpokeReject {
+    let mut details = Map::new();
+    details.insert("kind".into(), Value::String("transport".into()));
+    SpokeReject {
+        code: SpokeRejectCode::InternalError,
+        message: "history response exceeds the transport depth cap".to_string(),
+        details: Some(details),
+    }
+}
+
+/// Bound one settled raw history result before it crosses the oneshot
+/// channel: an over-cap success or reject `details` map is disposed of
+/// iteratively inside the provider task, so a dropped receiver (serve timeout
+/// or shutdown) can never own a deep tree, and the responder receives a
+/// shallow transport rejection. In-bound rejections pass through unchanged.
+fn bound_history_result_depth(result: SpokeResult<Value>) -> SpokeResult<Value> {
+    match result {
+        SpokeResult::Ok(value)
+            if !crate::remote::serve_ports::history_success_within_depth_cap(&value) =>
+        {
+            crate::remote::serve_ports::drop_json_iteratively(value);
+            SpokeResult::Reject(history_depth_transport_reject())
+        }
+        SpokeResult::Reject(mut reject)
+            if reject.details.as_ref().is_some_and(|details| {
+                !crate::remote::serve_ports::reject_details_within_depth_cap(details)
+            }) =>
+        {
+            if let Some(details) = reject.details.take() {
+                crate::remote::serve_ports::drop_json_iteratively(Value::Object(details));
+            }
+            SpokeResult::Reject(history_depth_transport_reject())
+        }
+        other => other,
+    }
+}
+
 /// §14.2/§14.3, adoption face: the serve budget expired AFTER the
 /// adoption service was invoked, so the transport has no evidence that
 /// nothing committed — an adoption may have written its destination copy.
@@ -1398,7 +1438,7 @@ impl ConnectResponder {
                     return;
                 }
             };
-            let doc: Value = match serde_json::from_slice(&bytes) {
+            let doc: Value = match crate::remote::parse_json_frame(&bytes) {
                 Ok(doc) => doc,
                 Err(error) => {
                     // Unparseable inbound: closes the connection per the
@@ -2139,9 +2179,9 @@ impl ConnectResponder {
     ///
     /// The serve bound matches the `memory.*` ops: a zero budget answers
     /// the plain timeout without invoking the service at all. Past
-    /// invocation the ops split by effect (`HISTORY_OP_GET` is read-only,
-    /// `history.revisions.prune` mutates): an expired budget or a dropped
-    /// result channel on a read answers the plain serve timeout /
+    /// invocation the ops split by effect (get, list and diff are
+    /// read-only, `history.revisions.prune` mutates): an expired budget or
+    /// a dropped result channel on a read answers the plain serve timeout /
     /// internal error, while on a prune it stays
     /// `OUTCOME_UNCERTAIN`/`uncertain` (§14.2/§14.3) — the admitted
     /// mutation may have committed, recoverable through the service's
@@ -2213,7 +2253,7 @@ impl ConnectResponder {
         // budget, it never cancels the provider task, and the dedup store
         // still records the settled outcome for a same-key replay to recover.
         let zero_budget = self.invoke_timeout.is_zero();
-        let is_read = op == HISTORY_OP_GET;
+        let is_read = matches!(op, HISTORY_OP_GET | HISTORY_OP_LIST | HISTORY_OP_DIFF);
         let bounded = if zero_budget {
             None
         } else {
@@ -2222,7 +2262,8 @@ impl ConnectResponder {
             let op = op.to_string();
             let (tx, rx) = tokio::sync::oneshot::channel();
             tokio::spawn(async move {
-                let _ = tx.send(service.invoke(&peer_id, &op, payload).await);
+                let result = service.invoke(&peer_id, &op, payload).await;
+                let _ = tx.send(bound_history_result_depth(result));
             });
             match tokio::time::timeout(self.invoke_timeout, rx).await {
                 Ok(Ok(result)) => Some(result),
@@ -2265,8 +2306,45 @@ impl ConnectResponder {
             return Ok(());
         };
         match result {
-            SpokeResult::Ok(value) => self.send_ok_response(doc, value).await?,
-            SpokeResult::Reject(reject) => {
+            SpokeResult::Ok(value) => {
+                // The raw `RemoteHistoryService` face bypasses the typed
+                // service gate: enforce the whole-value depth cap (and the
+                // narrower diff patch cap) before the recursive signer/framer
+                // sees the value, and dispose of an over-deep tree
+                // iteratively.
+                if !crate::remote::serve_ports::history_success_within_depth_cap(&value)
+                    || (op == HISTORY_OP_DIFF
+                        && !crate::remote::serve_ports::history_diff_output_within_depth_cap(
+                            &value,
+                        ))
+                {
+                    crate::remote::serve_ports::drop_json_iteratively(value);
+                    let mut details = Map::new();
+                    details.insert("kind".into(), Value::from("transport"));
+                    self.send_reverse_error_envelope(
+                        doc,
+                        SpokeRejectCode::InternalError.as_str(),
+                        "history response exceeds the transport depth cap",
+                        Some(&details),
+                    )
+                    .await?;
+                } else {
+                    self.send_ok_response(doc, value).await?;
+                }
+            }
+            SpokeResult::Reject(mut reject) => {
+                // Defense in depth for a raw face (or a zero-budget path with
+                // no detached task): the same whole-map bound before recursive
+                // error construction, disposing of over-depth details
+                // iteratively.
+                if reject.details.as_ref().is_some_and(|details| {
+                    !crate::remote::serve_ports::reject_details_within_depth_cap(details)
+                }) {
+                    if let Some(details) = reject.details.take() {
+                        crate::remote::serve_ports::drop_json_iteratively(Value::Object(details));
+                    }
+                    reject = history_depth_transport_reject();
+                }
                 self.send_reverse_error_envelope(
                     doc,
                     reject.code.as_str(),

@@ -71,6 +71,8 @@ import {
   isConnectInvokeResponse,
 } from "./guards.js";
 import {
+  isHistoryDiffOutputWithinDepthCap,
+  isHistorySuccessWithinDepthCap,
   isValidKnowledgeEntryDeep,
   isValidSuccessPayload,
   isRevisionInteger,
@@ -1632,7 +1634,10 @@ export class ConnectResponder {
       return;
     }
     const peerId = this.remotePeerId;
-    const isRead = doc.op === "history.revisions.get";
+    const isRead =
+      doc.op === "history.revisions.get" ||
+      doc.op === "history.revisions.list" ||
+      doc.op === "history.revisions.diff";
     const uncertainOnExpiry =
       isRead || this.#invokeTimeoutMs === 0
         ? undefined
@@ -1664,7 +1669,45 @@ export class ConnectResponder {
       return;
     }
     if (!result.ok) {
+      // Defense in depth: a raw face may return over-deep diagnostic
+      // `details`; bound them before recursive error construction.
+      if (
+        result.details !== undefined &&
+        !isHistorySuccessWithinDepthCap(result.details)
+      ) {
+        await this.#sendReverseErrorEnvelope(
+          doc,
+          toErrorEnvelope(
+            spokeReject(
+              SpokeRejectCode.INTERNAL_ERROR,
+              "history rejection details exceed the transport depth cap",
+              { kind: "transport" },
+            ),
+          ),
+        );
+        return;
+      }
       await this.#sendReverseErrorEnvelope(doc, toErrorEnvelope(result));
+      return;
+    }
+    // The raw `RemoteHistoryService` face bypasses the typed service gate:
+    // enforce the whole-value depth cap (and the narrower diff patch cap)
+    // before the recursive signer/framer sees the value.
+    if (
+      !isHistorySuccessWithinDepthCap(result.value) ||
+      (doc.op === "history.revisions.diff" &&
+        !isHistoryDiffOutputWithinDepthCap(result.value))
+    ) {
+      await this.#sendReverseErrorEnvelope(
+        doc,
+        toErrorEnvelope(
+          spokeReject(
+            SpokeRejectCode.INTERNAL_ERROR,
+            "history response exceeds the transport depth cap",
+            { kind: "transport" },
+          ),
+        ),
+      );
       return;
     }
     await this.#sendOkResponse(doc, result.value);

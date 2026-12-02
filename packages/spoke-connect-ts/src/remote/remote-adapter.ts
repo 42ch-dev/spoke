@@ -113,7 +113,9 @@ import type {
   TimelineEvent,
 } from "@42ch/spoke-schemas";
 import {
+  decodeHistoryCursor,
   fromErrorEnvelope,
+  HISTORY_LIST_DEFAULT_LIMIT,
   isStrictTimestamp,
   parseToolCapabilityId,
   SpokeRejectCode,
@@ -125,6 +127,8 @@ import {
   type BaselinePorts,
   type HistoryPort,
   type HistoryPruneResult,
+  type HistoryRevisionDiff,
+  type HistoryRevisionList,
   type MemoryPort,
   type SpokeReject,
   type SpokeResult,
@@ -174,6 +178,7 @@ import {
   isValidAdoptSuccessPayload,
   isValidRevisionSnapshot,
   isValidSuccessPayload,
+  type HistorySuccessContext,
 } from "./payload.js";
 import type { EnvelopeBytes, Transport } from "./transport.js";
 
@@ -352,6 +357,8 @@ export const MEMORY_OPS = {
 export const HISTORY_OPS = {
   getHistorySnapshot: "history.revisions.get",
   pruneHistory: "history.revisions.prune",
+  listHistoryRevisions: "history.revisions.list",
+  diffHistoryRevisions: "history.revisions.diff",
 } as const;
 
 /**
@@ -1036,6 +1043,68 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
     );
   }
 
+  async listHistoryRevisions(
+    _principal: Principal,
+    scope: Scope,
+    entityKind: string,
+    entityId: string,
+    limit?: number,
+    cursor?: string,
+  ): Promise<SpokeResult<HistoryRevisionList>> {
+    const resolvedLimit = limit ?? HISTORY_LIST_DEFAULT_LIMIT;
+    const request: Record<string, unknown> = {
+      entity_kind: entityKind,
+      entity_id: entityId,
+      scope,
+    };
+    if (limit !== undefined) {
+      request.limit = limit;
+    }
+    if (cursor !== undefined) {
+      request.cursor = cursor;
+    }
+    const binding = {
+      scope,
+      entityKind,
+      entityId,
+      limit: resolvedLimit,
+    };
+    const decoded =
+      cursor === undefined ? undefined : decodeHistoryCursor(cursor, binding);
+    return this.#invokeMapped<HistoryRevisionList>(
+      HISTORY_OPS.listHistoryRevisions,
+      request,
+      {
+        kind: "list",
+        binding,
+        limit: resolvedLimit,
+        after: decoded?.ok === true ? decoded.value : undefined,
+      },
+    );
+  }
+
+  async diffHistoryRevisions(
+    _principal: Principal,
+    scope: Scope,
+    entityKind: string,
+    entityId: string,
+    fromRevision: number,
+    toRevision: number,
+  ): Promise<SpokeResult<HistoryRevisionDiff>> {
+    const request: Record<string, unknown> = {
+      entity_kind: entityKind,
+      entity_id: entityId,
+      from_revision: fromRevision,
+      to_revision: toRevision,
+      scope,
+    };
+    return this.#invokeMapped<HistoryRevisionDiff>(
+      HISTORY_OPS.diffHistoryRevisions,
+      request,
+      { kind: "diff", fromRevision, toRevision },
+    );
+  }
+
   async adoptKnowledgeEntry(
     _principal: Principal,
     _scope: Scope,
@@ -1533,6 +1602,7 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
   async #invokeMapped<T>(
     op: string,
     payload: Record<string, unknown>,
+    historyContext?: HistorySuccessContext,
   ): Promise<SpokeResult<T>> {
     try {
       const response = await this.#invokeOp(op, payload);
@@ -1566,7 +1636,7 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
       // Success-payload shape gate (Rust parity, contract §8.2): a malformed
       // payload must reject with `INTERNAL_ERROR` `details.kind = "transport"`
       // instead of surfacing `spokeOk(garbage)`.
-      if (!isValidSuccessPayload(op, response.payload)) {
+      if (!isValidSuccessPayload(op, response.payload, historyContext)) {
         return internalError(
           "transport",
           `response payload decode failed: payload does not match the ${op} success shape`,

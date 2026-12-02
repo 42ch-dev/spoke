@@ -2273,24 +2273,64 @@ fn rewrite_cutoff_presence(rust: &str, defined: bool) -> Result<String, String> 
 }
 
 /// Add the presence-checking decoder to every lineage record member field.
-/// Only the wire structs and enum variants carry the option attribute; the
-/// generated builders hold `Result<Option<..>>` and are left alone.
+/// Finds each optional wire field by its type, not by its attribute, so a
+/// partially rewritten module fails generation: every occurrence must already
+/// carry the plain option attribute (or the presence one) and nothing else.
+/// The generated builders hold `Result<Option<..>>` and never match.
 fn rewrite_lineage_presence(rust: &str, schema: &Value) -> Result<String, String> {
-    let mut out = rust.to_owned();
+    let mut out = String::with_capacity(rust.len() + 512);
+    let mut rest = rust;
+    let mut counts = [0usize; COGNITION_LINEAGE_PRESENCE_MEMBERS.len()];
+    loop {
+        let next = COGNITION_LINEAGE_PRESENCE_MEMBERS
+            .iter()
+            .enumerate()
+            .filter_map(|(index, member)| {
+                let marker = format!("{member} : :: std :: option :: Option <");
+                rest.find(&marker).map(|at| (at, index, *member, marker))
+            })
+            .min_by_key(|(at, ..)| *at);
+        let Some((at, index, member, marker)) = next else {
+            break;
+        };
+        // Struct fields carry `pub `; untagged enum-variant fields do not.
+        let field_at = if rest[..at].ends_with("pub ") {
+            at - "pub ".len()
+        } else {
+            at
+        };
+        let head = &rest[..field_at];
+        let already_present = head.ends_with(PRESENT_OPTION_ATTR);
+        let attr = if already_present {
+            PRESENT_OPTION_ATTR
+        } else if head.ends_with(OPTION_ATTR) {
+            PRESENT_OPTION_ATTR
+        } else {
+            return Err(format!(
+                "lineage member {member} is an optional wire field without the generated option attribute"
+            ));
+        };
+        let keep_from = field_at
+            - if already_present {
+                PRESENT_OPTION_ATTR.len()
+            } else {
+                OPTION_ATTR.len()
+            };
+        out.push_str(&rest[..keep_from]);
+        out.push_str(attr);
+        out.push_str(&rest[field_at..at + marker.len()]);
+        rest = &rest[at + marker.len()..];
+        counts[index] += 1;
+    }
+    out.push_str(rest);
     let mut members = 0usize;
-    for member in COGNITION_LINEAGE_PRESENCE_MEMBERS {
-        let mut matched = 0usize;
-        for prefix in ["pub ", ""] {
-            let from = format!("{OPTION_ATTR}{prefix}{member} : ");
-            matched += out.matches(&from).count();
-            out = out.replace(&from, &format!("{PRESENT_OPTION_ATTR}{prefix}{member} : "));
-        }
-        if schema_defines_member(schema, member, None) && matched == 0 {
+    for (index, member) in COGNITION_LINEAGE_PRESENCE_MEMBERS.iter().enumerate() {
+        if schema_defines_member(schema, member, None) && counts[index] == 0 {
             return Err(format!(
                 "lineage member {member} is defined in the schema but no generated optional field matched"
             ));
         }
-        members += matched;
+        members += counts[index];
     }
     if members > 0 {
         eprintln!("cognition lineage presence: {members} member(s)");
@@ -3819,6 +3859,22 @@ mod tests {
             &schema,
         )
         .expect_err("must fail closed");
+        assert!(
+            error.contains("supersedes_record_id"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn lineage_presence_rejects_a_partially_rewritten_module() {
+        let schema = serde_json::json!({
+            "properties": { "supersedes_record_id": {} }
+        });
+        // The same member twice: one field keeps the generated attribute, the
+        // other carries a foreign one. Counting matches alone would rewrite the
+        // first and let the module pass with the second still collapsing null.
+        let mixed = "pub struct First { # [serde (skip_serializing_if = \"::std::option::Option::is_none\")] pub supersedes_record_id : :: std :: option :: Option < RecordId > , } pub struct Second { # [serde (skip_serializing_if = \"::std::anything_else\")] pub supersedes_record_id : :: std :: option :: Option < RecordId > , }";
+        let error = rewrite_cognition_timestamps(mixed, &schema).expect_err("must fail closed");
         assert!(
             error.contains("supersedes_record_id"),
             "unexpected error: {error}"

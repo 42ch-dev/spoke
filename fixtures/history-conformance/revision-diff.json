@@ -1,4 +1,5 @@
 {
+  "id": "revision-diff",
   "contract": "spoke-history ADR §Diff — pure generator vectors",
   "note": "`operations` is the exact RFC 8785 canonical JSON text of the expected operations[] output. Applying the operations in order to `from` yields `to`.",
   "vectors": [
@@ -215,6 +216,275 @@
         "a~/b": 2
       },
       "operations": "[{\"op\":\"replace\",\"path\":\"/a~0~1b\",\"value\":2}]"
+    },
+    {
+      "id": "extensions-change",
+      "what": "a change inside extensions grows its tags array",
+      "from": {
+        "body": {},
+        "extensions": {
+          "tags": [
+            "a"
+          ]
+        }
+      },
+      "to": {
+        "body": {},
+        "extensions": {
+          "tags": [
+            "a",
+            "b"
+          ]
+        }
+      },
+      "operations": "[{\"op\":\"add\",\"path\":\"/extensions/tags/1\",\"value\":\"b\"}]"
+    },
+    {
+      "id": "modules-change",
+      "what": "a change inside modules replaces a nested scalar",
+      "from": {
+        "modules": {
+          "cognition": {
+            "confidence": 1,
+            "notes": [
+              "x"
+            ]
+          }
+        }
+      },
+      "to": {
+        "modules": {
+          "cognition": {
+            "confidence": 2,
+            "notes": [
+              "x"
+            ]
+          }
+        }
+      },
+      "operations": "[{\"op\":\"replace\",\"path\":\"/modules/cognition/confidence\",\"value\":2}]"
+    }
+  ],
+  "cases": [
+    {
+      "id": "diff-below-floor-truncated",
+      "invariant": "§Proposal (retention floor)",
+      "surface": "wire",
+      "outcome": "identical",
+      "what": "after the {1,3,5} keep=2 prune a diff from revision 1 answers HISTORY_TRUNCATED with details.floor_revision 2",
+      "input": {
+        "entities": [
+          {
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_diff",
+            "checkpoints": [
+              1,
+              3,
+              5
+            ],
+            "stored_snapshot": {
+              "schema_version": 1,
+              "entity_kind": "knowledge_entry",
+              "entity_id": "ke_diff",
+              "revision": 1,
+              "snapshot": {
+                "schema_version": 1,
+                "entry_id": "ke_diff",
+                "entry_type": "note",
+                "canonical_name": "diff-fixture",
+                "status": "confirmed",
+                "revision": 1,
+                "body": {},
+                "extensions": {}
+              },
+              "extensions": {}
+            }
+          }
+        ]
+      },
+      "setup": [
+        {
+          "op": "history.revisions.prune",
+          "request": {
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_diff",
+            "keep": 2,
+            "idempotency_key": "prune-diff-floor"
+          }
+        }
+      ],
+      "op": "history.revisions.diff",
+      "request": {
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_diff",
+        "from_revision": 1,
+        "to_revision": 3
+      },
+      "expect": {
+        "error_code": "HISTORY_TRUNCATED",
+        "details": {
+          "floor_revision": 2
+        },
+        "provider_calls": 2
+      }
+    },
+    {
+      "id": "diff-retention-gap-not-retained",
+      "invariant": "§Proposal (retention floor)",
+      "surface": "wire",
+      "outcome": "identical",
+      "what": "a diff to revision 7 above the newest checkpoint answers HISTORY_NOT_RETAINED with a retention_reason",
+      "input": {
+        "entities": [
+          {
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_diff",
+            "checkpoints": [
+              1,
+              3,
+              5
+            ],
+            "stored_snapshot": {
+              "schema_version": 1,
+              "entity_kind": "knowledge_entry",
+              "entity_id": "ke_diff",
+              "revision": 1,
+              "snapshot": {
+                "schema_version": 1,
+                "entry_id": "ke_diff",
+                "entry_type": "note",
+                "canonical_name": "diff-fixture",
+                "status": "confirmed",
+                "revision": 1,
+                "body": {},
+                "extensions": {}
+              },
+              "extensions": {}
+            }
+          }
+        ]
+      },
+      "op": "history.revisions.diff",
+      "request": {
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_diff",
+        "from_revision": 4,
+        "to_revision": 7
+      },
+      "expect": {
+        "error_code": "HISTORY_NOT_RETAINED",
+        "details": {
+          "retention_reason": "retention gap above the newest checkpoint"
+        },
+        "provider_calls": 1
+      }
+    },
+    {
+      "id": "diff-unsupported-kind",
+      "invariant": "§Proposal (entity kinds)",
+      "surface": "wire",
+      "outcome": "identical",
+      "what": "a diff for an open kind the provider does not serve answers HISTORY_ENTITY_UNSUPPORTED with the exact value",
+      "input": {},
+      "op": "history.revisions.diff",
+      "request": {
+        "entity_kind": "acme.custom_entity",
+        "entity_id": "acme_1",
+        "from_revision": 1,
+        "to_revision": 3
+      },
+      "expect": {
+        "error_code": "HISTORY_ENTITY_UNSUPPORTED",
+        "details": {
+          "entity_kind": "acme.custom_entity"
+        },
+        "provider_calls": 1
+      }
+    },
+    {
+      "id": "diff-missing-not-found",
+      "invariant": "§Proposal (entity kinds)",
+      "surface": "wire",
+      "outcome": "identical",
+      "what": "a diff for a missing core-kind entity answers the generic NOT_FOUND",
+      "input": {},
+      "op": "history.revisions.diff",
+      "request": {
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_absent",
+        "from_revision": 1,
+        "to_revision": 3
+      },
+      "expect": {
+        "error_code": "NOT_FOUND",
+        "provider_calls": 1
+      }
+    },
+    {
+      "id": "diff-non-disclosable-not-found",
+      "invariant": "§Proposal (entity kinds)",
+      "surface": "wire",
+      "outcome": "identical",
+      "what": "a non-disclosable entity answers the same generic NOT_FOUND as a missing one",
+      "requires": [
+        "the scripted provider models non-disclosure as absence, so the observable is the generic NOT_FOUND"
+      ],
+      "input": {},
+      "op": "history.revisions.diff",
+      "request": {
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_hidden",
+        "from_revision": 1,
+        "to_revision": 3
+      },
+      "expect": {
+        "error_code": "NOT_FOUND",
+        "provider_calls": 1
+      }
+    },
+    {
+      "id": "diff-reversed-range-invalid-input",
+      "invariant": "§Proposal (operations)",
+      "surface": "wire",
+      "outcome": "identical",
+      "what": "from_revision above to_revision answers INVALID_INPUT before the port",
+      "input": {},
+      "op": "history.revisions.diff",
+      "request": {
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_diff",
+        "from_revision": 5,
+        "to_revision": 2
+      },
+      "expect": {
+        "error_code": "INVALID_INPUT",
+        "details": {
+          "op": "history.revisions.diff"
+        },
+        "provider_calls": 0
+      }
+    },
+    {
+      "id": "diff-different-scope-not-found",
+      "invariant": "§Proposal (scope)",
+      "surface": "service",
+      "outcome": "identical",
+      "what": "a diff naming a scope outside the admission answers NOT_FOUND without invoking the port",
+      "input": {},
+      "op": "history.revisions.diff",
+      "request": {
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_diff",
+        "from_revision": 1,
+        "to_revision": 3,
+        "scope": {
+          "scope_id": "scope_b"
+        }
+      },
+      "expect": {
+        "error_code": "NOT_FOUND",
+        "provider_calls": 0
+      }
     }
   ]
 }

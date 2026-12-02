@@ -4,6 +4,8 @@ import canonicalize from "canonicalize";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  decodeHistoryCursor,
+  diffJsonValues,
   encodeHistoryCursor,
   HISTORY_LIST_DEFAULT_LIMIT,
   HISTORY_LIST_MAX_LIMIT,
@@ -2110,6 +2112,95 @@ describe("history list/diff over the loopback responder", () => {
       });
     } finally {
       host.close();
+    }
+  });
+});
+
+describe("history-conformance list/diff vectors", () => {
+  interface CursorBinding {
+    scope: Scope;
+    entity_kind: string;
+    entity_id: string;
+    limit: number;
+  }
+  interface CursorVector {
+    id: string;
+    binding: CursorBinding;
+    after: number;
+    encode: "accept" | "reject";
+    cursor: string;
+    decode: "accept" | "reject";
+    replay_binding?: CursorBinding;
+  }
+  interface DiffVector {
+    id: string;
+    from: unknown;
+    to: unknown;
+    operations: string;
+  }
+
+  const toBinding = (binding: CursorBinding) => ({
+    scope: binding.scope,
+    entityKind: binding.entity_kind,
+    entityId: binding.entity_id,
+    limit: binding.limit,
+  });
+  const listCorpus = JSON.parse(
+    readFileSync(
+      new URL(
+        "../../../../fixtures/history-conformance/revision-list.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  ) as { vectors: CursorVector[] };
+  const diffCorpus = JSON.parse(
+    readFileSync(
+      new URL(
+        "../../../../fixtures/history-conformance/revision-diff.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  ) as { vectors: DiffVector[] };
+
+  it("encodes and decodes every cursor vector exactly", () => {
+    expect(listCorpus.vectors.length).toBeGreaterThan(0);
+    for (const vector of listCorpus.vectors) {
+      const binding = toBinding(vector.binding);
+      if (vector.encode === "accept") {
+        expect(encodeHistoryCursor(binding, vector.after), vector.id).toEqual({
+          ok: true,
+          value: vector.cursor,
+        });
+      } else if (vector.encode === "reject") {
+        expect(
+          encodeHistoryCursor(binding, vector.after),
+          vector.id,
+        ).toMatchObject({ ok: false, code: "INVALID_INPUT" });
+      }
+      const decoded = decodeHistoryCursor(
+        vector.cursor,
+        toBinding(vector.replay_binding ?? vector.binding),
+      );
+      if (vector.decode === "accept") {
+        expect(decoded, vector.id).toEqual({ ok: true, value: vector.after });
+      } else {
+        expect(decoded, vector.id).toMatchObject({
+          ok: false,
+          code: "INVALID_INPUT",
+        });
+      }
+    }
+  });
+
+  it("emits RFC 8785-identical operations bytes for every diff vector", () => {
+    expect(diffCorpus.vectors.length).toBeGreaterThan(0);
+    for (const vector of diffCorpus.vectors) {
+      expect(
+        canonicalize(diffJsonValues(vector.from, vector.to)),
+        vector.id,
+      ).toBe(vector.operations);
     }
   });
 });

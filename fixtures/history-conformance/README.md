@@ -32,8 +32,16 @@ vectors are also re-checked there for JCS byte parity.
 | `prune-floor.json` | 7 | `{1,3,5}` + `keep=2` worked example, below-floor `HISTORY_TRUNCATED`, at-floor reconstruction, no-op prune (`keep ≥ count`), `keep=0` deleting every checkpoint and reporting a new floor |
 | `refusals.json` | 9 | Capability gate without a port call, absent face, `INVALID_INPUT` matrix, `HISTORY_ENTITY_UNSUPPORTED`, `HISTORY_NOT_RETAINED`, scope-mismatch refusals |
 | `dedup-replay.json` | 4 | §9.1 recorded-outcome replay, `IDEMPOTENCY_CONFLICT`, `RECEIPT_EXPIRED` after eviction, absent `idempotency_key` |
+| `revision-list.json` | 4 | Cursor `vectors` (canonical encode/decode, rebinding, byte cap) plus `{1,3,5}` `keep=2` list pages, cursor rebinding refusal and floor reporting |
+| `revision-diff.json` | 7 | Generator `vectors` (every ADR example, RFC 6901 escaping, extensions/modules, equal ranges) plus below-floor, retention-gap, unsupported-kind, missing/non-disclosable, reversed-range and scope refusals |
 
-Totals: 26 cases — 21 wire, 5 service.
+`revision-list.json` and `revision-diff.json` carry both arrays: `vectors`
+are the language-neutral pure-helper corpus (cursor encode/decode and
+diff generation, asserted byte-for-byte by the TypeScript and Rust
+helpers), while `cases` are the loopback/service scenarios below. Files
+without `cases` are not scenario files.
+
+Totals: 37 cases — 30 wire, 7 service.
 
 ## Case envelope
 
@@ -96,6 +104,8 @@ Totals: 26 cases — 21 wire, 5 service.
     assertions against the success value.
   - `present` — dotted paths that must exist, including explicitly empty
     members (the wire-presence rule).
+  - `absent` — dotted paths that must not exist (e.g. the last page's
+    `next_cursor`).
   - `canonical_equal` — `{ "path": "...", "from": "stored_snapshot" }`:
     RFC 8785 canonical bytes of the response member must equal the
     canonical bytes of the seeded `stored_snapshot`.

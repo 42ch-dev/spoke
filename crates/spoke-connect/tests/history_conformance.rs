@@ -243,6 +243,16 @@ impl HistoryPort for ScriptedHistoryPort {
             None => 0,
         };
         let entities = self.entities.lock().expect("entities lock");
+        if entity_kind != "knowledge_entry" && entity_kind != "relation" {
+            return spoke_reject(
+                SpokeRejectCode::HistoryEntityUnsupported,
+                format!("entity kind {entity_kind} is not served"),
+                Some(serde_json::Map::from_iter([(
+                    "entity_kind".into(),
+                    Value::String(entity_kind.into()),
+                )])),
+            );
+        }
         let Some(entity) = entities.get(&(entity_kind.to_string(), entity_id.to_string())) else {
             return spoke_reject(SpokeRejectCode::NotFound, "no such entity", None);
         };
@@ -293,6 +303,16 @@ impl HistoryPort for ScriptedHistoryPort {
                 "diff:{entity_kind}:{entity_id}@{from_revision}..{to_revision}"
             ));
         let entities = self.entities.lock().expect("entities lock");
+        if entity_kind != "knowledge_entry" && entity_kind != "relation" {
+            return spoke_reject(
+                SpokeRejectCode::HistoryEntityUnsupported,
+                format!("entity kind {entity_kind} is not served"),
+                Some(serde_json::Map::from_iter([(
+                    "entity_kind".into(),
+                    Value::String(entity_kind.into()),
+                )])),
+            );
+        }
         let Some(entity) = entities.get(&(entity_kind.to_string(), entity_id.to_string())) else {
             return spoke_reject(SpokeRejectCode::NotFound, "no such entity", None);
         };
@@ -550,6 +570,10 @@ struct StepRequest {
     entity_id: String,
     revision: Option<u64>,
     keep: Option<u64>,
+    limit: Option<u64>,
+    cursor: Option<String>,
+    from_revision: Option<u64>,
+    to_revision: Option<u64>,
     idempotency_key: Option<String>,
     request: Value,
 }
@@ -575,6 +599,10 @@ fn parse_step(step: &Value, default_op: Option<&str>) -> StepRequest {
             .to_string(),
         revision: request["revision"].as_u64(),
         keep: request["keep"].as_u64(),
+        limit: request["limit"].as_u64(),
+        cursor: request["cursor"].as_str().map(str::to_string),
+        from_revision: request["from_revision"].as_u64(),
+        to_revision: request["to_revision"].as_u64(),
         idempotency_key: request["idempotency_key"].as_str().map(str::to_string),
         request,
         op,
@@ -637,6 +665,42 @@ async fn run_step(
                 .await
             {
                 SpokeResult::Ok(result) => StepOutcome::Value(serde_json::to_value(result).expect("prune result serializes")),
+                SpokeResult::Reject(reject) => StepOutcome::Reject(reject),
+            }
+        }
+        "history.revisions.list" => {
+            match HistoryPort::list_history_revisions(
+                host.client.as_ref(),
+                &client_principal,
+                &client_scope,
+                &step.entity_kind,
+                &step.entity_id,
+                step.limit.expect("list limit"),
+                step.cursor.as_deref(),
+            )
+            .await
+            {
+                SpokeResult::Ok(list) => {
+                    StepOutcome::Value(serde_json::to_value(list).expect("list serializes"))
+                }
+                SpokeResult::Reject(reject) => StepOutcome::Reject(reject),
+            }
+        }
+        "history.revisions.diff" => {
+            match HistoryPort::diff_history_revisions(
+                host.client.as_ref(),
+                &client_principal,
+                &client_scope,
+                &step.entity_kind,
+                &step.entity_id,
+                step.from_revision.expect("diff from_revision"),
+                step.to_revision.expect("diff to_revision"),
+            )
+            .await
+            {
+                SpokeResult::Ok(diff) => {
+                    StepOutcome::Value(serde_json::to_value(diff).expect("diff serializes"))
+                }
                 SpokeResult::Reject(reject) => StepOutcome::Reject(reject),
             }
         }
@@ -774,6 +838,15 @@ fn check_expect(
                 );
             }
         }
+        if let Some(absent) = expect.get("absent").and_then(Value::as_array) {
+            for path in absent {
+                let path = path.as_str().expect("absent path");
+                assert!(
+                    path_get(value, path).is_none(),
+                    "case {case_id}: member {path} must be absent"
+                );
+            }
+        }
         if let Some(equal) = expect.get("canonical_equal") {
             let path = equal["path"].as_str().expect("canonical_equal path");
             let member = path_get(value, path)
@@ -849,12 +922,13 @@ const REQUIRED_SCENARIOS: [&str; 4] = [
     "refusals",
 ];
 
-const EXPECT_KEYS: [&str; 7] = [
+const EXPECT_KEYS: [&str; 8] = [
     "error_code",
     "details",
     "success",
     "state",
     "present",
+    "absent",
     "canonical_equal",
     "provider_calls",
 ];
@@ -882,7 +956,11 @@ fn corpus_integrity() {
             assert!(
                 matches!(
                     op,
-                    "history.revisions.get" | "history.revisions.prune" | "port.knowledge.put"
+                    "history.revisions.get"
+                        | "history.revisions.prune"
+                        | "history.revisions.list"
+                        | "history.revisions.diff"
+                        | "port.knowledge.put"
                 ),
                 "case {id} op {op}"
             );
@@ -904,7 +982,11 @@ fn corpus_integrity() {
                     assert!(
                         matches!(
                             op,
-                            "history.revisions.get" | "history.revisions.prune" | "port.knowledge.put"
+                            "history.revisions.get"
+                                | "history.revisions.prune"
+                                | "history.revisions.list"
+                                | "history.revisions.diff"
+                                | "port.knowledge.put"
                         ),
                         "case {id} step op {op}"
                     );
@@ -1749,6 +1831,102 @@ async fn diff_equal_endpoints_answer_an_empty_patch() {
         SpokeResult::Reject(reject) => panic!("equal endpoints refuse: {reject:?}"),
     };
     assert_eq!(diff["operations"], json!([]));
+}
+
+/// Load one fixture file's pure-helper `vectors` (the list/diff corpora
+/// also carry loopback `cases`; the helper checks read `vectors` only).
+fn load_vector_file(name: &str) -> Value {
+    let path = corpus_root().join(name);
+    serde_json::from_str(&fs::read_to_string(&path).expect("read vector file"))
+        .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+fn cursor_binding_from(value: &Value) -> HistoryCursorBinding {
+    HistoryCursorBinding {
+        scope: serde_json::from_value(value["scope"].clone()).expect("binding scope"),
+        entity_kind: value["entity_kind"]
+            .as_str()
+            .expect("binding entity_kind")
+            .to_string(),
+        entity_id: value["entity_id"]
+            .as_str()
+            .expect("binding entity_id")
+            .to_string(),
+        limit: value["limit"].as_u64().expect("binding limit"),
+    }
+}
+
+#[test]
+fn history_cursor_vectors_encode_and_decode_canonically() {
+    let corpus = load_vector_file("revision-list.json");
+    let vectors = corpus["vectors"].as_array().expect("revision-list vectors");
+    assert!(!vectors.is_empty(), "revision-list carries vectors");
+    for vector in vectors {
+        let id = vector["id"].as_str().expect("vector id");
+        let binding = cursor_binding_from(&vector["binding"]);
+        let after = vector["after"].as_u64().expect("vector after");
+        let cursor = vector["cursor"].as_str().expect("vector cursor");
+        // Decode-only vectors (e.g. entity-mismatch) omit `encode`; assert
+        // encoding only where the vector declares it.
+        match vector.get("encode").and_then(Value::as_str) {
+            Some("accept") => assert_eq!(
+                expect_ok(encode_history_cursor(&binding, after)),
+                cursor,
+                "vector {id}: encoded cursor"
+            ),
+            Some("reject") => match encode_history_cursor(&binding, after) {
+                SpokeResult::Reject(reject) => assert_eq!(
+                    reject.code,
+                    SpokeRejectCode::InvalidInput,
+                    "vector {id}: encode refusal code"
+                ),
+                SpokeResult::Ok(encoded) => {
+                    panic!("vector {id}: encode must refuse, got {encoded}")
+                }
+            },
+            Some(other) => panic!("vector {id}: unknown encode {other}"),
+            None => {}
+        }
+        let replay = vector
+            .get("replay_binding")
+            .map(cursor_binding_from)
+            .unwrap_or_else(|| cursor_binding_from(&vector["binding"]));
+        match vector["decode"].as_str().expect("vector decode") {
+            "accept" => assert_eq!(
+                expect_ok(decode_history_cursor(cursor, &replay)),
+                after,
+                "vector {id}: decoded position"
+            ),
+            "reject" => match decode_history_cursor(cursor, &replay) {
+                SpokeResult::Reject(reject) => assert_eq!(
+                    reject.code,
+                    SpokeRejectCode::InvalidInput,
+                    "vector {id}: decode refusal code"
+                ),
+                SpokeResult::Ok(position) => {
+                    panic!("vector {id}: decode must refuse, got {position}")
+                }
+            },
+            other => panic!("vector {id}: unknown decode {other}"),
+        }
+    }
+}
+
+#[test]
+fn history_diff_vectors_are_byte_identical_under_rfc8785() {
+    let corpus = load_vector_file("revision-diff.json");
+    let vectors = corpus["vectors"].as_array().expect("revision-diff vectors");
+    assert!(!vectors.is_empty(), "revision-diff carries vectors");
+    for vector in vectors {
+        let id = vector["id"].as_str().expect("vector id");
+        let operations = diff_json_values(&vector["from"], &vector["to"]);
+        let value = serde_json::to_value(&operations).expect("operations serialize");
+        assert_eq!(
+            serde_jcs::to_string(&value).expect("operations canonicalize"),
+            vector["operations"].as_str().expect("vector operations"),
+            "vector {id}: RFC 8785 operations bytes"
+        );
+    }
 }
 
 /// A provider whose success value must be refused at the serving boundary.

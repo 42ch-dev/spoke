@@ -4,6 +4,8 @@
 //! snapshot / deltas types. Wire shape only — mental transition and ToM
 //! inference stay product-owned.
 
+use std::borrow::Cow;
+
 use crate::narrative::KnownSlotInventory;
 use crate::result::{spoke_ok_unit, spoke_reject, SpokeRejectCode, SpokeResult};
 use serde_json::{json, Map, Value};
@@ -144,10 +146,17 @@ fn requires_item_key(delta: &Map<String, Value>, known_slots: &KnownSlotInventor
     let Some(slot) = rest.first() else {
         return false;
     };
+    // RFC 6901 reference token: `~1` → `/` then `~0` → `~`, in that order, so
+    // `user~1goal` and `user~0goal` look up `user/goal` and `user~goal`.
+    let slot = if slot.contains('~') {
+        Cow::Owned(slot.replace("~1", "/").replace("~0", "~"))
+    } else {
+        Cow::Borrowed(*slot)
+    };
     let known = known_slots
         .mental
         .slots(field)
-        .is_some_and(|slots| slots.iter().any(|known| known == slot));
+        .is_some_and(|slots| slots.iter().any(|known| known.as_str() == slot));
     if !known {
         return false;
     }

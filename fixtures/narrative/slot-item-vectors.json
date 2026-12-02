@@ -1160,6 +1160,388 @@
           "rec_1"
         ]
       }
+    },
+    {
+      "id": "delta-escaped-slash-object-insert-with-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "extra_mental": {
+        "goals": [
+          "user.goal",
+          "user/goal",
+          "user~goal"
+        ]
+      },
+      "delta": {
+        "path": "/modules/mental/goals/user~1goal",
+        "item_key": "goal_1",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "delta-escaped-slash-object-insert-without-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "extra_mental": {
+        "goals": [
+          "user.goal",
+          "user/goal",
+          "user~goal"
+        ]
+      },
+      "delta": {
+        "path": "/modules/mental/goals/user~1goal",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      }
+    },
+    {
+      "id": "delta-escaped-slash-object-remove-with-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "extra_mental": {
+        "goals": [
+          "user.goal",
+          "user/goal",
+          "user~goal"
+        ]
+      },
+      "delta": {
+        "path": "/modules/mental/goals/user~1goal",
+        "item_key": "goal_1",
+        "previous": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "delta-escaped-slash-object-remove-without-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "extra_mental": {
+        "goals": [
+          "user.goal",
+          "user/goal",
+          "user~goal"
+        ]
+      },
+      "delta": {
+        "path": "/modules/mental/goals/user~1goal",
+        "previous": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      }
+    },
+    {
+      "id": "delta-escaped-slash-index-insert-with-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "extra_mental": {
+        "goals": [
+          "user.goal",
+          "user/goal",
+          "user~goal"
+        ]
+      },
+      "delta": {
+        "path": "/modules/mental/goals/user~1goal/2",
+        "item_key": "goal_1",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "delta-escaped-slash-index-insert-without-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "extra_mental": {
+        "goals": [
+          "user.goal",
+          "user/goal",
+          "user~goal"
+        ]
+      },
+      "delta": {
+        "path": "/modules/mental/goals/user~1goal/2",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      }
+    },
+    {
+      "id": "delta-escaped-slash-index-remove-with-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "extra_mental": {
+        "goals": [
+          "user.goal",
+          "user/goal",
+          "user~goal"
+        ]
+      },
+      "delta": {
+        "path": "/modules/mental/goals/user~1goal/2",
+        "item_key": "goal_1",
+        "previous": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "delta-escaped-slash-index-remove-without-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "extra_mental": {
+        "goals": [
+          "user.goal",
+          "user/goal",
+          "user~goal"
+        ]
+      },
+      "delta": {
+        "path": "/modules/mental/goals/user~1goal/2",
+        "previous": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      }
+    },
+    {
+      "id": "delta-escaped-tilde-object-insert-with-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "extra_mental": {
+        "goals": [
+          "user.goal",
+          "user/goal",
+          "user~goal"
+        ]
+      },
+      "delta": {
+        "path": "/modules/mental/goals/user~0goal",
+        "item_key": "goal_1",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "delta-escaped-tilde-object-insert-without-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "extra_mental": {
+        "goals": [
+          "user.goal",
+          "user/goal",
+          "user~goal"
+        ]
+      },
+      "delta": {
+        "path": "/modules/mental/goals/user~0goal",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      }
+    },
+    {
+      "id": "delta-escaped-tilde-object-remove-with-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "extra_mental": {
+        "goals": [
+          "user.goal",
+          "user/goal",
+          "user~goal"
+        ]
+      },
+      "delta": {
+        "path": "/modules/mental/goals/user~0goal",
+        "item_key": "goal_1",
+        "previous": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "delta-escaped-tilde-object-remove-without-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "extra_mental": {
+        "goals": [
+          "user.goal",
+          "user/goal",
+          "user~goal"
+        ]
+      },
+      "delta": {
+        "path": "/modules/mental/goals/user~0goal",
+        "previous": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      }
+    },
+    {
+      "id": "delta-escaped-tilde-index-insert-with-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "extra_mental": {
+        "goals": [
+          "user.goal",
+          "user/goal",
+          "user~goal"
+        ]
+      },
+      "delta": {
+        "path": "/modules/mental/goals/user~0goal/2",
+        "item_key": "goal_1",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "delta-escaped-tilde-index-insert-without-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "extra_mental": {
+        "goals": [
+          "user.goal",
+          "user/goal",
+          "user~goal"
+        ]
+      },
+      "delta": {
+        "path": "/modules/mental/goals/user~0goal/2",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      }
+    },
+    {
+      "id": "delta-escaped-tilde-index-remove-with-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "extra_mental": {
+        "goals": [
+          "user.goal",
+          "user/goal",
+          "user~goal"
+        ]
+      },
+      "delta": {
+        "path": "/modules/mental/goals/user~0goal/2",
+        "item_key": "goal_1",
+        "previous": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "delta-escaped-tilde-index-remove-without-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "extra_mental": {
+        "goals": [
+          "user.goal",
+          "user/goal",
+          "user~goal"
+        ]
+      },
+      "delta": {
+        "path": "/modules/mental/goals/user~0goal/2",
+        "previous": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": false
+      }
+    },
+    {
+      "id": "delta-escaped-bare-known-field-no-key",
+      "kind": "delta",
+      "use_inventory": true,
+      "extra_mental": {
+        "goals": [
+          "user.goal",
+          "user/goal",
+          "user~goal"
+        ]
+      },
+      "delta": {
+        "path": "/modules/mental/goals",
+        "next": {
+          "item_key": "goal_1",
+          "origin": "o"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
     }
   ]
 }

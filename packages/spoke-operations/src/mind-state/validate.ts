@@ -86,7 +86,13 @@ function requiresItemKey(
     return false;
   }
   const rest = segments.slice(4);
-  if (!isKnownSlot(knownSlots, segments[3], rest[0])) {
+  if (rest.length === 0) {
+    return false;
+  }
+  // RFC 6901 reference token: `~1` → `/` then `~0` → `~`, in that order, so
+  // `user~1goal` and `user~0goal` look up `user/goal` and `user~goal`.
+  const slot = rest[0].replace(/~1/g, "/").replace(/~0/g, "~");
+  if (!isKnownSlot(knownSlots, segments[3], slot)) {
     return false;
   }
   if (rest.length === 2) {

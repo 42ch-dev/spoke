@@ -38,6 +38,9 @@ export interface SlotItem {
 }
 /**
  * Closed provenance for a structured slot item: at least one complete reference, plus an optional acquisition label.
+ *
+ * This interface was referenced by `SlotItem`'s JSON-Schema
+ * via the `definition` "SlotItemProvenance".
  * @generated
  */
 export interface SlotItemProvenance {
@@ -76,21 +79,4 @@ export interface ExtensionMap {
 }
 export interface ExtensionValue {
   [k: string]: unknown | undefined;
-}
-/**
- * Closed provenance for a structured slot item: at least one complete reference, plus an optional acquisition label.
- *
- * This interface was referenced by `SlotItem`'s JSON-Schema
- * via the `definition` "SlotItemProvenance".
- * @generated
- */
-export interface SlotItemProvenance1 {
-  /**
-   * Non-empty. Complete (kind, namespace, id) tuples; references identify support only and grant no access.
-   *
-   * @minItems 1
-   * @generated
-   */
-  references: [CognitionReference, ...CognitionReference[]];
-  acquisition?: AcquisitionPath;
 }

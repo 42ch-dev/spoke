@@ -2167,7 +2167,12 @@ async fn malformed_list_boundaries_never_reach_the_provider() {
     // Serde's positional sequence input is not a JSON object payload; TS
     // rejects it, so the service must too.
     for (op, payload) in [
-        (HISTORY_OP_LIST, json!(["ke_1", "knowledge_entry"])),
+        (
+            HISTORY_OP_LIST,
+            // Every generated slot is a legal value; only the non-object
+            // payload shape can refuse.
+            json!([null, "ke_1", "knowledge_entry", {}, 2, null]),
+        ),
         (
             HISTORY_OP_DIFF,
             json!(["ke_1", "knowledge_entry", {}, 2, null, 5]),

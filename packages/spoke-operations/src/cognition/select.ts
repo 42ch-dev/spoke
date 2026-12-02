@@ -83,12 +83,10 @@ export function cognitionRecordMatchesFilter(
   record: LineageCognitionRecord,
   filter: CognitionFilter,
 ): boolean {
-  return recordMatchesFilter(
-    record,
-    filter,
-    filter.effective_at === undefined
-      ? undefined
-      : parseStrictInstant(filter.effective_at.max),
+  const prepared = prepareCognitionFilter(filter);
+  return (
+    prepared.validation.ok &&
+    recordMatchesFilter(record, filter, prepared.bound)
   );
 }
 

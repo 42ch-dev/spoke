@@ -237,6 +237,34 @@ describe("cognitionRecordMatchesFilter", () => {
       false,
     );
   });
+
+  it("rejects a cutoff without an exact assessment context id", () => {
+    const record = vectorFile.vectors.find(
+      (vector) => vector.id === "cutoff-inclusive-bound",
+    )!.records[0]!;
+    const cutoff = { max: record.effective_at };
+    expect(cognitionRecordMatchesFilter(record, { effective_at: cutoff })).toBe(
+      false,
+    );
+    expect(
+      cognitionRecordMatchesFilter(record, {
+        assessment_context: { fork_id: { eq: "fork_alpha" } },
+        effective_at: cutoff,
+      }),
+    ).toBe(false);
+  });
+
+  it("matches an exact-context cutoff inclusively", () => {
+    const records = vectorFile.vectors.find(
+      (vector) => vector.id === "cutoff-inclusive-bound",
+    )!.records;
+    const filter = {
+      assessment_context: { context_id: "ctx_main" },
+      effective_at: { max: "2026-07-23T09:00:00Z" },
+    };
+    expect(cognitionRecordMatchesFilter(records[0]!, filter)).toBe(true);
+    expect(cognitionRecordMatchesFilter(records[1]!, filter)).toBe(false);
+  });
 });
 
 describe("selectCognitionRecords reject envelope", () => {

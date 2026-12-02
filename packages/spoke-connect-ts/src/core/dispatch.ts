@@ -148,6 +148,8 @@ export function requiredCapability(op: string): string | undefined {
     case "memory.reflections.generate":
       return CAPABILITY_SPOKE_MEMORY_REFLECTION;
     case "history.revisions.get":
+    case "history.revisions.list":
+    case "history.revisions.diff":
     case "history.revisions.prune":
       return CAPABILITY_SPOKE_HISTORY;
     case "knowledge.adopt":
@@ -244,6 +246,8 @@ const SCOPE_COGNITION_OPS: Record<string, true> = {
   "port.knowledge.get": true,
   "port.knowledge.put": true,
   "history.revisions.get": true,
+  "history.revisions.list": true,
+  "history.revisions.diff": true,
   "history.revisions.prune": true,
 };
 

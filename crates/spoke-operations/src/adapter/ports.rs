@@ -8,7 +8,7 @@
 
 use async_trait::async_trait;
 use crate::result::SpokeResult;
-use crate::history::HistoryPruneResult;
+use crate::history::{HistoryPruneResult, HistoryRevisionDiff, HistoryRevisionList};
 use serde_json::Value;
 use spoke_schemas::{
     ComputeRequest, ComputeResponse, ExtractRequest, Finding, HostCapabilityManifest,
@@ -663,6 +663,35 @@ pub trait HistoryPort: Send + Sync {
         entity_id: &str,
         keep: u64,
     ) -> SpokeResult<HistoryPruneResult>;
+
+    /// `history.revisions.list` — one bounded ascending page at or above the
+    /// retained floor. `limit` is always the resolved concrete page size
+    /// (the service defaults an absent wire `limit` to 100); `cursor` is the
+    /// opaque position the request carried, already decoded against this
+    /// call's binding by the serving face. Read-only.
+    async fn list_history_revisions(
+        &self,
+        principal: &Principal,
+        scope: &Scope,
+        entity_kind: &str,
+        entity_id: &str,
+        limit: u64,
+        cursor: Option<&str>,
+    ) -> SpokeResult<HistoryRevisionList>;
+
+    /// `history.revisions.diff` — deterministic JSON Patch between two
+    /// retained revisions of one entity (`from_revision <= to_revision`).
+    /// Equal endpoints still apply kind/read/disclosure rules and answer an
+    /// empty patch. Read-only.
+    async fn diff_history_revisions(
+        &self,
+        principal: &Principal,
+        scope: &Scope,
+        entity_kind: &str,
+        entity_id: &str,
+        from_revision: u64,
+        to_revision: u64,
+    ) -> SpokeResult<HistoryRevisionDiff>;
 }
 
 /// Availability probe for the standalone `spoke-history` family, mirroring

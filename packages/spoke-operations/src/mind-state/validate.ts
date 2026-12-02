@@ -2,6 +2,7 @@ import type { MindState } from "@42ch/spoke-schemas";
 
 import { validateCognitionProjection } from "../cognition/validate.js";
 import type { KnownSlotInventory } from "../narrative/slot-item.js";
+import { isValidSourceAnchor } from "../source-anchor/validate.js";
 import { isStrictTimestamp } from "../timestamp.js";
 
 const MIND_STATE_KEYS: Record<string, true> = {
@@ -196,7 +197,10 @@ export function validateMindState(
   if (state.snapshot !== undefined && !isPlainObject(state.snapshot)) {
     return false;
   }
-  if (state.source_anchor !== undefined && !isPlainObject(state.source_anchor)) {
+  if (
+    state.source_anchor !== undefined &&
+    !isValidSourceAnchor(state.source_anchor)
+  ) {
     return false;
   }
   if (state.deltas !== undefined) {

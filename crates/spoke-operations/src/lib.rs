@@ -81,6 +81,7 @@ pub use tools::port::{ToolInvokePort, ToolInvokeRequest, ToolInvokeResponse};
 pub use upsert::{
     validate_upsert_knowledge_entry, UpsertMode, ValidateUpsertKnowledgeEntryContext,
 };
+pub use util::validate_source_anchor;
 pub use result::{
     spoke_ok, spoke_ok_unit, spoke_reject, SpokeReject, SpokeRejectCode, SpokeResult,
 };
@@ -111,7 +112,13 @@ pub use adoption::{
     assert_adoption_anchor_preserved, resolve_retirement_chain, RetirementChainEntry,
     RetirementTerminal, ADOPTION_LEGACY_EXTENSIONS_NAMESPACE, RETIREMENT_CHAIN_MAX_EDGES,
 };
-pub use history::{revision_snapshots_equal_canonical, HistoryPruneResult};
+pub use history::{
+    decode_history_cursor, diff_json_values, encode_history_cursor,
+    revision_snapshots_equal_canonical, HistoryCursorBinding, HistoryPruneResult,
+    HistoryRevisionDiff, HistoryRevisionEntry, HistoryRevisionList, JsonPatchOp,
+    JsonPatchOperation, HISTORY_CURSOR_MAX_BYTES, HISTORY_CURSOR_VERSION,
+    HISTORY_LIST_DEFAULT_LIMIT, HISTORY_LIST_MAX_LIMIT,
+};
 pub use judgment::{judgments_equal_canonical, validate_judgment, validate_judgment_typed};
 
 /// Re-export wire types for integrator convenience.

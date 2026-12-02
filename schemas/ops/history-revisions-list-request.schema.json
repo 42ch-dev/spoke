@@ -1,0 +1,50 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://spoke42.invalid/schemas/ops/history-revisions-list-request.schema.json",
+  "title": "HistoryRevisionsListRequest",
+  "description": "List the reconstructable revisions of one entity as one bounded page (spoke-history). Requires the negotiated spoke-history capability; without it the connect gate answers op_unsupported / capability_missing. Revs are ascending and at or above floor_revision; a page is never padded with unreachable revisions. An omitted limit resolves to 100 and a limit outside [1, 1000] answers INVALID_INPUT — never silently clamped. cursor is an opaque position bound to (effective scope, entity_kind, entity_id, limit); a cursor replayed against another entity, scope or limit answers INVALID_INPUT. An unserved entity_kind answers HISTORY_ENTITY_UNSUPPORTED; a missing or non-disclosable entity answers NOT_FOUND. Read-only; no idempotency_key.",
+  "type": "object",
+  "required": [
+    "entity_kind",
+    "entity_id"
+  ],
+  "properties": {
+    "entity_kind": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Open kind selector. Core vocabulary (documented, not enforced): knowledge_entry, relation."
+    },
+    "entity_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Opaque entity id within scope."
+    },
+    "scope": {
+      "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/Scope",
+      "description": "Scope in which entity lookup and disclosure are evaluated."
+    },
+    "extensions": {
+      "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/ExtensionMap",
+      "description": "Optional transport metadata."
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000,
+      "description": "Page size; omitted resolves to 100. A value outside [1, 1000] answers INVALID_INPUT."
+    },
+    "cursor": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Opaque pagination position bound to (effective scope, entity_kind, entity_id, limit) and the last returned revision. A cursor replayed against another entity, scope or limit answers INVALID_INPUT."
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "entity_kind": "knowledge_entry",
+      "entity_id": "ke_mira_harbor",
+      "limit": 2
+    }
+  ]
+}

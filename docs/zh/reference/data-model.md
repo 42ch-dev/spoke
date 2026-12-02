@@ -67,6 +67,8 @@ title: 数据模型参考
 | `span` | SourceSpan，可选 | 源内的字节或字符区间 |
 | `label` | 字符串，可选 | 人类可读标签 |
 | `mime_type` | 字符串，可选 | 所引用源的 MIME 类型 |
+| `span_digest` | 对象，可选 | 封闭的 `{ algorithm: "sha256", value }`；`value` 是解析后源原始字节的 64 个小写十六进制字符 |
+| `source_snapshot` | 对象，可选 | 封闭的 `{ revision, system? }`；`revision` 是非空不可变源版本标识，`system` 在已知时命名版本系统 |
 | `extensions` | ExtensionMap，必填 | |
 
 ## Finding

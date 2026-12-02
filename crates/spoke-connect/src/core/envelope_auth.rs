@@ -911,6 +911,32 @@ mod tests {
         serde_json::to_value(value).expect("wire envelope serializes")
     }
 
+    /// Sign the raw JCS bytes of a diff response whose operations shape the
+    /// canonical walk must refuse: the signature is valid for exactly those
+    /// bytes, so only the shape refusal can reject it. The endpoint is spelled
+    /// as its equal `f64` so plain JCS accepts the number token.
+    fn verify_raw_signed_response(payload: serde_json::Value) -> Result<(), EnvelopeAuthError> {
+        let mut wire = serde_json::json!({
+            "session_id": SESSION_ID,
+            "sequence": 0,
+            "request_id": "req-0001",
+            "payload": payload,
+            "signature": "",
+            "extensions": {},
+        });
+        let signed = invoke_response_signed_object(&wire).expect("signed object");
+        let bytes = serde_jcs::to_vec(&signed).expect("raw JCS");
+        let signature = SigningKey::from_bytes(&emitter_seed()).sign(&bytes);
+        wire["signature"] =
+            serde_json::Value::from(URL_SAFE_NO_PAD.encode(signature.to_bytes()));
+        verify_invoke_response_auth_with_op(
+            &emitter_pubkey(),
+            &wire,
+            SESSION_ID,
+            Some("history.revisions.diff"),
+        )
+    }
+
     /// Assert a verify call rejects with exactly the locked machine kind.
     fn expect_kind(result: Result<(), EnvelopeAuthError>, kind: EnvelopeAuthErrorKind) {
         let err = result.expect_err("expected an envelope-auth rejection");
@@ -2241,6 +2267,129 @@ mod tests {
         )
         .expect_err("payload.result.counter owns no revision slot");
         assert!(matches!(error, CoreError::Jcs(_)), "{error:?}");
+    }
+
+    /// frozen §4 — a wrapped `history.revisions.diff` success owns the D17
+    /// `/revision` patch value at `payload.result`, and only when that
+    /// wrapped target is the endpoint.
+    #[test]
+    fn reverse_invoke_diff_success_owns_the_endpoint_patch_value() {
+        const ENDPOINT: u64 = 9_007_199_254_740_992;
+        const OP: Option<&str> = Some("history.revisions.diff");
+
+        let response = authenticate_invoke_response_with_op(
+            &emitter_seed(),
+            &InvokeResponseSignInput::Success {
+                session_id: SESSION_ID.to_string(),
+                sequence: 0,
+                request_id: "req-0001".to_string(),
+                payload: serde_json::json!({
+                    "result": {
+                        "from_revision": ENDPOINT - 1,
+                        "to_revision": ENDPOINT,
+                        "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT}],
+                    },
+                }),
+            },
+            Default::default(),
+            OP,
+        )
+        .expect("the wrapped endpoint patch value signs");
+        let wire = wire_of(&response);
+        verify_invoke_response_auth_with_op(&emitter_pubkey(), &wire, SESSION_ID, OP)
+            .expect("the wrapped endpoint diff verifies");
+        let bytes = crate::core::jcs::canonical_bytes_with_op(&wire, OP).expect("JCS");
+        let jcs = std::str::from_utf8(&bytes).expect("UTF-8 JCS");
+        assert_eq!(
+            jcs.matches("9007199254740992").count(),
+            2,
+            "the wrapped target and patch value hash as their equal f64: {jcs}"
+        );
+
+        let error = authenticate_invoke_response_with_op(
+            &emitter_seed(),
+            &InvokeResponseSignInput::Success {
+                session_id: SESSION_ID.to_string(),
+                sequence: 0,
+                request_id: "req-0001".to_string(),
+                payload: serde_json::json!({
+                    "result": {
+                        "from_revision": 1,
+                        "to_revision": 2,
+                        "operations": [{"op": "add", "path": "/revision", "value": ENDPOINT}],
+                    },
+                }),
+            },
+            Default::default(),
+            OP,
+        )
+        .expect_err("a wrapped non-endpoint target owns no endpoint patch value");
+        assert!(matches!(error, CoreError::Jcs(_)), "{error:?}");
+
+        let wrong_owner = authenticate_invoke_response_with_op(
+            &emitter_seed(),
+            &InvokeResponseSignInput::Success {
+                session_id: SESSION_ID.to_string(),
+                sequence: 0,
+                request_id: "req-0001".to_string(),
+                payload: serde_json::json!({
+                    "result": {
+                        "to_revision": ENDPOINT,
+                        "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT}],
+                    },
+                    "shadow": {
+                        "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT}],
+                    },
+                }),
+            },
+            Default::default(),
+            OP,
+        )
+        .expect_err("an unrelated operations member at the same depth owns nothing");
+        assert!(matches!(wrong_owner, CoreError::Jcs(_)), "{wrong_owner:?}");
+
+        // D17 owns only direct object elements of the operations array: a
+        // non-array `operations` member and a nested array keep the generic
+        // bound. Verification refuses the same shapes even when the signature
+        // covers those exact bytes.
+        const ENDPOINT_FLOAT: f64 = 9_007_199_254_740_992.0;
+        for (operations, wire_operations) in [
+            (
+                serde_json::json!({"op": "replace", "path": "/revision", "value": ENDPOINT}),
+                serde_json::json!({
+                    "op": "replace", "path": "/revision", "value": ENDPOINT_FLOAT,
+                }),
+            ),
+            (
+                serde_json::json!([[{"op": "replace", "path": "/revision", "value": ENDPOINT}]]),
+                serde_json::json!([[
+                    {"op": "replace", "path": "/revision", "value": ENDPOINT_FLOAT}
+                ]]),
+            ),
+        ] {
+            let malformed = authenticate_invoke_response_with_op(
+                &emitter_seed(),
+                &InvokeResponseSignInput::Success {
+                    session_id: SESSION_ID.to_string(),
+                    sequence: 0,
+                    request_id: "req-0001".to_string(),
+                    payload: serde_json::json!({
+                        "result": {"to_revision": ENDPOINT, "operations": operations},
+                    }),
+                },
+                Default::default(),
+                OP,
+            )
+            .expect_err("a malformed operations shape owns no endpoint patch value");
+            assert!(matches!(malformed, CoreError::Jcs(_)), "{malformed:?}");
+
+            expect_kind(
+                verify_raw_signed_response(serde_json::json!({
+                    "result": {"to_revision": ENDPOINT_FLOAT, "operations": wire_operations},
+                })),
+                EnvelopeAuthErrorKind::Invalid,
+            );
+        }
     }
 
     /// A3-D4 — the create receipt carries `result.revision` (the

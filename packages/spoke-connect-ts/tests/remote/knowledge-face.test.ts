@@ -353,6 +353,67 @@ describe("knowledge-only responder", () => {
     }
   });
 
+  it("put round-trips a digest/snapshot-bearing SourceAnchor", async () => {
+    const anchor = {
+      schema_version: 1,
+      source_id: "src_manuscript",
+      span: { start: 120.5, end: 260.25 },
+      span_digest: { algorithm: "sha256" as const, value: "a".repeat(64) },
+      source_snapshot: { system: "git", revision: "9f2c7b1" },
+      extensions: {},
+    };
+    const { client, close } = await dialKnowledgeOnlyHost({
+      admission: () => spokeOk(SCOPE_A),
+      clientSeed: seed(0x10),
+      clientCapabilities: ["spoke-knowledge"],
+    });
+    try {
+      const put = await client.putKnowledgeEntry(
+        { ...entry("kb_pinned"), source_anchor: anchor } as KnowledgeEntry,
+        null,
+      );
+      expect(put.ok).toBe(true);
+      const got = await client.getKnowledgeEntry("kb_pinned");
+      expect(got.ok).toBe(true);
+      if (got.ok) {
+        expect(got.value.source_anchor).toEqual(anchor);
+      }
+    } finally {
+      close();
+    }
+  });
+
+  it("put rejects a SourceAnchor with an unknown member before the provider", async () => {
+    const storeCalls: string[] = [];
+    const { client, close } = await dialKnowledgeOnlyHost({
+      admission: () => spokeOk(SCOPE_A),
+      clientSeed: seed(0x10),
+      clientCapabilities: ["spoke-knowledge"],
+      storeCalls,
+    });
+    try {
+      const put = await client.putKnowledgeEntry(
+        {
+          ...entry("kb_bad_anchor"),
+          source_anchor: {
+            schema_version: 1,
+            source_id: "src_manuscript",
+            extensions: {},
+            salt: "not-a-wire-member",
+          },
+        } as unknown as KnowledgeEntry,
+        null,
+      );
+      expect(put.ok).toBe(false);
+      if (!put.ok) {
+        expect(put.code).toBe("INVALID_INPUT");
+      }
+      expect(storeCalls).toEqual([]);
+    } finally {
+      close();
+    }
+  });
+
   it("denies assemble on the knowledge-only dispatch gate (raw wire)", async () => {
     const face = scopedStoreFace(() => spokeOk(SCOPE_A));
     const hostSeed = seed(0xa0);

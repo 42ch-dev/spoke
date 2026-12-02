@@ -149,7 +149,7 @@ export interface MentalFieldMap {
   [k: string]: unknown | undefined;
 }
 /**
- * Field-level change record for temporal-delta presentation of mental-state changes; presentation only, not authoritative state. Authoritative values live on the holder KnowledgeEntry under modules.mental / modules.cognition.
+ * Field-level change record for temporal-delta presentation of mental-state changes; presentation only, not authoritative state. Authoritative values live on the holder KnowledgeEntry under modules.mental / modules.cognition. Member presence, not member value, decides insert/remove: an insert has `next` present and `previous` absent, and a remove has `previous` present and `next` absent. A member whose value is JSON `null` is still present, so a delta carrying both `previous` and `next` (null values included) is an update outside the item_key requirement. A delta addresses a structured item when its path ends in a known slot key whose item value is an object, or in an array index under a known slot key; only insert/remove deltas on such structured items require `item_key`. Direct text or other primitive slot values do not require `item_key`.
  * @generated
  */
 export interface MindDelta {
@@ -192,6 +192,8 @@ export interface SourceAnchor {
    * @generated
    */
   mime_type?: string;
+  span_digest?: ByteDigest;
+  source_snapshot?: SourceSnapshot;
   extensions: ExtensionMap;
 }
 /**
@@ -209,6 +211,38 @@ export interface SourceSpan {
    * @generated
    */
   end: number;
+}
+/**
+ * Optional digest of the bytes this anchor names: the span's bytes when span is present, the whole source's bytes otherwise.
+ * @generated
+ */
+export interface ByteDigest {
+  /**
+   * Named digest algorithm. Only sha256 is defined.
+   * @generated
+   */
+  algorithm: "sha256";
+  /**
+   * Lowercase 64-hex digest over the source's raw bytes in its own encoding.
+   * @generated
+   */
+  value: string;
+}
+/**
+ * Optional immutable version the digest was taken at. Independent of span_digest.
+ * @generated
+ */
+export interface SourceSnapshot {
+  /**
+   * Optional versioning system name (git, a document store, a product id).
+   * @generated
+   */
+  system?: string;
+  /**
+   * Immutable revision identifier (commit hash, content id, published version); never a moving ref such as a branch name.
+   * @generated
+   */
+  revision: string;
 }
 /**
  * Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip.

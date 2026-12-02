@@ -67,6 +67,8 @@ Pointer to a source artifact span (manuscript, scene, external locator). Require
 | `span` | SourceSpan, optional | Byte or character span within the source |
 | `label` | string, optional | Human label |
 | `mime_type` | string, optional | MIME type of the referenced source |
+| `span_digest` | object, optional | Closed `{ algorithm: "sha256", value }`; `value` is 64 lowercase hex characters over the resolved raw source bytes |
+| `source_snapshot` | object, optional | Closed `{ revision, system? }`; `revision` is a non-empty immutable source version identifier and `system` names the versioning system when known |
 | `extensions` | ExtensionMap, required | |
 
 ## Finding

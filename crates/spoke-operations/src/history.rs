@@ -5,7 +5,7 @@
 
 use crate::result::{spoke_ok, spoke_reject, SpokeRejectCode, SpokeResult};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use spoke_schemas::{RevisionSnapshot, Scope};
 
 /// `history.revisions.prune` success value (spoke-history contract
@@ -240,6 +240,53 @@ pub fn decode_history_cursor(
     spoke_ok(after)
 }
 
+/// Stack-safe deep copy of a decoded JSON value. `Value::clone` recurses, so
+/// an emitted patch payload nested arbitrarily deep would exhaust the call
+/// stack; containers are rebuilt from an explicit task stack instead.
+fn clone_json_value(value: &Value) -> Value {
+    enum CopyTask<'a> {
+        Descend(&'a Value),
+        BuildArray(usize),
+        BuildObject(Vec<String>),
+    }
+
+    let mut tasks = vec![CopyTask::Descend(value)];
+    let mut values: Vec<Value> = Vec::new();
+    while let Some(task) = tasks.pop() {
+        match task {
+            CopyTask::Descend(node) => match node {
+                Value::Array(items) => {
+                    tasks.push(CopyTask::BuildArray(items.len()));
+                    for item in items.iter().rev() {
+                        tasks.push(CopyTask::Descend(item));
+                    }
+                }
+                Value::Object(map) => {
+                    let entries: Vec<&Value> = map.values().collect();
+                    tasks.push(CopyTask::BuildObject(map.keys().cloned().collect()));
+                    for item in entries.into_iter().rev() {
+                        tasks.push(CopyTask::Descend(item));
+                    }
+                }
+                scalar => values.push(scalar.clone()),
+            },
+            CopyTask::BuildArray(len) => {
+                let items = values.split_off(values.len() - len);
+                values.push(Value::Array(items));
+            }
+            CopyTask::BuildObject(keys) => {
+                let items = values.split_off(values.len() - keys.len());
+                let mut map = Map::new();
+                for (key, item) in keys.into_iter().zip(items) {
+                    map.insert(key, item);
+                }
+                values.push(Value::Object(map));
+            }
+        }
+    }
+    values.pop().expect("one cloned root")
+}
+
 enum DiffTask<'a> {
     Compare {
         path: String,
@@ -290,7 +337,7 @@ pub fn diff_json_values(from: &Value, to: &Value) -> Vec<JsonPatchOperation> {
                         (None, Some(value)) => stack.push(DiffTask::Emit(JsonPatchOperation {
                             op: JsonPatchOp::Add,
                             path: child,
-                            value: Some(value.clone()),
+                            value: Some(clone_json_value(value)),
                         })),
                         (Some(left_value), Some(right_value)) => {
                             stack.push(DiffTask::Compare {
@@ -312,7 +359,7 @@ pub fn diff_json_values(from: &Value, to: &Value) -> Vec<JsonPatchOperation> {
                     stack.push(DiffTask::Emit(JsonPatchOperation {
                         op: JsonPatchOp::Add,
                         path: format!("{path}/{index}"),
-                        value: Some(right[index].clone()),
+                        value: Some(clone_json_value(&right[index])),
                     }));
                 }
                 for index in right.len()..left.len() {
@@ -342,14 +389,14 @@ pub fn diff_json_values(from: &Value, to: &Value) -> Vec<JsonPatchOperation> {
                     operations.push(JsonPatchOperation {
                         op: JsonPatchOp::Replace,
                         path,
-                        value: Some(to.clone()),
+                        value: Some(clone_json_value(to)),
                     });
                 }
             }
             _ => operations.push(JsonPatchOperation {
                 op: JsonPatchOp::Replace,
                 path,
-                value: Some(to.clone()),
+                value: Some(clone_json_value(to)),
             }),
         }
     }
@@ -623,5 +670,29 @@ mod tests {
         // Deep values drop recursively; leak them so only traversal depth is measured.
         std::mem::forget(from);
         std::mem::forget(to);
+    }
+
+    #[test]
+    fn deep_add_payload_copy_is_stack_safe() {
+        let mut nested = Value::from(0);
+        for _ in 0..20_000 {
+            nested = Value::Array(vec![nested]);
+        }
+        let from = serde_json::json!({});
+        let mut to = Map::new();
+        to.insert("deep".to_owned(), nested);
+        let to = Value::Object(to);
+
+        let operations = diff_json_values(&from, &to);
+        assert_eq!(operations.len(), 1);
+        assert_eq!(operations[0].op, JsonPatchOp::Add);
+        assert_eq!(operations[0].path, "/deep");
+        assert!(operations[0].value.is_some());
+
+        // Inputs and the emitted payload are deep; Drop recurses, so leak them
+        // and leave only the payload copy on this thread's stack.
+        std::mem::forget(operations);
+        std::mem::forget(to);
+        std::mem::forget(from);
     }
 }

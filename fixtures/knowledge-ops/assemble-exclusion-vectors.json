@@ -479,13 +479,17 @@
         "capabilities": ["spoke-assemble-exclusion"],
         "candidate_ids": ["entry-a", "entry-private"],
         "authorized_entry_ids": ["entry-a"],
-        "scope_entry_ids": ["entry-a"],
+        "scope_entry_ids": ["entry-a", "entry-private"],
         "exclude_injected": [{ "entry_id": "entry-private", "revision": 7 }]
       },
       "expected": {
         "success": true,
         "entries": [{ "entry_id": "entry-a", "revision": 4 }],
-        "disclosed_entry_ids": ["entry-a"]
+        "disclosed_entry_ids": ["entry-a"],
+        "authorization_observations": [
+          { "entry_id": "entry-a", "authorized": true, "disclosed": true },
+          { "entry_id": "entry-private", "authorized": false, "disclosed": false }
+        ]
       }
     },
     {
@@ -779,7 +783,7 @@
         "capabilities": ["spoke-assemble-exclusion"],
         "candidate_ids": ["entry-a", "entry-private"],
         "authorized_entry_ids": ["entry-a"],
-        "scope_entry_ids": ["entry-a"],
+        "scope_entry_ids": ["entry-a", "entry-private"],
         "exclude_injected": [{ "entry_id": "entry-private", "revision": 7 }],
         "cognition_projection": { "entry_ids": ["entry-a"] }
       },
@@ -787,7 +791,11 @@
         "success": true,
         "entries": [{ "entry_id": "entry-a", "revision": 4 }],
         "cognition_projection": { "entry_ids": ["entry-a"] },
-        "disclosed_entry_ids": ["entry-a"]
+        "disclosed_entry_ids": ["entry-a"],
+        "authorization_observations": [
+          { "entry_id": "entry-a", "authorized": true, "disclosed": true },
+          { "entry_id": "entry-private", "authorized": false, "disclosed": false }
+        ]
       }
     },
     {
@@ -909,9 +917,10 @@
       },
       "expected": {
         "success": true,
+        "snippet": "Alpha summary",
         "revision_count": 0,
         "view_fields_present": false,
-        "entry_members": ["entry_id", "entry_type", "canonical_name"]
+        "entry_members": ["entry_id", "entry_type", "canonical_name", "snippet"]
       }
     },
     {
@@ -925,9 +934,10 @@
       },
       "expected": {
         "success": true,
+        "snippet": "Alpha summary",
         "revision_count": 1,
         "view_fields_present": false,
-        "entry_members": ["entry_id", "entry_type", "canonical_name", "revision"]
+        "entry_members": ["entry_id", "entry_type", "canonical_name", "snippet", "revision"]
       }
     },
     {
@@ -941,9 +951,10 @@
       },
       "expected": {
         "success": true,
+        "snippet": "Alpha summary",
         "revision_count": 1,
         "view_fields_present": false,
-        "entry_members": ["entry_id", "entry_type", "canonical_name", "revision"]
+        "entry_members": ["entry_id", "entry_type", "canonical_name", "snippet", "revision"]
       }
     },
     {
@@ -957,9 +968,10 @@
       },
       "expected": {
         "success": true,
+        "snippet": "Alpha summary",
         "revision_count": 1,
         "view_fields_present": false,
-        "entry_members": ["entry_id", "entry_type", "canonical_name", "revision"]
+        "entry_members": ["entry_id", "entry_type", "canonical_name", "snippet", "revision"]
       }
     },
     {
@@ -973,79 +985,98 @@
       },
       "expected": {
         "success": true,
+        "snippet": "Alpha summary",
         "revision_count": 1,
         "view_fields_present": true,
-        "entry_members": ["entry_id", "entry_type", "canonical_name", "revision", "summary", "layers", "outline"]
+        "entry_members": ["entry_id", "entry_type", "canonical_name", "snippet", "revision", "summary", "layers", "outline"]
       }
     },
     {
       "id": "connect.exclusion.capability-missing",
       "group": "connect-capability-gate",
-      "surface": "connect.responder",
+      "surface": "connect",
       "implementations": ["typescript", "rust"],
       "input": {
         "capabilities": ["spoke-baseline"],
+        "candidate_ids": ["entry-a"],
         "request": {
+          "scope": { "scope_id": "fixture-scope", "entry_ids": ["entry-a"] },
           "exclude_injected": [{ "entry_id": "entry-a", "revision": 4 }]
         }
       },
       "expected": {
         "success": false,
         "error": { "code": "capability_missing" },
-        "provider_calls": 0,
-        "raw_handler_calls": 0,
+        "paths": {
+          "connect.responder": { "provider_calls": 0, "raw_handler_calls": 0 },
+          "rust.raw-node": { "provider_calls": 0, "raw_handler_calls": 0 }
+        },
         "partial_result": false
       }
     },
     {
       "id": "connect.exclusion.absent-baseline",
       "group": "connect-capability-gate",
-      "surface": "connect.responder",
+      "surface": "connect",
       "implementations": ["typescript", "rust"],
       "input": {
         "capabilities": ["spoke-baseline"],
-        "request": {}
+        "candidate_ids": ["entry-a"],
+        "request": {
+          "scope": { "scope_id": "fixture-scope", "entry_ids": ["entry-a"] }
+        }
       },
       "expected": {
         "success": true,
         "entries": [{ "entry_id": "entry-a" }],
-        "provider_calls": 1,
-        "raw_handler_calls": 1
+        "paths": {
+          "connect.responder": { "provider_calls": 1, "raw_handler_calls": 0 },
+          "rust.raw-node": { "provider_calls": 0, "raw_handler_calls": 1 }
+        }
       }
     },
     {
       "id": "connect.exclusion.empty-baseline",
       "group": "connect-capability-gate",
-      "surface": "connect.responder",
+      "surface": "connect",
       "implementations": ["typescript", "rust"],
       "input": {
         "capabilities": ["spoke-baseline"],
-        "request": { "exclude_injected": [] }
+        "candidate_ids": ["entry-a"],
+        "request": {
+          "scope": { "scope_id": "fixture-scope", "entry_ids": ["entry-a"] },
+          "exclude_injected": []
+        }
       },
       "expected": {
         "success": true,
         "entries": [{ "entry_id": "entry-a" }],
-        "provider_calls": 1,
-        "raw_handler_calls": 1
+        "paths": {
+          "connect.responder": { "provider_calls": 1, "raw_handler_calls": 0 },
+          "rust.raw-node": { "provider_calls": 0, "raw_handler_calls": 1 }
+        }
       }
     },
     {
       "id": "connect.exclusion.capability-present",
       "group": "connect-capability-gate",
-      "surface": "connect.responder",
+      "surface": "connect",
       "implementations": ["typescript", "rust"],
       "input": {
         "capabilities": ["spoke-baseline", "spoke-assemble-exclusion"],
         "candidate_ids": ["entry-a"],
         "request": {
+          "scope": { "scope_id": "fixture-scope", "entry_ids": ["entry-a"] },
           "exclude_injected": [{ "entry_id": "entry-a", "revision": 4 }]
         }
       },
       "expected": {
         "success": true,
         "entries": [],
-        "provider_calls": 1,
-        "raw_handler_calls": 1
+        "paths": {
+          "connect.responder": { "provider_calls": 1, "raw_handler_calls": 0 },
+          "rust.raw-node": { "provider_calls": 0, "raw_handler_calls": 1 }
+        }
       }
     }
   ]

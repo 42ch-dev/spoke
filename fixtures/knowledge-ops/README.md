@@ -10,6 +10,10 @@ The file is contract data rather than a runtime request or response schema.
 observable result. `outline_from_catalog` and `handles_from_catalog` are
 fixture references, not wire members. `cognition_projection` is opaque fixture
 JSON compared for equality; this corpus does not define a new cognition shape.
+`expected.paths` separates Connect responder provider calls from Rust raw-node
+handler calls. `authorization_observations` records authorization and
+disclosure for every in-scope candidate before exclusion, independently of
+surviving entries. Composition `entry_members` includes the baseline `snippet`.
 
 ## Decision sources
 
@@ -34,8 +38,12 @@ JSON compared for equality; this corpus does not define a new cognition shape.
   `digest` is SHA-256 over the exact section bytes.
 - View `layers` are canonical `["l0"]` or `["l0", "l1"]` regardless of request
   order; `outline` is present exactly when L1 is requested.
-- Connect vectors apply to both TypeScript and Rust. A capability refusal
-  records zero provider calls and zero raw-handler calls.
+- Connect vectors use valid scoped requests. `expected.paths` records provider
+  calls for the responder path and raw-handler calls for the Rust raw-node
+  path; a capability refusal records zero calls on both paths.
+- Authorization observations cover every in-scope candidate before exclusion,
+  so an unauthorized in-scope target remains observable even when its exact
+  pair would otherwise remove it.
 
 ## Scoped validation
 
@@ -151,6 +159,14 @@ assert.deepEqual(byId.get('exclusion.stale-lower').expected.entries, [
 assert.deepEqual(byId.get('exclusion.unauthorized-noop').expected.disclosed_entry_ids, ['entry-a']);
 assert.deepEqual(byId.get('exclusion.nonexistent-noop').expected.disclosed_entry_ids, ['entry-a']);
 assert.deepEqual(byId.get('exclusion.out-of-scope-noop').expected.disclosed_entry_ids, ['entry-a']);
+const authorizationObservations = [
+  { entry_id: 'entry-a', authorized: true, disclosed: true },
+  { entry_id: 'entry-private', authorized: false, disclosed: false },
+];
+for (const id of ['exclusion.unauthorized-noop', 'ordering.authorization-before-exclusion']) {
+  assert.deepEqual(byId.get(id).input.scope_entry_ids, ['entry-a', 'entry-private'], id);
+  assert.deepEqual(byId.get(id).expected.authorization_observations, authorizationObservations, id);
+}
 
 assert.deepEqual(byId.get('view.get.l0').expected.response.layers, ['l0']);
 assert.equal(byId.get('view.get.l0').expected.outline_present, false);
@@ -218,16 +234,33 @@ for (const [id, count] of [
   ['composition.both-view-request', 1],
 ]) {
   assert.equal(byId.get(id).expected.revision_count, count, id);
+  assert.equal(byId.get(id).expected.snippet, 'Alpha summary', id);
+  assert.ok(byId.get(id).expected.entry_members.includes('snippet'), id);
 }
 assert.equal(byId.get('composition.both-view-request').expected.view_fields_present, true);
 
+const connectIds = [
+  'connect.exclusion.capability-missing',
+  'connect.exclusion.absent-baseline',
+  'connect.exclusion.empty-baseline',
+  'connect.exclusion.capability-present',
+];
+for (const id of connectIds) {
+  const vector = byId.get(id);
+  assert.equal(vector.surface, 'connect', id);
+  assert.deepEqual(vector.input.request.scope, {
+    scope_id: 'fixture-scope',
+    entry_ids: ['entry-a'],
+  }, id);
+  assert.deepEqual(Object.keys(vector.expected.paths).sort(), ['connect.responder', 'rust.raw-node'], id);
+}
 const gate = byId.get('connect.exclusion.capability-missing').expected;
 assert.deepEqual(gate.error, { code: 'capability_missing' });
-assert.equal(gate.provider_calls, 0);
-assert.equal(gate.raw_handler_calls, 0);
+assert.deepEqual(gate.paths['connect.responder'], { provider_calls: 0, raw_handler_calls: 0 });
+assert.deepEqual(gate.paths['rust.raw-node'], { provider_calls: 0, raw_handler_calls: 0 });
 for (const id of ['connect.exclusion.absent-baseline', 'connect.exclusion.empty-baseline', 'connect.exclusion.capability-present']) {
-  assert.equal(byId.get(id).expected.provider_calls, 1, id);
-  assert.equal(byId.get(id).expected.raw_handler_calls, 1, id);
+  assert.deepEqual(byId.get(id).expected.paths['connect.responder'], { provider_calls: 1, raw_handler_calls: 0 }, id);
+  assert.deepEqual(byId.get(id).expected.paths['rust.raw-node'], { provider_calls: 0, raw_handler_calls: 1 }, id);
 }
 
 console.log(`OK: ${fixture.vectors.length} vectors across ${groups.length} groups; UTF-8 handles and scoped expectations verified`);

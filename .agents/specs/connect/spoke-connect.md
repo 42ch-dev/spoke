@@ -388,7 +388,7 @@ Unknown `op` values are valid on the wire; receivers return `ErrorEnvelope` with
 
 ### Op dispatch gate
 
-Before executing or forwarding a `ConnectInvokeRequest`, a host that performs op dispatch MUST ensure the session’s `negotiated_capabilities` contain the capability required by `op`. Satisfaction is exact membership for every requirement: the three remote knowledge ops require `spoke-knowledge` explicitly, `knowledge.adopt` requires `spoke-knowledge-adoption` plus `spoke-knowledge`, the two history ops require `spoke-history`, and `spoke-baseline` authorizes only its own ops. A host that previously relied on its baseline declaration for remote knowledge MUST add `spoke-knowledge` and attach the scoped knowledge face. If the required capability is absent, the host MUST NOT run the op handler and MUST answer with a `ConnectInvokeResponse` error branch (`ErrorEnvelope`, e.g. code `op_unsupported` or `capability_missing`) — no side effects.
+Before executing or forwarding a `ConnectInvokeRequest`, a host that performs op dispatch MUST ensure the session’s `negotiated_capabilities` contain the capability required by `op`. Satisfaction is exact membership for every requirement: the three remote knowledge ops require `spoke-knowledge` explicitly, `knowledge.adopt` requires `spoke-knowledge-adoption` plus `spoke-knowledge`, the four history ops require `spoke-history`, and `spoke-baseline` authorizes only its own ops. A host that previously relied on its baseline declaration for remote knowledge MUST add `spoke-knowledge` and attach the scoped knowledge face. If the required capability is absent, the host MUST NOT run the op handler and MUST answer with a `ConnectInvokeResponse` error branch (`ErrorEnvelope`, e.g. code `op_unsupported` or `capability_missing`) — no side effects.
 
 Required capabilities (core table):
 
@@ -397,7 +397,7 @@ Required capabilities (core table):
 | `upsert`, `promote`, `relate`, `check`, `assemble` | `spoke-baseline` (or a deployment-documented synonym that both peers list and intersect into `negotiated_capabilities`) |
 | `project`, `compute` | `l2-computable` |
 | `extract` | `ke-extraction` |
-| `history.revisions.get`, `history.revisions.prune` | `spoke-history` |
+| `history.revisions.get`, `history.revisions.list`, `history.revisions.diff`, `history.revisions.prune` | `spoke-history` |
 | `memory.*` (reserved product prefix; 34 ops) | `spoke-memory` for the 26 core ops; `spoke-memory-reflection` for `memory.reflections.state` / `.list` / `.generate`; `spoke-memory-transfer` for `memory.exports.*` / `memory.imports.*` |
 | `knowledge.adopt` (under the `knowledge.*` reserved product prefix) | `spoke-knowledge-adoption` and mandatory co-capability `spoke-knowledge` — both exact strings must be members of `negotiated_capabilities` |
 | `tools.<ns>.<tool_id>` (reserved product prefix) | the op string itself |
@@ -415,7 +415,7 @@ Product capability mapping (`port.*`):
 
 **`knowledge.*` family rule.** `knowledge.*` is a reserved product prefix owned by the core dispatch decision: `knowledge.adopt` is its single registered operation, and an unknown op name under the `knowledge.*` prefix is refused with `op_unsupported` by that core decision on both the raw node and composed responders. Unknown `knowledge.*` names are ineligible for product custom-maps (`ConnectConfig.op_capability_requirements` and the composed-responder equivalents) — those maps cannot register or authorize them; custom mappings apply only outside reserved families. Both peers must advertise `spoke-knowledge-adoption` and `spoke-knowledge` in `HostCapabilityManifest.capabilities`; a host declaring `spoke-knowledge-adoption` also declares `spoke-knowledge`. Neither `spoke-baseline` nor either capability alone satisfies the gate — an absent requirement answers `op_unsupported` / `capability_missing` before the handler runs, with no side effects.
 
-**`spoke-history` family rule.** `spoke-history` is an optional capability: a host advertises it in `HostCapabilityManifest.capabilities` when it serves the revision-snapshot and history operation contract, and both peers list the exact string for it to enter `negotiated_capabilities`. It gates the two core-table rows `history.revisions.get` and `history.revisions.prune`; neither `spoke-baseline` nor `spoke-knowledge` implies or replaces it. `history.revisions.get` is read-only (`HistoryRevisionsGetRequest` → `RevisionSnapshot`) and carries no idempotency key; `history.revisions.prune` requires an idempotency key (`HistoryRevisionsPruneRequest` → `HistoryPruneResult` with `deleted` and `floor_revision`). An absent `spoke-history` answers the existing deny branch (`op_unsupported` / `capability_missing`) before the handler runs, with no side effects.
+**`spoke-history` family rule.** `spoke-history` is an optional capability: a host advertises it in `HostCapabilityManifest.capabilities` when it serves the revision-snapshot and history operation contract, and both peers list the exact string for it to enter `negotiated_capabilities`. It gates the four core-table rows `history.revisions.get`, `history.revisions.list`, `history.revisions.diff`, and `history.revisions.prune`; neither `spoke-baseline` nor `spoke-knowledge` implies or replaces it. Get, list, and diff are read-only and carry no idempotency key; prune requires an idempotency key (`HistoryRevisionsPruneRequest` → `HistoryPruneResult` with `deleted` and `floor_revision`). An absent `spoke-history` answers the existing deny branch (`op_unsupported` / `capability_missing`) before the handler runs, with no side effects.
 
 **`spoke-judgment` capability (manifest-only).** `spoke-judgment` is an optional data/conformance capability: a host that validates or produces the `Judgment` envelope advertises it in `HostCapabilityManifest.capabilities` ([`spoke-judgment.md`](../protocol/spoke-judgment.md)). It defines no operation: the core table has no `spoke-judgment` row, and it requires no co-capability — in particular it does not require `spoke-knowledge`. A `tools.<ns>.<tool_id>` operation whose payload carries a `Judgment` remains gated on exact membership of its full operation string in `negotiated_capabilities`; `spoke-judgment` is neither a substitute for that string nor an additional dispatch requirement.
 
@@ -469,7 +469,9 @@ Every revision-typed integer that crosses a connect session is an exact integer 
 
 | Member | Payload |
 |--------|---------|
-| `revision` | `KnowledgeEntry` / `Relation` entities and the `RevisionSnapshot` of `history.revisions.get`; the `history.revisions.get` request |
+| `revision` | `KnowledgeEntry` / `Relation` entities, the `RevisionSnapshot` of `history.revisions.get`, and the `history.revisions.get` request |
+| `revisions[].revision`, `floor_revision` | `HistoryRevisionList` of `history.revisions.list` |
+| `from_revision`, `to_revision` | `HistoryRevisionsDiffRequest` and `HistoryRevisionDiff` of `history.revisions.diff` |
 | `deleted`, `floor_revision` | `HistoryPruneResult` of `history.revisions.prune` |
 | `keep` | `HistoryRevisionsPruneRequest` |
 | `expected_base_revision` | The conditional `port.knowledge.put` / `port.relation.put` payload |

@@ -59,6 +59,11 @@ pub(crate) type RevisionPath = &'static [&'static str];
 /// `schemas/ops/*-request.schema.json` and the `port.*` payload shapes.
 const REQUEST_REVISION_PATHS: &[(&str, &[RevisionPath])] = &[
     ("history.revisions.get", &[&["payload", "revision"]]),
+    ("history.revisions.list", &[]),
+    (
+        "history.revisions.diff",
+        &[&["payload", "from_revision"], &["payload", "to_revision"]],
+    ),
     ("history.revisions.prune", &[&["payload", "keep"]]),
     ("knowledge.adopt", &[&["payload", "source_revision"]]),
     (
@@ -183,6 +188,20 @@ const RESPONSE_REVISION_PATHS: &[(&str, &[RevisionPath])] = &[
     (
         "history.revisions.prune",
         &[&["payload", "deleted"], &["payload", "floor_revision"]],
+    ),
+    (
+        "history.revisions.list",
+        &[
+            &["payload", "revisions", "revision"],
+            &["payload", "floor_revision"],
+        ],
+    ),
+    (
+        "history.revisions.diff",
+        &[
+            &["payload", "from_revision"],
+            &["payload", "to_revision"],
+        ],
     ),
     (
         "knowledge.adopt",
@@ -365,6 +384,26 @@ const ADOPTION_TRANSPORT_CONFLICT_PATH: RevisionPath =
 const ADOPTION_SERVED_CONFLICT_PATH: RevisionPath =
     &["payload", "error", "details", "adopted_revision"];
 
+/// `HISTORY_TRUNCATED` carries the retained floor in `details.floor_revision`
+/// — a revision-typed number, so the `2^53` endpoint is legal there while it
+/// stays out of the generic number domain. Only the three history reads own
+/// that refusal (`history.revisions.prune` does not); any other op or code
+/// keeps the generic bound. Both error forms are owning: the transport error
+/// envelope at the root and the served error branch inside `payload`.
+const HISTORY_TRUNCATED_CODE: &str = "HISTORY_TRUNCATED";
+const HISTORY_TRUNCATED_ERROR_PATH: RevisionPath = &["error", "details", "floor_revision"];
+const HISTORY_TRUNCATED_SERVED_PATH: RevisionPath =
+    &["payload", "error", "details", "floor_revision"];
+
+/// Whether `op` is one of the history reads that may carry a
+/// `HISTORY_TRUNCATED` floor.
+fn is_history_revision_read_op(op: &str) -> bool {
+    matches!(
+        op,
+        "history.revisions.get" | "history.revisions.list" | "history.revisions.diff"
+    )
+}
+
 /// The reverse-invoke success wrapper (frozen §4): a served value sits at
 /// `payload.result`, so the op's declared paths apply with their tails
 /// indexed two components below the signed root.
@@ -437,6 +476,18 @@ fn revision_paths(
                 exceptions.push(ADOPTION_SERVED_CONFLICT_PATH);
             }
         }
+        if response_op.is_some_and(is_history_revision_read_op) {
+            if signed.pointer("/error/code").and_then(Value::as_str)
+                == Some(HISTORY_TRUNCATED_CODE)
+            {
+                exceptions.push(HISTORY_TRUNCATED_ERROR_PATH);
+            }
+            if signed.pointer("/payload/error/code").and_then(Value::as_str)
+                == Some(HISTORY_TRUNCATED_CODE)
+            {
+                exceptions.push(HISTORY_TRUNCATED_SERVED_PATH);
+            }
+        }
         // A reverse-invoke success wraps the served value as `payload.result`
         // (frozen §4), so the same op's declared paths own that branch one
         // level deeper. The walk enters these tails at the wrapper.
@@ -484,7 +535,7 @@ pub(crate) fn respell_paths(
     value: Value,
     paths: &[RevisionPath],
 ) -> Result<Value, serde_json::Error> {
-    respell_paths_with(value, paths, &[], &[])
+    respell_paths_with(value, paths, &[], &[], None)
 }
 
 /// The owning path sets of one object level: the root-relative sets plus the
@@ -494,16 +545,65 @@ struct Owners<'a> {
     paths: &'a [RevisionPath],
     extra: &'a [RevisionPath],
     served: &'a [RevisionPath],
+    /// The subtree is one diff response's `payload.operations` array.
+    patch_operations: bool,
+}
+
+/// The one non-revision owner a signed diff response adds: the patch value a
+/// complete stored-entity diff emits at `/revision` when the target revision
+/// is the `2^53` endpoint (owner decision D17). The bare success form keeps
+/// it under `payload`; the reverse-invoke success wrapper under
+/// `payload.result`.
+const DIFF_OPERATIONS_PATH: RevisionPath = &["payload", "operations"];
+const DIFF_OPERATIONS_SERVED_PATH: RevisionPath = &["payload", "result", "operations"];
+
+/// Whether `value` is the scalar `2^53` endpoint in any numeric spelling.
+/// Integer tokens are compared exactly (`2^53 + 1` is not the endpoint) and
+/// floats by their exact `f64` identity.
+fn is_endpoint_value(value: &Value) -> bool {
+    match value {
+        Value::Number(number) => match number.as_u64() {
+            Some(integer) => integer == EXACT_INTEGER_BOUND,
+            None => number.as_f64() == Some(EXACT_INTEGER_BOUND as f64),
+        },
+        _ => false,
+    }
+}
+
+/// The operations path of the diff success form whose target is the `2^53`
+/// endpoint, or `None`. The target and the operations array must come from
+/// the same shape: a bare success keeps both under `payload`, the
+/// reverse-invoke success wrapper at `payload.result`.
+fn diff_endpoint_operations(signed: &Value) -> Option<RevisionPath> {
+    if signed
+        .pointer("/payload/to_revision")
+        .is_some_and(is_endpoint_value)
+    {
+        Some(DIFF_OPERATIONS_PATH)
+    } else if signed
+        .pointer("/payload/result/to_revision")
+        .is_some_and(is_endpoint_value)
+    {
+        Some(DIFF_OPERATIONS_SERVED_PATH)
+    } else {
+        None
+    }
 }
 
 /// [`respell_paths`] over one direction-wide set plus the op-scoped paths a
 /// response owns; the extra paths only apply at the root of `value`. Served
 /// tails only apply inside the reverse-invoke wrapper `payload.result`.
+/// `diff_operations` names the operations path of a signed diff response whose
+/// target is the `2^53` endpoint, so the one `/revision` endpoint patch value
+/// is admitted in the form that carries that target. The walk carries the
+/// still-unmatched tail of that path, so only the complete matched prefix
+/// grants the exception.
 fn respell_paths_with(
     value: Value,
     paths: &[RevisionPath],
     extra: &[RevisionPath],
     served: &[RevisionPath],
+    diff_operations: Option<RevisionPath>,
 ) -> Result<Value, serde_json::Error> {
     fn walk(
         value: Value,
@@ -511,6 +611,7 @@ fn respell_paths_with(
         depth: usize,
         revision: bool,
         in_payload: bool,
+        diff_pending: Option<RevisionPath>,
     ) -> Result<Value, serde_json::Error> {
         match value {
             Value::Number(number) => {
@@ -523,15 +624,54 @@ fn respell_paths_with(
                 Ok(respelled.unwrap_or(Value::Number(number)))
             }
             // An array element shares its array's path: positional indexes
-            // are not wire members.
+            // are not wire members. Only a direct object element of the
+            // operations array is an operation; a nested array keeps the
+            // generic bound.
             Value::Array(items) => items
                 .into_iter()
-                .map(|item| walk(item, owners, depth, false, false))
+                .map(|item| {
+                    let owners = if owners.patch_operations && item.is_object() {
+                        owners
+                    } else {
+                        Owners {
+                            patch_operations: false,
+                            ..owners
+                        }
+                    };
+                    walk(item, owners, depth, false, false, None)
+                })
                 .collect::<Result<Vec<_>, _>>()
                 .map(Value::Array),
             Value::Object(members) => {
+                // A diff operation at `/revision` may carry the target
+                // endpoint as its value; that one member is revision-owned,
+                // every other patch value keeps the generic bound.
+                let endpoint_value = owners.patch_operations
+                    && members
+                        .get("op")
+                        .and_then(Value::as_str)
+                        .is_some_and(|op| matches!(op, "add" | "replace"))
+                    && members.get("path").and_then(Value::as_str) == Some("/revision")
+                    && members.get("value").is_some_and(is_endpoint_value);
                 let mut walked = Vec::with_capacity(members.len());
                 for (key, member) in members {
+                    if endpoint_value && key == "value" {
+                        let member = walk(
+                            member,
+                            Owners {
+                                paths: &[],
+                                extra: &[],
+                                served: &[],
+                                patch_operations: false,
+                            },
+                            depth + 1,
+                            true,
+                            false,
+                            None,
+                        )?;
+                        walked.push((key, member));
+                        continue;
+                    }
                     // Carry only the paths whose prefix already matched, so a
                     // sibling path never supplies this member's component.
                     let mut continuations: Vec<RevisionPath> = Vec::new();
@@ -573,15 +713,47 @@ fn respell_paths_with(
                     } else {
                         &served_continuations
                     };
+                    // Only a member reached through the complete matched
+                    // `payload` / `result` prefix owns the operations array;
+                    // an unrelated member of the same name does not.
+                    let (operations_entry, diff_next) = match diff_pending {
+                        Some(path) if path.first() == Some(&key.as_str()) => {
+                            (path.len() == 1, Some(&path[1..]))
+                        }
+                        _ => (false, None),
+                    };
                     // A member no path owns keeps no path state, but its own
                     // subtree still faces the endpoint refusal.
-                    let member = if terminal {
+                    // Only the operations array itself admits the D17 patch
+                    // exception; any other member type keeps the generic
+                    // bound.
+                    let member = if operations_entry && member.is_array() {
                         walk(
                             member,
-                            Owners { paths: &[], extra: &[], served: &[] },
+                            Owners {
+                                paths: &[],
+                                extra: &[],
+                                served: &[],
+                                patch_operations: true,
+                            },
+                            depth + 1,
+                            false,
+                            false,
+                            None,
+                        )?
+                    } else if terminal {
+                        walk(
+                            member,
+                            Owners {
+                                paths: &[],
+                                extra: &[],
+                                served: &[],
+                                patch_operations: false,
+                            },
                             depth + 1,
                             true,
                             false,
+                            None,
                         )?
                     } else {
                         walk(
@@ -590,10 +762,12 @@ fn respell_paths_with(
                                 paths: &continuations,
                                 extra: &[],
                                 served: child_served,
+                                patch_operations: false,
                             },
                             depth + 1,
                             false,
                             payload_entry,
+                            diff_next,
                         )?
                     };
                     walked.push((key, member));
@@ -603,7 +777,19 @@ fn respell_paths_with(
             other => Ok(other),
         }
     }
-    walk(value, Owners { paths, extra, served }, 0, false, false)
+    walk(
+        value,
+        Owners {
+            paths,
+            extra,
+            served,
+            patch_operations: false,
+        },
+        0,
+        false,
+        false,
+        diff_operations,
+    )
 }
 
 /// JCS-canonical UTF-8 bytes with the `±2^53` revision endpoint re-spelling
@@ -633,5 +819,353 @@ where
 {
     let signed = serde_json::to_value(value)?;
     let (paths, extra, served) = revision_paths(&signed, response_op);
-    serde_jcs::to_vec(&respell_paths_with(signed, paths, &extra, &served)?)
+    // A diff response's `/revision` patch value may be the requested target
+    // endpoint (owner decision D17), in either numeric spelling; every other
+    // response op owns no such exception. The operations array is admitted
+    // only in the form that carries the endpoint target (bare `payload` or
+    // the reverse-invoke success wrapper `payload.result`).
+    let diff_operations = (response_op == Some("history.revisions.diff"))
+        .then(|| diff_endpoint_operations(&signed))
+        .flatten();
+    serde_jcs::to_vec(&respell_paths_with(
+        signed,
+        paths,
+        &extra,
+        &served,
+        diff_operations,
+    )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The inclusive `2^53` endpoint both stacks represent exactly.
+    const ENDPOINT: u64 = 9_007_199_254_740_992;
+
+    fn signed(value: &Value, response_op: Option<&str>) -> Result<Vec<u8>, serde_json::Error> {
+        canonical_bytes_with_op(value, response_op)
+    }
+
+    /// Behavioral request ownership: signing a list request owns no revision
+    /// member, while a diff request owns both endpoints — and only those.
+    #[test]
+    fn history_read_requests_own_only_their_frozen_revisions() {
+        assert!(signed(
+            &json!({
+                "op": "history.revisions.list",
+                "payload": {"entity_kind": "knowledge_entry", "entity_id": "ke_1", "limit": 3},
+            }),
+            None,
+        )
+        .is_ok());
+
+        let diff = |payload: Value| {
+            signed(
+                &json!({"op": "history.revisions.diff", "payload": payload}),
+                None,
+            )
+        };
+        assert!(diff(json!({
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_1",
+            "from_revision": ENDPOINT,
+            "to_revision": ENDPOINT,
+        }))
+        .is_ok());
+        // A non-owning member at the same endpoint keeps the generic bound.
+        assert!(diff(json!({
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_1",
+            "from_revision": 1,
+            "to_revision": 2,
+            "note": ENDPOINT,
+        }))
+        .is_err());
+        // The first integer past the endpoint has no canonical identity.
+        assert!(diff(json!({
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_1",
+            "from_revision": ENDPOINT + 1,
+            "to_revision": ENDPOINT + 1,
+        }))
+        .is_err());
+        // The list request owns nothing, so the endpoint refuses there.
+        assert!(signed(
+            &json!({
+                "op": "history.revisions.list",
+                "payload": {
+                    "entity_kind": "knowledge_entry",
+                    "entity_id": "ke_1",
+                    "extensions": {"product": {"position": ENDPOINT}},
+                },
+            }),
+            None,
+        )
+        .is_err());
+    }
+
+    /// Behavioral success ownership: list entry revisions and the floor are
+    /// revisions (arrays transparent), diff owns both endpoints, and a patch
+    /// `value` stays outside the revision domain.
+    #[test]
+    fn history_read_success_owns_the_frozen_revisions() {
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "revisions": [{"revision": ENDPOINT}, {"revision": ENDPOINT}],
+                    "floor_revision": ENDPOINT,
+                },
+            }),
+            Some("history.revisions.list"),
+        )
+        .is_ok());
+        assert!(signed(
+            &json!({
+                "payload": {"from_revision": ENDPOINT, "to_revision": ENDPOINT, "operations": []},
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_ok());
+        // Owner decision D17: the complete stored-entity diff carries the
+        // endpoint at `/revision` only.
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "from_revision": ENDPOINT - 1,
+                    "to_revision": ENDPOINT,
+                    "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT}],
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_ok());
+        // frozen §4: the reverse-invoke success wrapper `payload.result`
+        // owns the same `/revision` endpoint patch value.
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "result": {
+                        "from_revision": ENDPOINT - 1,
+                        "to_revision": ENDPOINT,
+                        "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT}],
+                    },
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_ok());
+        // Only the complete `payload` / `result` prefix owns the operations
+        // array: an unrelated member of that name keeps the generic bound.
+        assert!(signed(
+            &json!({
+                "payload": {"to_revision": ENDPOINT, "operations": []},
+                "shadow": {
+                    "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT}],
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_err());
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "result": {
+                        "to_revision": ENDPOINT,
+                        "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT}],
+                    },
+                    "shadow": {
+                        "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT}],
+                    },
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_err());
+        // D17 owns only direct object elements of the operations array: a
+        // non-array `operations` member and a nested array keep the generic
+        // bound.
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "to_revision": ENDPOINT,
+                    "operations": {"op": "replace", "path": "/revision", "value": ENDPOINT},
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_err());
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "to_revision": ENDPOINT,
+                    "operations": [[{"op": "replace", "path": "/revision", "value": ENDPOINT}]],
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_err());
+        // The wrapped form shares that refusal.
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "result": {
+                        "to_revision": ENDPOINT,
+                        "operations": {"op": "replace", "path": "/revision", "value": ENDPOINT},
+                    },
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_err());
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "result": {
+                        "to_revision": ENDPOINT,
+                        "operations": [[{"op": "replace", "path": "/revision", "value": ENDPOINT}]],
+                    },
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_err());
+        // The endpoint target in one form never admits the other form's
+        // operations: a bare target does not own a wrapped operations array.
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "to_revision": ENDPOINT,
+                    "result": {
+                        "from_revision": 1,
+                        "to_revision": ENDPOINT,
+                        "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT}],
+                    },
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_err());
+        // A wrapped non-endpoint target keeps the generic bound.
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "result": {
+                        "from_revision": 1,
+                        "to_revision": 2,
+                        "operations": [{"op": "add", "path": "/revision", "value": ENDPOINT}],
+                    },
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_err());
+        // QC2-05: an integral-float spelling of the target is the same
+        // endpoint — its canonical bytes must match the integer spelling.
+        let endpoint_float = ENDPOINT as f64;
+        let float_bytes = signed(
+            &json!({
+                "payload": {
+                    "from_revision": ENDPOINT - 1,
+                    "to_revision": endpoint_float,
+                    "operations": [{"op": "replace", "path": "/revision", "value": endpoint_float}],
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .expect("a float-spelled endpoint signs");
+        let integer_bytes = signed(
+            &json!({
+                "payload": {
+                    "from_revision": ENDPOINT - 1,
+                    "to_revision": ENDPOINT,
+                    "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT}],
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .expect("the integer endpoint signs");
+        assert_eq!(float_bytes, integer_bytes);
+        // An exact integer token above the endpoint stays refused.
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "from_revision": ENDPOINT,
+                    "to_revision": ENDPOINT,
+                    "operations": [{"op": "replace", "path": "/revision", "value": ENDPOINT + 1}],
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_err());
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "from_revision": ENDPOINT - 1,
+                    "to_revision": ENDPOINT,
+                    "operations": [{"op": "replace", "path": "/other", "value": ENDPOINT}],
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_err());
+        // A patch value is opaque: the endpoint is out of the generic domain.
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "from_revision": 1,
+                    "to_revision": 2,
+                    "operations": [{"op": "add", "path": "/a", "value": ENDPOINT}],
+                },
+            }),
+            Some("history.revisions.diff"),
+        )
+        .is_err());
+    }
+
+    /// A `HISTORY_TRUNCATED` floor owns the endpoint only for the three
+    /// history reads and only under that code, in both error forms.
+    #[test]
+    fn history_truncated_error_owns_the_floor_only_for_history_reads() {
+        let served = json!({
+            "payload": {"error": {"code": "HISTORY_TRUNCATED", "details": {"floor_revision": ENDPOINT}}},
+        });
+        let transport = json!({
+            "error": {"code": "HISTORY_TRUNCATED", "details": {"floor_revision": ENDPOINT}},
+        });
+        for op in [
+            "history.revisions.get",
+            "history.revisions.list",
+            "history.revisions.diff",
+        ] {
+            assert!(signed(&served, Some(op)).is_ok(), "served {op}");
+            assert!(signed(&transport, Some(op)).is_ok(), "transport {op}");
+        }
+        for op in [
+            Some("history.revisions.prune"),
+            Some("memory.recall"),
+            None,
+        ] {
+            assert!(signed(&served, op).is_err(), "served {op:?}");
+            assert!(signed(&transport, op).is_err(), "transport {op:?}");
+        }
+        // Another refusal code keeps the generic bound.
+        for error in [
+            json!({"payload": {"error": {"code": "HISTORY_NOT_RETAINED", "details": {"floor_revision": ENDPOINT}}}}),
+            json!({"error": {"code": "HISTORY_NOT_RETAINED", "details": {"floor_revision": ENDPOINT}}}),
+        ] {
+            assert!(signed(&error, Some("history.revisions.list")).is_err());
+        }
+        // Another detail member under the owning code is not a revision.
+        assert!(signed(
+            &json!({
+                "payload": {
+                    "error": {"code": "HISTORY_TRUNCATED", "details": {"other_revision": ENDPOINT}},
+                },
+            }),
+            Some("history.revisions.list"),
+        )
+        .is_err());
+    }
 }

@@ -22,6 +22,7 @@ import {
   spokeOk,
   spokeReject,
   toErrorEnvelope,
+  isValidSourceAnchor,
   validateCognitionFilter,
   validateCognitionSelection,
   type BaselinePorts,
@@ -70,6 +71,9 @@ import {
   isConnectInvokeResponse,
 } from "./guards.js";
 import {
+  isHistoryDiffOutputWithinDepthCap,
+  isHistoryRejectDetailsWithinDepthCap,
+  isHistorySuccessWithinDepthCap,
   isValidKnowledgeEntryDeep,
   isValidSuccessPayload,
   isRevisionInteger,
@@ -372,17 +376,6 @@ const EXTRACT_REQUEST_WIRE_KEYS = new Set([
 
 const EXTENSION_MAP_KEY_PATTERN = /^[a-z][a-z0-9_-]*$/;
 
-const SOURCE_ANCHOR_WIRE_KEYS = new Set([
-  "schema_version",
-  "source_id",
-  "span",
-  "label",
-  "mime_type",
-  "extensions",
-]);
-
-const SOURCE_SPAN_WIRE_KEYS = new Set(["start", "end"]);
-
 function isValidExtensionMap(value: unknown): boolean {
   if (!isJsonObject(value)) {
     return false;
@@ -588,62 +581,6 @@ export function validateKnowledgeOpPayload(
     }
   }
   return null;
-}
-
-function isValidSourceSpan(value: unknown): boolean {
-  if (!isJsonObject(value)) {
-    return false;
-  }
-  for (const key of Object.keys(value)) {
-    if (!SOURCE_SPAN_WIRE_KEYS.has(key)) {
-      return false;
-    }
-  }
-  return (
-    typeof value.start === "number" &&
-    Number.isFinite(value.start) &&
-    typeof value.end === "number" &&
-    Number.isFinite(value.end)
-  );
-}
-
-function isValidSourceAnchor(value: unknown): boolean {
-  if (!isJsonObject(value)) {
-    return false;
-  }
-  for (const key of Object.keys(value)) {
-    if (!SOURCE_ANCHOR_WIRE_KEYS.has(key)) {
-      return false;
-    }
-  }
-  const schemaVersion = value.schema_version;
-  if (
-    typeof schemaVersion !== "number" ||
-    !Number.isSafeInteger(schemaVersion) ||
-    schemaVersion < 1
-  ) {
-    return false;
-  }
-  if (typeof value.source_id !== "string") {
-    return false;
-  }
-  if (!isValidExtensionMap(value.extensions)) {
-    return false;
-  }
-  if ("span" in value && value.span !== undefined && !isValidSourceSpan(value.span)) {
-    return false;
-  }
-  if ("label" in value && value.label !== undefined && typeof value.label !== "string") {
-    return false;
-  }
-  if (
-    "mime_type" in value &&
-    value.mime_type !== undefined &&
-    typeof value.mime_type !== "string"
-  ) {
-    return false;
-  }
-  return true;
 }
 
 /** Runtime decode/validate for the `extract` invoke payload (F1/F3 serving order). */
@@ -1698,7 +1635,10 @@ export class ConnectResponder {
       return;
     }
     const peerId = this.remotePeerId;
-    const isRead = doc.op === "history.revisions.get";
+    const isRead =
+      doc.op === "history.revisions.get" ||
+      doc.op === "history.revisions.list" ||
+      doc.op === "history.revisions.diff";
     const uncertainOnExpiry =
       isRead || this.#invokeTimeoutMs === 0
         ? undefined
@@ -1730,7 +1670,45 @@ export class ConnectResponder {
       return;
     }
     if (!result.ok) {
+      // Defense in depth: a raw face may return over-deep diagnostic
+      // `details`; bound them before recursive error construction.
+      if (
+        result.details !== undefined &&
+        !isHistoryRejectDetailsWithinDepthCap(result.details)
+      ) {
+        await this.#sendReverseErrorEnvelope(
+          doc,
+          toErrorEnvelope(
+            spokeReject(
+              SpokeRejectCode.INTERNAL_ERROR,
+              "history rejection details exceed the transport depth cap",
+              { kind: "transport" },
+            ),
+          ),
+        );
+        return;
+      }
       await this.#sendReverseErrorEnvelope(doc, toErrorEnvelope(result));
+      return;
+    }
+    // The raw `RemoteHistoryService` face bypasses the typed service gate:
+    // enforce the whole-value depth cap (and the narrower diff patch cap)
+    // before the recursive signer/framer sees the value.
+    if (
+      !isHistorySuccessWithinDepthCap(result.value) ||
+      (doc.op === "history.revisions.diff" &&
+        !isHistoryDiffOutputWithinDepthCap(result.value))
+    ) {
+      await this.#sendReverseErrorEnvelope(
+        doc,
+        toErrorEnvelope(
+          spokeReject(
+            SpokeRejectCode.INTERNAL_ERROR,
+            "history response exceeds the transport depth cap",
+            { kind: "transport" },
+          ),
+        ),
+      );
       return;
     }
     await this.#sendOkResponse(doc, result.value);

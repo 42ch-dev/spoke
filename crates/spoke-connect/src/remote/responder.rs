@@ -9,8 +9,8 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 use spoke_operations::{
     assert_adoption_anchor_preserved, from_error_envelope, parse_tool_capability_id, spoke_ok,
-    spoke_reject, to_error_envelope, BaselinePorts, ScopedKnowledgePort, SpokeReject,
-    SpokeRejectCode, SpokeResult,
+    spoke_reject, to_error_envelope, validate_source_anchor, BaselinePorts, ScopedKnowledgePort,
+    SpokeReject, SpokeRejectCode, SpokeResult,
 };
 use spoke_schemas::connect::connect_hello::HostCapabilityManifest as ConnectHostCapabilityManifest;
 use spoke_schemas::connect::connect_invoke_response::ConnectInvokeResponse;
@@ -38,7 +38,8 @@ use crate::remote::remote_adapter::{
     RemoteErrorKind as ResponderErrorKind, RemoteIdentity, ToolHandler,
 };
 use crate::remote::serve_ports::{
-    exact_revision_u64, schema_versions_in_domain, RemoteServePorts, HISTORY_OP_GET,
+    exact_revision_u64, schema_versions_in_domain, RemoteServePorts, HISTORY_OP_DIFF,
+    HISTORY_OP_GET, HISTORY_OP_LIST,
 };
 use crate::remote::transport::Transport;
 use crate::remote::{
@@ -314,6 +315,17 @@ fn decode_knowledge_call(
                     None,
                 );
             }
+            // The declared `entry` is an object; Serde's derived decoder
+            // would also accept a positional sequence, skipping every raw
+            // gate below, so the enclosing shape is required before them.
+            // An absent `entry` keeps the typed decode's "missing entry".
+            if payload.get("entry").is_some_and(|entry| !entry.is_object()) {
+                return spoke_reject(
+                    SpokeRejectCode::InvalidInput,
+                    "invalid port.knowledge.put payload: entry must be an object",
+                    None,
+                );
+            }
             if let Some(members) = payload.get("entry").and_then(Value::as_object) {
                 // Every schema-optional member whose declared kind is not
                 // nullable: a present `null` is malformed, not absent —
@@ -341,25 +353,12 @@ fn decode_knowledge_call(
                     );
                 }
                 // F-018 residual: the same `Option`-null collapse hides
-                // inside the nested declared objects — every declared
-                // member of `body` / `source_anchor` / `source_anchor.span`
-                // / `body.attributes[]` is non-nullable on the wire, so an
-                // explicit null anywhere under them is malformed (none of
-                // their members carries a nullable type; extension bags
-                // nested inside keep opaque `null` values legal).
+                // inside the other nested declared objects — every declared
+                // member of `body` / `adoption_anchor` / `body.attributes[]`
+                // is non-nullable on the wire. The `source_anchor` subtree is
+                // covered by the shared raw gate below.
                 for (parent, keys) in [
                     ("body", &["summary", "tags", "attributes", "state", "computable"][..]),
-                    (
-                        "source_anchor",
-                        &[
-                            "schema_version",
-                            "source_id",
-                            "span",
-                            "label",
-                            "mime_type",
-                            "extensions",
-                        ][..],
-                    ),
                     (
                         "adoption_anchor",
                         &[
@@ -384,21 +383,9 @@ fn decode_knowledge_call(
                         }
                     }
                 }
-                if let Some(span) = members
-                    .get("source_anchor")
-                    .and_then(Value::as_object)
-                    .and_then(|anchor| anchor.get("span"))
-                    .and_then(Value::as_object)
-                {
-                    if let Some(null_member) = ["start", "end"]
-                        .iter()
-                        .find(|name| span.get(**name).is_some_and(Value::is_null))
-                    {
-                        return spoke_reject(
-                            SpokeRejectCode::InvalidInput,
-                            format!("invalid port.knowledge.put payload: entry.source_anchor.span.{null_member} must not be null"),
-                            None,
-                        );
+                if let Some(source_anchor) = members.get("source_anchor") {
+                    if let SpokeResult::Reject(reject) = validate_source_anchor(source_anchor) {
+                        return SpokeResult::Reject(reject);
                     }
                 }
                 if let Some(attributes) = members
@@ -943,6 +930,45 @@ fn history_panic_uncertain_reject() -> SpokeReject {
     }
 }
 
+/// The shallow transport refusal substituted for an over-depth raw history
+/// result (success value or reject details).
+fn history_depth_transport_reject() -> SpokeReject {
+    let mut details = Map::new();
+    details.insert("kind".into(), Value::String("transport".into()));
+    SpokeReject {
+        code: SpokeRejectCode::InternalError,
+        message: "history response exceeds the transport depth cap".to_string(),
+        details: Some(details),
+    }
+}
+
+/// Bound one settled raw history result before it crosses the oneshot
+/// channel: an over-cap success or reject `details` map is disposed of
+/// iteratively inside the provider task, so a dropped receiver (serve timeout
+/// or shutdown) can never own a deep tree, and the responder receives a
+/// shallow transport rejection. In-bound rejections pass through unchanged.
+fn bound_history_result_depth(result: SpokeResult<Value>) -> SpokeResult<Value> {
+    match result {
+        SpokeResult::Ok(value)
+            if !crate::remote::serve_ports::history_success_within_depth_cap(&value) =>
+        {
+            crate::remote::serve_ports::drop_json_iteratively(value);
+            SpokeResult::Reject(history_depth_transport_reject())
+        }
+        SpokeResult::Reject(mut reject)
+            if reject.details.as_ref().is_some_and(|details| {
+                !crate::remote::serve_ports::reject_details_within_depth_cap(details)
+            }) =>
+        {
+            if let Some(details) = reject.details.take() {
+                crate::remote::serve_ports::drop_json_iteratively(Value::Object(details));
+            }
+            SpokeResult::Reject(history_depth_transport_reject())
+        }
+        other => other,
+    }
+}
+
 /// §14.2/§14.3, adoption face: the serve budget expired AFTER the
 /// adoption service was invoked, so the transport has no evidence that
 /// nothing committed — an adoption may have written its destination copy.
@@ -1412,7 +1438,7 @@ impl ConnectResponder {
                     return;
                 }
             };
-            let doc: Value = match serde_json::from_slice(&bytes) {
+            let doc: Value = match crate::remote::parse_json_frame(&bytes) {
                 Ok(doc) => doc,
                 Err(error) => {
                     // Unparseable inbound: closes the connection per the
@@ -1879,8 +1905,36 @@ impl ConnectResponder {
             return Ok(());
         };
         // Decode/validate before the service runs: the invoke payload IS the
-        // `ExtractRequest` (F1), not a wrapper object.
+        // `ExtractRequest` (F1), not a wrapper object. The raw source anchors
+        // are checked first so Serde cannot drop a null pin or accept a
+        // positional array before the provider is called.
         let payload = doc.get("payload").cloned().unwrap_or_else(|| json!({}));
+        // The declared request is an object; the derived decoder would also
+        // accept a positional sequence, which skips the `sources` walk below.
+        if !payload.is_object() {
+            self.send_reverse_error_envelope(
+                doc,
+                SpokeRejectCode::InvalidInput.as_str(),
+                &format!("invalid {op} payload: payload must be an object"),
+                None,
+            )
+            .await?;
+            return Ok(());
+        }
+        if let Some(sources) = payload.get("sources").and_then(Value::as_array) {
+            for source in sources {
+                if let SpokeResult::Reject(reject) = validate_source_anchor(source) {
+                    self.send_reverse_error_envelope(
+                        doc,
+                        reject.code.as_str(),
+                        &reject.message,
+                        reject.details.as_ref(),
+                    )
+                    .await?;
+                    return Ok(());
+                }
+            }
+        }
         let request = match serde_json::from_value::<ExtractRequest>(payload) {
             Ok(request) => request,
             Err(error) => {
@@ -2125,9 +2179,9 @@ impl ConnectResponder {
     ///
     /// The serve bound matches the `memory.*` ops: a zero budget answers
     /// the plain timeout without invoking the service at all. Past
-    /// invocation the ops split by effect (`HISTORY_OP_GET` is read-only,
-    /// `history.revisions.prune` mutates): an expired budget or a dropped
-    /// result channel on a read answers the plain serve timeout /
+    /// invocation the ops split by effect (get, list and diff are
+    /// read-only, `history.revisions.prune` mutates): an expired budget or
+    /// a dropped result channel on a read answers the plain serve timeout /
     /// internal error, while on a prune it stays
     /// `OUTCOME_UNCERTAIN`/`uncertain` (§14.2/§14.3) — the admitted
     /// mutation may have committed, recoverable through the service's
@@ -2199,7 +2253,7 @@ impl ConnectResponder {
         // budget, it never cancels the provider task, and the dedup store
         // still records the settled outcome for a same-key replay to recover.
         let zero_budget = self.invoke_timeout.is_zero();
-        let is_read = op == HISTORY_OP_GET;
+        let is_read = matches!(op, HISTORY_OP_GET | HISTORY_OP_LIST | HISTORY_OP_DIFF);
         let bounded = if zero_budget {
             None
         } else {
@@ -2208,7 +2262,8 @@ impl ConnectResponder {
             let op = op.to_string();
             let (tx, rx) = tokio::sync::oneshot::channel();
             tokio::spawn(async move {
-                let _ = tx.send(service.invoke(&peer_id, &op, payload).await);
+                let result = service.invoke(&peer_id, &op, payload).await;
+                let _ = tx.send(bound_history_result_depth(result));
             });
             match tokio::time::timeout(self.invoke_timeout, rx).await {
                 Ok(Ok(result)) => Some(result),
@@ -2251,8 +2306,45 @@ impl ConnectResponder {
             return Ok(());
         };
         match result {
-            SpokeResult::Ok(value) => self.send_ok_response(doc, value).await?,
-            SpokeResult::Reject(reject) => {
+            SpokeResult::Ok(value) => {
+                // The raw `RemoteHistoryService` face bypasses the typed
+                // service gate: enforce the whole-value depth cap (and the
+                // narrower diff patch cap) before the recursive signer/framer
+                // sees the value, and dispose of an over-deep tree
+                // iteratively.
+                if !crate::remote::serve_ports::history_success_within_depth_cap(&value)
+                    || (op == HISTORY_OP_DIFF
+                        && !crate::remote::serve_ports::history_diff_output_within_depth_cap(
+                            &value,
+                        ))
+                {
+                    crate::remote::serve_ports::drop_json_iteratively(value);
+                    let mut details = Map::new();
+                    details.insert("kind".into(), Value::from("transport"));
+                    self.send_reverse_error_envelope(
+                        doc,
+                        SpokeRejectCode::InternalError.as_str(),
+                        "history response exceeds the transport depth cap",
+                        Some(&details),
+                    )
+                    .await?;
+                } else {
+                    self.send_ok_response(doc, value).await?;
+                }
+            }
+            SpokeResult::Reject(mut reject) => {
+                // Defense in depth for a raw face (or a zero-budget path with
+                // no detached task): the same whole-map bound before recursive
+                // error construction, disposing of over-depth details
+                // iteratively.
+                if reject.details.as_ref().is_some_and(|details| {
+                    !crate::remote::serve_ports::reject_details_within_depth_cap(details)
+                }) {
+                    if let Some(details) = reject.details.take() {
+                        crate::remote::serve_ports::drop_json_iteratively(Value::Object(details));
+                    }
+                    reject = history_depth_transport_reject();
+                }
                 self.send_reverse_error_envelope(
                     doc,
                     reject.code.as_str(),
@@ -3745,6 +3837,220 @@ mod tests {
         entry["extensions"]["ns"] = json!({ "k": Value::Null });
         assert!(matches!(decode_put(entry), SpokeResult::Ok(_)));
     }
+
+    /// The digest and snapshot members mirror the same null-collapse
+    /// parity: a present `null` at either optional member or its nested
+    /// members is malformed `INVALID_INPUT`, never absent (TS
+    /// `isValidSourceAnchor`).
+    #[test]
+    fn scoped_put_refuses_null_source_anchor_digest_and_snapshot_members() {
+        for anchor in [
+            json!({
+                "schema_version": 1,
+                "source_id": "src_1",
+                "extensions": {},
+                "span_digest": Value::Null,
+            }),
+            json!({
+                "schema_version": 1,
+                "source_id": "src_1",
+                "extensions": {},
+                "source_snapshot": Value::Null,
+            }),
+            json!({
+                "schema_version": 1,
+                "source_id": "src_1",
+                "extensions": {},
+                "source_snapshot": { "system": Value::Null, "revision": "abc" },
+            }),
+        ] {
+            let mut entry = minimal_put_entry();
+            entry["source_anchor"] = anchor;
+            assert!(matches!(
+                decode_put(entry),
+                SpokeResult::Reject(SpokeReject {
+                    code: SpokeRejectCode::InvalidInput,
+                    ..
+                })
+            ));
+        }
+    }
+
+    /// A sequence is not a declared pin object: Serde would decode these
+    /// members by field order, so the wire guard rejects populated arrays
+    /// (TS `isSourceSnapshot` / `isByteDigest`).
+    #[test]
+    fn scoped_put_refuses_array_source_anchor_pins() {
+        for anchor in [
+            json!({
+                "schema_version": 1,
+                "source_id": "src_1",
+                "extensions": {},
+                "span_digest": ["sha256", "a".repeat(64)],
+            }),
+            json!({
+                "schema_version": 1,
+                "source_id": "src_1",
+                "extensions": {},
+                "source_snapshot": ["4f3c1a0", "git"],
+            }),
+        ] {
+            let mut entry = minimal_put_entry();
+            entry["source_anchor"] = anchor;
+            assert!(matches!(
+                decode_put(entry),
+                SpokeResult::Reject(SpokeReject {
+                    code: SpokeRejectCode::InvalidInput,
+                    ..
+                })
+            ));
+        }
+    }
+
+    /// A positional array for the anchor itself likewise decodes by field
+    /// order in Serde; the wire guard requires the declared object.
+    #[test]
+    fn scoped_put_refuses_array_source_anchor() {
+        let mut entry = minimal_put_entry();
+        entry["source_anchor"] = json!([
+            {},
+            Value::Null,
+            Value::Null,
+            1,
+            "src_1",
+            Value::Null,
+            Value::Null,
+            Value::Null
+        ]);
+        assert!(matches!(
+            decode_put(entry),
+            SpokeResult::Reject(SpokeReject {
+                code: SpokeRejectCode::InvalidInput,
+                ..
+            })
+        ));
+    }
+
+    /// The declared `KnowledgeEntry` member order of the generated decoder;
+    /// the positional vectors below rely on it.
+    const ENTRY_MEMBERS: [&str; 15] = [
+        "adoption_anchor",
+        "body",
+        "canonical_name",
+        "created_at",
+        "disclosure",
+        "entry_id",
+        "entry_type",
+        "extensions",
+        "modules",
+        "owner",
+        "revision",
+        "schema_version",
+        "source_anchor",
+        "status",
+        "updated_at",
+    ];
+
+    fn positional_entry(entry: &Value) -> Value {
+        Value::Array(
+            ENTRY_MEMBERS
+                .map(|member| entry.get(member).cloned().unwrap_or(Value::Null))
+                .into(),
+        )
+    }
+
+    /// A positional `entry` sequence decodes field by field in Serde, so
+    /// every named raw gate is skipped; the enclosing shape is required
+    /// before them. The null and positional anchors refuse the same way.
+    #[test]
+    fn scoped_put_refuses_positional_entry_with_malformed_anchor() {
+        for anchor in [
+            Value::Null,
+            json!([
+                {},
+                Value::Null,
+                Value::Null,
+                1,
+                "src_1",
+                Value::Null,
+                Value::Null,
+                Value::Null
+            ]),
+        ] {
+            let mut entry = minimal_put_entry();
+            entry["modules"] = json!({});
+            entry["source_anchor"] = anchor;
+            let positional = positional_entry(&entry);
+            let decoded = serde_json::from_value::<spoke_schemas::knowledge_entry::KnowledgeEntry>(
+                positional.clone(),
+            );
+            assert!(
+                decoded.is_ok(),
+                "the positional wire form must decode, or this vector proves nothing: {decoded:?}"
+            );
+            assert!(matches!(
+                decode_knowledge_call(
+                    "port.knowledge.put",
+                    &json!({ "entry": positional, "expected_base_revision": Value::Null }),
+                    None,
+                ),
+                SpokeResult::Reject(SpokeReject {
+                    code: SpokeRejectCode::InvalidInput,
+                    ..
+                })
+            ));
+        }
+
+        // Preservation control: the declared object envelope still decodes.
+        assert!(matches!(
+            decode_put(minimal_put_entry()),
+            SpokeResult::Ok(KnowledgeCall::PutKnowledgeEntry(_, _))
+        ));
+    }
+
+    /// The shared raw gate rejects every remaining positional or non-string
+    /// member shape before typed decode can normalize it.
+    #[test]
+    fn scoped_put_refuses_malformed_source_anchor_members() {
+        let hex = "a".repeat(64);
+        for anchor in [
+            json!({
+                "schema_version": 1,
+                "source_id": "src_1",
+                "extensions": {},
+                "span": [1.0, 2.0],
+            }),
+            json!({
+                "schema_version": 1,
+                "source_id": "src_1",
+                "extensions": {},
+                "span_digest": { "algorithm": { "sha256": null }, "value": hex },
+            }),
+            json!({
+                "schema_version": 1,
+                "source_id": "src_1",
+                "extensions": {},
+                "source_snapshot": { "revision": "v1", "system": null },
+            }),
+            json!({
+                "schema_version": 1,
+                "source_id": "src_1",
+                "extensions": {},
+                "label": Value::Null,
+            }),
+        ] {
+            let mut entry = minimal_put_entry();
+            entry["source_anchor"] = anchor;
+            assert!(matches!(
+                decode_put(entry),
+                SpokeResult::Reject(SpokeReject {
+                    code: SpokeRejectCode::InvalidInput,
+                    ..
+                })
+            ));
+        }
+    }
+
     use super::*;
     use crate::remote::transport::loopback_transport_pair;
 

@@ -189,6 +189,11 @@ const NO_REVISION_PATHS: readonly RevisionPath[] = [];
 
 const REQUEST_REVISION_PATHS: Readonly<Record<string, readonly RevisionPath[]>> = {
   "history.revisions.get": [["payload", "revision"]],
+  "history.revisions.diff": [
+    ["payload", "from_revision"],
+    ["payload", "to_revision"],
+  ],
+  "history.revisions.list": [],
   "history.revisions.prune": [["payload", "keep"]],
   "knowledge.adopt": [["payload", "source_revision"]],
   "memory.candidates.dismiss": [["payload", "expected_revision"]],
@@ -239,6 +244,14 @@ const RESPONSE_REVISION_PATHS: Readonly<Record<string, readonly RevisionPath[]>>
     ["payload", "snapshot", "revision"],
     ["payload", "snapshot", "snapshot", "adoption_anchor", "source_revision"],
     ["payload", "snapshot", "snapshot", "revision"],
+  ],
+  "history.revisions.list": [
+    ["payload", "revisions", "revision"],
+    ["payload", "floor_revision"],
+  ],
+  "history.revisions.diff": [
+    ["payload", "from_revision"],
+    ["payload", "to_revision"],
   ],
   "history.revisions.prune": [["payload", "deleted"], ["payload", "floor_revision"]],
   "knowledge.adopt": [
@@ -322,6 +335,29 @@ const ADOPTION_SERVED_CONFLICT_PATH: RevisionPath = [
   "details",
   "adopted_revision",
 ];
+const HISTORY_TRUNCATED_CODE = "HISTORY_TRUNCATED";
+const HISTORY_TRUNCATED_ERROR_PATH: RevisionPath = [
+  "error",
+  "details",
+  "floor_revision",
+];
+const HISTORY_TRUNCATED_SERVED_PATH: RevisionPath = [
+  "payload",
+  "error",
+  "details",
+  "floor_revision",
+];
+const HISTORY_REVISION_READ_OPS: Readonly<Record<string, true>> = {
+  "history.revisions.get": true,
+  "history.revisions.list": true,
+  "history.revisions.diff": true,
+};
+
+function codeOf(value: unknown): unknown {
+  return typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>).code
+    : undefined;
+}
 
 function adoptionConflictPaths(
   signedObject: Record<string, unknown>,
@@ -330,10 +366,6 @@ function adoptionConflictPaths(
   if (op !== "knowledge.adopt") {
     return NO_REVISION_PATHS;
   }
-  const codeOf = (value: unknown): unknown =>
-    typeof value === "object" && value !== null
-      ? (value as Record<string, unknown>).code
-      : undefined;
   const paths: RevisionPath[] = [];
   if (codeOf(signedObject.error) === ADOPTION_CONFLICT_CODE) {
     paths.push(ADOPTION_TRANSPORT_CONFLICT_PATH);
@@ -347,6 +379,70 @@ function adoptionConflictPaths(
     paths.push(ADOPTION_SERVED_CONFLICT_PATH);
   }
   return paths;
+}
+
+/**
+ * `HISTORY_TRUNCATED` carries the retained floor in `details.floor_revision`
+ * — a revision-typed number, so the endpoint `2^53` is legal there while it
+ * stays out of the generic number domain. Only the three history reads may
+ * own that refusal; any other op or code keeps the generic bound.
+ */
+function historyTruncationPaths(
+  signedObject: Record<string, unknown>,
+  op: string | undefined,
+): readonly RevisionPath[] {
+  if (op === undefined || HISTORY_REVISION_READ_OPS[op] !== true) {
+    return NO_REVISION_PATHS;
+  }
+  const paths: RevisionPath[] = [];
+  if (codeOf(signedObject.error) === HISTORY_TRUNCATED_CODE) {
+    paths.push(HISTORY_TRUNCATED_ERROR_PATH);
+  }
+  const payload = signedObject.payload;
+  if (
+    typeof payload === "object" &&
+    payload !== null &&
+    codeOf((payload as Record<string, unknown>).error) === HISTORY_TRUNCATED_CODE
+  ) {
+    paths.push(HISTORY_TRUNCATED_SERVED_PATH);
+  }
+  return paths;
+}
+
+/**
+ * Owner decision D17: a complete stored-entity diff from `2^53 - 1` to
+ * `2^53` emits a `/revision` update whose value is the endpoint itself. The
+ * signed walk admits that number only at those operation values, never at
+ * another path or endpoint. The target and the operations array must come
+ * from the same shape: a bare success keeps both under `payload`, the
+ * reverse-invoke success wrapper at `payload.result`. The path is matched by
+ * occurrence, so an operation object shared into an unrelated position keeps
+ * the generic bound there.
+ */
+function historyDiffEndpointPath(
+  signedObject: Record<string, unknown>,
+  op: string | undefined,
+): RevisionPath | undefined {
+  if (op !== "history.revisions.diff") {
+    return undefined;
+  }
+  const payload = signedObject.payload;
+  if (typeof payload !== "object" || payload === null) {
+    return undefined;
+  }
+  const bare = payload as Record<string, unknown>;
+  const served = bare.result;
+  if (bare.to_revision === EXACT_INTEGER_BOUND) {
+    return ["payload", "operations"];
+  }
+  if (
+    typeof served === "object" &&
+    served !== null &&
+    (served as Record<string, unknown>).to_revision === EXACT_INTEGER_BOUND
+  ) {
+    return ["payload", "result", "operations"];
+  }
+  return undefined;
 }
 
 function revisionPaths(
@@ -376,60 +472,159 @@ function revisionPaths(
       "result",
       ...path.slice(1),
     ]);
-    const exceptions = adoptionConflictPaths(signedObject, op);
+    const exceptions = [
+      ...adoptionConflictPaths(signedObject, op),
+      ...historyTruncationPaths(signedObject, op),
+    ];
     return [...paths, ...served, ...exceptions];
   }
   return [];
 }
 
+type RevisionWork =
+  | {
+      readonly kind: "visit";
+      readonly value: unknown;
+      readonly paths: readonly RevisionPath[];
+      readonly depth: number;
+      readonly revision: boolean;
+      /** Members left on the diff endpoint operations path. */
+      readonly endpointPath?: RevisionPath;
+      /** This object is one element of that path's operations array. */
+      readonly endpointCandidate?: boolean;
+    }
+  | { readonly kind: "leave"; readonly value: object };
+
 function assertRevisionDomain(
-  value: unknown,
-  paths: readonly RevisionPath[],
-  depth = 0,
-  revision = false,
+  root: unknown,
+  rootPaths: readonly RevisionPath[],
+  endpointPath: RevisionPath | undefined = undefined,
 ): void {
-  if (
-    typeof value === "number" &&
-    (value >= EXACT_INTEGER_BOUND
-      ? value < 2 ** 64
-      : value <= -EXACT_INTEGER_BOUND && value >= -(2 ** 63))
-  ) {
-    if (!revision || Math.abs(value) !== EXACT_INTEGER_BOUND) {
+  // Iterative so a deeply nested history patch value in a signed payload
+  // never exhausts the call stack; arrays stay transparent to depth.
+  // Active-ancestor tracking refuses cycles while acyclic shared references
+  // stay legal (a subtree is released when its "leave" work is reached).
+  const stack: RevisionWork[] = [
+    {
+      kind: "visit",
+      value: root,
+      paths: rootPaths,
+      depth: 0,
+      revision: false,
+      endpointPath,
+    },
+  ];
+  const ancestors = new Set<object>();
+  while (stack.length > 0) {
+    const work = stack.pop()!;
+    if (work.kind === "leave") {
+      ancestors.delete(work.value);
+      continue;
+    }
+    const { value, paths, depth, revision } = work;
+    if (typeof value === "number") {
+      if (
+        value >= EXACT_INTEGER_BOUND
+          ? value < 2 ** 64
+          : value <= -EXACT_INTEGER_BOUND && value >= -(2 ** 63)
+      ) {
+        if (!revision || Math.abs(value) !== EXACT_INTEGER_BOUND) {
+          throw new EnvelopeAuthError(
+            "envelope_auth_invalid",
+            `integer ${String(value)} is outside the revision member domain of the signed object`,
+          );
+        }
+      }
+      continue;
+    }
+    if (typeof value !== "object" || value === null) {
+      continue;
+    }
+    if (ancestors.has(value)) {
       throw new EnvelopeAuthError(
         "envelope_auth_invalid",
-        `integer ${String(value)} is outside the revision member domain of the signed object`,
+        "signed object contains a cyclic reference and is not JSON-serializable",
       );
     }
-    return;
-  }
-  if (Array.isArray(value)) {
-    for (const element of value) {
-      assertRevisionDomain(element, paths, depth, false);
+    ancestors.add(value);
+    stack.push({ kind: "leave", value });
+    if (Array.isArray(value)) {
+      // An empty remaining path marks the owning operations array: only
+      // elements reached through it are endpoint candidates.
+      const endpointCandidate = work.endpointPath?.length === 0;
+      for (const element of value) {
+        stack.push({
+          kind: "visit",
+          value: element,
+          paths,
+          depth,
+          revision: false,
+          endpointCandidate,
+        });
+      }
+      continue;
     }
-    return;
-  }
-  if (typeof value !== "object" || value === null) {
-    return;
-  }
-  for (const [key, member] of Object.entries(value)) {
-    const continuations: RevisionPath[] = [];
-    let terminal = false;
-    for (const path of paths) {
-      if (path[depth] !== key) {
+    const members = value as Record<string, unknown>;
+    const endpointOperation =
+      work.endpointCandidate === true &&
+      (members.op === "add" || members.op === "replace") &&
+      members.path === "/revision" &&
+      members.value === EXACT_INTEGER_BOUND;
+    for (const [key, member] of Object.entries(members)) {
+      if (endpointOperation && key === "value") {
+        stack.push({
+          kind: "visit",
+          value: member,
+          paths: NO_REVISION_PATHS,
+          depth: depth + 1,
+          revision: true,
+        });
         continue;
       }
-      if (path.length === depth + 1) {
-        terminal = true;
-      } else {
-        continuations.push(path);
+      const nextEndpointPath =
+        work.endpointPath !== undefined && work.endpointPath[0] === key
+          ? work.endpointPath.slice(1)
+          : undefined;
+      const continuations: RevisionPath[] = [];
+      let terminal = false;
+      for (const path of paths) {
+        if (path[depth] !== key) {
+          continue;
+        }
+        if (path.length === depth + 1) {
+          terminal = true;
+        } else {
+          continuations.push(path);
+        }
       }
-    }
-    if (terminal) {
-      assertRevisionDomain(member, NO_REVISION_PATHS, depth + 1, true);
-    } else if (continuations.length === 0) {
-      assertRevisionDomain(member, NO_REVISION_PATHS, 0, false);
-    } else {
-      assertRevisionDomain(member, continuations, depth + 1, false);
+      if (terminal) {
+        stack.push({
+          kind: "visit",
+          value: member,
+          paths: NO_REVISION_PATHS,
+          depth: depth + 1,
+          revision: true,
+          endpointPath: nextEndpointPath,
+        });
+      } else if (continuations.length === 0) {
+        stack.push({
+          kind: "visit",
+          value: member,
+          paths: NO_REVISION_PATHS,
+          depth: 0,
+          revision: false,
+          endpointPath: nextEndpointPath,
+        });
+      } else {
+        stack.push({
+          kind: "visit",
+          value: member,
+          paths: continuations,
+          depth: depth + 1,
+          revision: false,
+          endpointPath: nextEndpointPath,
+        });
+      }
     }
   }
 }
@@ -438,7 +633,11 @@ function jcsBytes(
   signedObject: Record<string, unknown>,
   op?: string,
 ): Uint8Array {
-  assertRevisionDomain(signedObject, revisionPaths(signedObject, op));
+  assertRevisionDomain(
+    signedObject,
+    revisionPaths(signedObject, op),
+    historyDiffEndpointPath(signedObject, op),
+  );
   const jcs = canonicalize(signedObject);
   if (jcs === undefined) {
     throw new EnvelopeAuthError(

@@ -1,4 +1,4 @@
-//! Presence-checking decode for a generated optional wire member.
+//! Presence-sensitive wire decoding for generated optional members.
 //!
 //! An absent member and an explicitly present `null` are different requests in
 //! the closed SPOKE grammars, but a plain `Option<T>` collapses both into
@@ -43,4 +43,19 @@ where
     }
 
     deserializer.deserialize_option(PresentOption(PhantomData))
+}
+
+/// One optional arbitrary JSON member: present (including explicit `null`)
+/// decodes to `Some`, absent stays `None`.
+///
+/// Without it, serde's `Option` collapses a present `null` to `None`, which
+/// would drop the `value` of an `add`/`replace` operation on round-trip
+/// (spoke-history §Diff).
+pub fn deserialize_json_value<'de, D>(
+    deserializer: D,
+) -> Result<Option<serde_json::Value>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    serde_json::Value::deserialize(deserializer).map(Some)
 }

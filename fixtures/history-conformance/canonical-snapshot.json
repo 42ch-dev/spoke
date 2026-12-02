@@ -299,6 +299,74 @@
         "success": true,
         "canonical_equal": { "path": "snapshot", "from": "stored_snapshot" }
       }
+    },
+    {
+      "id": "canonical-source-anchor-pins",
+      "invariant": "§RevisionSnapshot",
+      "surface": "wire",
+      "outcome": "identical",
+      "what": "a knowledge entry carrying a SourceAnchor with span_digest and source_snapshot replays byte-identically under RFC 8785",
+      "input": {
+        "entities": [
+          {
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_anchor_pins",
+            "checkpoints": [5],
+            "stored_snapshot": {
+              "schema_version": 1,
+              "entity_kind": "knowledge_entry",
+              "entity_id": "ke_anchor_pins",
+              "revision": 5,
+              "snapshot": {
+                "schema_version": 1,
+                "entry_id": "ke_anchor_pins",
+                "entry_type": "note",
+                "canonical_name": "anchor-pins",
+                "status": "confirmed",
+                "revision": 5,
+                "body": {},
+                "source_anchor": {
+                  "schema_version": 1,
+                  "source_id": "src_manuscript",
+                  "span": { "start": 120.5, "end": 260.25 },
+                  "span_digest": {
+                    "algorithm": "sha256",
+                    "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  },
+                  "source_snapshot": { "system": "git", "revision": "9f2c7b1" },
+                  "extensions": {}
+                },
+                "extensions": {}
+              },
+              "extensions": {}
+            }
+          }
+        ]
+      },
+      "op": "history.revisions.get",
+      "request": {
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_anchor_pins",
+        "revision": 5
+      },
+      "expect": {
+        "success": true,
+        "present": [
+          "snapshot.snapshot.source_anchor.span_digest",
+          "snapshot.snapshot.source_anchor.source_snapshot"
+        ],
+        "state": [
+          {
+            "path": "snapshot.snapshot.source_anchor.span_digest.value",
+            "equals": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "path": "snapshot.snapshot.source_anchor.source_snapshot.revision",
+            "equals": "9f2c7b1"
+          }
+        ],
+        "canonical_equal": { "path": "snapshot", "from": "stored_snapshot" }
+      }
     }
   ]
 }

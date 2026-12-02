@@ -1,0 +1,605 @@
+{
+  "id": "revision-list",
+  "contract": "spoke-history ADR §Proposal (cursor) — pure helper vectors",
+  "note": "Each vector names the binding, the encoded position, and whether encoding and decoding accept or refuse. `cursor` is the exact expected encoding when `encode` is `accept`; otherwise it is the decode input. A refused decode must carry INVALID_INPUT.",
+  "vectors": [
+    {
+      "id": "round-trip-minimal",
+      "what": "minimal binding round-trips after=3",
+      "binding": {
+        "scope": {
+          "scope_id": "world_a"
+        },
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_mira",
+        "limit": 2
+      },
+      "after": 3,
+      "encode": "accept",
+      "cursor": "h1.{\"after\":3,\"entity_id\":\"ke_mira\",\"entity_kind\":\"knowledge_entry\",\"limit\":2,\"scope\":{\"scope_id\":\"world_a\"},\"v\":1}",
+      "decode": "accept"
+    },
+    {
+      "id": "round-trip-scope-refinements",
+      "what": "scope refinements bind and round-trip",
+      "binding": {
+        "scope": {
+          "scope_id": "world_a",
+          "entry_ids": [
+            "ke_mira",
+            "ke_rowan"
+          ],
+          "viewpoint": "ke_mira"
+        },
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_mira",
+        "limit": 100
+      },
+      "after": 7,
+      "encode": "accept",
+      "cursor": "h1.{\"after\":7,\"entity_id\":\"ke_mira\",\"entity_kind\":\"knowledge_entry\",\"limit\":100,\"scope\":{\"entry_ids\":[\"ke_mira\",\"ke_rowan\"],\"scope_id\":\"world_a\",\"viewpoint\":\"ke_mira\"},\"v\":1}",
+      "decode": "accept"
+    },
+    {
+      "id": "round-trip-max-limit",
+      "what": "maximum list limit binds and round-trips",
+      "binding": {
+        "scope": {
+          "scope_id": "world_a"
+        },
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_mira",
+        "limit": 1000
+      },
+      "after": 0,
+      "encode": "accept",
+      "cursor": "h1.{\"after\":0,\"entity_id\":\"ke_mira\",\"entity_kind\":\"knowledge_entry\",\"limit\":1000,\"scope\":{\"scope_id\":\"world_a\"},\"v\":1}",
+      "decode": "accept"
+    },
+    {
+      "id": "entity-mismatch",
+      "what": "cursor replayed against another entity refuses",
+      "binding": {
+        "scope": {
+          "scope_id": "world_a"
+        },
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_mira",
+        "limit": 2
+      },
+      "after": 3,
+      "cursor": "h1.{\"after\":3,\"entity_id\":\"ke_mira\",\"entity_kind\":\"knowledge_entry\",\"limit\":2,\"scope\":{\"scope_id\":\"world_a\"},\"v\":1}",
+      "replay_binding": {
+        "scope": {
+          "scope_id": "world_a"
+        },
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_other",
+        "limit": 2
+      },
+      "decode": "reject"
+    },
+    {
+      "id": "scope-mismatch",
+      "what": "cursor replayed against another scope refuses",
+      "binding": {
+        "scope": {
+          "scope_id": "world_a",
+          "entry_ids": [
+            "ke_mira",
+            "ke_rowan"
+          ],
+          "viewpoint": "ke_mira"
+        },
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_mira",
+        "limit": 100
+      },
+      "after": 7,
+      "cursor": "h1.{\"after\":7,\"entity_id\":\"ke_mira\",\"entity_kind\":\"knowledge_entry\",\"limit\":100,\"scope\":{\"entry_ids\":[\"ke_mira\",\"ke_rowan\"],\"scope_id\":\"world_a\",\"viewpoint\":\"ke_mira\"},\"v\":1}",
+      "replay_binding": {
+        "scope": {
+          "scope_id": "world_b",
+          "entry_ids": [
+            "ke_mira",
+            "ke_rowan"
+          ],
+          "viewpoint": "ke_mira"
+        },
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_mira",
+        "limit": 100
+      },
+      "decode": "reject"
+    },
+    {
+      "id": "limit-mismatch",
+      "what": "cursor issued with limit 2 refuses when replayed with limit 3",
+      "binding": {
+        "scope": {
+          "scope_id": "world_a"
+        },
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_mira",
+        "limit": 2
+      },
+      "after": 3,
+      "cursor": "h1.{\"after\":3,\"entity_id\":\"ke_mira\",\"entity_kind\":\"knowledge_entry\",\"limit\":2,\"scope\":{\"scope_id\":\"world_a\"},\"v\":1}",
+      "replay_binding": {
+        "scope": {
+          "scope_id": "world_a"
+        },
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_mira",
+        "limit": 3
+      },
+      "decode": "reject"
+    },
+    {
+      "id": "wrong-prefix",
+      "what": "cursor without the h1. prefix refuses",
+      "binding": {
+        "scope": {
+          "scope_id": "world_a"
+        },
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_mira",
+        "limit": 2
+      },
+      "after": 3,
+      "cursor": "h2.{\"after\":3,\"entity_id\":\"ke_mira\",\"entity_kind\":\"knowledge_entry\",\"limit\":2,\"scope\":{\"scope_id\":\"world_a\"},\"v\":1}",
+      "decode": "reject"
+    },
+    {
+      "id": "wrong-version",
+      "what": "cursor carrying v=2 refuses",
+      "binding": {
+        "scope": {
+          "scope_id": "world_a"
+        },
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_mira",
+        "limit": 2
+      },
+      "after": 3,
+      "cursor": "h1.{\"after\":3,\"entity_id\":\"ke_mira\",\"entity_kind\":\"knowledge_entry\",\"limit\":2,\"scope\":{\"scope_id\":\"world_a\"},\"v\":2}",
+      "decode": "reject"
+    },
+    {
+      "id": "non-canonical",
+      "what": "cursor whose members are not in RFC 8785 order refuses",
+      "binding": {
+        "scope": {
+          "scope_id": "world_a"
+        },
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_mira",
+        "limit": 2
+      },
+      "after": 3,
+      "cursor": "h1.{\"v\":1,\"scope\":{\"scope_id\":\"world_a\"},\"limit\":2,\"entity_kind\":\"knowledge_entry\",\"entity_id\":\"ke_mira\",\"after\":3}",
+      "decode": "reject"
+    },
+    {
+      "id": "unexpected-member",
+      "what": "cursor with a member outside the six refuses",
+      "binding": {
+        "scope": {
+          "scope_id": "world_a"
+        },
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_mira",
+        "limit": 2
+      },
+      "after": 3,
+      "cursor": "h1.{\"after\":3,\"entity_id\":\"ke_mira\",\"entity_kind\":\"knowledge_entry\",\"extra\":0,\"limit\":2,\"scope\":{\"scope_id\":\"world_a\"},\"v\":1}",
+      "decode": "reject"
+    },
+    {
+      "id": "not-json",
+      "what": "cursor body that is not JSON refuses",
+      "binding": {
+        "scope": {
+          "scope_id": "world_a"
+        },
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_mira",
+        "limit": 2
+      },
+      "after": 3,
+      "cursor": "h1.{not json",
+      "decode": "reject"
+    },
+    {
+      "id": "after-not-integer",
+      "what": "cursor position that is not a revision integer refuses",
+      "binding": {
+        "scope": {
+          "scope_id": "world_a"
+        },
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_mira",
+        "limit": 2
+      },
+      "after": 3,
+      "cursor": "h1.{\"after\":1.5,\"entity_id\":\"ke_mira\",\"entity_kind\":\"knowledge_entry\",\"limit\":2,\"scope\":{\"scope_id\":\"world_a\"},\"v\":1}",
+      "decode": "reject"
+    },
+    {
+      "id": "after-endpoint-2^53",
+      "what": "cursor position at the inclusive 2^53 endpoint encodes and decodes canonically",
+      "binding": {
+        "scope": {
+          "scope_id": "world_a"
+        },
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_mira",
+        "limit": 2
+      },
+      "after": 9007199254740992,
+      "encode": "accept",
+      "cursor": "h1.{\"after\":9007199254740992,\"entity_id\":\"ke_mira\",\"entity_kind\":\"knowledge_entry\",\"limit\":2,\"scope\":{\"scope_id\":\"world_a\"},\"v\":1}",
+      "decode": "accept"
+    },
+    {
+      "id": "after-past-endpoint",
+      "what": "cursor position above 2^53 refuses",
+      "binding": {
+        "scope": {
+          "scope_id": "world_a"
+        },
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_mira",
+        "limit": 2
+      },
+      "after": 9007199254740993,
+      "cursor": "h1.{\"after\":9007199254740993,\"entity_id\":\"ke_mira\",\"entity_kind\":\"knowledge_entry\",\"limit\":2,\"scope\":{\"scope_id\":\"world_a\"},\"v\":1}",
+      "decode": "reject"
+    },
+    {
+      "id": "byte-cap-exact",
+      "what": "cursor of exactly 4096 UTF-8 bytes is accepted",
+      "binding": {
+        "scope": {
+          "scope_id": "world_a"
+        },
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "limit": 2
+      },
+      "after": 3,
+      "encode": "accept",
+      "cursor": "h1.{\"after\":3,\"entity_id\":\"ke_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"entity_kind\":\"knowledge_entry\",\"limit\":2,\"scope\":{\"scope_id\":\"world_a\"},\"v\":1}",
+      "decode": "accept"
+    },
+    {
+      "id": "byte-cap-exceeded-non-bmp",
+      "what": "cursor of 4097 UTF-8 bytes built from a non-BMP entity id is refused (4-byte character, 2 UTF-16 code units)",
+      "binding": {
+        "scope": {
+          "scope_id": "world_a"
+        },
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀",
+        "limit": 2
+      },
+      "after": 3,
+      "encode": "reject",
+      "cursor": "h1.{\"after\":3,\"entity_id\":\"ke_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀\",\"entity_kind\":\"knowledge_entry\",\"limit\":2,\"scope\":{\"scope_id\":\"world_a\"},\"v\":1}",
+      "decode": "reject"
+    }
+  ],
+  "cases": [
+    {
+      "id": "list-worked-example-first-page",
+      "invariant": "§Proposal (list) — bounded pages",
+      "surface": "wire",
+      "outcome": "identical",
+      "what": "checkpoints {1,3,5} with a live row at 6 pruned with keep=2 list a limit=2 page [2,3] with floor_revision 2 and a next_cursor",
+      "input": {
+        "entities": [
+          {
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_page",
+            "checkpoints": [
+              1,
+              3,
+              5
+            ],
+            "live_revision": 6,
+            "stored_snapshot": {
+              "schema_version": 1,
+              "entity_kind": "knowledge_entry",
+              "entity_id": "ke_page",
+              "revision": 1,
+              "snapshot": {
+                "schema_version": 1,
+                "entry_id": "ke_page",
+                "entry_type": "note",
+                "canonical_name": "page-fixture",
+                "status": "confirmed",
+                "revision": 1,
+                "body": {},
+                "extensions": {}
+              },
+              "extensions": {}
+            }
+          }
+        ]
+      },
+      "setup": [
+        {
+          "op": "history.revisions.prune",
+          "request": {
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_page",
+            "keep": 2,
+            "idempotency_key": "prune-list-page"
+          }
+        }
+      ],
+      "op": "history.revisions.list",
+      "request": {
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_page",
+        "limit": 2
+      },
+      "expect": {
+        "success": true,
+        "state": [
+          {
+            "path": "revisions",
+            "equals": [
+              {
+                "revision": 2
+              },
+              {
+                "revision": 3
+              }
+            ]
+          },
+          {
+            "path": "floor_revision",
+            "equals": 2
+          },
+          {
+            "path": "next_cursor",
+            "equals": "h1.{\"after\":3,\"entity_id\":\"ke_page\",\"entity_kind\":\"knowledge_entry\",\"limit\":2,\"scope\":{\"extensions\":{},\"scope_id\":\"spc_history\"},\"v\":1}"
+          }
+        ],
+        "provider_calls": 2
+      }
+    },
+    {
+      "id": "list-worked-example-second-page",
+      "invariant": "§Proposal (list) — bounded pages",
+      "surface": "wire",
+      "outcome": "identical",
+      "what": "the cursor issued by the worked example's first page, replayed with the same limit, lists the complete next page [4,5] and no next_cursor",
+      "input": {
+        "entities": [
+          {
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_page",
+            "checkpoints": [
+              1,
+              3,
+              5
+            ],
+            "live_revision": 6,
+            "stored_snapshot": {
+              "schema_version": 1,
+              "entity_kind": "knowledge_entry",
+              "entity_id": "ke_page",
+              "revision": 1,
+              "snapshot": {
+                "schema_version": 1,
+                "entry_id": "ke_page",
+                "entry_type": "note",
+                "canonical_name": "page-fixture",
+                "status": "confirmed",
+                "revision": 1,
+                "body": {},
+                "extensions": {}
+              },
+              "extensions": {}
+            }
+          }
+        ]
+      },
+      "setup": [
+        {
+          "op": "history.revisions.prune",
+          "request": {
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_page",
+            "keep": 2,
+            "idempotency_key": "prune-list-page"
+          }
+        }
+      ],
+      "op": "history.revisions.list",
+      "request": {
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_page",
+        "limit": 2,
+        "cursor": "h1.{\"after\":3,\"entity_id\":\"ke_page\",\"entity_kind\":\"knowledge_entry\",\"limit\":2,\"scope\":{\"extensions\":{},\"scope_id\":\"spc_history\"},\"v\":1}"
+      },
+      "expect": {
+        "success": true,
+        "state": [
+          {
+            "path": "revisions",
+            "equals": [
+              {
+                "revision": 4
+              },
+              {
+                "revision": 5
+              }
+            ]
+          },
+          {
+            "path": "floor_revision",
+            "equals": 2
+          }
+        ],
+        "absent": [
+          "next_cursor"
+        ],
+        "provider_calls": 2
+      }
+    },
+    {
+      "id": "list-worked-example-wide-page",
+      "invariant": "§Proposal (list) — bounded pages",
+      "surface": "wire",
+      "outcome": "identical",
+      "what": "the same pruned history with limit=100 lists the complete [2,3,4,5] and no next_cursor",
+      "input": {
+        "entities": [
+          {
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_page",
+            "checkpoints": [
+              1,
+              3,
+              5
+            ],
+            "live_revision": 6,
+            "stored_snapshot": {
+              "schema_version": 1,
+              "entity_kind": "knowledge_entry",
+              "entity_id": "ke_page",
+              "revision": 1,
+              "snapshot": {
+                "schema_version": 1,
+                "entry_id": "ke_page",
+                "entry_type": "note",
+                "canonical_name": "page-fixture",
+                "status": "confirmed",
+                "revision": 1,
+                "body": {},
+                "extensions": {}
+              },
+              "extensions": {}
+            }
+          }
+        ]
+      },
+      "setup": [
+        {
+          "op": "history.revisions.prune",
+          "request": {
+            "entity_kind": "knowledge_entry",
+            "entity_id": "ke_page",
+            "keep": 2,
+            "idempotency_key": "prune-list-page"
+          }
+        }
+      ],
+      "op": "history.revisions.list",
+      "request": {
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_page",
+        "limit": 100
+      },
+      "expect": {
+        "success": true,
+        "state": [
+          {
+            "path": "revisions",
+            "equals": [
+              {
+                "revision": 2
+              },
+              {
+                "revision": 3
+              },
+              {
+                "revision": 4
+              },
+              {
+                "revision": 5
+              }
+            ]
+          },
+          {
+            "path": "floor_revision",
+            "equals": 2
+          }
+        ],
+        "absent": [
+          "next_cursor"
+        ],
+        "provider_calls": 2
+      }
+    },
+    {
+      "id": "list-cursor-rebound-to-other-entity",
+      "invariant": "§Proposal (cursor) — a cursor binds the request",
+      "surface": "service",
+      "outcome": "identical",
+      "what": "a cursor issued for ke_page refuses INVALID_INPUT when replayed against ke_other before the port",
+      "input": {},
+      "op": "history.revisions.list",
+      "request": {
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_other",
+        "limit": 2,
+        "cursor": "h1.{\"after\":3,\"entity_id\":\"ke_page\",\"entity_kind\":\"knowledge_entry\",\"limit\":2,\"scope\":{\"extensions\":{},\"scope_id\":\"spc_history\"},\"v\":1}"
+      },
+      "expect": {
+        "error_code": "INVALID_INPUT",
+        "details": {
+          "op": "history.revisions.list"
+        },
+        "provider_calls": 0
+      }
+    },
+    {
+      "id": "list-cursor-rebound-to-other-limit",
+      "invariant": "§Proposal (cursor) — a cursor binds the request",
+      "surface": "service",
+      "outcome": "identical",
+      "what": "the same cursor refuses INVALID_INPUT when replayed with limit 3 before the port",
+      "input": {},
+      "op": "history.revisions.list",
+      "request": {
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_page",
+        "limit": 3,
+        "cursor": "h1.{\"after\":3,\"entity_id\":\"ke_page\",\"entity_kind\":\"knowledge_entry\",\"limit\":2,\"scope\":{\"extensions\":{},\"scope_id\":\"spc_history\"},\"v\":1}"
+      },
+      "expect": {
+        "error_code": "INVALID_INPUT",
+        "details": {
+          "op": "history.revisions.list"
+        },
+        "provider_calls": 0
+      }
+    },
+    {
+      "id": "list-positional-scope-invalid-input",
+      "invariant": "§Proposal (scope) — a present scope is a JSON object",
+      "surface": "service",
+      "outcome": "identical",
+      "what": "a positional scope sequence answers INVALID_INPUT before the port",
+      "input": {},
+      "op": "history.revisions.list",
+      "request": {
+        "entity_kind": "knowledge_entry",
+        "entity_id": "ke_page",
+        "limit": 2,
+        "scope": [null, [], [], null, null, "spc_history", null, [], null, null]
+      },
+      "expect": {
+        "error_code": "INVALID_INPUT",
+        "details": {
+          "op": "history.revisions.list"
+        },
+        "provider_calls": 0
+      }
+    }
+  ]
+}

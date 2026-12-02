@@ -15,7 +15,13 @@
  * schema package's job and is intentionally not duplicated here.
  */
 
-import { isRevisionInteger, isStrictTimestamp } from "@42ch/spoke-operations";
+import {
+  decodeHistoryCursor,
+  isRevisionInteger,
+  isStrictTimestamp,
+  isValidSourceAnchor,
+  type HistoryCursorBinding,
+} from "@42ch/spoke-operations";
 
 type FieldKind =
   | "string"
@@ -58,8 +64,18 @@ const KNOWLEDGE_ENTRY_FIELDS = [
   { name: "status", kind: "string" },
   { name: "body", kind: "object" },
   { name: "extensions", kind: "object" },
-  { name: "source_anchor", kind: "object", optional: true, nested: SOURCE_ANCHOR_SCALARS },
-  { name: "adoption_anchor", kind: "object", optional: true, nested: ADOPTION_ANCHOR_SCALARS },
+  {
+    name: "source_anchor",
+    kind: "object",
+    optional: true,
+    nested: SOURCE_ANCHOR_SCALARS,
+  },
+  {
+    name: "adoption_anchor",
+    kind: "object",
+    optional: true,
+    nested: ADOPTION_ANCHOR_SCALARS,
+  },
   { name: "revision", kind: "revision", optional: true },
   { name: "created_at", kind: "datetime", optional: true },
   { name: "updated_at", kind: "datetime", optional: true },
@@ -92,7 +108,12 @@ const FINDING_FIELDS = [
   { name: "extensions", kind: "object" },
   { name: "created_at", kind: "datetime", optional: true },
   { name: "updated_at", kind: "datetime", optional: true },
-  { name: "source_anchor", kind: "object", optional: true, nested: SOURCE_ANCHOR_SCALARS },
+  {
+    name: "source_anchor",
+    kind: "object",
+    optional: true,
+    nested: SOURCE_ANCHOR_SCALARS,
+  },
   { name: "text_position", kind: "object", optional: true },
 ] as const satisfies readonly Field[];
 
@@ -230,7 +251,12 @@ const MEMORY_EXPORT_CHUNK_FIELDS = [
     optional: true,
     nested: MEMORY_EXPORT_HEADER_SCALARS,
   },
-  { name: "subjects", kind: "array", optional: true, elements: SUBJECT_SCALARS },
+  {
+    name: "subjects",
+    kind: "array",
+    optional: true,
+    elements: SUBJECT_SCALARS,
+  },
   {
     name: "records",
     kind: "array",
@@ -313,7 +339,10 @@ const SUCCESS_SHAPES: Readonly<Record<string, SuccessShape>> = {
   },
   "port.finding.put": { kind: "array", fields: FINDING_FIELDS },
   "port.rule.list": { kind: "array", fields: RULE_FIELDS },
-  "port.host.list_peer_manifests": { kind: "array", fields: HOST_MANIFEST_FIELDS },
+  "port.host.list_peer_manifests": {
+    kind: "array",
+    fields: HOST_MANIFEST_FIELDS,
+  },
   "memory.describe": { kind: "object", fields: MEMORY_DESCRIBE_FIELDS },
   "memory.spaces.list": {
     kind: "object",
@@ -358,7 +387,11 @@ const SUCCESS_SHAPES: Readonly<Record<string, SuccessShape>> = {
   "memory.reflections.list": {
     kind: "object",
     fields: [
-      { name: "reflections", kind: "array", elements: MEMORY_REFLECTION_SCALARS },
+      {
+        name: "reflections",
+        kind: "array",
+        elements: MEMORY_REFLECTION_SCALARS,
+      },
     ],
   },
   "memory.exports.get": {
@@ -373,7 +406,9 @@ const SUCCESS_SHAPES: Readonly<Record<string, SuccessShape>> = {
   },
   "memory.receipts.get": {
     kind: "object",
-    fields: [{ name: "receipt", kind: "object", nested: MEMORY_RECEIPT_FIELDS }],
+    fields: [
+      { name: "receipt", kind: "object", nested: MEMORY_RECEIPT_FIELDS },
+    ],
   },
   "memory.spaces.create": { kind: "object", fields: MEMORY_RECEIPT_FIELDS },
   "memory.spaces.freeze": { kind: "object", fields: MEMORY_RECEIPT_FIELDS },
@@ -383,7 +418,10 @@ const SUCCESS_SHAPES: Readonly<Record<string, SuccessShape>> = {
   "memory.grants.grant": { kind: "object", fields: MEMORY_RECEIPT_FIELDS },
   "memory.grants.revoke": { kind: "object", fields: MEMORY_RECEIPT_FIELDS },
   "memory.capture": { kind: "object", fields: MEMORY_RECEIPT_FIELDS },
-  "memory.candidates.dismiss": { kind: "object", fields: MEMORY_RECEIPT_FIELDS },
+  "memory.candidates.dismiss": {
+    kind: "object",
+    fields: MEMORY_RECEIPT_FIELDS,
+  },
   "memory.candidates.review": { kind: "object", fields: MEMORY_RECEIPT_FIELDS },
   "memory.records.create": { kind: "object", fields: MEMORY_RECEIPT_FIELDS },
   "memory.records.update": { kind: "object", fields: MEMORY_RECEIPT_FIELDS },
@@ -427,9 +465,7 @@ function matchesFieldKind(value: unknown, kind: FieldKind): boolean {
       return typeof value === "string" && isStrictTimestamp(value);
     case "schema_version":
       return (
-        typeof value === "number" &&
-        Number.isSafeInteger(value) &&
-        value >= 1
+        typeof value === "number" && Number.isSafeInteger(value) && value >= 1
       );
     case "revision":
       return isRevisionInteger(value);
@@ -471,7 +507,10 @@ function matchesPresentFields(
   );
 }
 
-function matchesShape(value: Record<string, unknown>, shape: SuccessShape): boolean {
+function matchesShape(
+  value: Record<string, unknown>,
+  shape: SuccessShape,
+): boolean {
   return shape.fields.every((field) => {
     if (!(field.name in value)) {
       return field.optional === true;
@@ -613,8 +652,7 @@ export function isValidRevisionSnapshot(
     return false;
   }
   return (
-    isRevisionInteger(entity.revision) &&
-    entity.revision === value.revision
+    isRevisionInteger(entity.revision) && entity.revision === value.revision
   );
 }
 
@@ -654,23 +692,6 @@ const RELATION_SHAPE: SuccessShape = {
   fields: RELATION_FIELDS,
 };
 
-const SOURCE_ANCHOR_REQUIRED_FIELDS = [
-  { name: "schema_version", kind: "schema_version" },
-  { name: "source_id", kind: "string" },
-  { name: "extensions", kind: "object" },
-] as const satisfies readonly Field[];
-
-const SOURCE_ANCHOR_OPTIONAL_FIELDS = [
-  { name: "span", kind: "object" },
-  { name: "label", kind: "string" },
-  { name: "mime_type", kind: "string" },
-] as const satisfies readonly Field[];
-
-const SOURCE_SPAN_REQUIRED_FIELDS = [
-  { name: "start", kind: "number" },
-  { name: "end", kind: "number" },
-] as const satisfies readonly Field[];
-
 const BODY_ATTRIBUTE_OPTIONAL_FIELDS = [
   { name: "display_type", kind: "string" },
   { name: "max_value", kind: "number" },
@@ -682,63 +703,8 @@ function matchesOptionalFields(
 ): boolean {
   return fields.every(
     (field) =>
-      !(field.name in value) ||
-      matchesFieldKind(value[field.name], field.kind),
+      !(field.name in value) || matchesFieldKind(value[field.name], field.kind),
   );
-}
-
-const SOURCE_SPAN_WIRE_KEYS: Record<string, true> = { start: true, end: true };
-
-function isValidSourceSpan(value: unknown): boolean {
-  return (
-    isRecord(value) &&
-    Object.keys(value).every((key) => SOURCE_SPAN_WIRE_KEYS[key] === true) &&
-    SOURCE_SPAN_REQUIRED_FIELDS.every(
-      (field) =>
-        field.name in value &&
-        matchesFieldKind(value[field.name], field.kind),
-    ) &&
-    // `start`/`end` are plain numbers on the wire (Rust `f64`) — decimals
-    // are schema-valid, only non-numbers fail.
-    Number.isFinite(value.start) &&
-    Number.isFinite(value.end)
-  );
-}
-const SOURCE_ANCHOR_WIRE_KEYS: Record<string, true> = {
-  schema_version: true,
-  source_id: true,
-  span: true,
-  label: true,
-  mime_type: true,
-  extensions: true,
-};
-
-function isValidSourceAnchor(value: unknown): boolean {
-  if (!isRecord(value)) {
-    return false;
-  }
-  if (
-    !Object.keys(value).every((key) => SOURCE_ANCHOR_WIRE_KEYS[key] === true)
-  ) {
-    return false;
-  }
-  if (
-    !SOURCE_ANCHOR_REQUIRED_FIELDS.every(
-      (field) =>
-        field.name in value &&
-        matchesFieldKind(value[field.name], field.kind),
-    ) ||
-    // SchemaVersion is an integer >= 1 — a loose number is malformed.
-    !Number.isSafeInteger(value.schema_version) ||
-    (value.schema_version as number) < 1 ||
-    !isValidExtensionMap(value.extensions)
-  ) {
-    return false;
-  }
-  if (!matchesOptionalFields(value, SOURCE_ANCHOR_OPTIONAL_FIELDS)) {
-    return false;
-  }
-  return !("span" in value) || isValidSourceSpan(value.span);
 }
 
 const BODY_ATTRIBUTE_WIRE_KEYS: Record<string, true> = {
@@ -869,7 +835,9 @@ const KNOWLEDGE_ENTRY_WIRE_KEYS: Record<string, true> = {
   disclosure: true,
 };
 
-export function isValidKnowledgeEntryDeep(entity: Record<string, unknown>): boolean {
+export function isValidKnowledgeEntryDeep(
+  entity: Record<string, unknown>,
+): boolean {
   if (
     !Object.keys(entity).every((key) => KNOWLEDGE_ENTRY_WIRE_KEYS[key] === true)
   ) {
@@ -917,11 +885,391 @@ export function isValidKnowledgeEntryDeep(entity: Record<string, unknown>): bool
 
 function isValidRelationDeep(entity: Record<string, unknown>): boolean {
   return (
-    matchesShape(entity, RELATION_SHAPE) && isValidExtensionMap(entity.extensions)
+    matchesShape(entity, RELATION_SHAPE) &&
+    isValidExtensionMap(entity.extensions)
   );
 }
 
-function isValidHistorySuccessPayload(op: string, value: unknown): boolean {
+/** Request context a caller must supply to validate a list/diff success. */
+export type HistorySuccessContext =
+  | {
+      readonly kind: "list";
+      readonly binding: HistoryCursorBinding;
+      readonly limit: number;
+      readonly after: number | undefined;
+    }
+  | {
+      readonly kind: "diff";
+      readonly fromRevision: number;
+      readonly toRevision: number;
+    };
+
+/** Largest integral magnitude allowed inside a generic patch `value` (`2^53 - 1`). */
+const PATCH_VALUE_EXACT_BOUND = 2 ** 53 - 1;
+/** Deepest container nesting an interoperable patch `value` may carry. */
+const PATCH_VALUE_MAX_DEPTH = 128;
+
+type PatchValueWork =
+  | { readonly kind: "visit"; readonly value: unknown; readonly depth: number }
+  | { readonly kind: "leave"; readonly value: object };
+
+/**
+ * Stack-safe walk over one patch `value`: a decoded JSON tree may contain
+ * only null, booleans, strings, finite numbers, arrays and objects; non-JSON
+ * leaves (undefined, functions, symbols, bigints) and cyclic references are
+ * refused. Integers are bounded to `[-(2^53 - 1), 2^53 - 1]` at any depth,
+ * and container nesting is capped at {@link PATCH_VALUE_MAX_DEPTH} so the
+ * signed envelope's recursive framing never sees a deeper tree. Iterative so
+ * deeply nested provider JSON cannot exhaust the call stack; active-ancestor
+ * tracking refuses back-edges while leaving acyclic shared subtrees legal.
+ * `allowRevisionEndpoint` admits the scalar `2^53` a complete stored-entity
+ * diff emits at `/revision` (owner decision D17).
+ */
+function isValidPatchValue(
+  root: unknown,
+  allowRevisionEndpoint: boolean,
+): boolean {
+  if (allowRevisionEndpoint && root === 2 ** 53) {
+    return true;
+  }
+  const stack: PatchValueWork[] = [{ kind: "visit", value: root, depth: 1 }];
+  const ancestors = new Set<object>();
+  while (stack.length > 0) {
+    const work = stack.pop()!;
+    if (work.kind === "leave") {
+      ancestors.delete(work.value);
+      continue;
+    }
+    const { value, depth } = work;
+    if (
+      value === null ||
+      typeof value === "string" ||
+      typeof value === "boolean"
+    ) {
+      continue;
+    }
+    if (typeof value === "number") {
+      if (!Number.isFinite(value)) {
+        return false;
+      }
+      if (
+        Number.isInteger(value) &&
+        Math.abs(value) > PATCH_VALUE_EXACT_BOUND
+      ) {
+        return false;
+      }
+      continue;
+    }
+    if (typeof value !== "object") {
+      return false;
+    }
+    // Decoded JSON containers only: ordinary arrays and plain objects.
+    // Array subclasses, boxed primitives, dates, maps and other non-plain
+    // instances are refused.
+    const prototype = Object.getPrototypeOf(value);
+    const isArray = Array.isArray(value);
+    if (
+      isArray
+        ? prototype !== Array.prototype
+        : prototype !== Object.prototype && prototype !== null
+    ) {
+      return false;
+    }
+    if (ancestors.has(value) || depth > PATCH_VALUE_MAX_DEPTH) {
+      return false;
+    }
+    ancestors.add(value);
+    stack.push({ kind: "leave", value });
+    const members: Iterable<unknown> = isArray
+      ? (value as unknown[])
+      : Object.values(value);
+    for (const item of members) {
+      stack.push({ kind: "visit", value: item, depth: depth + 1 });
+    }
+  }
+  return true;
+}
+
+/** Deepest container nesting the Rust peer's inbound frame parser accepts. */
+const RECEIVE_FRAME_MAX_DEPTH = 256;
+/**
+ * Envelope containers enclosing a history success value in the deepest wire
+ * form the signer emits: the response envelope object, `payload` and the
+ * reverse-invoke `result`. The value's own root is the next container.
+ */
+const WRAPPED_SUCCESS_ENVELOPE_DEPTH = 2;
+/**
+ * Envelope containers enclosing a reject `details` map in the deepest wire
+ * form the signer emits: the response envelope object, `payload` and the
+ * served `error` member. Its direct members start one container deeper.
+ */
+const WRAPPED_REJECT_ENVELOPE_DEPTH = 3;
+/** Maximum container depth of an entire raw history success value. */
+const HISTORY_SUCCESS_MAX_DEPTH =
+  RECEIVE_FRAME_MAX_DEPTH - WRAPPED_SUCCESS_ENVELOPE_DEPTH;
+/** Maximum container depth of a reject `details` map (the root counts as one). */
+const REJECT_DETAILS_MAX_DEPTH =
+  RECEIVE_FRAME_MAX_DEPTH - WRAPPED_REJECT_ENVELOPE_DEPTH;
+
+/**
+ * Container-depth walk over a decoded value with the root counted as one
+ * container. Iterative; active ancestors are released on leaving so acyclic
+ * shared subtrees are legal, and a cycle is refused so the walk terminates.
+ */
+function jsonWithinDepthCap(root: unknown, maxDepth: number): boolean {
+  const stack: PatchValueWork[] = [{ kind: "visit", value: root, depth: 1 }];
+  const ancestors = new Set<object>();
+  while (stack.length > 0) {
+    const work = stack.pop()!;
+    if (work.kind === "leave") {
+      ancestors.delete(work.value);
+      continue;
+    }
+    const { value, depth } = work;
+    if (typeof value !== "object" || value === null) {
+      continue;
+    }
+    if (ancestors.has(value) || depth > maxDepth) {
+      return false;
+    }
+    ancestors.add(value);
+    stack.push({ kind: "leave", value });
+    const members: Iterable<unknown> = Array.isArray(value)
+      ? (value as unknown[])
+      : Object.values(value);
+    for (const member of members) {
+      stack.push({ kind: "visit", value: member, depth: depth + 1 });
+    }
+  }
+  return true;
+}
+
+/**
+ * Container-depth-only view of one patch `value`: the responder applies this
+ * to raw `history.revisions.diff` output before signing/framing, because a
+ * raw `RemoteHistoryService` bypasses the typed success validator.
+ */
+export function isPatchValueWithinDepthCap(root: unknown): boolean {
+  return jsonWithinDepthCap(root, PATCH_VALUE_MAX_DEPTH);
+}
+
+/**
+ * Whole-value depth cap for any raw history success before the responder
+ * signs or frames it: the recursive signer clones and serializes the entire
+ * value, not only patch values.
+ */
+export function isHistorySuccessWithinDepthCap(value: unknown): boolean {
+  return jsonWithinDepthCap(value, HISTORY_SUCCESS_MAX_DEPTH);
+}
+
+/**
+ * Depth cap over a raw history reject `details` map: the map's own root counts
+ * as one container, so every accepted map serializes into a frame the Rust
+ * peer parses under its fixed receive-frame budget.
+ */
+export function isHistoryRejectDetailsWithinDepthCap(
+  details: unknown,
+): boolean {
+  return jsonWithinDepthCap(details, REJECT_DETAILS_MAX_DEPTH);
+}
+
+/**
+ * Depth cap over a raw `history.revisions.diff` success value: each
+ * operation `value` must stay within {@link PATCH_VALUE_MAX_DEPTH}. A value
+ * without the diff shape is left to the signer.
+ */
+export function isHistoryDiffOutputWithinDepthCap(value: unknown): boolean {
+  if (!isRecord(value)) {
+    return true;
+  }
+  const operations = value.operations;
+  if (!Array.isArray(operations)) {
+    return true;
+  }
+  return operations.every(
+    (operation) =>
+      !isRecord(operation) ||
+      operation.value === undefined ||
+      isPatchValueWithinDepthCap(operation.value),
+  );
+}
+
+/**
+ * Linear RFC 6901 pointer check: the empty root pointer, or `/`-prefixed
+ * segments whose only escapes are `~0` / `~1`.
+ */
+function isJsonPointer(path: string): boolean {
+  if (path === "") {
+    return true;
+  }
+  if (!path.startsWith("/")) {
+    return false;
+  }
+  for (let index = 1; index < path.length; index += 1) {
+    if (path[index] !== "~") {
+      continue;
+    }
+    const escape = path[index + 1];
+    if (escape !== "0" && escape !== "1") {
+      return false;
+    }
+    index += 1;
+  }
+  return true;
+}
+
+/**
+ * Whether a provider's `history.revisions.list` success value is the exact
+ * page the request binds: ascending revision integers at or above
+ * `floor_revision`, at most `limit` entries, `created_at` within the schema
+ * string cap, and a present `next_cursor` that decodes against `binding`
+ * and names the last returned revision (spoke-history contract §Connect
+ * operations). A continuation page must carry only revisions strictly above
+ * the decoded input position `after`, so a provider that ignores its cursor
+ * cannot replay a page. Absence of `next_cursor` on a non-final page is a
+ * provider truthfulness obligation, not checked.
+ */
+export function isValidHistoryListSuccess(
+  value: unknown,
+  binding: HistoryCursorBinding,
+  limit: number,
+  after: number | undefined,
+): boolean {
+  if (!isRecord(value)) {
+    return false;
+  }
+  for (const key of Object.keys(value)) {
+    if (
+      key !== "revisions" &&
+      key !== "floor_revision" &&
+      key !== "next_cursor"
+    ) {
+      return false;
+    }
+  }
+  const revisions = value.revisions;
+  const floorRevision = value.floor_revision;
+  if (!Array.isArray(revisions) || revisions.length > limit) {
+    return false;
+  }
+  if (!isRevisionInteger(floorRevision)) {
+    return false;
+  }
+  let previous = -1;
+  for (const entry of revisions) {
+    if (!isRecord(entry)) {
+      return false;
+    }
+    for (const key of Object.keys(entry)) {
+      if (key !== "revision" && key !== "created_at") {
+        return false;
+      }
+    }
+    const revision = entry.revision;
+    if (
+      !isRevisionInteger(revision) ||
+      revision < floorRevision ||
+      revision <= previous ||
+      (after !== undefined && revision <= after)
+    ) {
+      return false;
+    }
+    if (
+      entry.created_at !== undefined &&
+      (typeof entry.created_at !== "string" ||
+        [...entry.created_at].length > 64)
+    ) {
+      return false;
+    }
+    previous = revision;
+  }
+  if (value.next_cursor !== undefined) {
+    if (typeof value.next_cursor !== "string" || revisions.length === 0) {
+      return false;
+    }
+    const decoded = decodeHistoryCursor(value.next_cursor, binding);
+    if (!decoded.ok || decoded.value !== previous) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Whether a provider's `history.revisions.diff` success value answers the
+ * request: both endpoint revisions echo the request, an equal-endpoint diff
+ * carries no operations, operations use the closed `add`/`remove`/`replace`
+ * vocabulary with absolute RFC 6901 paths (the empty root pointer allowed),
+ * `value` is present iff `op !== "remove"`, and every number inside a patch
+ * value is finite and within the exact range (spoke-history contract
+ * §Connect operations).
+ */
+export function isValidHistoryDiffSuccess(
+  value: unknown,
+  fromRevision: number,
+  toRevision: number,
+): boolean {
+  if (!isRecord(value)) {
+    return false;
+  }
+  for (const key of Object.keys(value)) {
+    if (
+      key !== "from_revision" &&
+      key !== "to_revision" &&
+      key !== "operations"
+    ) {
+      return false;
+    }
+  }
+  if (
+    value.from_revision !== fromRevision ||
+    value.to_revision !== toRevision ||
+    !Array.isArray(value.operations)
+  ) {
+    return false;
+  }
+  if (fromRevision === toRevision && value.operations.length > 0) {
+    return false;
+  }
+  for (const operation of value.operations) {
+    if (!isRecord(operation)) {
+      return false;
+    }
+    for (const key of Object.keys(operation)) {
+      if (key !== "op" && key !== "path" && key !== "value") {
+        return false;
+      }
+    }
+    const op = operation.op;
+    if (op !== "add" && op !== "remove" && op !== "replace") {
+      return false;
+    }
+    if (typeof operation.path !== "string" || !isJsonPointer(operation.path)) {
+      return false;
+    }
+    const hasValue = operation.value !== undefined;
+    if (op === "remove" ? hasValue : !hasValue) {
+      return false;
+    }
+    // Owner decision D17: a complete stored-entity diff from `2^53 - 1` to
+    // `2^53` changes `/revision` to the endpoint itself; every other patch
+    // value stays inside `±(2^53 - 1)`.
+    const allowEndpoint =
+      toRevision === 2 ** 53 &&
+      (op === "add" || op === "replace") &&
+      operation.path === "/revision";
+    if (hasValue && !isValidPatchValue(operation.value, allowEndpoint)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isValidHistorySuccessPayload(
+  op: string,
+  value: unknown,
+  context: HistorySuccessContext | undefined,
+): boolean {
   if (op === "history.revisions.get") {
     return (
       isRecord(value) &&
@@ -929,12 +1277,28 @@ function isValidHistorySuccessPayload(op: string, value: unknown): boolean {
       isValidRevisionSnapshot(value.snapshot)
     );
   }
+  if (op === "history.revisions.prune") {
+    return (
+      isRecord(value) &&
+      isRevisionInteger(value.deleted) &&
+      "floor_revision" in value &&
+      (value.floor_revision === null || isRevisionInteger(value.floor_revision))
+    );
+  }
+  if (op === "history.revisions.list") {
+    return (
+      context?.kind === "list" &&
+      isValidHistoryListSuccess(
+        value,
+        context.binding,
+        context.limit,
+        context.after,
+      )
+    );
+  }
   return (
-    isRecord(value) &&
-    isRevisionInteger(value.deleted) &&
-    "floor_revision" in value &&
-    (value.floor_revision === null ||
-      isRevisionInteger(value.floor_revision))
+    context?.kind === "diff" &&
+    isValidHistoryDiffSuccess(value, context.fromRevision, context.toRevision)
   );
 }
 
@@ -1032,9 +1396,18 @@ export function isValidAdoptSuccessPayload(value: unknown): boolean {
   );
 }
 
-export function isValidSuccessPayload(op: string, value: unknown): boolean {
-  if (op === "history.revisions.get" || op === "history.revisions.prune") {
-    return isValidHistorySuccessPayload(op, value);
+export function isValidSuccessPayload(
+  op: string,
+  value: unknown,
+  historyContext?: HistorySuccessContext,
+): boolean {
+  if (
+    op === "history.revisions.get" ||
+    op === "history.revisions.prune" ||
+    op === "history.revisions.list" ||
+    op === "history.revisions.diff"
+  ) {
+    return isValidHistorySuccessPayload(op, value, historyContext);
   }
   const shape = SUCCESS_SHAPES[op];
   if (shape === undefined) {

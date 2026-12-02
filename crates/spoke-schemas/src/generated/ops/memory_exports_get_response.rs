@@ -8628,11 +8628,128 @@ pub struct SourceAnchor {
     #[doc = "Opaque source locator; products define grammar."]
     pub source_id: ::std::string::String,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub source_snapshot: ::std::option::Option<SourceAnchorSourceSnapshot>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub span: ::std::option::Option<SourceAnchorSpan>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub span_digest: ::std::option::Option<SourceAnchorSpanDigest>,
 }
 impl SourceAnchor {
     pub fn builder() -> builder::SourceAnchor {
         Default::default()
+    }
+}
+#[doc = "Optional immutable version the digest was taken at. Independent of span_digest."]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SourceAnchorSourceSnapshot {
+    #[doc = "Immutable revision identifier (commit hash, content id, published version); never a moving ref such as a branch name."]
+    pub revision: SourceAnchorSourceSnapshotRevision,
+    #[doc = "Optional versioning system name (git, a document store, a product id)."]
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub system: ::std::option::Option<SourceAnchorSourceSnapshotSystem>,
+}
+impl SourceAnchorSourceSnapshot {
+    pub fn builder() -> builder::SourceAnchorSourceSnapshot {
+        Default::default()
+    }
+}
+#[doc = "Immutable revision identifier (commit hash, content id, published version); never a moving ref such as a branch name."]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct SourceAnchorSourceSnapshotRevision(::std::string::String);
+impl ::std::ops::Deref for SourceAnchorSourceSnapshotRevision {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<SourceAnchorSourceSnapshotRevision> for ::std::string::String {
+    fn from(value: SourceAnchorSourceSnapshotRevision) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for SourceAnchorSourceSnapshotRevision {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for SourceAnchorSourceSnapshotRevision {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SourceAnchorSourceSnapshotRevision {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for SourceAnchorSourceSnapshotRevision {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "Optional versioning system name (git, a document store, a product id)."]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct SourceAnchorSourceSnapshotSystem(::std::string::String);
+impl ::std::ops::Deref for SourceAnchorSourceSnapshotSystem {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<SourceAnchorSourceSnapshotSystem> for ::std::string::String {
+    fn from(value: SourceAnchorSourceSnapshotSystem) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for SourceAnchorSourceSnapshotSystem {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for SourceAnchorSourceSnapshotSystem {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SourceAnchorSourceSnapshotSystem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for SourceAnchorSourceSnapshotSystem {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
     }
 }
 #[doc = "Optional byte or character span within the source."]
@@ -8647,6 +8764,124 @@ pub struct SourceAnchorSpan {
 impl SourceAnchorSpan {
     pub fn builder() -> builder::SourceAnchorSpan {
         Default::default()
+    }
+}
+#[doc = "Optional digest of the bytes this anchor names: the span's bytes when span is present, the whole source's bytes otherwise."]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SourceAnchorSpanDigest {
+    #[doc = "Named digest algorithm. Only sha256 is defined."]
+    pub algorithm: SourceAnchorSpanDigestAlgorithm,
+    #[doc = "Lowercase 64-hex digest over the source's raw bytes in its own encoding."]
+    pub value: SourceAnchorSpanDigestValue,
+}
+impl SourceAnchorSpanDigest {
+    pub fn builder() -> builder::SourceAnchorSpanDigest {
+        Default::default()
+    }
+}
+#[doc = "Named digest algorithm. Only sha256 is defined."]
+#[derive(:: serde :: Serialize, Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum SourceAnchorSpanDigestAlgorithm {
+    #[serde(rename = "sha256")]
+    Sha256,
+}
+impl<'de> ::serde::Deserialize<'de> for SourceAnchorSpanDigestAlgorithm {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        let value = <::std::string::String as ::serde::Deserialize>::deserialize(deserializer)?;
+        if value == "sha256" {
+            ::std::result::Result::Ok(Self::Sha256)
+        } else {
+            ::std::result::Result::Err(::serde::de::Error::custom(
+                "algorithm must be the string \"sha256\"",
+            ))
+        }
+    }
+}
+impl ::std::fmt::Display for SourceAnchorSpanDigestAlgorithm {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Sha256 => f.write_str("sha256"),
+        }
+    }
+}
+impl ::std::str::FromStr for SourceAnchorSpanDigestAlgorithm {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "sha256" => Ok(Self::Sha256),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SourceAnchorSpanDigestAlgorithm {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SourceAnchorSpanDigestAlgorithm {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+#[doc = "Lowercase 64-hex digest over the source's raw bytes in its own encoding."]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct SourceAnchorSpanDigestValue(::std::string::String);
+impl ::std::ops::Deref for SourceAnchorSpanDigestValue {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<SourceAnchorSpanDigestValue> for ::std::string::String {
+    fn from(value: SourceAnchorSpanDigestValue) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for SourceAnchorSpanDigestValue {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for SourceAnchorSpanDigestValue {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[0-9a-f]{64}$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[0-9a-f]{64}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SourceAnchorSpanDigestValue {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for SourceAnchorSpanDigestValue {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
     }
 }
 #[doc = "`SourceRecordId`"]
@@ -18469,8 +18704,16 @@ pub mod builder {
         >,
         schema_version: ::std::result::Result<super::Shared10, ::std::string::String>,
         source_id: ::std::result::Result<::std::string::String, ::std::string::String>,
+        source_snapshot: ::std::result::Result<
+            ::std::option::Option<super::SourceAnchorSourceSnapshot>,
+            ::std::string::String,
+        >,
         span: ::std::result::Result<
             ::std::option::Option<super::SourceAnchorSpan>,
+            ::std::string::String,
+        >,
+        span_digest: ::std::result::Result<
+            ::std::option::Option<super::SourceAnchorSpanDigest>,
             ::std::string::String,
         >,
     }
@@ -18482,7 +18725,9 @@ pub mod builder {
                 mime_type: Ok(Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
                 source_id: Err("no value supplied for source_id".to_string()),
+                source_snapshot: Ok(Default::default()),
                 span: Ok(Default::default()),
+                span_digest: Ok(Default::default()),
             }
         }
     }
@@ -18537,6 +18782,16 @@ pub mod builder {
                 .map_err(|e| format!("error converting supplied value for source_id: {e}"));
             self
         }
+        pub fn source_snapshot<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::option::Option<super::SourceAnchorSourceSnapshot>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.source_snapshot = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for source_snapshot: {e}"));
+            self
+        }
         pub fn span<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<::std::option::Option<super::SourceAnchorSpan>>,
@@ -18545,6 +18800,16 @@ pub mod builder {
             self.span = value
                 .try_into()
                 .map_err(|e| format!("error converting supplied value for span: {e}"));
+            self
+        }
+        pub fn span_digest<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::option::Option<super::SourceAnchorSpanDigest>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.span_digest = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for span_digest: {e}"));
             self
         }
     }
@@ -18559,7 +18824,9 @@ pub mod builder {
                 mime_type: value.mime_type?,
                 schema_version: value.schema_version?,
                 source_id: value.source_id?,
+                source_snapshot: value.source_snapshot?,
                 span: value.span?,
+                span_digest: value.span_digest?,
             })
         }
     }
@@ -18571,7 +18838,69 @@ pub mod builder {
                 mime_type: Ok(value.mime_type),
                 schema_version: Ok(value.schema_version),
                 source_id: Ok(value.source_id),
+                source_snapshot: Ok(value.source_snapshot),
                 span: Ok(value.span),
+                span_digest: Ok(value.span_digest),
+            }
+        }
+    }
+    #[derive(Clone, Debug)]
+    pub struct SourceAnchorSourceSnapshot {
+        revision:
+            ::std::result::Result<super::SourceAnchorSourceSnapshotRevision, ::std::string::String>,
+        system: ::std::result::Result<
+            ::std::option::Option<super::SourceAnchorSourceSnapshotSystem>,
+            ::std::string::String,
+        >,
+    }
+    impl ::std::default::Default for SourceAnchorSourceSnapshot {
+        fn default() -> Self {
+            Self {
+                revision: Err("no value supplied for revision".to_string()),
+                system: Ok(Default::default()),
+            }
+        }
+    }
+    impl SourceAnchorSourceSnapshot {
+        pub fn revision<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<super::SourceAnchorSourceSnapshotRevision>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.revision = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for revision: {e}"));
+            self
+        }
+        pub fn system<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<
+                ::std::option::Option<super::SourceAnchorSourceSnapshotSystem>,
+            >,
+            T::Error: ::std::fmt::Display,
+        {
+            self.system = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for system: {e}"));
+            self
+        }
+    }
+    impl ::std::convert::TryFrom<SourceAnchorSourceSnapshot> for super::SourceAnchorSourceSnapshot {
+        type Error = super::error::ConversionError;
+        fn try_from(
+            value: SourceAnchorSourceSnapshot,
+        ) -> ::std::result::Result<Self, super::error::ConversionError> {
+            Ok(Self {
+                revision: value.revision?,
+                system: value.system?,
+            })
+        }
+    }
+    impl ::std::convert::From<super::SourceAnchorSourceSnapshot> for SourceAnchorSourceSnapshot {
+        fn from(value: super::SourceAnchorSourceSnapshot) -> Self {
+            Self {
+                revision: Ok(value.revision),
+                system: Ok(value.system),
             }
         }
     }
@@ -18626,6 +18955,61 @@ pub mod builder {
             Self {
                 end: Ok(value.end),
                 start: Ok(value.start),
+            }
+        }
+    }
+    #[derive(Clone, Debug)]
+    pub struct SourceAnchorSpanDigest {
+        algorithm:
+            ::std::result::Result<super::SourceAnchorSpanDigestAlgorithm, ::std::string::String>,
+        value: ::std::result::Result<super::SourceAnchorSpanDigestValue, ::std::string::String>,
+    }
+    impl ::std::default::Default for SourceAnchorSpanDigest {
+        fn default() -> Self {
+            Self {
+                algorithm: Err("no value supplied for algorithm".to_string()),
+                value: Err("no value supplied for value".to_string()),
+            }
+        }
+    }
+    impl SourceAnchorSpanDigest {
+        pub fn algorithm<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<super::SourceAnchorSpanDigestAlgorithm>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.algorithm = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for algorithm: {e}"));
+            self
+        }
+        pub fn value<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<super::SourceAnchorSpanDigestValue>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.value = value
+                .try_into()
+                .map_err(|e| format!("error converting supplied value for value: {e}"));
+            self
+        }
+    }
+    impl ::std::convert::TryFrom<SourceAnchorSpanDigest> for super::SourceAnchorSpanDigest {
+        type Error = super::error::ConversionError;
+        fn try_from(
+            value: SourceAnchorSpanDigest,
+        ) -> ::std::result::Result<Self, super::error::ConversionError> {
+            Ok(Self {
+                algorithm: value.algorithm?,
+                value: value.value?,
+            })
+        }
+    }
+    impl ::std::convert::From<super::SourceAnchorSpanDigest> for SourceAnchorSpanDigest {
+        fn from(value: super::SourceAnchorSpanDigest) -> Self {
+            Self {
+                algorithm: Ok(value.algorithm),
+                value: Ok(value.value),
             }
         }
     }

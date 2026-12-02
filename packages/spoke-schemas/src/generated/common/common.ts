@@ -212,6 +212,44 @@ export interface SourceSpan {
   end: number;
 }
 /**
+ * Algorithm-tagged digest of source bytes. Never authenticates the source and grants no access.
+ *
+ * This interface was referenced by `SPOKECommonTypes`'s JSON-Schema
+ * via the `definition` "ByteDigest".
+ * @generated
+ */
+export interface ByteDigest {
+  /**
+   * Named digest algorithm. Only sha256 is defined.
+   * @generated
+   */
+  algorithm: "sha256";
+  /**
+   * Lowercase 64-hex digest over the source's raw bytes in its own encoding.
+   * @generated
+   */
+  value: string;
+}
+/**
+ * Immutable version the digest was taken at.
+ *
+ * This interface was referenced by `SPOKECommonTypes`'s JSON-Schema
+ * via the `definition` "SourceSnapshot".
+ * @generated
+ */
+export interface SourceSnapshot {
+  /**
+   * Optional versioning system name (git, a document store, a product id).
+   * @generated
+   */
+  system?: string;
+  /**
+   * Immutable revision identifier (commit hash, content id, published version); never a moving ref such as a branch name.
+   * @generated
+   */
+  revision: string;
+}
+/**
  * This interface was referenced by `SPOKECommonTypes`'s JSON-Schema
  * via the `definition` "Scope".
  * @generated

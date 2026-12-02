@@ -189,3 +189,19 @@ where
         .map(|raw| revision(raw).ok_or_else(|| D::Error::custom("revision outside [0, 2^53]")))
         .transpose()
 }
+
+/// One optional `limit`: absence stays `None`; a present value must be a
+/// positive exact integer, so an integral spelling (`2.0`) decodes and an
+/// explicit `null` is refused. The service owns the `[1, 1000]` bound and the
+/// omitted default (spoke-history §Limit).
+pub fn deserialize_optional_limit<'de, D>(
+    deserializer: D,
+) -> Result<Option<NonZeroU64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = exact_integer(deserializer)?;
+    NonZeroU64::new(value)
+        .map(Some)
+        .ok_or_else(|| D::Error::custom("limit must be positive"))
+}

@@ -396,6 +396,157 @@
         "error_code": "CURSOR_INVALID"
       },
       "principal": "prn_tw_cli_operator"
+    },
+    {
+      "id": "recall-cursor-invalid-after-cognition-bound",
+      "invariant": "MEM-R026",
+      "surface": "wire",
+      "outcome": "identical",
+      "what": "a changed effective_at bound invalidates a recall cursor issued under the earlier bound",
+      "setup": [
+        {
+          "op": "memory.capture",
+          "request": {
+            "space_id": "spc_tw_harbor",
+            "subject_id": "toy:character:mira",
+            "content": {
+              "text": "Alice expects the recall gate to be shut.",
+              "cognition": [
+                {
+                  "kind": "belief",
+                  "record_id": "bel_recall_a",
+                  "holder": { "kind": "principal", "namespace": "system_a", "id": "alice" },
+                  "target": {
+                    "carrier": { "kind": "knowledge_entry", "namespace": "system_a", "id": "ke_alice" },
+                    "target_id": "t_prop_1",
+                    "kind": "proposition"
+                  },
+                  "assessor": { "kind": "principal", "namespace": "system_a", "id": "alice" },
+                  "assessor_role": "holder_self_report",
+                  "basis": {
+                    "kind": "evidence",
+                    "evidence": [
+                      { "kind": "knowledge_entry", "namespace": "system_a", "id": "ke_evt_1" }
+                    ]
+                  },
+                  "assessment_context": { "context_id": "ctx_default" },
+                  "effective_at": "2026-07-23T06:00:00Z",
+                  "assessed_at": "2026-07-23T06:00:00Z",
+                  "view": "recorded_at",
+                  "order": 1,
+                  "truth": "Unknown",
+                  "q": {
+                    "value": 0.8,
+                    "assertion": "belief_attribution",
+                    "method": "elicitation_v1",
+                    "calibration": "calibrated"
+                  },
+                  "extensions": {}
+                }
+              ]
+            },
+            "capture_scope": { "visibility": "shared" },
+            "idempotency_key": "cap-tw-cursor-0031"
+          }
+        },
+        {
+          "op": "memory.candidates.review",
+          "request": {
+            "space_id": "spc_tw_harbor",
+            "candidate_id": "$ref:setup.0.result.candidate_ids.0",
+            "expected_revision": 1,
+            "decision": { "action": "promote" },
+            "idempotency_key": "rev-tw-cursor-0032"
+          }
+        },
+        {
+          "op": "memory.capture",
+          "request": {
+            "space_id": "spc_tw_harbor",
+            "subject_id": "toy:character:mira",
+            "content": {
+              "text": "Alice expects the recall gate to stay shut.",
+              "cognition": [
+                {
+                  "kind": "belief",
+                  "record_id": "bel_recall_b",
+                  "holder": { "kind": "principal", "namespace": "system_a", "id": "alice" },
+                  "target": {
+                    "carrier": { "kind": "knowledge_entry", "namespace": "system_a", "id": "ke_alice" },
+                    "target_id": "t_prop_1",
+                    "kind": "proposition"
+                  },
+                  "assessor": { "kind": "principal", "namespace": "system_a", "id": "alice" },
+                  "assessor_role": "holder_self_report",
+                  "basis": {
+                    "kind": "evidence",
+                    "evidence": [
+                      { "kind": "knowledge_entry", "namespace": "system_a", "id": "ke_evt_2" }
+                    ]
+                  },
+                  "assessment_context": { "context_id": "ctx_default" },
+                  "effective_at": "2026-07-23T06:00:00Z",
+                  "assessed_at": "2026-07-23T06:00:00Z",
+                  "view": "recorded_at",
+                  "order": 1,
+                  "truth": "Unknown",
+                  "q": {
+                    "value": 0.8,
+                    "assertion": "belief_attribution",
+                    "method": "elicitation_v1",
+                    "calibration": "calibrated"
+                  },
+                  "extensions": {}
+                }
+              ]
+            },
+            "capture_scope": { "visibility": "shared" },
+            "idempotency_key": "cap-tw-cursor-0033"
+          }
+        },
+        {
+          "op": "memory.candidates.review",
+          "request": {
+            "space_id": "spc_tw_harbor",
+            "candidate_id": "$ref:setup.2.result.candidate_ids.0",
+            "expected_revision": 1,
+            "decision": { "action": "promote" },
+            "idempotency_key": "rev-tw-cursor-0034"
+          }
+        },
+        {
+          "op": "memory.recall",
+          "request": {
+            "space_id": "spc_tw_harbor",
+            "subject_id": "toy:character:mira",
+            "selection": { "mode": "subject_all" },
+            "cognition_filter": {
+              "holder": { "kind": "principal", "namespace": "system_a", "id": "alice" },
+              "target": { "target_id": "t_prop_1" },
+              "assessment_context": { "context_id": "ctx_default" },
+              "effective_at": { "max": "2026-07-23T06:00:00Z" }
+            },
+            "budget": { "max_items": 1 }
+          },
+          "expect": { "success": true }
+        }
+      ],
+      "op": "memory.recall",
+      "request": {
+        "space_id": "spc_tw_harbor",
+        "subject_id": "toy:character:mira",
+        "selection": { "mode": "subject_all" },
+        "cognition_filter": {
+          "holder": { "kind": "principal", "namespace": "system_a", "id": "alice" },
+          "target": { "target_id": "t_prop_1" },
+          "assessment_context": { "context_id": "ctx_default" },
+          "effective_at": { "max": "2026-07-23T05:00:00Z" }
+        },
+        "budget": { "max_items": 1 },
+        "cursor": "$ref:setup.4.next_cursor"
+      },
+      "expect": { "error_code": "CURSOR_INVALID" },
+      "principal": "prn_tw_cli_operator"
     }
   ]
 }

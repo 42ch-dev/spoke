@@ -7,9 +7,7 @@ use crate::knowledge_entry::knowledge_entry_visible_to_viewpoint;
 use crate::result::{spoke_ok, spoke_ok_unit, SpokeReject, SpokeRejectCode, SpokeResult};
 use serde_json::{Map, Value};
 use spoke_schemas::data::cognition::{
-    CognitionFilter as CognitionFilterWire,
-    CognitionFilterEffectiveAt as CognitionFilterEffectiveAtWire, CognitionModule, CognitiveView,
-    LineageCognitionRecord, Shared0,
+    CognitionFilter as CognitionFilterWire, CognitionModule, CognitiveView, LineageCognitionRecord,
 };
 use spoke_schemas::knowledge_entry::{KnowledgeEntry, KnowledgeEntryModulesValue};
 use spoke_schemas::{Scope, TimelineEvent};
@@ -234,14 +232,13 @@ pub fn assert_supported_cognition_selection(
     };
 
     // Generated Rust re-declares the cognition family per wire module; the
-    // established canonical-import rule converts at this boundary. The typed
-    // cutoff is masked: it already passed the strict gate at decode, and its
-    // normalized UTC spelling may carry a five-digit year.
-    let mut wire = match serde_json::to_value(selection) {
+    // established canonical-import rule converts at this boundary. The cutoff
+    // carries its original spelling through encode/decode, so the raw
+    // four-digit grammar re-checks exactly the text that was decoded.
+    let wire = match serde_json::to_value(selection) {
         Ok(wire) => wire,
         Err(_) => return SpokeResult::Reject(unsupported_cognition_requirement(field_path)),
     };
-    crate::cognition::mask_selection_cutoff_value(&mut wire);
     if let SpokeResult::Reject(reject) = validate_cognition_selection(&wire) {
         let relative = reject
             .details
@@ -290,28 +287,16 @@ pub(crate) fn filter_knowledge_entries_by_scope_cognition<'a>(
     };
 
     // Generated Rust re-declares the cognition family per wire module; the
-    // established canonical-import rule converts at this boundary. Mask the
-    // typed cutoff for the round-trip, then restore the already-parsed instant
-    // directly so a valid four-digit raw bound with a UTC year 10000 spelling
-    // is not re-judged by the four-digit wire grammar.
-    let cutoff = filter
-        .effective_at
-        .as_ref()
-        .map(|effective_at| effective_at.max.0.clone());
-    let mut wire_filter = match serde_json::to_value(filter) {
-        Ok(wire) => wire,
-        Err(_) => return SpokeResult::Reject(unsupported_cognition_requirement(field_path)),
+    // established canonical-import rule converts at this boundary. The cutoff
+    // keeps its original spelling, so the raw four-digit grammar accepts the
+    // same bound (including a four-digit year crossing UTC 10000).
+    let filter: CognitionFilterWire = match serde_json::to_value(filter)
+        .ok()
+        .and_then(|wire_filter| serde_json::from_value(wire_filter).ok())
+    {
+        Some(filter) => filter,
+        None => return SpokeResult::Reject(unsupported_cognition_requirement(field_path)),
     };
-    crate::cognition::mask_filter_cutoff_value(&mut wire_filter);
-    let mut filter: CognitionFilterWire = match serde_json::from_value(wire_filter) {
-        Ok(filter) => filter,
-        Err(_) => return SpokeResult::Reject(unsupported_cognition_requirement(field_path)),
-    };
-    if let Some(cutoff) = cutoff {
-        filter.effective_at = Some(CognitionFilterEffectiveAtWire {
-            max: Shared0(cutoff),
-        });
-    }
 
     let mut kept = Vec::new();
     for entry in authorized_entries {

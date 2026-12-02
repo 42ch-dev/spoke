@@ -3708,7 +3708,7 @@ async fn cognition_query_vectors_answer_on_the_conformant_memory_session() {
                     "space_id": SPACE,
                     "subject_id": SUBJECT,
                     "selection": { "mode": "shared_only" },
-                    "cognition_filter": offset_filter,
+                    "cognition_filter": offset_filter.clone(),
                     "limit": 10,
                 }))
                 .expect("list request"),
@@ -3717,9 +3717,224 @@ async fn cognition_query_vectors_answer_on_the_conformant_memory_session() {
     );
     assert_eq!(ids(&wire(&offset)), ids(&inclusive));
 
-    // A bound before every source excludes them all.
+    // Recall applies the same bound and reports the same authorized set.
     let mut early_filter = cutoff_filter.clone();
     early_filter["effective_at"]["max"] = json!("2026-07-23T05:59:59Z");
+    let cutoff_recall = expect_ok(
+        client
+            .recall(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "selection": { "mode": "shared_only" },
+                    "cognition_filter": cutoff_filter.clone(),
+                    "budget": { "max_items": 10 },
+                }))
+                .expect("recall request"),
+            )
+            .await,
+    );
+    let cutoff_recall = wire(&cutoff_recall);
+    assert_eq!(cutoff_recall["total_authorized"], json!(3));
+    assert_eq!(
+        ids(&cutoff_recall),
+        ["rec_cog_alice_high", "rec_cog_forked", "rec_cog_full"]
+    );
+
+    // A four-digit raw year crossing into UTC year 10000 survives typed
+    // decode/encode: the provider's raw grammar re-check accepts the same
+    // text instead of a normalized five-digit spelling.
+    let mut boundary_filter = cutoff_filter.clone();
+    boundary_filter["effective_at"]["max"] = json!("9999-12-31T23:30:00-01:00");
+    let boundary = expect_ok(
+        client
+            .list_records(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "selection": { "mode": "shared_only" },
+                    "cognition_filter": boundary_filter.clone(),
+                    "limit": 10,
+                }))
+                .expect("list request"),
+            )
+            .await,
+    );
+    let boundary = wire(&boundary);
+    assert_eq!(boundary["total_authorized"], json!(3));
+    assert_eq!(ids(&boundary), ids(&inclusive));
+    let boundary_recall = expect_ok(
+        client
+            .recall(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "selection": { "mode": "shared_only" },
+                    "cognition_filter": boundary_filter,
+                    "budget": { "max_items": 10 },
+                }))
+                .expect("recall request"),
+            )
+            .await,
+    );
+    assert_eq!(wire(&boundary_recall)["total_authorized"], json!(3));
+
+    // Raw offset-vs-Z: one predicate outcome, two cursor identities. The
+    // bound is part of the raw filter JSON the cursor binds, so the equivalent
+    // spelling must not resume the other's offset even though both select the
+    // same three records.
+    let z_page = expect_ok(
+        client
+            .list_records(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "selection": { "mode": "shared_only" },
+                    "cognition_filter": cutoff_filter.clone(),
+                    "limit": 2,
+                }))
+                .expect("list request"),
+            )
+            .await,
+    );
+    let z_page = wire(&z_page);
+    assert_eq!(z_page["total_authorized"], json!(3));
+    let z_cursor = z_page["next_cursor"]
+        .as_str()
+        .expect("Z-spelling page cursor")
+        .to_string();
+    let offset_page = expect_ok(
+        client
+            .list_records(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "selection": { "mode": "shared_only" },
+                    "cognition_filter": offset_filter.clone(),
+                    "limit": 2,
+                }))
+                .expect("list request"),
+            )
+            .await,
+    );
+    let offset_page = wire(&offset_page);
+    assert_eq!(offset_page["total_authorized"], json!(3));
+    let offset_cursor = offset_page["next_cursor"]
+        .as_str()
+        .expect("offset-spelling page cursor")
+        .to_string();
+    assert_ne!(
+        z_cursor, offset_cursor,
+        "equivalent instants keep distinct cursor identities"
+    );
+    // The same spelling resumes; the offset-equivalent spelling does not.
+    let resumed = expect_ok(
+        client
+            .list_records(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "selection": { "mode": "shared_only" },
+                    "cognition_filter": cutoff_filter.clone(),
+                    "limit": 2,
+                    "cursor": z_cursor.clone(),
+                }))
+                .expect("list request"),
+            )
+            .await,
+    );
+    assert_eq!(wire(&resumed)["records"].as_array().map(Vec::len), Some(1));
+    let reject = expect_reject(
+        client
+            .list_records(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "selection": { "mode": "shared_only" },
+                    "cognition_filter": offset_filter.clone(),
+                    "limit": 2,
+                    "cursor": z_cursor,
+                }))
+                .expect("list request"),
+            )
+            .await,
+    );
+    assert_eq!(
+        reject.code,
+        SpokeRejectCode::CursorInvalid,
+        "an equivalent spelling is still a different cursor identity"
+    );
+
+    // Recall carries the same identity rule and rejects a changed bound.
+    let recall_page = expect_ok(
+        client
+            .recall(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "selection": { "mode": "shared_only" },
+                    "cognition_filter": cutoff_filter.clone(),
+                    "budget": { "max_items": 2 },
+                }))
+                .expect("recall request"),
+            )
+            .await,
+    );
+    let recall_page = wire(&recall_page);
+    let recall_cutoff_cursor = recall_page["next_cursor"]
+        .as_str()
+        .expect("recall page cursor")
+        .to_string();
+    let recall_resumed = expect_ok(
+        client
+            .recall(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "selection": { "mode": "shared_only" },
+                    "cognition_filter": cutoff_filter.clone(),
+                    "budget": { "max_items": 2 },
+                    "cursor": recall_cutoff_cursor.clone(),
+                }))
+                .expect("recall request"),
+            )
+            .await,
+    );
+    assert_eq!(wire(&recall_resumed)["records"].as_array().map(Vec::len), Some(1));
+    for changed in [offset_filter.clone(), early_filter.clone()] {
+        let reject = expect_reject(
+            client
+                .recall(
+                    &principal,
+                    serde_json::from_value(json!({
+                        "space_id": SPACE,
+                        "subject_id": SUBJECT,
+                        "selection": { "mode": "shared_only" },
+                        "cognition_filter": changed,
+                        "budget": { "max_items": 2 },
+                        "cursor": recall_cutoff_cursor.clone(),
+                    }))
+                    .expect("recall request"),
+                )
+                .await,
+        );
+        assert_eq!(
+            reject.code,
+            SpokeRejectCode::CursorInvalid,
+            "a changed recall cutoff must not resume"
+        );
+    }
+
+    // A bound before every source excludes them all.
     let early = expect_ok(
         client
             .list_records(
@@ -3954,6 +4169,125 @@ async fn cognition_query_vectors_answer_on_the_conformant_memory_session() {
     assert_eq!(
         pinned_cutoff["basis"]["state_digest"],
         json!(cutoff_digest)
+    );
+
+    // Offset-vs-Z is the same predicate but a different pinned identity: the
+    // typed basis serializes the supplied spelling, so the digest changes and
+    // a reflection pinned under one spelling is not a member under the other.
+    let offset_state = expect_ok(
+        client
+            .get_reflection_state(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "selection": { "mode": "shared_only" },
+                    "cognition_filter": offset_filter.clone(),
+                }))
+                .expect("state request"),
+            )
+            .await,
+    );
+    let offset_state = wire(&offset_state);
+    assert_eq!(
+        offset_state["basis"]["record_count"],
+        json!(3),
+        "the equivalent instant keeps the source set"
+    );
+    let offset_digest = offset_state["state_digest"]
+        .as_str()
+        .expect("state digest")
+        .to_string();
+    assert_ne!(
+        offset_digest, cutoff_digest,
+        "equivalent spellings keep distinct pinned identities"
+    );
+    let offset_list = expect_ok(
+        client
+            .list_reflections(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "cognition_filter": offset_filter.clone(),
+                    "limit": 10,
+                }))
+                .expect("list reflections"),
+            )
+            .await,
+    );
+    assert_eq!(
+        wire(&offset_list)["reflections"],
+        json!([]),
+        "the Z-pinned reflection is not an offset-spelling member"
+    );
+
+    // Generate under the offset spelling; it is listed only under that
+    // spelling while the Z-pinned reflection stays in its own identity.
+    let generated = expect_ok(
+        client
+            .generate_reflection(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "selection": { "mode": "shared_only" },
+                    "cognition_filter": offset_filter.clone(),
+                    "expected_state_digest": offset_digest.clone(),
+                    "idempotency_key": "vec-loopback-generate-cutoff-offset",
+                }))
+                .expect("generate request"),
+            )
+            .await,
+    );
+    assert_eq!(wire(&generated)["status"], json!("pending"));
+    provider.run_worker();
+    let offset_reflections = expect_ok(
+        client
+            .list_reflections(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "cognition_filter": offset_filter.clone(),
+                    "limit": 10,
+                }))
+                .expect("list reflections"),
+            )
+            .await,
+    );
+    let offset_reflections = wire(&offset_reflections);
+    let pinned_offset = offset_reflections["reflections"]
+        .as_array()
+        .expect("reflections")
+        .iter()
+        .find(|reflection| reflection["cognition_filter"] == offset_filter)
+        .expect("the offset-pinned reflection is listed");
+    assert_eq!(
+        pinned_offset["basis"]["state_digest"],
+        json!(offset_digest)
+    );
+    let z_reflections_again = expect_ok(
+        client
+            .list_reflections(
+                &principal,
+                serde_json::from_value(json!({
+                    "space_id": SPACE,
+                    "subject_id": SUBJECT,
+                    "cognition_filter": cutoff_filter.clone(),
+                    "limit": 10,
+                }))
+                .expect("list reflections"),
+            )
+            .await,
+    );
+    assert!(
+        wire(&z_reflections_again)["reflections"]
+            .as_array()
+            .expect("reflections")
+            .iter()
+            .all(|reflection| reflection["cognition_filter"] != offset_filter),
+        "the offset-pinned reflection is not a Z-spelling member"
     );
 
     // The cutoff-free pinned identity does not list it: membership is exact.

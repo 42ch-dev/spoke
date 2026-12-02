@@ -7702,7 +7702,7 @@ impl ::std::convert::TryFrom<::std::string::String> for Shared64Category {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Shared64EffectiveAt {
-    pub max: Shared11,
+    pub max: crate::timestamp::CognitionTimestamp,
 }
 impl Shared64EffectiveAt {
     pub fn builder() -> builder::Shared64EffectiveAt {
@@ -16882,7 +16882,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct Shared64EffectiveAt {
-        max: ::std::result::Result<super::Shared11, ::std::string::String>,
+        max: ::std::result::Result<crate::timestamp::CognitionTimestamp, ::std::string::String>,
     }
     impl ::std::default::Default for Shared64EffectiveAt {
         fn default() -> Self {
@@ -16894,7 +16894,7 @@ pub mod builder {
     impl Shared64EffectiveAt {
         pub fn max<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared11>,
+            T: ::std::convert::TryInto<crate::timestamp::CognitionTimestamp>,
             T::Error: ::std::fmt::Display,
         {
             self.max = value

@@ -2052,6 +2052,172 @@ fn write_mod_rs(dir: &Path, child_modules: &[String], generated: &[&GeneratedMod
     fs::write(dir.join("mod.rs"), lines.join("\n")).expect("write mod.rs");
 }
 
+/// D8 cutoff identity rewrite: typify maps `CognitionFilter.effective_at.max`
+/// to the shared `Timestamp` / `DateTime<Utc>` newtype, whose `Deserialize`
+/// normalizes the instant and whose `Serialize` re-spells it. The raw filter
+/// JSON is the Memory cursor binding and the typed filter is the
+/// ReflectionBasis / pinned-list identity, so the bound must keep the
+/// caller's spelling. Rewrite exactly the cutoff struct field, its builder
+/// field and its builder setter to `crate::timestamp::CognitionTimestamp`.
+/// typify names the construct `CognitionFilterEffectiveAt` and dedups inlined
+/// copies as `SharedN...EffectiveAt`; both are the same schema member. The
+/// shared `Timestamp` definition and every record timestamp stay untouched.
+fn rewrite_cutoff_timestamp(rust: &str) -> Result<String, String> {
+    const NEW_TYPE: &str = "crate :: timestamp :: CognitionTimestamp";
+    let names = cutoff_struct_names(rust);
+    if names.is_empty() {
+        return Ok(rust.to_owned());
+    }
+    let mut out = rust.to_owned();
+    for name in &names {
+        out = rewrite_cutoff_structs(&out, name)?;
+        out = rewrite_cutoff_setter_impl(&out, name)?;
+        let structs = out.matches(&format!("pub struct {name} {{")).count();
+        let setters = out
+            .match_indices(&format!("impl {name} {{"))
+            .filter(|(at, _)| {
+                matching_brace(&out, at + format!("impl {name} {{").len() - 1)
+                    .is_some_and(|close| out[*at..close].contains("pub fn max < T >"))
+            })
+            .count();
+        if structs != 2 || setters != 1 {
+            return Err(format!(
+                "{name}: expected 2 struct(s) and 1 setter, got {structs} and {setters}"
+            ));
+        }
+    }
+    eprintln!("cutoff timestamp: {} construct(s)", names.len());
+    Ok(out)
+}
+
+/// Every generated struct name that is the cutoff member: the shared name and
+/// typify's `SharedN...EffectiveAt` inlined dedup copies. No other struct ends
+/// in `EffectiveAt` in these schemas.
+fn cutoff_struct_names(rust: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for (at, _) in rust.match_indices("pub struct ") {
+        let rest = &rust[at + "pub struct ".len()..];
+        let end = rest
+            .find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+            .unwrap_or(rest.len());
+        let name = &rest[..end];
+        let cutoff = name == "CognitionFilterEffectiveAt"
+            || (name.starts_with("Shared") && name.ends_with("EffectiveAt"));
+        if cutoff && !names.iter().any(|known| known == name) {
+            names.push(name.to_owned());
+        }
+    }
+    names
+}
+
+/// Rewrite the `max` member of every `pub struct <name> { .. }` body. Both the
+/// main struct and the generated builder struct carry that name.
+fn rewrite_cutoff_structs(rust: &str, name: &str) -> Result<String, String> {
+    const NEW_TYPE: &str = "crate :: timestamp :: CognitionTimestamp";
+    let head = format!("pub struct {name} {{");
+    let mut out = String::with_capacity(rust.len() + 512);
+    let mut rest = rust;
+    while let Some(rel) = rest.find(&head) {
+        let open = rel + head.len() - 1;
+        out.push_str(&rest[..=open]);
+        let close = matching_brace(rest, open)
+            .ok_or_else(|| format!("unbalanced body for {name} at byte {rel}"))?;
+        out.push_str(&rewrite_cutoff_field(&rest[open + 1..close], NEW_TYPE)?);
+        out.push('}');
+        rest = &rest[close + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// Rewrite the `impl <name> { pub fn max<T> ... TryInto<TYPE> .. }` setter so
+/// callers still supply the type the field holds.
+fn rewrite_cutoff_setter_impl(rust: &str, name: &str) -> Result<String, String> {
+    const NEW_TYPE: &str = "crate :: timestamp :: CognitionTimestamp";
+    let head = format!("impl {name} {{");
+    let mut out = String::with_capacity(rust.len() + 256);
+    let mut rest = rust;
+    while let Some(rel) = rest.find(&head) {
+        let open = rel + head.len() - 1;
+        out.push_str(&rest[..=open]);
+        let close = matching_brace(rest, open)
+            .ok_or_else(|| format!("unbalanced impl for {name} at byte {rel}"))?;
+        let body = &rest[open + 1..close];
+        if body.contains("pub fn max < T >") {
+            out.push_str(&rewrite_cutoff_setter(body, NEW_TYPE)?);
+        } else {
+            out.push_str(body);
+        }
+        out.push('}');
+        rest = &rest[close + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// Rewrite the single `max` member body (main struct or builder struct). The
+/// strict decoder lives on `CognitionTimestamp`, so a generated
+/// `deserialize_with` on the field is removed; a builder field keeps its
+/// `Result<.., String>` wrapper and only the inner type changes.
+fn rewrite_cutoff_field(body: &str, new_type: &str) -> Result<String, String> {
+    let strict = "# [serde (deserialize_with = \"crate::timestamp::deserialize_strict\")] ";
+    let body = body.replace(strict, "");
+    let field = " max : ";
+    let at = body
+        .find(field)
+        .ok_or_else(|| "cutoff struct has no max member".to_string())?;
+    let type_start = at + field.len();
+    let result_prefix = ":: std :: result :: Result < ";
+    if body[type_start..].starts_with(result_prefix) {
+        // Builder field: `Result<INNER, String>` — replace only INNER so the
+        // generated fallible conversion shape stays intact.
+        let inner_open = type_start + result_prefix.len() - 2;
+        let inner_end = matching_angle(&body, inner_open)
+            .ok_or_else(|| "cutoff max builder Result is unterminated".to_string())?;
+        let comma = body[inner_open + 1..inner_end]
+            .find(" ,")
+            .map(|offset| inner_open + 1 + offset)
+            .ok_or_else(|| "cutoff max builder Result has no error parameter".to_string())?;
+        let mut out = String::with_capacity(body.len() + new_type.len());
+        out.push_str(&body[..inner_open + 1]);
+        out.push_str(new_type);
+        out.push_str(&body[comma..]);
+        return Ok(out);
+    }
+    let type_end = body[type_start..]
+        .find(" ,")
+        .map(|end| type_start + end)
+        .ok_or_else(|| "cutoff max member has no type terminator".to_string())?;
+    let mut out = String::with_capacity(body.len() + new_type.len());
+    out.push_str(&body[..type_start]);
+    out.push_str(new_type);
+    out.push_str(&body[type_end..]);
+    Ok(out)
+}
+
+/// Rewrite the builder `max` setter bound inside an impl body.
+fn rewrite_cutoff_setter(body: &str, new_type: &str) -> Result<String, String> {
+    let marker = "pub fn max < T >";
+    let at = body
+        .find(marker)
+        .ok_or_else(|| "cutoff builder has no max setter".to_string())?;
+    let bound = "TryInto < ";
+    let bound_at = body[at..]
+        .find(bound)
+        .map(|offset| at + offset)
+        .ok_or_else(|| "cutoff max setter has no TryInto bound".to_string())?;
+    let type_start = bound_at + bound.len();
+    let type_end = body[type_start..]
+        .find(" > , T :: Error")
+        .map(|end| type_start + end)
+        .ok_or_else(|| "cutoff max setter has no bound terminator".to_string())?;
+    let mut out = String::with_capacity(body.len() + new_type.len());
+    out.push_str(&body[..type_start]);
+    out.push_str(new_type);
+    out.push_str(&body[type_end..]);
+    Ok(out)
+}
+
 fn generate_schema_rust(
     schema_path: &Path,
     schemas_dir: &Path,
@@ -2191,6 +2357,18 @@ fn generate_schema_rust(
     let rust = normalize_scope_arrays(&rust).map_err(|err| {
         format!(
             "Scope refinement presence normalization failed for {}: {err}",
+            schema_path.display()
+        )
+    })?;
+
+    // D8: the cutoff bound keeps the caller's spelling through typed
+    // decode/encode because the raw filter JSON is part of the Memory cursor
+    // binding and the typed ReflectionBasis identity. Rewrite only that field
+    // and its generated builder; the shared Timestamp definition and every
+    // record timestamp stay untouched.
+    let rust = rewrite_cutoff_timestamp(&rust).map_err(|err| {
+        format!(
+            "cutoff timestamp rewrite failed for {}: {err}",
             schema_path.display()
         )
     })?;

@@ -28,6 +28,87 @@ pub fn compare_strict(a: &str, b: &str) -> Result<Ordering, ParseError> {
     Ok(parse_strict(a)?.cmp(&parse_strict(b)?))
 }
 
+/// A strict timestamp that keeps the caller's spelling.
+///
+/// `effective_at.max` is both a comparison bound and part of two identities:
+/// the Memory cursor binding and the typed ReflectionBasis / pinned-filter
+/// identity. D12 defines the comparison over the instant, while D8 forbids
+/// normalizing the spelling those identities carry. This type parses once
+/// (the same strict gate as every generated `Timestamp`) and serializes the
+/// original text, so an offset spelling survives typed decode → encode.
+///
+/// The codegen's scoped cutoff rewrite points the generated
+/// `CognitionFilterEffectiveAt.max` field and its builder at this type; the
+/// shared `Timestamp` newtype and every record timestamp keep their generated
+/// shape.
+#[derive(Clone, Debug, Eq, Hash, PartialEq, PartialOrd, Ord)]
+pub struct CognitionTimestamp {
+    spelling: String,
+    instant: DateTime<Utc>,
+}
+
+impl CognitionTimestamp {
+    /// Parse one strict RFC 3339 timestamp, keeping its source spelling.
+    pub fn parse(value: &str) -> Result<Self, ParseError> {
+        Ok(Self {
+            spelling: value.to_owned(),
+            instant: parse_strict(value)?,
+        })
+    }
+
+    /// The parsed instant, for the shared ordering predicate.
+    #[must_use]
+    pub fn instant(&self) -> DateTime<Utc> {
+        self.instant
+    }
+
+    /// The original wire spelling (never normalized).
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.spelling
+    }
+}
+
+impl fmt::Display for CognitionTimestamp {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.spelling)
+    }
+}
+
+impl std::str::FromStr for CognitionTimestamp {
+    type Err = ParseError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::parse(value)
+    }
+}
+
+impl serde::Serialize for CognitionTimestamp {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.spelling)
+    }
+}
+
+struct CognitionTimestampVisitor;
+
+impl Visitor<'_> for CognitionTimestampVisitor {
+    type Value = CognitionTimestamp;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("an RFC 3339 date-time with an explicit offset")
+    }
+
+    fn visit_str<E: DeError>(self, value: &str) -> Result<Self::Value, E> {
+        CognitionTimestamp::parse(value).map_err(E::custom)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for CognitionTimestamp {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_str(CognitionTimestampVisitor)
+    }
+}
+
 struct StrictVisitor;
 
 impl Visitor<'_> for StrictVisitor {
@@ -258,6 +339,52 @@ mod tests {
             assert!(
                 compare_strict(value, "2026-07-23T09:00:00Z").is_err(),
                 "expected {value} to have no instant order"
+            );
+        }
+    }
+
+    #[test]
+    fn cognition_timestamp_preserves_the_wire_spelling() {
+        use super::CognitionTimestamp;
+        use chrono::Datelike;
+
+        for value in [
+            "2026-07-23T06:00:00Z",
+            "2026-07-23T08:00:00+02:00",
+            "2026-07-23t09:00:00.1234567890z",
+            "9999-12-31T23:30:00-01:00",
+        ] {
+            let parsed = CognitionTimestamp::parse(value).expect("strict spelling parses");
+            assert_eq!(parsed.as_str(), value);
+            assert_eq!(
+                serde_json::to_value(&parsed).expect("serializes"),
+                serde_json::json!(value),
+                "encode keeps the supplied spelling"
+            );
+            let decoded: CognitionTimestamp =
+                serde_json::from_value(serde_json::json!(value)).expect("decodes");
+            assert_eq!(decoded.as_str(), value);
+        }
+
+        // Equivalent instants are one order but two identities.
+        let zulu = CognitionTimestamp::parse("2026-07-23T06:00:00Z").expect("zulu");
+        let offset = CognitionTimestamp::parse("2026-07-23T08:00:00+02:00").expect("offset");
+        assert_eq!(zulu.instant(), offset.instant());
+        assert_ne!(zulu.as_str(), offset.as_str());
+
+        // A four-digit raw year crossing into UTC year 10000 keeps its text.
+        let boundary = CognitionTimestamp::parse("9999-12-31T23:30:00-01:00").expect("boundary");
+        assert_eq!(boundary.instant().year(), 10000);
+        assert_eq!(boundary.as_str(), "9999-12-31T23:30:00-01:00");
+        assert_eq!(
+            serde_json::to_value(&boundary).expect("serializes"),
+            serde_json::json!("9999-12-31T23:30:00-01:00")
+        );
+
+        for value in ["2026-11-23 10:00:00Z", "2026-11-23T10:00:00"] {
+            assert!(
+                CognitionTimestamp::parse(value).is_err(),
+                "expected {value} to refuse"
             );
         }
     }

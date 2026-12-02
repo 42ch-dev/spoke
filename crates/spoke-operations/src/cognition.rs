@@ -2064,11 +2064,11 @@ pub fn cognition_record_matches_filter(record: &LineageCognitionRecord, filter: 
             }
         }
     }
-    // Inclusive upper bound: the typed carrier has already parsed `max` and
-    // the record instant under the shared strict RFC 3339 gate, so the
-    // comparison is the same instant order as the TS D12 comparator.
+    // Inclusive upper bound: the typed carrier caches the strict-parsed
+    // instant and keeps the caller's spelling for identity, so the comparison
+    // is the same instant order as the TS D12 comparator.
     if let Some(effective_at) = &filter.effective_at {
-        if record_effective_at(record).0 > effective_at.max.0 {
+        if record_effective_at(record).0 > effective_at.max.instant() {
             return false;
         }
     }
@@ -2165,64 +2165,30 @@ fn unsupported_requirement_reject<T>(reject: SpokeReject) -> SpokeResult<T> {
     spoke_reject(reject.code, reject.message, Some(details))
 }
 
-/// Placeholder for the already strict-parsed typed cutoff when the rest of a
-/// typed carrier is re-checked by the raw four-digit wire grammar. A valid raw
-/// bound such as `9999-12-31T23:30:00-01:00` normalizes to a UTC year 10000
-/// spelling that the four-digit grammar must not re-judge.
-const RAW_GRAMMAR_TIMESTAMP_PLACEHOLDER: &str = "0001-01-01T00:00:00Z";
-
-fn mask_cutoff_at(holder: &mut Value) {
-    if let Some(effective_at) = holder
-        .get_mut("effective_at")
-        .and_then(Value::as_object_mut)
-    {
-        effective_at.insert(
-            "max".to_owned(),
-            Value::from(RAW_GRAMMAR_TIMESTAMP_PLACEHOLDER),
-        );
-    }
-}
-
-/// Masks `effective_at.max` on a bare filter wire.
-pub(crate) fn mask_filter_cutoff_value(wire: &mut Value) {
-    mask_cutoff_at(wire);
-}
-
-/// Masks `filter.effective_at.max` on a selection wire.
-pub(crate) fn mask_selection_cutoff_value(wire: &mut Value) {
-    if let Some(filter) = wire.get_mut("filter") {
-        mask_cutoff_at(filter);
-    }
-}
-
+/// Re-checks a typed carrier's closed grammar. The cutoff bound serializes
+/// its original wire spelling, so the raw four-digit grammar accepts the same
+/// text that was decoded (including a four-digit year crossing UTC 10000) —
+/// no masking or normalized-instant restoration is needed.
 fn filter_grammar(filter: &CognitionFilter) -> SpokeResult<()> {
-    let mut wire = match serde_json::to_value(filter) {
-        Ok(wire) => wire,
-        Err(_) => {
-            return spoke_reject(
-                SpokeRejectCode::InvalidInput,
-                "cognition filter failed wire-shape validation",
-                None,
-            )
-        }
-    };
-    mask_filter_cutoff_value(&mut wire);
-    validate_cognition_filter(&wire)
+    match serde_json::to_value(filter) {
+        Ok(wire) => validate_cognition_filter(&wire),
+        Err(_) => spoke_reject(
+            SpokeRejectCode::InvalidInput,
+            "cognition filter failed wire-shape validation",
+            None,
+        ),
+    }
 }
 
 fn selection_grammar(selection: &CognitionSelection) -> SpokeResult<()> {
-    let mut wire = match serde_json::to_value(selection) {
-        Ok(wire) => wire,
-        Err(_) => {
-            return spoke_reject(
-                SpokeRejectCode::InvalidInput,
-                "cognition selection failed wire-shape validation",
-                None,
-            )
-        }
-    };
-    mask_selection_cutoff_value(&mut wire);
-    validate_cognition_selection(&wire)
+    match serde_json::to_value(selection) {
+        Ok(wire) => validate_cognition_selection(&wire),
+        Err(_) => spoke_reject(
+            SpokeRejectCode::InvalidInput,
+            "cognition selection failed wire-shape validation",
+            None,
+        ),
+    }
 }
 
 /// Filters an authorized source record set by the closed filter grammar.

@@ -483,17 +483,20 @@ mod tests {
             digest(&bounded),
             "the bound is part of the pinned identity"
         );
+        // Independent pre-M6 golden: a basis with an absent cutoff member must
+        // hash to the value this engine produced before M6, so an incompatible
+        // digest change cannot pass by moving both sides together.
+        // Provenance: canonical JSON (RFC 8785 key order, no whitespace) of
+        //   {"cognition_filter":{"assessment_context":{"context_id":"ctx_default"},
+        //    "q":{"min":0.5}},"engine_policy_version":"spoke-memory/1.0.0-deterministic",
+        //    "filter":null,"profile_revisions":{"personality":1},
+        //    "selection":{"mode":"shared_only"},
+        //    "sources":[{"record_id":"rec_a","revision":1}]}
+        // SHA-256, computed independently of this test.
         assert_eq!(
             digest(&plain),
-            basis_digests(&ReflectionBasis {
-                selection: &selection,
-                filter: None,
-                cognition_filter: Some(&plain),
-                sources: &source_refs,
-                profile_revisions: &profiles,
-            })
-            .state_digest,
-            "the absent-member digest is stable"
+            "465575806d0b244371eef5b72cf065961e95f14209e455561c17620679f381bb",
+            "pre-M6 absent-member golden digest"
         );
     }
 }

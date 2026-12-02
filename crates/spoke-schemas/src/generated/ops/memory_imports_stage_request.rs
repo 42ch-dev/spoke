@@ -5361,7 +5361,7 @@ impl ::std::convert::TryFrom<::std::string::String> for Shared55Category {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Shared55EffectiveAt {
-    pub max: Shared2,
+    pub max: crate::timestamp::CognitionTimestamp,
 }
 impl Shared55EffectiveAt {
     pub fn builder() -> builder::Shared55EffectiveAt {
@@ -12867,7 +12867,7 @@ pub mod builder {
     }
     #[derive(Clone, Debug)]
     pub struct Shared55EffectiveAt {
-        max: ::std::result::Result<super::Shared2, ::std::string::String>,
+        max: ::std::result::Result<crate::timestamp::CognitionTimestamp, ::std::string::String>,
     }
     impl ::std::default::Default for Shared55EffectiveAt {
         fn default() -> Self {
@@ -12879,7 +12879,7 @@ pub mod builder {
     impl Shared55EffectiveAt {
         pub fn max<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<super::Shared2>,
+            T: ::std::convert::TryInto<crate::timestamp::CognitionTimestamp>,
             T::Error: ::std::fmt::Display,
         {
             self.max = value

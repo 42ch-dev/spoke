@@ -1319,6 +1319,21 @@ fn normalize_scope_arrays(rust: &str) -> Result<String, String> {
     )
 }
 
+/// Narrative Pack advertisement presence: a wire-legal explicit `[]` is the
+/// host's opt-out (`module_packs.<pack>: []`), so the typed decoder must keep
+/// it distinct from an absent Pack key — otherwise the hello signer's and
+/// verifier's JCS bytes disagree. Applies to the standalone manifest and every
+/// hello-inlined copy of the same struct.
+fn is_module_packs_array(owner: &str, name: &str, _type_text: &str) -> bool {
+    owner.ends_with("HostCapabilityManifestModulePacks")
+        && matches!(name, "participant" | "dyadic" | "shared")
+}
+
+/// Narrative Pack advertisement presence rule (see [`is_module_packs_array`]).
+fn normalize_module_packs_arrays(rust: &str) -> Result<String, String> {
+    normalize_arrays_matching(rust, is_module_packs_array, "module_packs presence", false)
+}
+
 /// Rewrite every `serde(default)` `Vec` wire field selected by `matches` to
 /// `Option<Vec<_>>`, together with its builder field and setter. `require_any`
 /// fails generation when a module-wide rule selects nothing.
@@ -3032,6 +3047,16 @@ fn generate_schema_rust(
     let rust = normalize_scope_arrays(&rust).map_err(|err| {
         format!(
             "Scope refinement presence normalization failed for {}: {err}",
+            schema_path.display()
+        )
+    })?;
+
+    // The Pack advertisement arrays keep an explicit `[]` opt-out on the typed
+    // path, so a TypeScript-signed hello with an empty Pack array verifies at a
+    // Rust peer.
+    let rust = normalize_module_packs_arrays(&rust).map_err(|err| {
+        format!(
+            "module_packs presence normalization failed for {}: {err}",
             schema_path.display()
         )
     })?;

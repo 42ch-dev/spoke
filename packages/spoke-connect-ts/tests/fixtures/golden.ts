@@ -38,10 +38,23 @@ interface GoldenResponder {
 
 /**
  * The same golden key pair / nonce / host manifest with the optional
- * `module_packs` member present (non-empty Pack arrays — the generated Rust
- * type skips empty Vecs, so presence is only byte-pinnable with versions).
+ * `module_packs` member present (non-empty Pack arrays).
  */
 interface GoldenWithModulePacks {
+  manifest: GoldenManifest & {
+    module_packs: { participant: number[]; dyadic: number[]; shared: number[] };
+  };
+  manifest_json: string;
+  jcs_hex: string;
+  signature_b64u: string;
+}
+
+/**
+ * The same member with a wire-legal explicit empty Pack array (the `[]`
+ * opt-out); the typed Rust path must keep it present for the signature to
+ * verify.
+ */
+interface GoldenWithEmptyModulePacks {
   manifest: GoldenManifest & {
     module_packs: { participant: number[]; dyadic: number[]; shared: number[] };
   };
@@ -62,6 +75,7 @@ interface GoldenHelloFixture {
   manifest_json: string;
   responder: GoldenResponder;
   with_module_packs: GoldenWithModulePacks;
+  with_empty_module_packs: GoldenWithEmptyModulePacks;
 }
 
 const fixtureUrl = new URL("./golden-hello.json", import.meta.url);
@@ -131,6 +145,17 @@ export const WITH_MODULE_PACKS_SIGNATURE: string =
   fixture.with_module_packs.signature_b64u;
 
 /**
+ * RFC 8785 JCS UTF-8 bytes (hex) of the 4-field signed object whose `host`
+ * carries an explicit empty Pack array — the wire-legal `[]` opt-out.
+ */
+export const WITH_EMPTY_MODULE_PACKS_JCS_HEX: string =
+  fixture.with_empty_module_packs.jcs_hex;
+
+/** base64url (no padding) of the raw 64-byte signature over WITH_EMPTY_MODULE_PACKS_JCS_HEX. */
+export const WITH_EMPTY_MODULE_PACKS_SIGNATURE: string =
+  fixture.with_empty_module_packs.signature_b64u;
+
+/**
  * Golden host manifest — `authority` is absent (omit, never `null`), the
  * only non-required manifest member. The canonical bytes in GOLDEN_JCS_HEX
  * contain no `"authority"` member at all.
@@ -161,6 +186,23 @@ export function goldenManifest(): HostCapabilityManifest {
  */
 export function goldenWithModulePacksManifest(): HostCapabilityManifest {
   const member = fixture.with_module_packs.manifest.module_packs;
+  return {
+    ...goldenManifest(),
+    module_packs: {
+      participant: member.participant,
+      dyadic: member.dyadic,
+      shared: member.shared,
+    },
+  };
+}
+
+/**
+ * The same golden host manifest with a wire-legal explicit empty Pack array.
+ * The TypeScript signer keeps `[]` verbatim, so these pinned bytes must verify
+ * at a Rust peer whose typed decode also keeps the empty array.
+ */
+export function goldenWithEmptyModulePacksManifest(): HostCapabilityManifest {
+  const member = fixture.with_empty_module_packs.manifest.module_packs;
   return {
     ...goldenManifest(),
     module_packs: {

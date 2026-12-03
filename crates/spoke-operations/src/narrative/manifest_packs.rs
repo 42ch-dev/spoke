@@ -11,21 +11,6 @@ use serde_json::{json, Map, Value};
 use spoke_schemas::integers::SCHEMA_VERSION_MAX;
 use spoke_schemas::HostCapabilityManifest;
 
-/// An advertisement is an exact integer in the closed `[0, 2^53-1]` domain.
-/// An integral float spelling (`1.0`) names the same wire number, as
-/// JavaScript has one number type.
-fn advertised_integer(value: &Value) -> Option<u64> {
-    let number = value.as_number()?;
-    if let Some(integer) = number.as_u64() {
-        return (integer <= SCHEMA_VERSION_MAX).then_some(integer);
-    }
-    let float = number.as_f64()?;
-    if float.fract() != 0.0 || !(0.0..=SCHEMA_VERSION_MAX as f64).contains(&float) {
-        return None;
-    }
-    Some(float as u64)
-}
-
 /// Extension restatement shape: any integral JSON number, unbounded by the
 /// top-level advertisement interval.
 fn integral_number(value: &Value) -> bool {
@@ -126,23 +111,28 @@ pub fn narrative_packs_from_manifest(
     }
 
     let member = manifest.module_packs.as_ref();
-    let absent: [i64; 0] = [];
     let participant = match checked_versions(
-        member.map_or(&absent[..], |packs| packs.participant.as_slice()),
+        member
+            .and_then(|packs| packs.participant.as_deref())
+            .unwrap_or_default(),
         "participant",
     ) {
         Ok(versions) => versions,
         Err(pack) => return invalid_module_packs(pack),
     };
     let dyadic = match checked_versions(
-        member.map_or(&absent[..], |packs| packs.dyadic.as_slice()),
+        member
+            .and_then(|packs| packs.dyadic.as_deref())
+            .unwrap_or_default(),
         "dyadic",
     ) {
         Ok(versions) => versions,
         Err(pack) => return invalid_module_packs(pack),
     };
     let shared = match checked_versions(
-        member.map_or(&absent[..], |packs| packs.shared.as_slice()),
+        member
+            .and_then(|packs| packs.shared.as_deref())
+            .unwrap_or_default(),
         "shared",
     ) {
         Ok(versions) => versions,

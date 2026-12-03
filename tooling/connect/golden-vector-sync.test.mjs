@@ -153,7 +153,7 @@ describe("with_module_packs structural gate (F2)", () => {
     assert.deepEqual(refreshable, []);
   });
 
-  it("requires all three non-empty Pack arrays in the full golden case", () => {
+  it("requires all three Pack arrays in the full golden case", () => {
     const missing = readJson(join(REPO_ROOT, SSOT_REL));
     delete missing.with_module_packs.manifest.module_packs.shared;
     const missingProblems = [];
@@ -161,7 +161,7 @@ describe("with_module_packs structural gate (F2)", () => {
     assert.ok(
       missingProblems.some((p) =>
         p.includes(
-          "with_module_packs.manifest.module_packs.shared: expected a non-empty array",
+          "with_module_packs.manifest.module_packs.shared: expected an array of integers",
         ),
       ),
     );
@@ -173,10 +173,36 @@ describe("with_module_packs structural gate (F2)", () => {
     assert.equal(
       emptyProblems.filter((p) =>
         p.includes("with_module_packs.manifest.module_packs.")
-          && p.includes("expected a non-empty array"),
+          && p.includes("expected an array of integers"),
       ).length,
       3,
     );
+  });
+
+  it("accepts an explicit empty Pack array but still rejects non-integer claims", () => {
+    // The wire-legal `[]` opt-out is pinnable now that the generated type
+    // keeps it, so the committed empty-array block must pass as-is.
+    const clean = readJson(join(REPO_ROOT, SSOT_REL));
+    const cleanProblems = [];
+    const cleanRefreshable = [];
+    checkHelloSsot(clean, cleanProblems, cleanRefreshable);
+    assert.deepEqual(cleanProblems, []);
+    assert.deepEqual(cleanRefreshable, []);
+
+    for (const claim of [["1"], [1.5], "2", null]) {
+      const mutated = readJson(join(REPO_ROOT, SSOT_REL));
+      mutated.with_empty_module_packs.manifest.module_packs.dyadic = claim;
+      const problems = [];
+      checkHelloSsot(mutated, problems, []);
+      assert.ok(
+        problems.some((p) =>
+          p.includes(
+            "with_empty_module_packs.manifest.module_packs.dyadic: expected an array of integers in [0, 2^53-1]",
+          ),
+        ),
+        `claim ${JSON.stringify(claim)} must be rejected`,
+      );
+    }
   });
 
   it("refuses a member without shared and writes nothing", () => {
@@ -189,7 +215,7 @@ describe("with_module_packs structural gate (F2)", () => {
       assertRefusedWithoutWrites(
         dir,
         ssotPath,
-        /with_module_packs\.manifest\.module_packs\.shared: expected a non-empty array/,
+        /with_module_packs\.manifest\.module_packs\.shared: expected an array of integers/,
       );
     } finally {
       rmSync(dir, { recursive: true, force: true });

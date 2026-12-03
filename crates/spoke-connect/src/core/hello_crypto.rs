@@ -356,8 +356,7 @@ mod tests {
 
     /// The `with_module_packs` block of the shared fixture: the same key
     /// pair / nonce / host manifest with the optional member present
-    /// (non-empty Pack arrays — the generated type skips empty Vecs, so
-    /// presence is only byte-pinnable with versions).
+    /// (non-empty Pack arrays).
     fn golden_with_module_packs() -> serde_json::Value {
         serde_json::from_str::<serde_json::Value>(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -398,6 +397,41 @@ mod tests {
         assert_ne!(jcs_hex, golden().jcs_hex.as_str());
         verify_hello_ed25519(&golden_pubkey(), golden().peer_id.as_str(), &hello, None)
             .expect("verify with-member golden hello");
+    }
+
+    /// The `with_empty_module_packs` block: a wire-legal explicit empty Pack
+    /// array must survive typed decode/encode, so the bytes pinned from the
+    /// TypeScript signer still verify at a Rust peer.
+    #[test]
+    fn golden_with_empty_module_packs_keeps_the_empty_array_on_the_wire() {
+        let case: serde_json::Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/golden-hello.json"
+        )))
+        .expect("golden-hello.json parses");
+        let case = case
+            .get("with_empty_module_packs")
+            .cloned()
+            .expect("with_empty_module_packs block");
+        let manifest: HostCapabilityManifest = serde_json::from_value(case["manifest"].clone())
+            .expect("with_empty_module_packs manifest parses");
+
+        // Typed re-serialization keeps `[]` instead of dropping the key.
+        let wire = serde_json::to_string(&manifest).expect("serialize manifest");
+        assert!(
+            wire.contains("\"participant\":[]"),
+            "explicit empty Pack array must stay present: {wire}"
+        );
+
+        let hello = sign_hello_ed25519(&golden_seed(), golden().nonce.as_str(), &manifest, None)
+            .expect("sign empty-array golden hello");
+        assert_eq!(
+            hello.signature.as_str(),
+            case["signature_b64u"].as_str().expect("signature_b64u"),
+            "the Rust signer reproduces the TypeScript-signed bytes"
+        );
+        verify_hello_ed25519(&golden_pubkey(), golden().peer_id.as_str(), &hello, None)
+            .expect("verify empty-array golden hello");
     }
 
     /// An older peer's CLOSED manifest — the pre-member schema with

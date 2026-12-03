@@ -36,11 +36,13 @@
  *   canonical serde field order, never hand-maintained separately.
  * - golden-hello.json also carries a **with_module_packs** block: the same
  *   key pair / nonce / host manifest with the optional `module_packs` member
- *   present (NON-empty Pack arrays — the generated Rust type skips empty
- *   Vecs, so an empty array would serialize as an omitted key and could not
- *   be pinned byte-identically). The member is inside the signed host
+ *   present (non-empty Pack arrays). The member is inside the signed host
  *   object, so its JCS bytes/signature differ from the absent-member vector,
  *   which stays byte-identical (key omitted, never `null`).
+ * - golden-hello.json also carries a **with_empty_module_packs** block: the
+ *   same member with an explicit empty Pack array (the wire-legal `[]`
+ *   opt-out). It pins that the typed Rust path keeps `[]` present instead of
+ *   dropping the key, so a TypeScript-signed hello verifies at a Rust peer.
  * - golden-envelope-auth.json carries, per envelope family (`session`,
  *   `invoke_request`, `invoke_response`), ≥1 **positive** vector (a full
  *   wire envelope with pinned JCS bytes + signature that must verify) and
@@ -217,11 +219,9 @@ function checkHelloPins(ssot, host, jcsHex, signatureB64u, label, problems) {
  *
  * The generated Rust type denies unknown fields, so an extra key must fail
  * here instead of being dropped by `canonicalModulePacksJson` (which would
- * let `--write` propagate a manifest the consumer rejects). Non-empty arrays
- * are a FIXTURE constraint, not a narrowing of the wire schema's empty-array
- * opt-out: serde skips empty Vecs, so an empty Pack array cannot be pinned
- * byte-identically in both languages. The dedicated `with_module_packs`
- * golden is the full member case, so it requires all three arrays.
+ * let `--write` propagate a manifest the consumer rejects). An explicit empty
+ * array is a wire-legal opt-out and is byte-pinnable now that the generated
+ * type keeps it, so only the integer domain is validated.
  */
 function checkModulePacksShape(modulePacks, label, problems, requireAll = false) {
   if (
@@ -245,20 +245,114 @@ function checkModulePacksShape(modulePacks, label, problems, requireAll = false)
     const versions = modulePacks[pack];
     if (versions === undefined) {
       if (requireAll) {
-        problems.push(`${label}.${pack}: expected a non-empty array`);
+        problems.push(`${label}.${pack}: expected an array of integers`);
         ok = false;
       }
       continue;
     }
-    if (!Array.isArray(versions) || versions.length < 1) {
-      problems.push(`${label}.${pack}: expected a non-empty array`);
-      ok = false;
-    } else if (!versions.every(isU64)) {
-      problems.push(`${label}.${pack}: expected integers in [0, 2^53-1]`);
+    if (!Array.isArray(versions) || !versions.every(isU64)) {
+      problems.push(`${label}.${pack}: expected an array of integers in [0, 2^53-1]`);
       ok = false;
     }
   }
   return ok;
+}
+
+/**
+ * Structural check on one pinned `with_module_packs`-style block: the golden
+ * manifest plus the member, with JCS/signature pins that verify against the
+ * raw manifest. `expectEmpty` marks the explicit-empty-array case, which is
+ * only meaningful when at least one Pack array is present and empty.
+ */
+function checkMemberHelloBlock(ssot, label, block, problems, refreshable, options) {
+  const { requireAll = true, expectEmpty = false } = options;
+  if (
+    typeof block !== "object" ||
+    block === null ||
+    Array.isArray(block)
+  ) {
+    problems.push(`${label}: expected an object`);
+    return;
+  }
+  const memberManifest = block.manifest;
+  if (
+    typeof memberManifest !== "object" ||
+    memberManifest === null ||
+    Array.isArray(memberManifest)
+  ) {
+    problems.push(`${label}.manifest: expected an object`);
+    return;
+  }
+  const memberPacksOk = checkModulePacksShape(
+    memberManifest.module_packs,
+    `${label}.manifest.module_packs`,
+    problems,
+    requireAll,
+  );
+  if (
+    expectEmpty &&
+    !Object.values(memberManifest.module_packs ?? {}).some(
+      (versions) => Array.isArray(versions) && versions.length === 0,
+    )
+  ) {
+    problems.push(
+      `${label}.manifest.module_packs: expected at least one explicit empty array`,
+    );
+  }
+  const { module_packs: _member, ...baseManifest } = memberManifest;
+  if (!deepEqual(baseManifest, ssot.manifest)) {
+    problems.push(
+      `${label}.manifest: must be the golden manifest plus module_packs`,
+    );
+  }
+  if (typeof block.manifest_json !== "string") {
+    refreshable.push(`${label}.manifest_json: expected a string`);
+  } else if (
+    memberPacksOk &&
+    block.manifest_json !== canonicalManifestJson(memberManifest)
+  ) {
+    refreshable.push(
+      `${label}.manifest_json: not the canonical serde serialization of the manifest`,
+    );
+  }
+  if (typeof block.jcs_hex !== "string" || !HEX_EVEN.test(block.jcs_hex)) {
+    problems.push(`${label}.jcs_hex: expected even-length lowercase hex`);
+  } else if (block.jcs_hex === ssot.jcs_hex) {
+    problems.push(`${label}.jcs_hex: must differ from the absent-member jcs_hex`);
+  }
+  if (
+    typeof block.signature_b64u !== "string" ||
+    !B64U86.test(block.signature_b64u)
+  ) {
+    problems.push(
+      `${label}.signature_b64u: expected 86 base64url no-padding chars (64 bytes)`,
+    );
+  } else if (block.signature_b64u === ssot.signature_b64u) {
+    problems.push(
+      `${label}.signature_b64u: must differ from the absent-member signature`,
+    );
+  }
+  // The pins must correspond to the raw member manifest, not merely be
+  // well-formed: `--write` never regenerates them, so a mismatch would
+  // propagate an unverifiable fixture. Only checkable once the shapes above
+  // are sound — otherwise the canonical bytes are meaningless.
+  if (
+    memberPacksOk &&
+    typeof block.jcs_hex === "string" &&
+    HEX_EVEN.test(block.jcs_hex) &&
+    typeof block.signature_b64u === "string" &&
+    B64U86.test(block.signature_b64u) &&
+    HEX64.test(ssot.pubkey_hex)
+  ) {
+    checkHelloPins(
+      ssot,
+      memberManifest,
+      block.jcs_hex,
+      block.signature_b64u,
+      label,
+      problems,
+    );
+  }
 }
 
 /** Structural checks on the hello SSOT; appends problems (empty = ok). */
@@ -347,93 +441,24 @@ export function checkHelloSsot(ssot, problems, refreshable) {
     }
   }
 
-  // with_module_packs: the same key pair / nonce / host manifest with the
-  // optional member present. The member is INSIDE the signed host object, so
-  // both languages must reproduce these bytes + signature, while the
-  // absent-member vector above stays byte-identical (key omitted, never null).
-  const withModulePacks = ssot.with_module_packs;
-  if (
-    typeof withModulePacks !== "object" ||
-    withModulePacks === null ||
-    Array.isArray(withModulePacks)
-  ) {
-    problems.push("with_module_packs: expected an object");
-    return;
-  }
-  const memberManifest = withModulePacks.manifest;
-  if (
-    typeof memberManifest !== "object" ||
-    memberManifest === null ||
-    Array.isArray(memberManifest)
-  ) {
-    problems.push("with_module_packs.manifest: expected an object");
-    return;
-  }
-  const memberPacksOk = checkModulePacksShape(
-    memberManifest.module_packs,
-    "with_module_packs.manifest.module_packs",
+  // with_module_packs / with_empty_module_packs: the same key pair / nonce /
+  // host manifest with the optional member present. The member is INSIDE the
+  // signed host object, so both languages must reproduce these bytes +
+  // signature, while the absent-member vector above stays byte-identical (key
+  // omitted, never null). The empty-array block pins the wire-legal explicit
+  // `[]` opt-out, which the generated Rust type now preserves.
+  checkMemberHelloBlock(ssot, "with_module_packs", ssot.with_module_packs, problems, refreshable, {});
+  checkMemberHelloBlock(
+    ssot,
+    "with_empty_module_packs",
+    ssot.with_empty_module_packs,
     problems,
-    true,
+    refreshable,
+    {
+      requireAll: false,
+      expectEmpty: true,
+    },
   );
-  const { module_packs: _member, ...baseManifest } = memberManifest;
-  if (!deepEqual(baseManifest, manifest)) {
-    problems.push(
-      "with_module_packs.manifest: must be the golden manifest plus module_packs",
-    );
-  }
-  if (typeof withModulePacks.manifest_json !== "string") {
-    refreshable.push("with_module_packs.manifest_json: expected a string");
-  } else if (
-    memberPacksOk &&
-    withModulePacks.manifest_json !== canonicalManifestJson(memberManifest)
-  ) {
-    refreshable.push(
-      "with_module_packs.manifest_json: not the canonical serde serialization of the manifest",
-    );
-  }
-  if (
-    typeof withModulePacks.jcs_hex !== "string" ||
-    !HEX_EVEN.test(withModulePacks.jcs_hex)
-  ) {
-    problems.push("with_module_packs.jcs_hex: expected even-length lowercase hex");
-  } else if (withModulePacks.jcs_hex === ssot.jcs_hex) {
-    problems.push(
-      "with_module_packs.jcs_hex: must differ from the absent-member jcs_hex",
-    );
-  }
-  if (
-    typeof withModulePacks.signature_b64u !== "string" ||
-    !B64U86.test(withModulePacks.signature_b64u)
-  ) {
-    problems.push(
-      "with_module_packs.signature_b64u: expected 86 base64url no-padding chars (64 bytes)",
-    );
-  } else if (withModulePacks.signature_b64u === ssot.signature_b64u) {
-    problems.push(
-      "with_module_packs.signature_b64u: must differ from the absent-member signature",
-    );
-  }
-  // The pins must correspond to the raw with-member manifest, not merely be
-  // well-formed: `--write` never regenerates them, so a mismatch would
-  // propagate an unverifiable fixture. Only checkable once the shapes above
-  // are sound — otherwise the canonical bytes are meaningless.
-  if (
-    memberPacksOk &&
-    typeof withModulePacks.jcs_hex === "string" &&
-    HEX_EVEN.test(withModulePacks.jcs_hex) &&
-    typeof withModulePacks.signature_b64u === "string" &&
-    B64U86.test(withModulePacks.signature_b64u) &&
-    HEX64.test(ssot.pubkey_hex)
-  ) {
-    checkHelloPins(
-      ssot,
-      memberManifest,
-      withModulePacks.jcs_hex,
-      withModulePacks.signature_b64u,
-      "with_module_packs",
-      problems,
-    );
-  }
 
   // Responder golden (5-field signed object, dial binding): a NEW additional
   // vector pinned when the dial-binding mechanism landed — it does not change
@@ -721,15 +746,19 @@ function checkCapabilityMatrixSsot(ssot, problems) {
 }
 
 /**
- * Refresh the hello SSOT's DERIVED fields only: `manifest_json` and
- * `with_module_packs.manifest_json`. The cryptographic pins (`jcs_hex`,
- * `signature_b64u`) are never regenerated.
+ * Refresh the hello SSOT's DERIVED fields only: `manifest_json`,
+ * `with_module_packs.manifest_json` and
+ * `with_empty_module_packs.manifest_json`. The cryptographic pins
+ * (`jcs_hex`, `signature_b64u`) are never regenerated.
  */
 function refreshHelloSsot(ssot) {
   const canonical = JSON.parse(JSON.stringify(ssot));
   canonical.manifest_json = canonicalManifestJson(canonical.manifest);
   canonical.with_module_packs.manifest_json = canonicalManifestJson(
     canonical.with_module_packs.manifest,
+  );
+  canonical.with_empty_module_packs.manifest_json = canonicalManifestJson(
+    canonical.with_empty_module_packs.manifest,
   );
   return JSON.stringify(canonical, null, 2) + "\n";
 }

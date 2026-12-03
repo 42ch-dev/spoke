@@ -18,9 +18,12 @@ import {
   RESPONDER_NONCE,
   RESPONDER_PEER_NONCE,
   RESPONDER_SIGNATURE,
+  WITH_EMPTY_MODULE_PACKS_JCS_HEX,
+  WITH_EMPTY_MODULE_PACKS_SIGNATURE,
   WITH_MODULE_PACKS_JCS_HEX,
   WITH_MODULE_PACKS_SIGNATURE,
   goldenManifest,
+  goldenWithEmptyModulePacksManifest,
   goldenWithModulePacksManifest,
   schemaConformantManifest,
 } from "./fixtures/golden.js";
@@ -336,6 +339,23 @@ describe("signHelloEd25519 / verifyHelloEd25519 (port of hello_crypto.rs)", () =
       WITH_MODULE_PACKS_JCS_HEX,
     );
     expect(WITH_MODULE_PACKS_JCS_HEX).not.toBe(GOLDEN_JCS_HEX);
+    await expect(
+      verifyHelloEd25519(GOLDEN_PUBKEY, GOLDEN_PEER_ID, hello),
+    ).resolves.toBeUndefined();
+  });
+
+  it("signs the with_empty_module_packs golden hello to the pinned signature (empty-array opt-out parity)", async () => {
+    const manifest = goldenWithEmptyModulePacksManifest();
+    const hello = await signHelloEd25519(GOLDEN_SEED, GOLDEN_NONCE, manifest);
+    expect(hello.signature).toBe(WITH_EMPTY_MODULE_PACKS_SIGNATURE);
+    // The explicit `[]` stays inside the signed host object — the bytes differ
+    // from both the absent-member and the non-empty member vectors, and the
+    // Rust verifier must reproduce them after typed decode.
+    expect(
+      toHex(canonicalHelloBytes(GOLDEN_PEER_ID, GOLDEN_NONCE, manifest)),
+    ).toBe(WITH_EMPTY_MODULE_PACKS_JCS_HEX);
+    expect(WITH_EMPTY_MODULE_PACKS_JCS_HEX).not.toBe(GOLDEN_JCS_HEX);
+    expect(WITH_EMPTY_MODULE_PACKS_JCS_HEX).not.toBe(WITH_MODULE_PACKS_JCS_HEX);
     await expect(
       verifyHelloEd25519(GOLDEN_PUBKEY, GOLDEN_PEER_ID, hello),
     ).resolves.toBeUndefined();

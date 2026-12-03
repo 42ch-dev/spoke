@@ -1338,28 +1338,31 @@ const MODULE_PACKS_OWNER: &str = "HostCapabilityManifestModulePacks";
 /// verifier's JCS bytes disagree. Applies to the standalone manifest and the
 /// hello-inlined copy of the same struct.
 fn is_module_packs_array(owner: &str, name: &str, _type_text: &str) -> bool {
-    owner.ends_with(MODULE_PACKS_OWNER) && MODULE_PACKS_ARRAY_FIELDS.contains(&name)
+    owner == MODULE_PACKS_OWNER && MODULE_PACKS_ARRAY_FIELDS.contains(&name)
 }
 
 /// Narrative Pack advertisement presence rule (see [`is_module_packs_array`]).
 ///
 /// Fail-closed: the emitted manifest of every listed schema must carry all
-/// three Pack arrays under the inlining owner before the rewrite runs, so a
-/// renamed type or a dropped field fails generation instead of silently
-/// skipping the rewrite. The rewrite itself keeps
+/// three Pack arrays as `serde(default)` optional `Vec`s on the exact owner
+/// before the rewrite runs. A dropped or renamed field, a field emitted
+/// without `serde(default)`, a renamed owner, or a separate suffix-matching
+/// struct supplying a field all fail generation instead of silently skipping
+/// or splitting the rewrite. The rewrite itself keeps
 /// [`normalize_arrays_matching`]'s builder/setter coverage checks.
 fn normalize_module_packs_arrays(rust: &str) -> Result<String, String> {
-    let (optional, required) = struct_array_fields(rust);
-    let mut found: BTreeSet<&str> = BTreeSet::new();
-    for (owner, name, _type_text) in optional.iter().chain(required.iter()) {
-        if owner.ends_with(MODULE_PACKS_OWNER) {
-            found.insert(name.as_str());
-        }
-    }
+    let (optional, _required) = struct_array_fields(rust);
+    // Fields of the exact owner only: a suffix-matching sibling must not
+    // complete the member.
+    let owner_fields: BTreeSet<&str> = optional
+        .iter()
+        .filter(|(owner, _name, _type_text)| owner == MODULE_PACKS_OWNER)
+        .map(|(_owner, name, _type_text)| name.as_str())
+        .collect();
     for field in MODULE_PACKS_ARRAY_FIELDS {
-        if !found.contains(field) {
+        if !owner_fields.contains(field) {
             return Err(format!(
-                "module_packs presence: expected array field {field} on {MODULE_PACKS_OWNER}"
+                "module_packs presence: expected optional array field {field} on {MODULE_PACKS_OWNER}"
             ));
         }
     }
@@ -4241,6 +4244,24 @@ mod tests {
     }
 
     #[test]
+    fn module_packs_presence_fails_closed_on_a_required_pack_array() {
+        // `shared` emitted without `serde(default)` cannot be selected by the
+        // optional-array rewrite; the member must not become half plain.
+        let source = module_with_owner(
+            MODULE_PACKS_OWNER,
+            &[
+                (OPTIONAL_ATTR, "participant"),
+                (OPTIONAL_ATTR, "dyadic"),
+                ("pub ", "shared"),
+            ],
+        );
+        let error = normalize_module_packs_arrays(&source)
+            .expect_err("a required Pack array must fail generation");
+        assert!(error.contains("shared"), "{error}");
+        assert!(error.contains("optional"), "{error}");
+    }
+
+    #[test]
     fn module_packs_presence_fails_closed_on_a_renamed_inlined_owner() {
         let source = module_with_owner(
             "RenamedModulePacks",
@@ -4253,5 +4274,37 @@ mod tests {
         let error = normalize_module_packs_arrays(&source)
             .expect_err("a renamed inlined owner must fail generation");
         assert!(error.contains(MODULE_PACKS_OWNER), "{error}");
+    }
+
+    #[test]
+    fn module_packs_presence_fails_closed_on_a_suffix_matching_sibling() {
+        // A renamed owner that keeps the suffix must not pass, and a sibling
+        // struct must not complete a field missing from the exact owner.
+        let renamed = module_with_owner(
+            "InlinedHostCapabilityManifestModulePacks",
+            &[
+                (OPTIONAL_ATTR, "participant"),
+                (OPTIONAL_ATTR, "dyadic"),
+                (OPTIONAL_ATTR, "shared"),
+            ],
+        );
+        let error = normalize_module_packs_arrays(&renamed)
+            .expect_err("a suffix-retaining owner rename must fail generation");
+        assert!(error.contains("participant"), "{error}");
+
+        let sibling = format!(
+            "{}{}",
+            module_with_owner(
+                MODULE_PACKS_OWNER,
+                &[(OPTIONAL_ATTR, "participant"), (OPTIONAL_ATTR, "dyadic")],
+            ),
+            module_with_owner(
+                "InlinedHostCapabilityManifestModulePacks",
+                &[(OPTIONAL_ATTR, "shared")],
+            ),
+        );
+        let error = normalize_module_packs_arrays(&sibling)
+            .expect_err("a sibling struct must not supply the missing field");
+        assert!(error.contains("shared"), "{error}");
     }
 }

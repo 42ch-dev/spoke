@@ -12,7 +12,7 @@ use crate::narrative::slot_item::{
     Problem, SlotItemScope,
 };
 use crate::result::{spoke_ok, spoke_ok_unit, spoke_reject, SpokeRejectCode, SpokeResult};
-use chrono::SecondsFormat;
+use chrono::{Datelike, SecondsFormat};
 use serde_json::{json, Map, Value};
 use spoke_schemas::generated::data::narrative_dyadic_pack::{
     OpenLoopStatus as DyadicOpenLoopStatus, WireTimestamp as DyadicWireTimestamp,
@@ -229,14 +229,33 @@ pub trait OpenLoopRecord: Clone {
     fn status(&self) -> OpenLoopStatus;
 
     /// Overwrites `status` and `closed_at`; every other member is untouched.
-    fn set_closed(&mut self, status: OpenLoopStatus, closed_at: &Timestamp);
+    /// Rejects a `closed_at` whose UTC year the four-digit wire grammar
+    /// cannot render.
+    fn set_closed(&mut self, status: OpenLoopStatus, closed_at: &Timestamp) -> SpokeResult<()>;
 }
 
-/// RFC 3339 rendering of an already-validated protocol `Timestamp`. The
-/// generated strict gate always accepts this rendering, so the wire-newtype
-/// conversion in `set_closed` cannot fail and adds no helper refusal branch.
+/// RFC 3339 rendering of an already-validated protocol `Timestamp`. Callers
+/// range-check the UTC year first, so the generated strict gate accepts this
+/// rendering and the wire-newtype conversion in `set_closed` cannot fail.
 fn render_timestamp(value: &Timestamp) -> String {
     value.to_rfc3339_opts(SecondsFormat::AutoSi, true)
+}
+
+/// `Timestamp` is a public newtype, so a caller can construct one whose UTC
+/// year the four-digit wire grammar cannot render (bypassing `parse_strict`);
+/// refuse it instead of panicking in the wire-newtype conversion.
+fn check_closed_at(closed_at: &Timestamp) -> SpokeResult<()> {
+    if (0..=9999).contains(&closed_at.0.year()) {
+        return spoke_ok_unit();
+    }
+    let mut details = Map::new();
+    details.insert("field".into(), json!("closed_at"));
+    details.insert("reason".into(), json!("out_of_range"));
+    spoke_reject(
+        SpokeRejectCode::InvalidInput,
+        "closed_at is outside the four-digit wire year",
+        Some(details),
+    )
 }
 
 impl OpenLoopRecord for OpenLoop {
@@ -244,12 +263,16 @@ impl OpenLoopRecord for OpenLoop {
         self.status
     }
 
-    fn set_closed(&mut self, status: OpenLoopStatus, closed_at: &Timestamp) {
+    fn set_closed(&mut self, status: OpenLoopStatus, closed_at: &Timestamp) -> SpokeResult<()> {
+        if let SpokeResult::Reject(reject) = check_closed_at(closed_at) {
+            return SpokeResult::Reject(reject);
+        }
         self.status = status;
         self.closed_at = Some(
             WireTimestamp::try_from(render_timestamp(closed_at))
-                .expect("a typed Timestamp renders valid RFC 3339"),
+                .expect("an in-range typed Timestamp renders valid RFC 3339"),
         );
+        spoke_ok_unit()
     }
 }
 
@@ -265,7 +288,10 @@ impl OpenLoopRecord for DyadicOpenLoop {
         }
     }
 
-    fn set_closed(&mut self, status: OpenLoopStatus, closed_at: &Timestamp) {
+    fn set_closed(&mut self, status: OpenLoopStatus, closed_at: &Timestamp) -> SpokeResult<()> {
+        if let SpokeResult::Reject(reject) = check_closed_at(closed_at) {
+            return SpokeResult::Reject(reject);
+        }
         self.status = match status {
             OpenLoopStatus::Open => DyadicOpenLoopStatus::Open,
             OpenLoopStatus::Resolved => DyadicOpenLoopStatus::Resolved,
@@ -274,15 +300,17 @@ impl OpenLoopRecord for DyadicOpenLoop {
         };
         self.closed_at = Some(
             DyadicWireTimestamp::try_from(render_timestamp(closed_at))
-                .expect("a typed Timestamp renders valid RFC 3339"),
+                .expect("an in-range typed Timestamp renders valid RFC 3339"),
         );
+        spoke_ok_unit()
     }
 }
 
 /// Applies an OpenLoop status transition to either concrete record variant,
 /// returning a new record with only `status` and `closed_at` changed. The
 /// input is never mutated and `closed_at` is an already-typed `Timestamp`;
-/// the helper does not decide that a loop should close.
+/// the helper does not decide that a loop should close. A caller-constructed
+/// `closed_at` outside the four-digit wire year rejects with `InvalidInput`.
 pub fn transition_open_loop_status<T: OpenLoopRecord>(
     record: &T,
     to: &str,
@@ -311,7 +339,10 @@ pub fn transition_open_loop_status<T: OpenLoopRecord>(
     }
 
     let mut updated = record.clone();
-    updated.set_closed(to_status, closed_at);
+    // SpokeResult has no Try impl, so propagate the reject explicitly.
+    if let SpokeResult::Reject(reject) = updated.set_closed(to_status, closed_at) {
+        return SpokeResult::Reject(reject);
+    }
     spoke_ok(updated)
 }
 
@@ -673,8 +704,8 @@ mod tests {
 
     #[test]
     fn transition_accepts_an_already_typed_timestamp_without_a_validation_branch() {
-        // Sub-second precision survives verbatim: the helper has no second
-        // timestamp grammar and refuses nothing once `Timestamp` exists.
+        // Sub-second precision survives verbatim: the helper applies no
+        // second timestamp grammar, only the wire-year range check.
         let closed_at = transition_timestamp("2026-12-03T00:00:00.123456789Z");
         let result = transition_open_loop_status(
             &open_loop_record("open"),
@@ -686,5 +717,49 @@ mod tests {
         };
         let wire = serde_json::to_value(&value).expect("serialize result");
         assert_eq!(wire["closed_at"], json!("2026-12-03T00:00:00.123456789Z"));
+    }
+
+    fn assert_out_of_range_closed_at<T>(make: fn(&str) -> T, variant: &str)
+    where
+        T: OpenLoopRecord + serde::Serialize,
+    {
+        use chrono::{TimeZone, Utc};
+
+        // `Timestamp(pub DateTime<Utc>)` is publicly constructible, so a
+        // caller can bypass `parse_strict` with a UTC year the four-digit
+        // wire grammar cannot render; an allowed transition must reject it
+        // with `InvalidInput`, never panic.
+        let closed_at = Timestamp(Utc.with_ymd_and_hms(10000, 1, 1, 0, 30, 0).unwrap());
+        let input = make("open");
+        let before = serde_json::to_value(&input).expect("serialize input");
+        let result = transition_open_loop_status(&input, "resolved", &closed_at);
+
+        let SpokeResult::Reject(reject) = result else {
+            panic!("{variant} out-of-range closed_at must reject");
+        };
+        assert_eq!(
+            reject.code,
+            SpokeRejectCode::InvalidInput,
+            "{variant} out-of-range closed_at"
+        );
+        assert_eq!(
+            reject.details,
+            Some(Map::from_iter([
+                ("field".to_owned(), json!("closed_at")),
+                ("reason".to_owned(), json!("out_of_range")),
+            ])),
+            "{variant} out-of-range closed_at details"
+        );
+        assert_eq!(
+            serde_json::to_value(&input).expect("serialize input"),
+            before,
+            "{variant} input unchanged"
+        );
+    }
+
+    #[test]
+    fn transition_refuses_a_caller_constructed_timestamp_outside_the_wire_year() {
+        assert_out_of_range_closed_at(open_loop_record, "OpenLoop");
+        assert_out_of_range_closed_at(dyadic_open_loop_record, "DyadicOpenLoop");
     }
 }

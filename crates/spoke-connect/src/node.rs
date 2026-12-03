@@ -1852,10 +1852,11 @@ fn assemble_max_entries_valid(value: &Value) -> bool {
     integral_u64(value).is_some_and(|max_entries| (1..=MAX_SAFE).contains(&max_entries))
 }
 
-/// Replace every validated integral float in an integer-typed member by its
-/// integer spelling before the typed decode: serde's `NonZeroU64` and
-/// revision decoders reject `1.0`, while the wire domain accepts it as the
-/// same integer. Only members this validator already accepted are touched.
+/// Replace a validated integral `max_entries` by its integer spelling before
+/// the typed decode: the generated `NonZeroU64` carrier rejects `1.0`, while
+/// the wire domain accepts it as the same integer. The exclusion pair
+/// revision needs no rewrite — its generated decoder already accepts the
+/// integral float spelling.
 fn normalize_assemble_integral_members(payload: &Value) -> Value {
     let mut normalized = payload.clone();
     let Some(object) = normalized.as_object_mut() else {
@@ -1864,21 +1865,6 @@ fn normalize_assemble_integral_members(payload: &Value) -> Value {
     if let Some(max_entries) = object.get("max_entries").cloned() {
         if let Some(integer) = integral_u64(&max_entries) {
             object.insert("max_entries".into(), Value::from(integer));
-        }
-    }
-    if let Some(list) = object
-        .get_mut("exclude_injected")
-        .and_then(Value::as_array_mut)
-    {
-        for pair in list.iter_mut() {
-            let Some(pair) = pair.as_object_mut() else {
-                continue;
-            };
-            if let Some(revision) = pair.get("revision").cloned() {
-                if let Some(integer) = integral_u64(&revision) {
-                    pair.insert("revision".into(), Value::from(integer));
-                }
-            }
         }
     }
     normalized

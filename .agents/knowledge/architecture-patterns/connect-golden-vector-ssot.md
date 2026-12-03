@@ -55,7 +55,7 @@ A zero-dep script (`tooling/connect/golden-vector-sync.mjs`) holds a **manifest 
 
 When a signed host contains optional collections whose empty and absent forms are distinct on the wire, the golden set covers absent, explicit-empty and non-empty values. The fixture gate validates the schema domain but permits an explicit `[]`; a non-empty fixture restriction hides typed-serialization regressions instead of testing them.
 
-The receiver-side regression deserializes the received envelope from the raw fixture host and pinned signature, then calls the production verifier on that decoded envelope. Comparing only a locally constructed host or the local signer's output can miss a decoder that drops a legal empty member before verification. For hello, the absent-member and existing non-empty pins remain byte-identical when the empty-member case is added.
+The receiver-side regression deserializes the received envelope from the raw fixture host and pinned signature, then calls the production verifier on that decoded envelope. Comparing only a locally constructed host or the local signer's output can miss a decoder that drops a legal empty member before verification. For hello, only the absent-member pin is pre-existing and byte-identical; the non-empty and explicit-empty `module_packs` vectors are added together.
 
 ## Why this matters
 

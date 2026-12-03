@@ -102,6 +102,27 @@ describe("narrativePacksFromManifest", () => {
     }
   });
 
+  it("rejects a present non-object module_packs member", () => {
+    for (const invalid of [null, [], "participant"]) {
+      const manifest = {
+        ...manifestOf({ id: "non-object-member", family: "adapter", expect: {} }),
+        module_packs: invalid,
+      } as unknown as HostCapabilityManifest;
+
+      const result = narrativePacksFromManifest(manifest);
+
+      expect(result.ok, String(invalid)).toBe(false);
+      if (result.ok) {
+        continue;
+      }
+      expect(result.code, String(invalid)).toBe("INVALID_INPUT");
+      expect(result.details, String(invalid)).toStrictEqual({
+        reason: "invalid_module_packs",
+        field: "module_packs",
+      });
+    }
+  });
+
   it("rejects a negative-integer extension restatement without a top-level member", () => {
     const manifest = manifestOf({
       id: "no-duplication-extension-negative",

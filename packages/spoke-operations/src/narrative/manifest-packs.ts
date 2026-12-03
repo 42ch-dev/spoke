@@ -108,8 +108,9 @@ function duplicateModulePacks(
  * `module_packs` member, refusing an `extensions` restatement of it first.
  *
  * All three Pack keys are always present; an absent member or Pack maps to an
- * empty array (the explicit opt-out), and each array is copied exactly — same
- * order, same duplicates. No validator entry point is involved.
+ * empty array (the explicit opt-out), a present member that is not a plain
+ * object is rejected, and each array is copied exactly — same order, same
+ * duplicates. No validator entry point is involved.
  */
 export function narrativePacksFromManifest(
   manifest: HostCapabilityManifest,
@@ -120,6 +121,13 @@ export function narrativePacksFromManifest(
   }
 
   const member = manifest.module_packs;
+  if (member !== undefined && !isPlainObject(member)) {
+    return spokeReject(
+      SpokeRejectCode.INVALID_INPUT,
+      "Host capability manifest rejected: invalid_module_packs",
+      { reason: "invalid_module_packs", field: "module_packs" },
+    );
+  }
   const declared: Record<NarrativePackId, number[]> = {
     participant: [],
     dyadic: [],

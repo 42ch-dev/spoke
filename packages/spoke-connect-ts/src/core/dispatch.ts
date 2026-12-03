@@ -80,6 +80,24 @@ export const CAPABILITY_SPOKE_KNOWLEDGE_ADOPTION = "spoke-knowledge-adoption";
 export const CAPABILITY_SPOKE_KNOWLEDGE_SCOPED = "spoke-knowledge-scoped";
 
 /**
+ * Optional capability: the payload-dependent conjunct for an `assemble`
+ * request carrying a present, non-empty `exclude_injected` list
+ * (spoke-assemble-exclusion contract). It is additional to the op's static
+ * `spoke-baseline` row — `requiredCapability` keeps its op-only signature
+ * and has no row for it — and it composes `AssembleEntry.revision` on every
+ * served entry. An absent or empty list adds no conjunct.
+ */
+export const CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION = "spoke-assemble-exclusion";
+
+/**
+ * Optional capability: knowledge views (spoke-knowledge-view contract; view
+ * delivery itself is M4). In M3 it is the second composing capability for
+ * `AssembleEntry.revision`: a responder that negotiated either this flag or
+ * `spoke-assemble-exclusion` injects `revision` on every served entry.
+ */
+export const CAPABILITY_SPOKE_KNOWLEDGE_VIEW = "spoke-knowledge-view";
+
+/**
  * Wire spelling of a dispatch-layer validation verdict (consumer contract
  * §2.2). The ops protocol spells the same internal code `INVALID_INPUT` on
  * its envelopes; a rejection taken at the pre-handler boundary carries this
@@ -306,4 +324,29 @@ export function cognitionRequirementPresent(
   payload: Record<string, unknown>,
 ): boolean {
   return cognitionRequirementField(op, payload) !== undefined;
+}
+
+/**
+ * Whether `assemble`'s payload declares an exclusion requirement: a present,
+ * non-empty `exclude_injected` array (spoke-assemble-exclusion contract).
+ * The dispatch boundary then requires `CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION`
+ * in the negotiated set, in addition to the op's static `spoke-baseline`
+ * row.
+ *
+ * Declared-location predicate on the RAW payload, mirroring
+ * `cognitionRequirementPresent`: pair well-formedness is the full-request
+ * shape validator's job and runs first, so a malformed pair answers
+ * `INVALID_INPUT` before this conjunct is evaluated. Only an actual array
+ * with at least one element declares the requirement — an absent member, an
+ * empty list, or a non-array value declares nothing.
+ */
+export function assembleExclusionRequirementPresent(
+  op: string,
+  payload: Record<string, unknown>,
+): boolean {
+  if (op !== "assemble") {
+    return false;
+  }
+  const list = payload.exclude_injected;
+  return Array.isArray(list) && list.length > 0;
 }

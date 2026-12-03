@@ -19,7 +19,9 @@ import {
 } from "@42ch/spoke-operations";
 
 import {
+  CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION,
   CAPABILITY_SPOKE_COGNITION,
+  assembleExclusionRequirementPresent,
   capabilitySatisfies,
   cognitionRequirementPresent,
   requiredCapability as coreRequiredCapability,
@@ -243,6 +245,20 @@ export function selectPeerForOp(
       return noCapablePeer(
         op,
         `no peer authority scope key matches "${scopeKey}"`,
+      );
+    }
+  }
+
+  if (assembleExclusionRequirementPresent(op, payload)) {
+    survivors = survivors.filter((candidate) =>
+      candidate.manifest.capabilities.includes(
+        CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION,
+      ),
+    );
+    if (survivors.length === 0) {
+      return noCapablePeer(
+        op,
+        `no peer advertises capability "${CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION}"`,
       );
     }
   }

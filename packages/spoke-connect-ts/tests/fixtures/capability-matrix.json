@@ -391,5 +391,66 @@
       "admitted_scope": { "scope_id": "scope_a" },
       "expected": { "code": "INVALID_INPUT" }
     }
+  ],
+  "assemble_exclusion_cases": [
+    {
+      "name": "assemble without exclude_injected keeps the baseline selection",
+      "op": "assemble",
+      "payload": { "scope": { "scope_id": "scope_a" } },
+      "negotiated": ["spoke-baseline"],
+      "expected": { "allowed": true, "requirement_present": false }
+    },
+    {
+      "name": "assemble with an empty exclude_injected keeps the baseline selection",
+      "op": "assemble",
+      "payload": { "scope": { "scope_id": "scope_a" }, "exclude_injected": [] },
+      "negotiated": ["spoke-baseline"],
+      "expected": { "allowed": true, "requirement_present": false }
+    },
+    {
+      "name": "assemble with a non-empty exclude_injected requires spoke-assemble-exclusion",
+      "op": "assemble",
+      "payload": {
+        "scope": { "scope_id": "scope_a" },
+        "exclude_injected": [{ "entry_id": "ke-a", "revision": 4 }]
+      },
+      "negotiated": ["spoke-baseline"],
+      "expected": {
+        "allowed": false,
+        "requirement_present": true,
+        "required": "spoke-assemble-exclusion"
+      }
+    },
+    {
+      "name": "assemble with a non-empty exclude_injected and the negotiated capability serves",
+      "op": "assemble",
+      "payload": {
+        "scope": { "scope_id": "scope_a" },
+        "exclude_injected": [{ "entry_id": "ke-a", "revision": 4 }]
+      },
+      "negotiated": ["spoke-baseline", "spoke-assemble-exclusion"],
+      "expected": { "allowed": true, "requirement_present": true }
+    },
+    {
+      "name": "spoke-assemble-exclusion alone never satisfies the assemble row",
+      "op": "assemble",
+      "payload": {
+        "scope": { "scope_id": "scope_a" },
+        "exclude_injected": [{ "entry_id": "ke-a", "revision": 4 }]
+      },
+      "negotiated": ["spoke-assemble-exclusion"],
+      "expected": {
+        "allowed": false,
+        "requirement_present": true,
+        "required": "spoke-baseline"
+      }
+    },
+    {
+      "name": "a malformed exclude_injected carrier declares no selection conjunct",
+      "op": "assemble",
+      "payload": { "scope": { "scope_id": "scope_a" }, "exclude_injected": null },
+      "negotiated": ["spoke-baseline"],
+      "expected": { "allowed": true, "requirement_present": false }
+    }
   ]
 }

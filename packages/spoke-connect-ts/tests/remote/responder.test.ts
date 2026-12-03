@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 
 import type {
+  AssembleRequest,
   ExtractRequest,
   MemoryCandidatesReviewRequest,
   MemoryCaptureRequest,
@@ -45,6 +46,7 @@ import { CAPABILITY_KE_EXTRACTION } from "../../src/core/dispatch.js";
 import {
   CAPABILITY_KE_OWNERSHIP,
   testActiveServeBudgetWaits,
+  validateAssembleRequestPayload,
   validateExtractRequestPayload,
   validateScopeOpPayload,
 } from "../../src/remote/responder.js";
@@ -3353,6 +3355,564 @@ describe("connectResponder memory.* seam (protocol §13)", () => {
     } finally {
       client.close();
       responder.close();
+    }
+  });
+});
+
+describe("validateAssembleRequestPayload (M3 raw request shape)", () => {
+  const scope = { scope_id: "toy-scope-001" };
+
+  it("accepts absent and empty exclusion lists and the revision domain endpoints", () => {
+    expect(validateAssembleRequestPayload({ scope })).toBeNull();
+    expect(
+      validateAssembleRequestPayload({ scope, exclude_injected: [] }),
+    ).toBeNull();
+    expect(
+      validateAssembleRequestPayload({
+        scope,
+        max_entries: 1,
+        exclude_injected: [
+          { entry_id: "entry-a", revision: 0 },
+          { entry_id: "entry-a", revision: 2 ** 53 },
+        ],
+        extensions: {},
+      }),
+    ).toBeNull();
+  });
+
+  it("rejects malformed requests the wire cannot carry from a TS client", () => {
+    for (const payload of [
+      "not-an-object",
+      { scope, unknown_member: true },
+      { scope: null },
+      { scope: { scope_id: "s", viewpoint: "" } },
+      { scope, max_entries: 0 },
+      { scope, max_entries: 1.5 },
+      { scope, exclude_injected: null },
+      { scope, exclude_injected: [{ entry_id: "entry-a", revision: 2 ** 53 + 2 }] },
+      { scope, extensions: { BAD: {} } },
+    ] as unknown[]) {
+      const reject = validateAssembleRequestPayload(payload);
+      expect(reject, JSON.stringify(payload)).not.toBeNull();
+      expect(reject?.code, JSON.stringify(payload)).toBe(
+        SpokeRejectCode.INVALID_INPUT,
+      );
+    }
+    // Missing scope is malformed (the request schema requires it).
+    expect(validateAssembleRequestPayload({})).not.toBeNull();
+  });
+});
+
+describe("connectResponder assemble serving (M3)", () => {
+  const EXCLUSION = "spoke-assemble-exclusion";
+  const VIEW = "spoke-knowledge-view";
+
+  function assembleManifest(
+    hostId: string,
+    capabilities: string[],
+  ): HostCapabilityManifest {
+    return {
+      ...schemaConformantManifest(),
+      host_id: hostId,
+      capabilities: capabilities as [string, ...string[]],
+    };
+  }
+
+  function assembleEntry(entryId: string, revision?: number): KnowledgeEntry {
+    return {
+      schema_version: 1,
+      entry_id: entryId,
+      entry_type: "character",
+      canonical_name: `Entry ${entryId}`,
+      status: "confirmed",
+      body: { summary: `Summary of ${entryId}` },
+      extensions: {},
+      ...(revision !== undefined ? { revision } : {}),
+    };
+  }
+
+  function assembleStubPorts(entries: KnowledgeEntry[]): {
+    ports: BaselinePorts;
+    listedScopes: Scope[];
+    eventScopes: Scope[];
+  } {
+    const listedScopes: Scope[] = [];
+    const eventScopes: Scope[] = [];
+    const unexpected = (method: string) => () => {
+      throw new Error(`assemble must not call ${method}`);
+    };
+    const ports: BaselinePorts = {
+      getKnowledgeEntry: unexpected("getKnowledgeEntry"),
+      putKnowledgeEntry: unexpected("putKnowledgeEntry"),
+      listKnowledgeEntries: (scope) => {
+        listedScopes.push(scope);
+        return Promise.resolve(spokeOk(entries));
+      },
+      getRelation: unexpected("getRelation"),
+      putRelation: unexpected("putRelation"),
+      listTimelineEvents: (scope) => {
+        eventScopes.push(scope);
+        return Promise.resolve(spokeOk([]));
+      },
+      putFindings: unexpected("putFindings"),
+      listRules: unexpected("listRules"),
+      getHostCapabilityManifest: unexpected("getHostCapabilityManifest"),
+      listPeerHostCapabilityManifests: unexpected(
+        "listPeerHostCapabilityManifests",
+      ),
+    };
+    return { ports, listedScopes, eventScopes };
+  }
+
+  function expectZeroPortReads(stub: {
+    listedScopes: Scope[];
+    eventScopes: Scope[];
+  }): void {
+    expect(stub.listedScopes).toEqual([]);
+    expect(stub.eventScopes).toEqual([]);
+  }
+
+  async function dialAssemble(options: {
+    entries: KnowledgeEntry[];
+    capabilities: string[];
+    admittedScope?: Scope;
+  }): Promise<{
+    responder: ConnectResponder;
+    client: RemoteAdapter;
+    stub: ReturnType<typeof assembleStubPorts>;
+  }> {
+    const stub = assembleStubPorts(options.entries);
+    const { responder, client } = await dialWithResponder({
+      ports: stub.ports,
+      admittedScope: options.admittedScope,
+      clientManifest: assembleManifest("test-client", options.capabilities),
+      responderManifest: assembleManifest("test-responder", options.capabilities),
+    });
+    return { responder, client, stub };
+  }
+
+  it("serves a baseline assemble under the admitted scope (absent list)", async () => {
+    const { responder, client, stub } = await dialAssemble({
+      entries: [assembleEntry("entry-a", 4), assembleEntry("entry-b", 2)],
+      capabilities: ["spoke-baseline"],
+    });
+    try {
+      const result = await client.assemble({ scope: ADMITTED_SCOPE });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const response = result.value;
+      if (!("packet" in response)) throw new Error("expected a packet success");
+      expect(response.packet.entries.map((entry) => entry.entry_id)).toEqual([
+        "entry-a",
+        "entry-b",
+      ]);
+      // Neither composing capability negotiated: baseline packet, no
+      // injected revisions (byte-identical baseline shape).
+      expect(
+        response.packet.entries.every((entry) => !("revision" in entry)),
+      ).toBe(true);
+      expect(stub.listedScopes).toHaveLength(1);
+      expect(stub.listedScopes[0]).toEqual(ADMITTED_SCOPE);
+      expect(stub.eventScopes).toHaveLength(1);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("serves an empty exclude_injected as baseline", async () => {
+    const { responder, client, stub } = await dialAssemble({
+      entries: [assembleEntry("entry-a", 4)],
+      capabilities: ["spoke-baseline"],
+    });
+    try {
+      const result = await client.assemble({
+        scope: ADMITTED_SCOPE,
+        exclude_injected: [],
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const response = result.value;
+      if (!("packet" in response)) throw new Error("expected a packet success");
+      expect(response.packet.entries.map((entry) => entry.entry_id)).toEqual([
+        "entry-a",
+      ]);
+      expect(
+        response.packet.entries.every((entry) => !("revision" in entry)),
+      ).toBe(true);
+      expect(stub.listedScopes).toHaveLength(1);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("refuses a shape-valid non-empty exclude_injected without the capability, with zero port reads", async () => {
+    const { responder, client, stub } = await dialAssemble({
+      entries: [assembleEntry("entry-a", 4)],
+      capabilities: ["spoke-baseline"],
+    });
+    try {
+      const result = await client.assemble({
+        scope: ADMITTED_SCOPE,
+        exclude_injected: [{ entry_id: "entry-a", revision: 4 }],
+      });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.CAPABILITY_PORT_MISSING);
+      expect(result.details?.wire_code).toBe("capability_missing");
+      expectZeroPortReads(stub);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("answers INVALID_INPUT for malformed exclude_injected pairs with zero port reads, capability or not", async () => {
+    // Note: a revision above 2^53 never reaches the responder from a TS
+    // client — the signing layer's exact-integer domain refuses it first —
+    // so the wire-driven cases stay inside what JCS can carry and the
+    // validator's own domain check is asserted directly below.
+    const malformedPairs: unknown[] = [
+      [{ entry_id: "entry-a", revision: -1 }],
+      [{ entry_id: "entry-a", revision: 1.5 }],
+      [{ entry_id: "", revision: 4 }],
+      [{ entry_id: "entry-a" }],
+      [{ entry_id: "entry-a", revision: 4, extra: true }],
+      ["entry-a:4"],
+    ];
+    for (const capabilities of [
+      ["spoke-baseline"],
+      ["spoke-baseline", EXCLUSION],
+    ]) {
+      const { responder, client, stub } = await dialAssemble({
+        entries: [assembleEntry("entry-a", 4)],
+        capabilities,
+      });
+      try {
+        for (const exclude_injected of malformedPairs) {
+          const result = await client.assemble({
+            scope: ADMITTED_SCOPE,
+            exclude_injected,
+          } as unknown as AssembleRequest);
+          expect(result.ok, JSON.stringify(exclude_injected)).toBe(false);
+          if (result.ok) continue;
+          expect(
+            result.code,
+            `${JSON.stringify(exclude_injected)} under [${capabilities.join(", ")}]`,
+          ).toBe(SpokeRejectCode.INVALID_INPUT);
+        }
+        expectZeroPortReads(stub);
+      } finally {
+        client.close();
+        responder.close();
+      }
+    }
+  });
+
+  it("validates the full request shape before the cognition conjunct", async () => {
+    const { responder, client, stub } = await dialAssemble({
+      entries: [assembleEntry("entry-a", 4)],
+      capabilities: ["spoke-baseline"],
+    });
+    try {
+      const result = await client.assemble({
+        scope: {
+          scope_id: ADMITTED_SCOPE.scope_id,
+          cognition: { view: "recorded_at", filter: {} },
+        },
+        exclude_injected: [{ entry_id: "entry-a", revision: -1 }],
+      } as unknown as AssembleRequest);
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      // Shape validation precedes both payload-dependent conjuncts: the
+      // malformed pair wins over the unnegotiated cognition requirement.
+      expect(result.code).toBe(SpokeRejectCode.INVALID_INPUT);
+      expectZeroPortReads(stub);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("answers capability_missing for a cognition selection without spoke-cognition, with zero port reads", async () => {
+    const { responder, client, stub } = await dialAssemble({
+      entries: [assembleEntry("entry-a", 4)],
+      capabilities: ["spoke-baseline", EXCLUSION],
+    });
+    try {
+      const result = await client.assemble({
+        scope: {
+          scope_id: ADMITTED_SCOPE.scope_id,
+          cognition: { view: "recorded_at", filter: {} },
+        },
+      } as unknown as AssembleRequest);
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.CAPABILITY_PORT_MISSING);
+      expect(result.details?.wire_code).toBe("capability_missing");
+      expectZeroPortReads(stub);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("excludes an exact pair and composes revisions when the capability is negotiated", async () => {
+    const { responder, client, stub } = await dialAssemble({
+      entries: [assembleEntry("entry-a", 4), assembleEntry("entry-b", 2)],
+      capabilities: ["spoke-baseline", EXCLUSION],
+    });
+    try {
+      const result = await client.assemble({
+        scope: ADMITTED_SCOPE,
+        exclude_injected: [{ entry_id: "entry-a", revision: 4 }],
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const response = result.value;
+      if (!("packet" in response)) throw new Error("expected a packet success");
+      expect(response.packet.entries.map((entry) => entry.entry_id)).toEqual([
+        "entry-b",
+      ]);
+      // Either composing capability injects revision exactly once.
+      expect(response.packet.entries[0]?.revision).toBe(2);
+      expect(stub.listedScopes).toHaveLength(1);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("keeps candidates for stale pairs and treats duplicate pairs as one", async () => {
+    const { responder, client } = await dialAssemble({
+      entries: [assembleEntry("entry-a", 4), assembleEntry("entry-b", 2)],
+      capabilities: ["spoke-baseline", EXCLUSION],
+    });
+    try {
+      const stale = await client.assemble({
+        scope: ADMITTED_SCOPE,
+        exclude_injected: [{ entry_id: "entry-a", revision: 3 }],
+      });
+      expect(stale.ok).toBe(true);
+      if (!stale.ok) return;
+      if (!("packet" in stale.value)) throw new Error("expected a packet");
+      expect(stale.value.packet.entries.map((entry) => entry.entry_id)).toEqual([
+        "entry-a",
+        "entry-b",
+      ]);
+      expect(stale.value.packet.entries.map((entry) => entry.revision)).toEqual([
+        4, 2,
+      ]);
+
+      const duplicated = await client.assemble({
+        scope: ADMITTED_SCOPE,
+        exclude_injected: [
+          { entry_id: "entry-a", revision: 4 },
+          { entry_id: "entry-a", revision: 4 },
+        ],
+      });
+      expect(duplicated.ok).toBe(true);
+      if (!duplicated.ok) return;
+      if (!("packet" in duplicated.value)) throw new Error("expected a packet");
+      expect(
+        duplicated.value.packet.entries.map((entry) => entry.entry_id),
+      ).toEqual(["entry-b"]);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("composes revisions under the view capability alone", async () => {
+    const { responder, client } = await dialAssemble({
+      entries: [assembleEntry("entry-a", 4)],
+      capabilities: ["spoke-baseline", VIEW],
+    });
+    try {
+      const result = await client.assemble({ scope: ADMITTED_SCOPE });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const response = result.value;
+      if (!("packet" in response)) throw new Error("expected a packet success");
+      expect(response.packet.entries[0]?.revision).toBe(4);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("answers NOT_AUTHORIZED for an out-of-admission scope with zero port reads, with or without a list", async () => {
+    for (const exclude_injected of [
+      undefined,
+      [{ entry_id: "entry-a", revision: 4 }],
+    ]) {
+      const { responder, client, stub } = await dialAssemble({
+        entries: [assembleEntry("entry-a", 4)],
+        capabilities: ["spoke-baseline", EXCLUSION],
+        admittedScope: { scope_id: "admitted-scope" },
+      });
+      try {
+        const result = await client.assemble({
+          scope: { scope_id: "other-scope", entry_ids: ["entry-a"] },
+          ...(exclude_injected !== undefined ? { exclude_injected } : {}),
+        });
+        expect(result.ok).toBe(false);
+        if (result.ok) continue;
+        expect(result.code).toBe(SpokeRejectCode.NOT_AUTHORIZED);
+        expect(result.message).toBe("knowledge scope not authorized");
+        expectZeroPortReads(stub);
+      } finally {
+        client.close();
+        responder.close();
+      }
+    }
+  });
+
+  it("narrows a matching selector to the admitted scope before serving", async () => {
+    const { responder, client, stub } = await dialAssemble({
+      entries: [assembleEntry("entry-a", 4), assembleEntry("entry-b", 2)],
+      capabilities: ["spoke-baseline"],
+      admittedScope: { scope_id: ADMITTED_SCOPE.scope_id, entry_ids: ["entry-a"] },
+    });
+    try {
+      const result = await client.assemble({
+        scope: {
+          scope_id: ADMITTED_SCOPE.scope_id,
+          entry_ids: ["entry-a", "entry-b"],
+        },
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const response = result.value;
+      if (!("packet" in response)) throw new Error("expected a packet success");
+      expect(response.packet.entries.map((entry) => entry.entry_id)).toEqual([
+        "entry-a",
+      ]);
+      expect(stub.listedScopes).toHaveLength(1);
+      expect(stub.listedScopes[0]?.entry_ids).toEqual(["entry-a"]);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("answers NOT_AUTHORIZED with zero port reads when no admission face is configured", async () => {
+    const seedResponder = seed(0xa0);
+    const seedClient = seed(0x10);
+    const pubkeyResponder = getPublicKeyEd25519(seedResponder);
+    const pubkeyClient = getPublicKeyEd25519(seedClient);
+    const peerIdResponder = derivePeerIdFromEd25519Pubkey(pubkeyResponder);
+    const peerIdClient = derivePeerIdFromEd25519Pubkey(pubkeyClient);
+    const pair = loopbackTransportPair();
+    const stub = assembleStubPorts([assembleEntry("entry-a", 4)]);
+    const responder = await connectResponder({
+      transport: pair.server,
+      identity: { seed: seedResponder },
+      manifest: assembleManifest("test-responder", ["spoke-baseline"]),
+      allowlist: [peerIdClient],
+      peerKeys: { [peerIdClient]: pubkeyClient },
+      ports: { baseline: stub.ports },
+    });
+    const client = await connectRemoteAdapter({
+      transport: pair.client,
+      localIdentity: { seed: seedClient },
+      localManifest: assembleManifest("test-client", ["spoke-baseline"]),
+      remotePubkey: pubkeyResponder,
+      allowlist: [peerIdResponder],
+    });
+    try {
+      const result = await client.assemble({
+        scope: { scope_id: "any-scope" },
+      });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.NOT_AUTHORIZED);
+      expect(result.message).toBe("knowledge scope not authorized");
+      expectZeroPortReads(stub);
+    } finally {
+      client.close();
+      responder.close();
+      pair.client.close();
+      pair.server.close();
+    }
+  });
+
+  it("answers op_unsupported when admission passes but no baseline face is configured", async () => {
+    const seedResponder = seed(0xa0);
+    const seedClient = seed(0x10);
+    const pubkeyResponder = getPublicKeyEd25519(seedResponder);
+    const pubkeyClient = getPublicKeyEd25519(seedClient);
+    const peerIdResponder = derivePeerIdFromEd25519Pubkey(pubkeyResponder);
+    const peerIdClient = derivePeerIdFromEd25519Pubkey(pubkeyClient);
+    const pair = loopbackTransportPair();
+    const responder = await connectResponder({
+      transport: pair.server,
+      identity: { seed: seedResponder },
+      manifest: assembleManifest("test-responder", ["spoke-baseline", "spoke-knowledge"]),
+      allowlist: [peerIdClient],
+      peerKeys: { [peerIdClient]: pubkeyClient },
+      ports: knowledgeOnlyServePorts({
+        store: {
+          getScopedKnowledgeEntry: () => {
+            throw new Error("assemble must not read the knowledge store");
+          },
+          putScopedKnowledgeEntry: () => {
+            throw new Error("assemble must not write the knowledge store");
+          },
+          listScopedKnowledgeEntries: () => {
+            throw new Error("assemble must not list the knowledge store");
+          },
+        },
+        admission: () => spokeOk(ADMITTED_SCOPE),
+      }),
+    });
+    const client = await connectRemoteAdapter({
+      transport: pair.client,
+      localIdentity: { seed: seedClient },
+      localManifest: assembleManifest("test-client", ["spoke-baseline", "spoke-knowledge"]),
+      remotePubkey: pubkeyResponder,
+      allowlist: [peerIdResponder],
+    });
+    try {
+      const result = await client.assemble({ scope: ADMITTED_SCOPE });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.CAPABILITY_PORT_MISSING);
+      expect(result.details?.wire_code).toBe("op_unsupported");
+    } finally {
+      client.close();
+      responder.close();
+      pair.client.close();
+      pair.server.close();
+    }
+  });
+
+  it("fails closed when a capability-gated candidate lacks a revision", async () => {
+    for (const capabilities of [
+      ["spoke-baseline", EXCLUSION],
+      ["spoke-baseline", VIEW],
+      ["spoke-baseline", EXCLUSION, VIEW],
+    ]) {
+      const { responder, client } = await dialAssemble({
+        entries: [assembleEntry("entry-a")],
+        capabilities,
+      });
+      try {
+        const result = await client.assemble({ scope: ADMITTED_SCOPE });
+        expect(result.ok, capabilities.join(",")).toBe(false);
+        if (result.ok) continue;
+        expect(result.code).toBe(SpokeRejectCode.INVALID_PACKET_INPUT);
+        expect(result.details).toMatchObject({
+          entry_id: "entry-a",
+          field: "revision",
+          // Dual-capability precedence names the exclusion capability.
+          capability: capabilities.includes(EXCLUSION) ? EXCLUSION : VIEW,
+        });
+      } finally {
+        client.close();
+        responder.close();
+      }
     }
   });
 });

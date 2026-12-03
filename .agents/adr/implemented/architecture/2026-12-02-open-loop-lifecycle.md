@@ -1,6 +1,6 @@
 # ADR: OpenLoop as a portable record with a pure one-way status transition helper
 
-Status: accepted. Implemented by the OpenLoop record and transition domain profiles; the wire shapes, validation and helper contracts are normative in those specs.
+Status: implemented — OpenLoop records and one-way transition helpers are normative in the domain profiles; the record, validation and helper contracts are delivered.
 Date: 2026-12-02
 
 ## Problem

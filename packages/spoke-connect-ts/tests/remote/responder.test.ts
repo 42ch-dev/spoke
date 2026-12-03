@@ -4120,6 +4120,52 @@ describe("connectResponder assemble serving (M3)", () => {
     }
   });
 
+  it("serves assemble through a class-instance baseline without losing prototype methods", async () => {
+    class ClassPorts {
+      readonly listedScopes: Scope[] = [];
+      readonly eventScopes: Scope[] = [];
+
+      constructor(private readonly entries: KnowledgeEntry[]) {}
+
+      listKnowledgeEntries(
+        scope: Scope,
+      ): Promise<SpokeResult<KnowledgeEntry[]>> {
+        this.listedScopes.push(scope);
+        return Promise.resolve(spokeOk(this.entries));
+      }
+
+      listTimelineEvents(scope: Scope): Promise<SpokeResult<never[]>> {
+        this.eventScopes.push(scope);
+        return Promise.resolve(spokeOk([]));
+      }
+    }
+
+    const classPorts = new ClassPorts([assembleEntry("entry-a", 4)]);
+    const { responder, client } = await dialWithResponder({
+      ports: classPorts as unknown as BaselinePorts,
+      admittedScope: ADMITTED_SCOPE,
+      clientManifest: assembleManifest("test-client", ["spoke-baseline"]),
+      responderManifest: assembleManifest("test-responder", ["spoke-baseline"]),
+    });
+    try {
+      const result = await client.assemble({ scope: ADMITTED_SCOPE });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const response = result.value;
+      if (!("packet" in response)) {
+        throw new Error("expected a packet success");
+      }
+      expect(
+        response.packet.entries.map((entry) => entry.entry_id),
+      ).toEqual(["entry-a"]);
+      expect(classPorts.listedScopes).toHaveLength(1);
+      expect(classPorts.eventScopes).toHaveLength(1);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  }, 15000);
+
   it("zero budget answers the signed timeout before admission runs", async () => {
     let admissionCalls = 0;
     const { responder, client, stub } = await dialAssemble({

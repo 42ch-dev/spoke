@@ -514,7 +514,7 @@ fn assemble_packet_response(
                 let mut details = Map::new();
                 details.insert("maxEntries".into(), Value::from(raw));
                 return spoke_reject(
-                    SpokeRejectCode::InvalidInput,
+                    SpokeRejectCode::InvalidPacketInput,
                     "maxEntries must be a safe integer >= 1",
                     Some(details),
                 );
@@ -4035,6 +4035,34 @@ mod tests {
         let store = ports.store.lock().expect("store lock");
         assert_eq!(store.knowledge_entry_list_calls, 0);
         assert_eq!(store.timeline_list_calls, 0);
+    }
+
+    #[test]
+    fn assemble_direct_call_rejects_max_entries_past_the_safe_integer_ceiling() {
+        let ports = MemoryBaselinePorts::with_entry(versioned_entry("kb_a", 4));
+        let request = assemble_request(json!({
+            "scope": { "scope_id": "world_1", "entry_ids": ["kb_a"] },
+            "max_entries": 9007199254740992u64
+        }));
+
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            AssembleCapabilities::default(),
+            None,
+        ));
+
+        // The direct library call shares the builder's INVALID_PACKET_INPUT
+        // attribution; only the Connect request gate answers INVALID_INPUT.
+        let SpokeResult::Reject(reject) = result else {
+            panic!("max_entries past the ceiling must reject: {result:?}");
+        };
+        assert_eq!(reject.code, SpokeRejectCode::InvalidPacketInput);
+        let details = reject.details.expect("max_entries details");
+        assert_eq!(
+            details.get("maxEntries").and_then(Value::as_u64),
+            Some(9007199254740992)
+        );
     }
 
     #[test]

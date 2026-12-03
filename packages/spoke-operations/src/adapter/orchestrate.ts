@@ -431,7 +431,7 @@ function assertAssembleExclusionCapability(
  * rejects before any port I/O.
  */
 export async function orchestrateAssemble(
-  ports: BaselinePorts,
+  ports: Pick<BaselinePorts, "listKnowledgeEntries" | "listTimelineEvents">,
   request: AssembleRequest,
   capabilities: AssembleCapabilities,
   currentViewPolicy?: CurrentViewPolicy,

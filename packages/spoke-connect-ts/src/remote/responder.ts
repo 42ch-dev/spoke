@@ -2027,12 +2027,15 @@ export class ConnectResponder {
     };
     // A serve budget consumed by the knowledge read must not let a later
     // continuation start the timeline read: the responder already answered
-    // the signed timeout, so the wrapped port refuses without a provider call.
+    // the signed timeout, so the forwarded port refuses without a provider
+    // call. The ports are forwarded explicitly (not spread) so a class
+    // instance's prototype methods stay reachable with their receiver.
     let cancelled = false;
-    const budgetedPorts: BaselinePorts = {
-      ...baselinePorts,
-      listTimelineEvents: (scope) => {
-        if (cancelled) {
+    const queryPorts = {
+      listKnowledgeEntries: (scope: Scope) =>
+        baselinePorts.listKnowledgeEntries(scope),
+      listTimelineEvents: (scope: Scope) => {
+        if (cancelled || Date.now() >= deadlineMs) {
           return Promise.resolve(
             spokeReject(
               SpokeRejectCode.INTERNAL_ERROR,
@@ -2050,7 +2053,7 @@ export class ConnectResponder {
       result = await this.#withServeBudget(
         () =>
           orchestrateAssemble(
-            budgetedPorts,
+            queryPorts,
             request,
             capabilities,
             this.#assembleViewPolicy,

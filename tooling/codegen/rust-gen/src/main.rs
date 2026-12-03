@@ -95,6 +95,14 @@ const NARRATIVE_WIRE_SCHEMAS: &[&str] = &[
 
 const NARRATIVE_VALIDITY_FIELDS: [&str; 2] = ["valid_from", "valid_until"];
 
+/// Optional terminal timestamp on OpenLoop records. Participant has no
+/// open-loop slot, so its absence from a Pack schema is expected.
+const NARRATIVE_CLOSED_AT_FIELD: &str = "closed_at";
+
+/// Optional resolution on OpenLoop records: an explicit `null` is outside the
+/// `anyOf`, so it must stay invalid instead of collapsing into absence.
+const NARRATIVE_RESOLUTION_FIELD: &str = "resolution";
+
 // Decoded members carry this attribute in a wire struct (`pub` field) and in
 // an enum's inline struct variant (private field); both decode from JSON, so
 // both get the presence-sensitive decoder.
@@ -1897,8 +1905,8 @@ impl ::std::convert::From<WireTimestamp> for ::std::string::String {
 
 /// Narrative wire members (`NARRATIVE_WIRE_SCHEMAS`): `supersedes_item_key`
 /// refuses an explicit `null` instead of collapsing it into absence, and the
-/// two validity bounds keep their validated wire string through
-/// `WireTimestamp`. The newtype and decoder helper are appended once.
+/// two validity bounds plus the optional `closed_at` keep their validated wire
+/// string through `WireTimestamp`. The newtype and decoder helper are appended once.
 fn normalize_narrative_wire_members(rust: &str) -> Result<String, String> {
     let rule = "narrative wire member";
     if rust.contains("fn deserialize_presence_sensitive<")
@@ -1935,6 +1943,26 @@ fn normalize_narrative_wire_members(rust: &str) -> Result<String, String> {
         }
         validity += count;
     }
+    let mut closed_at = 0usize;
+    for owner in ["pub ", ""] {
+        let from = format!(
+            "{PLAIN_OPTION_ATTR}{owner}{NARRATIVE_CLOSED_AT_FIELD} : {OPTION_DATETIME_TYPE}"
+        );
+        let to = format!(
+            "{PRESENT_OPTION_ATTR}{owner}{NARRATIVE_CLOSED_AT_FIELD} : {OPTION_WIRE_TYPE}"
+        );
+        closed_at += out.matches(&from).count();
+        out = out.replace(&from, &to);
+    }
+    // The resolution enum is inlined under a generated name in Pack modules,
+    // so match the field prefix rather than a specific type.
+    let mut resolution = 0usize;
+    for owner in ["pub ", ""] {
+        let from = format!("{PLAIN_OPTION_ATTR}{owner}{NARRATIVE_RESOLUTION_FIELD} : ");
+        let to = format!("{PRESENT_OPTION_ATTR}{owner}{NARRATIVE_RESOLUTION_FIELD} : ");
+        resolution += out.matches(&from).count();
+        out = out.replace(&from, &to);
+    }
     // Builder struct fields and setter bounds share the same optional inner
     // type inside `mod builder`; nothing else in these modules is a `DateTime`
     // field by this point.
@@ -1951,7 +1979,7 @@ fn normalize_narrative_wire_members(rust: &str) -> Result<String, String> {
     out.push_str(PRESENCE_OPTION_HELPER);
     out.push_str(WIRE_TIMESTAMP_IMPL);
     eprintln!(
-        "{rule}s: {supersedes} supersedes field(s), {validity} validity field(s), {builder} builder type(s)"
+        "{rule}s: {supersedes} supersedes field(s), {validity} validity field(s), {closed_at} closed_at field(s), {resolution} resolution field(s), {builder} builder type(s)"
     );
     Ok(out)
 }
@@ -2268,11 +2296,17 @@ fn source_schemas_dir(root: &Path) -> PathBuf {
 const CONTRACT_DEFINITION_EXPORTS: &[(&str, &[&str])] = &[
     (
         "data/narrative-slot-item.schema.json",
-        &["SlotItemProvenance"],
+        &[
+            "SlotItemProvenance",
+            "OpenLoopStatus",
+            "OpenLoopScopeKind",
+            "OpenLoopResolution",
+            "OpenLoop",
+        ],
     ),
     (
         "data/narrative-dyadic-pack.schema.json",
-        &["DyadicSlotItem"],
+        &["DyadicSlotItem", "DyadicOpenLoop"],
     ),
 ];
 
@@ -2335,6 +2369,507 @@ fn write_mod_rs(dir: &Path, child_modules: &[String], generated: &[&GeneratedMod
     fs::write(dir.join("mod.rs"), lines.join("\n")).expect("write mod.rs");
 }
 
+/// The spelling-preserving timestamp carrier the scoped rewrite points at.
+const COGNITION_TIMESTAMP: &str = "crate :: timestamp :: CognitionTimestamp";
+
+/// Lineage interval members that keep the caller's spelling.
+const COGNITION_LINEAGE_MEMBERS: [&str; 2] = ["valid_from", "valid_until"];
+
+/// Lineage record members whose explicit presence must survive typed decode:
+/// an explicit `null` is not the same request as an omitted member.
+const COGNITION_LINEAGE_PRESENCE_MEMBERS: [&str; 3] =
+    ["supersedes_record_id", "valid_from", "valid_until"];
+
+/// D8 spelling-preserving carriers for the cognition identity members.
+///
+/// typify maps three cognition members to the normalizing shared `Timestamp`:
+/// the filter cutoff `effective_at.max` and the lineage `valid_from` /
+/// `valid_until` bounds. The raw filter JSON is the Memory cursor binding and
+/// the typed filter is the ReflectionBasis / pinned-list identity, so the
+/// cutoff must keep the caller's spelling; a four-digit lineage bound crossing
+/// UTC year 10000 renders a non-four-digit year once normalized, which the
+/// strict grammar then rejects. The filter's `effective_at` member also must
+/// not let an explicit `null` collapse into absence, or the typed selector
+/// drops a malformed filter before its grammar gate sees it.
+///
+/// Rewrite exactly those members — struct and enum-variant fields, builder
+/// fields and setters — and fail generation when the dereferenced `schema`
+/// still defines one of them but no generated construct matched. The shared
+/// `Timestamp` definition and every record timestamp stay untouched.
+fn rewrite_cognition_timestamps(rust: &str, schema: &Value) -> Result<String, String> {
+    let cutoff_defined = schema_defines_member(schema, "effective_at", Some("max"));
+    let lineage_defined = schema_defines_member(schema, "valid_from", None)
+        || schema_defines_member(schema, "valid_until", None);
+    let rust = rewrite_cutoff_presence(rust, cutoff_defined)?;
+    // An explicit `null` lineage member is not an omitted one: the record
+    // grammar distinguishes them, so the typed carrier must too.
+    let rust = rewrite_lineage_presence(&rust, schema)?;
+    let rust = rewrite_cutoff_timestamp(&rust, cutoff_defined)?;
+    rewrite_lineage_bounds(&rust, lineage_defined)
+}
+
+/// True when `schema` defines the member `name`: any object whose `properties`
+/// carries it, and — given `inner` — that member is itself an object defining
+/// `inner`. The generator reads the dereferenced schema tree, so a `$ref`
+/// inlined from another schema counts too.
+fn schema_defines_member(schema: &Value, name: &str, inner: Option<&str>) -> bool {
+    let Value::Object(map) = schema else {
+        return match schema {
+            Value::Array(items) => items
+                .iter()
+                .any(|item| schema_defines_member(item, name, inner)),
+            _ => false,
+        };
+    };
+    if let Some(Value::Object(properties)) = map.get("properties") {
+        if let Some(member) = properties.get(name) {
+            let nested = match inner {
+                None => true,
+                Some(inner) => member
+                    .get("properties")
+                    .and_then(Value::as_object)
+                    .is_some_and(|member_properties| member_properties.contains_key(inner)),
+            };
+            if nested {
+                return true;
+            }
+        }
+    }
+    map.values()
+        .any(|value| schema_defines_member(value, name, inner))
+}
+
+/// A member whose value is present must decode as that value: an explicit
+/// `null` fails decode instead of collapsing into omission.
+const COGNITION_PRESENT_OPTION_ATTR: &str = "# [serde (default , deserialize_with = \"crate::presence::deserialize_present_option\" , skip_serializing_if = \"::std::option::Option::is_none\")] ";
+
+/// The plain option attribute typify emits on every optional wire member.
+const OPTION_ATTR: &str =
+    "# [serde (skip_serializing_if = \"::std::option::Option::is_none\")] ";
+
+/// Add the presence-checking decoder to every filter `effective_at` member.
+/// Only the filter carries an optional `effective_at`; record fields are
+/// required timestamps.
+fn rewrite_cutoff_presence(rust: &str, defined: bool) -> Result<String, String> {
+    const MARKER: &str = "pub effective_at : :: std :: option :: Option <";
+    let mut out = String::with_capacity(rust.len() + 128);
+    let mut rest = rust;
+    let mut members = 0usize;
+    while let Some(at) = rest.find(MARKER) {
+        out.push_str(&rest[..at]);
+        if !out.ends_with(OPTION_ATTR) {
+            return Err(
+                "cognition filter effective_at member lost its generated option attribute"
+                    .to_string(),
+            );
+        }
+        out.truncate(out.len() - OPTION_ATTR.len());
+        out.push_str(COGNITION_PRESENT_OPTION_ATTR);
+        out.push_str(MARKER);
+        rest = &rest[at + MARKER.len()..];
+        members += 1;
+    }
+    out.push_str(rest);
+    if defined && members == 0 {
+        return Err(
+            "cognition cutoff is defined in the schema but no generated filter effective_at member matched"
+                .to_string(),
+        );
+    }
+    if members > 0 {
+        eprintln!("cognition cutoff presence: {members} member(s)");
+    }
+    Ok(out)
+}
+
+/// Add the presence-checking decoder to every lineage record member field.
+/// Finds each optional wire field by its type, not by its attribute, so a
+/// partially rewritten module fails generation: every occurrence must already
+/// carry the plain option attribute (or the presence one) and nothing else.
+/// The generated builders hold `Result<Option<..>>` and never match.
+fn rewrite_lineage_presence(rust: &str, schema: &Value) -> Result<String, String> {
+    let mut out = String::with_capacity(rust.len() + 512);
+    let mut rest = rust;
+    let mut counts = [0usize; COGNITION_LINEAGE_PRESENCE_MEMBERS.len()];
+    loop {
+        let next = COGNITION_LINEAGE_PRESENCE_MEMBERS
+            .iter()
+            .enumerate()
+            .filter_map(|(index, member)| {
+                let marker = format!("{member} : :: std :: option :: Option <");
+                rest.find(&marker).map(|at| (at, index, *member, marker))
+            })
+            .min_by_key(|(at, ..)| *at);
+        let Some((at, index, member, marker)) = next else {
+            break;
+        };
+        // Struct fields carry `pub `; untagged enum-variant fields do not.
+        let field_at = if rest[..at].ends_with("pub ") {
+            at - "pub ".len()
+        } else {
+            at
+        };
+        let head = &rest[..field_at];
+        let already_present = head.ends_with(COGNITION_PRESENT_OPTION_ATTR);
+        let attr = if already_present {
+            COGNITION_PRESENT_OPTION_ATTR
+        } else if head.ends_with(OPTION_ATTR) {
+            COGNITION_PRESENT_OPTION_ATTR
+        } else {
+            return Err(format!(
+                "lineage member {member} is an optional wire field without the generated option attribute"
+            ));
+        };
+        let keep_from = field_at
+            - if already_present {
+                COGNITION_PRESENT_OPTION_ATTR.len()
+            } else {
+                OPTION_ATTR.len()
+            };
+        out.push_str(&rest[..keep_from]);
+        out.push_str(attr);
+        out.push_str(&rest[field_at..at + marker.len()]);
+        rest = &rest[at + marker.len()..];
+        counts[index] += 1;
+    }
+    out.push_str(rest);
+    let mut members = 0usize;
+    for (index, member) in COGNITION_LINEAGE_PRESENCE_MEMBERS.iter().enumerate() {
+        if schema_defines_member(schema, member, None) && counts[index] == 0 {
+            return Err(format!(
+                "lineage member {member} is defined in the schema but no generated optional field matched"
+            ));
+        }
+        members += counts[index];
+    }
+    if members > 0 {
+        eprintln!("cognition lineage presence: {members} member(s)");
+    }
+    Ok(out)
+}
+
+fn rewrite_cutoff_timestamp(rust: &str, defined: bool) -> Result<String, String> {
+    let names = effective_at_filter_names(rust);
+    if names.is_empty() {
+        if defined {
+            return Err(
+                "cognition cutoff is defined in the schema but no generated filter cutoff struct matched"
+                    .to_string(),
+            );
+        }
+        return Ok(rust.to_owned());
+    }
+    let mut out = rust.to_owned();
+    for name in &names {
+        out = rewrite_cutoff_structs(&out, name)?;
+        out = rewrite_cutoff_setter_impl(&out, name)?;
+        let structs = out.matches(&format!("pub struct {name} {{")).count();
+        let setters = out
+            .match_indices(&format!("impl {name} {{"))
+            .filter(|(at, _)| {
+                matching_brace(&out, at + format!("impl {name} {{").len() - 1)
+                    .is_some_and(|close| out[*at..close].contains("pub fn max < T >"))
+            })
+            .count();
+        if structs != 2 || setters != 1 {
+            return Err(format!(
+                "{name}: expected 2 struct(s) and 1 setter, got {structs} and {setters}"
+            ));
+        }
+    }
+    eprintln!("cutoff timestamp: {} construct(s)", names.len());
+    Ok(out)
+}
+
+/// Every generated struct behind a filter `effective_at` member: the member's
+/// `Option<X>` carrier. typify names the shared construct
+/// `CognitionFilterEffectiveAt` and dedups inlined copies as
+/// `SharedN...EffectiveAt` or a plain `SharedN`, so the emitted member shape —
+/// never its name — identifies the construct to rewrite.
+fn effective_at_filter_names(rust: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for (_, body) in struct_bodies(rust) {
+        for chunk in field_chunks(body) {
+            let Some(pub_at) = field_pub_offset(chunk) else {
+                continue;
+            };
+            let Some(("effective_at", type_text)) = field_name_and_type(chunk, pub_at) else {
+                continue;
+            };
+            let Some(inner) = option_inner(type_text.trim()) else {
+                continue;
+            };
+            if !names.iter().any(|known| known == inner) {
+                names.push(inner.to_owned());
+            }
+        }
+    }
+    names
+}
+
+/// Inner type of a compact `:: std :: option :: Option < T >` text.
+fn option_inner(type_text: &str) -> Option<&str> {
+    let inner = type_text
+        .strip_prefix(":: std :: option :: Option < ")?
+        .strip_suffix(" >")?;
+    Some(inner.trim())
+}
+
+/// Rewrite the `max` member of every `pub struct <name> { .. }` body. Both the
+/// main struct and the generated builder struct carry that name.
+fn rewrite_cutoff_structs(rust: &str, name: &str) -> Result<String, String> {
+    const NEW_TYPE: &str = "crate :: timestamp :: CognitionTimestamp";
+    let head = format!("pub struct {name} {{");
+    let mut out = String::with_capacity(rust.len() + 512);
+    let mut rest = rust;
+    while let Some(rel) = rest.find(&head) {
+        let open = rel + head.len() - 1;
+        out.push_str(&rest[..=open]);
+        let close = matching_brace(rest, open)
+            .ok_or_else(|| format!("unbalanced body for {name} at byte {rel}"))?;
+        out.push_str(&rewrite_cutoff_field(&rest[open + 1..close], NEW_TYPE)?);
+        out.push('}');
+        rest = &rest[close + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// Rewrite the `impl <name> { pub fn max<T> ... TryInto<TYPE> .. }` setter so
+/// callers still supply the type the field holds.
+fn rewrite_cutoff_setter_impl(rust: &str, name: &str) -> Result<String, String> {
+    const NEW_TYPE: &str = "crate :: timestamp :: CognitionTimestamp";
+    let head = format!("impl {name} {{");
+    let mut out = String::with_capacity(rust.len() + 256);
+    let mut rest = rust;
+    while let Some(rel) = rest.find(&head) {
+        let open = rel + head.len() - 1;
+        out.push_str(&rest[..=open]);
+        let close = matching_brace(rest, open)
+            .ok_or_else(|| format!("unbalanced impl for {name} at byte {rel}"))?;
+        let body = &rest[open + 1..close];
+        if body.contains("pub fn max < T >") {
+            out.push_str(&rewrite_cutoff_setter(body, NEW_TYPE)?);
+        } else {
+            out.push_str(body);
+        }
+        out.push('}');
+        rest = &rest[close + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// Rewrite the single `max` member body (main struct or builder struct). The
+/// strict decoder lives on `CognitionTimestamp`, so a generated
+/// `deserialize_with` on the field is removed; a builder field keeps its
+/// `Result<.., String>` wrapper and only the inner type changes.
+fn rewrite_cutoff_field(body: &str, new_type: &str) -> Result<String, String> {
+    let strict = "# [serde (deserialize_with = \"crate::timestamp::deserialize_strict\")] ";
+    let body = body.replace(strict, "");
+    let field = " max : ";
+    let at = body
+        .find(field)
+        .ok_or_else(|| "cutoff struct has no max member".to_string())?;
+    let type_start = at + field.len();
+    let result_prefix = ":: std :: result :: Result < ";
+    if body[type_start..].starts_with(result_prefix) {
+        // Builder field: `Result<INNER, String>` — replace only INNER so the
+        // generated fallible conversion shape stays intact.
+        let inner_open = type_start + result_prefix.len() - 2;
+        let inner_end = matching_angle(&body, inner_open)
+            .ok_or_else(|| "cutoff max builder Result is unterminated".to_string())?;
+        let comma = body[inner_open + 1..inner_end]
+            .find(" ,")
+            .map(|offset| inner_open + 1 + offset)
+            .ok_or_else(|| "cutoff max builder Result has no error parameter".to_string())?;
+        let mut out = String::with_capacity(body.len() + new_type.len());
+        out.push_str(&body[..inner_open + 1]);
+        out.push_str(new_type);
+        out.push_str(&body[comma..]);
+        return Ok(out);
+    }
+    let type_end = body[type_start..]
+        .find(" ,")
+        .map(|end| type_start + end)
+        .ok_or_else(|| "cutoff max member has no type terminator".to_string())?;
+    let mut out = String::with_capacity(body.len() + new_type.len());
+    out.push_str(&body[..type_start]);
+    out.push_str(new_type);
+    out.push_str(&body[type_end..]);
+    Ok(out)
+}
+
+/// Rewrite the builder `max` setter bound inside an impl body.
+fn rewrite_cutoff_setter(body: &str, new_type: &str) -> Result<String, String> {
+    let marker = "pub fn max < T >";
+    let at = body
+        .find(marker)
+        .ok_or_else(|| "cutoff builder has no max setter".to_string())?;
+    let bound = "TryInto < ";
+    let bound_at = body[at..]
+        .find(bound)
+        .map(|offset| at + offset)
+        .ok_or_else(|| "cutoff max setter has no TryInto bound".to_string())?;
+    let type_start = bound_at + bound.len();
+    let type_end = body[type_start..]
+        .find(" > , T :: Error")
+        .map(|end| type_start + end)
+        .ok_or_else(|| "cutoff max setter has no bound terminator".to_string())?;
+    let mut out = String::with_capacity(body.len() + new_type.len());
+    out.push_str(&body[..type_start]);
+    out.push_str(new_type);
+    out.push_str(&body[type_end..]);
+    Ok(out)
+}
+
+/// Rewrite the lineage interval members of every cognition record carrier:
+/// `valid_from` / `valid_until` become `Option<CognitionTimestamp>` in the
+/// main struct, the enum-variant fields, the builder field and the builder
+/// setter. Only the generated optional-timestamp shapes are touched; a
+/// record constructor (`valid_from : Ok (value . valid_from)`) is left alone.
+fn rewrite_lineage_bounds(rust: &str, defined: bool) -> Result<String, String> {
+    let mut out = rust.to_owned();
+    let mut fields = 0usize;
+    let mut setters = 0usize;
+    for member in COGNITION_LINEAGE_MEMBERS {
+        let marker = format!(" {member} : ");
+        let mut from = 0usize;
+        while let Some(rel) = out[from..].find(&marker) {
+            let type_start = from + rel + marker.len();
+            let Some(type_end) = type_text_end(&out, type_start) else {
+                return Err(format!("lineage member {member} has an unterminated type"));
+            };
+            let type_text = out[type_start..type_end].to_owned();
+            if !optional_shared_timestamp(&type_text) {
+                from = type_end;
+                continue;
+            }
+            let replaced = replace_shared_timestamp(&type_text).ok_or_else(|| {
+                format!("lineage member {member} carries no shared timestamp: {type_text}")
+            })?;
+            out.replace_range(type_start..type_end, &replaced);
+            from = type_start + replaced.len();
+            fields += 1;
+        }
+        let setter = format!("pub fn {member} < T >");
+        let mut from = 0usize;
+        while let Some(rel) = out[from..].find(&setter) {
+            let at = from + rel;
+            let Some(bound_at) = out[at..].find("TryInto < ").map(|offset| at + offset) else {
+                return Err(format!("lineage setter {member} has no TryInto bound"));
+            };
+            let open = bound_at + "TryInto ".len();
+            let close = matching_angle(&out, open)
+                .ok_or_else(|| format!("lineage setter {member} has an unterminated bound"))?;
+            let type_text = out[open + 1..close].to_owned();
+            if !optional_shared_timestamp(type_text.trim()) {
+                return Err(format!(
+                    "lineage setter {member} bound is not the generated optional timestamp: {type_text}"
+                ));
+            }
+            let replaced = replace_shared_timestamp(&type_text).ok_or_else(|| {
+                format!("lineage setter {member} carries no shared timestamp")
+            })?;
+            out.replace_range(open + 1..close, &replaced);
+            from = open + 1 + replaced.len();
+            setters += 1;
+        }
+    }
+    for member in COGNITION_LINEAGE_MEMBERS {
+        let marker = format!(" {member} : ");
+        let mut from = 0usize;
+        while let Some(rel) = out[from..].find(&marker) {
+            let type_start = from + rel + marker.len();
+            let Some(type_end) = type_text_end(&out, type_start) else {
+                return Err(format!("lineage member {member} has an unterminated type"));
+            };
+            if optional_shared_timestamp(&out[type_start..type_end]) {
+                return Err(format!(
+                    "lineage member {member} kept the normalizing timestamp carrier"
+                ));
+            }
+            from = type_end;
+        }
+    }
+    if defined && fields == 0 {
+        return Err(
+            "lineage bounds are defined in the schema but no generated member matched".to_string(),
+        );
+    }
+    if fields > 0 {
+        eprintln!("lineage timestamps: {fields} field(s), {setters} setter(s)");
+    }
+    Ok(out)
+}
+
+/// End of a compact generated type text starting at `start`: the first comma
+/// outside `<..>`, `(..)`, `[..]` and `{..}`.
+fn type_text_end(text: &str, start: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut depth = 0usize;
+    let mut i = start;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'<' | b'(' | b'[' | b'{' => depth += 1,
+            b'>' | b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => return Some(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// True when `type_text` is a generated optional lineage timestamp: the wire
+/// field's `Option<SharedN>`, the builder field's
+/// `Result<Option<super::SharedN>, String>`, or the setter bound's
+/// `Option<super::SharedN>`.
+fn optional_shared_timestamp(type_text: &str) -> bool {
+    let type_text = type_text.trim();
+    if let Some(inner) = option_inner(type_text) {
+        return is_shared_timestamp(inner);
+    }
+    type_text
+        .strip_prefix(":: std :: result :: Result < ")
+        .and_then(|rest| rest.strip_suffix(" , :: std :: string :: String , >"))
+        .and_then(option_inner)
+        .is_some_and(is_shared_timestamp)
+}
+
+/// True for typify's shared `Timestamp` newtype reference (`SharedN`) or its
+/// `super`-qualified builder form.
+fn is_shared_timestamp(type_text: &str) -> bool {
+    let name = type_text.strip_prefix("super :: ").unwrap_or(type_text);
+    name.strip_prefix("Shared").is_some_and(|digits| {
+        !digits.is_empty() && digits.chars().all(|ch| ch.is_ascii_digit())
+    })
+}
+
+/// Replace the shared `Timestamp` reference inside one member type text with
+/// the spelling-preserving carrier, dropping a `super ::` qualifier.
+fn replace_shared_timestamp(type_text: &str) -> Option<String> {
+    let at = type_text.find("Shared")?;
+    let digit_start = at + "Shared".len();
+    let digit_len = type_text[digit_start..]
+        .chars()
+        .take_while(|ch| ch.is_ascii_digit())
+        .count();
+    if digit_len == 0 {
+        return None;
+    }
+    let start = if type_text[..at].ends_with("super :: ") {
+        at - "super :: ".len()
+    } else {
+        at
+    };
+    let mut out = String::with_capacity(type_text.len() + COGNITION_TIMESTAMP.len());
+    out.push_str(&type_text[..start]);
+    out.push_str(COGNITION_TIMESTAMP);
+    out.push_str(&type_text[digit_start + digit_len..]);
+    Some(out)
+}
+
 fn generate_schema_rust(
     schema_path: &Path,
     schemas_dir: &Path,
@@ -2348,6 +2883,14 @@ fn generate_schema_rust(
     let content = fs::read_to_string(schema_path)
         .map_err(|err| format!("failed to read {}: {err}", schema_path.display()))?;
     let schema: RootSchema = serde_json::from_str(&content).map_err(|err| {
+        format!(
+            "invalid JSON Schema in {}: {err}",
+            schema_path.display()
+        )
+    })?;
+    // The scoped timestamp rewrite fails closed on schema/construct drift, so it
+    // reads the same dereferenced tree the types were compiled from.
+    let schema_json: Value = serde_json::from_str(&content).map_err(|err| {
         format!(
             "invalid JSON Schema in {}: {err}",
             schema_path.display()
@@ -2499,6 +3042,25 @@ fn generate_schema_rust(
             schema_path.display()
         )
     })?;
+
+    // D8: the cutoff and lineage bounds keep the caller's spelling through
+    // typed decode/encode because the raw filter JSON is part of the Memory
+    // cursor binding and the typed ReflectionBasis / projection identity, and
+    // a four-digit lineage bound may cross UTC year 10000. Rewrite only those
+    // members and their generated builders; the shared Timestamp definition and
+    // every record timestamp stay untouched. A narrative wire module already
+    // carries its own presence decoder and spelling-preserving carrier for the
+    // same members, so this rule stays off them.
+    let rust = if narrative_wire_members {
+        rust
+    } else {
+        rewrite_cognition_timestamps(&rust, &schema_json).map_err(|err| {
+            format!(
+                "cognition timestamp rewrite failed for {}: {err}",
+                schema_path.display()
+            )
+        })?
+    };
 
     if let Some(parent) = out_path.parent() {
         fs::create_dir_all(parent).map_err(|err| {
@@ -3449,6 +4011,109 @@ mod tests {
             );
         }
     }
+    /// The generated shapes the scoped cognition timestamp rewrite targets: a
+    /// filter cutoff member + its struct/builder/setter, and a record lineage
+    /// pair + the same three shapes.
+    const COGNITION_WIRE: &str = r#"pub struct CognitionFilter { # [serde (skip_serializing_if = "::std::option::Option::is_none")] pub effective_at : :: std :: option :: Option < CognitionFilterEffectiveAt > , } pub struct CognitionFilterEffectiveAt { pub max : Shared0 , } pub struct CognitionFilterEffectiveAt { max : :: std :: result :: Result < Shared0 , :: std :: string :: String , > , } impl CognitionFilterEffectiveAt { pub fn max < T > (mut self , value : T) -> Self where T : :: std :: convert :: TryInto < Shared0 > , T :: Error : :: std :: fmt :: Display , { self . max = value . try_into () . map_err (| e | format ! ("bad {e}")) ; self } } pub struct BeliefRecordWithLineage { # [serde (skip_serializing_if = "::std::option::Option::is_none")] pub supersedes_record_id : :: std :: option :: Option < BeliefRecordWithLineageSupersedesRecordId > , # [serde (skip_serializing_if = "::std::option::Option::is_none")] pub valid_from : :: std :: option :: Option < Shared0 > , # [serde (skip_serializing_if = "::std::option::Option::is_none")] pub valid_until : :: std :: option :: Option < Shared0 > , } pub enum LineageVariant { Row { # [serde (skip_serializing_if = "::std::option::Option::is_none")] supersedes_record_id : :: std :: option :: Option < BeliefRecordWithLineageSupersedesRecordId > , # [serde (skip_serializing_if = "::std::option::Option::is_none")] valid_from : :: std :: option :: Option < Shared0 > , # [serde (skip_serializing_if = "::std::option::Option::is_none")] valid_until : :: std :: option :: Option < Shared0 > , } } pub struct BeliefRecordWithLineage { valid_from : :: std :: result :: Result < :: std :: option :: Option < super :: Shared0 > , :: std :: string :: String , > , valid_until : :: std :: result :: Result < :: std :: option :: Option < super :: Shared0 > , :: std :: string :: String , > , } impl BeliefRecordWithLineage { pub fn valid_from < T > (mut self , value : T) -> Self where T : :: std :: convert :: TryInto < :: std :: option :: Option < super :: Shared0 > > , T :: Error : :: std :: fmt :: Display , { self . valid_from = value . try_into () . map_err (| e | format ! ("bad {e}")) ; self } pub fn valid_until < T > (mut self , value : T) -> Self where T : :: std :: convert :: TryInto < :: std :: option :: Option < super :: Shared0 > > , T :: Error : :: std :: fmt :: Display , { self . valid_until = value . try_into () . map_err (| e | format ! ("bad {e}")) ; self } }"#;
+
+    #[test]
+    fn cognition_timestamp_rewrite_is_scoped_and_closed() {
+        let schema = serde_json::json!({
+            "properties": {
+                "effective_at": { "properties": { "max": {} } },
+                "supersedes_record_id": {},
+                "valid_from": {},
+                "valid_until": {},
+            }
+        });
+        let output = rewrite_cognition_timestamps(COGNITION_WIRE, &schema).expect("rewrites");
+        // Presence decoders on the filter cutoff and every lineage field (main
+        // struct + enum variant); every cutoff and lineage carrier keeps the
+        // supplied spelling.
+        assert_eq!(
+            output
+                .matches("crate::presence::deserialize_present_option")
+                .count(),
+            7,
+            "{output}"
+        );
+        for member in COGNITION_LINEAGE_PRESENCE_MEMBERS {
+            assert!(
+                !output.contains(&format!("{OPTION_ATTR}pub {member} : "))
+                    && !output.contains(&format!("{OPTION_ATTR}{member} : ")),
+                "{member} kept the collapsing option attribute: {output}"
+            );
+        }
+        assert!(
+            output.contains("valid_from : :: std :: result :: Result < :: std :: option :: Option < crate :: timestamp :: CognitionTimestamp >"),
+            "builder field shape changed: {output}"
+        );
+        assert_eq!(output.matches(COGNITION_TIMESTAMP).count(), 11, "{output}");
+        assert!(
+            !output.contains("Shared0"),
+            "normalizing carrier left in place: {output}"
+        );
+
+        // Shape-defined but construct-less modules fail generation instead of
+        // silently leaving the normalizing carrier.
+        let other = "pub struct Other { pub field : Shared0 , }";
+        let error = rewrite_cognition_timestamps(other, &schema).expect_err("must fail closed");
+        assert!(error.contains("effective_at"), "unexpected error: {error}");
+        let unrelated = serde_json::json!({ "properties": { "kind": {} } });
+        assert_eq!(
+            rewrite_cognition_timestamps(other, &unrelated).expect("no-op"),
+            other
+        );
+    }
+
+    #[test]
+    fn lineage_presence_rewrite_is_scoped_and_closed() {
+        let schema = serde_json::json!({
+            "properties": {
+                "supersedes_record_id": {},
+                "valid_from": {},
+                "valid_until": {},
+            }
+        });
+        let output = rewrite_cognition_timestamps(COGNITION_WIRE, &schema).expect("rewrites");
+        // The filter cutoff plus the three lineage fields on the main struct
+        // and the enum variant.
+        assert_eq!(
+            output
+                .matches("crate::presence::deserialize_present_option")
+                .count(),
+            7,
+            "{output}"
+        );
+        // A schema-defined lineage member with no generated optional field is
+        // drift, not a module that simply has no lineage records.
+        let error = rewrite_cognition_timestamps(
+            "pub struct Other { pub field : :: std :: option :: Option < Shared0 > , }",
+            &schema,
+        )
+        .expect_err("must fail closed");
+        assert!(
+            error.contains("supersedes_record_id"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn lineage_presence_rejects_a_partially_rewritten_module() {
+        let schema = serde_json::json!({
+            "properties": { "supersedes_record_id": {} }
+        });
+        // The same member twice: one field keeps the generated attribute, the
+        // other carries a foreign one. Counting matches alone would rewrite the
+        // first and let the module pass with the second still collapsing null.
+        let mixed = "pub struct First { # [serde (skip_serializing_if = \"::std::option::Option::is_none\")] pub supersedes_record_id : :: std :: option :: Option < RecordId > , } pub struct Second { # [serde (skip_serializing_if = \"::std::anything_else\")] pub supersedes_record_id : :: std :: option :: Option < RecordId > , }";
+        let error = rewrite_cognition_timestamps(mixed, &schema).expect_err("must fail closed");
+        assert!(
+            error.contains("supersedes_record_id"),
+            "unexpected error: {error}"
+        );
+    }
+
 
     #[test]
     fn narrative_wire_members_reject_bare_datetime_fields() {

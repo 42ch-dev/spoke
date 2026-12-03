@@ -17,8 +17,8 @@ pub const NARRATIVE_PACK_IDS: [NarrativePackId; 3] = [
 
 /// Independently versioned Pack wire versions.
 pub const PARTICIPANT_PACK_VERSION: u64 = 1;
-pub const DYADIC_PACK_VERSION: u64 = 1;
-pub const SHARED_PACK_VERSION: u64 = 1;
+pub const DYADIC_PACK_VERSION: u64 = 2;
+pub const SHARED_PACK_VERSION: u64 = 2;
 
 /// Reserved container metadata keys, sorted in UTF-16 code-unit order.
 pub const PARTICIPANT_RESERVED_METADATA: [&str; 3] =
@@ -162,10 +162,59 @@ mod tests {
         ])
     }
 
+    /// An open-loop slot adds the v2 record and one mixed legacy/v2 array branch.
+    fn expected_open_loop_any_of(legacy_ref: &str, v2_ref: &str) -> Value {
+        json!([
+            { "type": "string" },
+            { "$ref": legacy_ref },
+            { "$ref": v2_ref },
+            {
+                "type": "array",
+                "items": { "anyOf": [{ "$ref": legacy_ref }, { "$ref": v2_ref }] }
+            }
+        ])
+    }
+
     fn assert_slot_envelopes(pack: &Value, slots: &[String], envelope_ref: &str) {
         let expected = expected_slot_any_of(envelope_ref);
         for slot in slots {
             assert_eq!(&pack["properties"][slot]["anyOf"], &expected, "slot {slot}");
+        }
+    }
+
+    fn assert_open_loop_envelopes(
+        pack: &Value,
+        slots: &[String],
+        open_loop_slot: &str,
+        legacy_ref: &str,
+        v2_ref: &str,
+    ) {
+        let plain = expected_slot_any_of(legacy_ref);
+        let open_loop = expected_open_loop_any_of(legacy_ref, v2_ref);
+        for slot in slots {
+            let expected = if slot == open_loop_slot {
+                &open_loop
+            } else {
+                &plain
+            };
+            assert_eq!(&pack["properties"][slot]["anyOf"], expected, "slot {slot}");
+        }
+    }
+
+    /// Resolve a fixture declaration to a wire `$ref`, relative to its owning schema.
+    fn open_loop_ref(slot_item_ref: &str, slot_item_schema: &str, definition: &Value) -> String {
+        let schema = definition["definition_schema"].as_str().expect("definition schema");
+        let path = definition["definition_path"]
+            .as_array()
+            .expect("definition path")
+            .iter()
+            .map(|segment| segment.as_str().expect("path segment"))
+            .collect::<Vec<_>>()
+            .join("/");
+        if schema == slot_item_schema {
+            format!("{slot_item_ref}#/{path}")
+        } else {
+            format!("#/{path}")
         }
     }
 
@@ -303,16 +352,25 @@ mod tests {
             .collect();
         assert_slot_envelopes(&participant, &participant_slots, slot_item_ref);
 
-        assert_slot_envelopes(
+        let slot_item_schema = fixture["envelope"]["slot_item_schema"].as_str().unwrap();
+        let dyadic_open_loop =
+            open_loop_ref(slot_item_ref, slot_item_schema, &packs["dyadic"]["open_loop"]);
+        assert_open_loop_envelopes(
             &schema(&fixture, packs["dyadic"]["schema"].as_str().unwrap()),
             &fixture_strings(&packs["dyadic"]["slots"]),
+            packs["dyadic"]["open_loop"]["slot"].as_str().unwrap(),
             &dyadic_ref,
+            &dyadic_open_loop,
         );
 
-        assert_slot_envelopes(
+        let shared_open_loop =
+            open_loop_ref(slot_item_ref, slot_item_schema, &packs["shared"]["open_loop"]);
+        assert_open_loop_envelopes(
             &schema(&fixture, packs["shared"]["schema"].as_str().unwrap()),
             &fixture_strings(&packs["shared"]["slots"]),
+            packs["shared"]["open_loop"]["slot"].as_str().unwrap(),
             slot_item_ref,
+            &shared_open_loop,
         );
     }
 
@@ -379,4 +437,198 @@ mod tests {
         assert_eq!(counterparty["type"], json!("string"));
         assert_eq!(counterparty["minLength"], json!(1));
     }
+    #[test]
+    fn open_loop_schema_copies_the_slot_item_envelope() {
+        let fixture = fixture();
+        let slot_item = schema(
+            &fixture,
+            fixture["envelope"]["slot_item_schema"].as_str().unwrap(),
+        );
+        let open_loop = &slot_item["definitions"]["OpenLoop"];
+
+        let slot_properties = slot_item["properties"].as_object().expect("properties");
+        let open_properties = open_loop["properties"].as_object().expect("open properties");
+
+        let mut expected: Vec<&str> = slot_properties.keys().map(String::as_str).collect();
+        expected.extend([
+            "status",
+            "scope_kind",
+            "statement",
+            "resolution",
+            "closed_at",
+        ]);
+        assert_eq!(
+            sorted_utf16(open_properties.keys().map(String::as_str)),
+            sorted_utf16(expected)
+        );
+
+        for (member, subschema) in slot_properties {
+            assert_eq!(
+                open_properties.get(member).unwrap_or_else(|| panic!("missing {member}")),
+                subschema,
+                "member {member}"
+            );
+        }
+
+        assert_eq!(open_loop["additionalProperties"], Value::Bool(false));
+        assert!(open_loop.get("allOf").is_none());
+        assert_eq!(
+            sorted_utf16(
+                open_loop["required"]
+                    .as_array()
+                    .expect("required")
+                    .iter()
+                    .map(|member| member.as_str().unwrap())
+            ),
+            sorted_utf16(["item_key", "status", "scope_kind", "statement"])
+        );
+    }
+
+    #[test]
+    fn dyadic_open_loop_adds_only_the_counterparty_member() {
+        let fixture = fixture();
+        let slot_item = schema(
+            &fixture,
+            fixture["envelope"]["slot_item_schema"].as_str().unwrap(),
+        );
+        let dyadic = schema(
+            &fixture,
+            fixture["packs"]["dyadic"]["schema"].as_str().unwrap(),
+        );
+        let open_loop = &slot_item["definitions"]["OpenLoop"];
+        let dyadic_open_loop = &dyadic["definitions"]["DyadicOpenLoop"];
+        let extra = fixture["envelope"]["extra_member"].as_str().unwrap();
+
+        let open_properties = open_loop["properties"].as_object().expect("open properties");
+        let dyadic_properties = dyadic_open_loop["properties"]
+            .as_object()
+            .expect("dyadic open properties");
+
+        let mut expected: Vec<&str> = open_properties.keys().map(String::as_str).collect();
+        expected.push(extra);
+        assert_eq!(
+            sorted_utf16(dyadic_properties.keys().map(String::as_str)),
+            sorted_utf16(expected)
+        );
+        for (member, subschema) in open_properties {
+            assert_eq!(
+                dyadic_properties
+                    .get(member)
+                    .unwrap_or_else(|| panic!("missing {member}")),
+                subschema,
+                "member {member}"
+            );
+        }
+        assert!(open_properties.get(extra).is_none());
+        assert_eq!(
+            dyadic_properties[extra],
+            dyadic["definitions"]["DyadicSlotItem"]["properties"][extra]
+        );
+
+        assert_eq!(
+            sorted_utf16(
+                dyadic_open_loop["required"]
+                    .as_array()
+                    .expect("required")
+                    .iter()
+                    .map(|member| member.as_str().unwrap())
+            ),
+            sorted_utf16(["item_key", extra, "status", "scope_kind", "statement"])
+        );
+        assert_eq!(
+            dyadic_open_loop["additionalProperties"],
+            Value::Bool(false)
+        );
+        assert!(dyadic_open_loop.get("allOf").is_none());
+    }
+
+    #[test]
+    fn open_loop_scope_kind_copies_the_memory_subject_kind() {
+        let fixture = fixture();
+        let slot_item = schema(
+            &fixture,
+            fixture["envelope"]["slot_item_schema"].as_str().unwrap(),
+        );
+        let subject = schema(&fixture, "subject.schema.json");
+        let subject_kind = &subject["properties"]["kind"];
+        let scope_kind = &slot_item["definitions"]["OpenLoopScopeKind"];
+
+        assert_eq!(scope_kind["type"], subject_kind["type"]);
+        assert_eq!(
+            scope_kind["additionalProperties"],
+            subject_kind["additionalProperties"]
+        );
+        assert_eq!(
+            sorted_utf16(
+                scope_kind["required"]
+                    .as_array()
+                    .expect("required")
+                    .iter()
+                    .map(|member| member.as_str().unwrap())
+            ),
+            sorted_utf16(
+                subject_kind["required"]
+                    .as_array()
+                    .expect("required")
+                    .iter()
+                    .map(|member| member.as_str().unwrap())
+            )
+        );
+        let scope_properties = scope_kind["properties"].as_object().expect("properties");
+        let subject_properties = subject_kind["properties"].as_object().expect("properties");
+        assert_eq!(
+            sorted_utf16(scope_properties.keys().map(String::as_str)),
+            sorted_utf16(subject_properties.keys().map(String::as_str))
+        );
+        for member in ["ns", "id"] {
+            assert_eq!(
+                scope_properties[member],
+                subject_properties[member],
+                "member {member}"
+            );
+        }
+    }
+
+    #[test]
+    fn open_loop_resolution_union_is_reference_or_inline_text() {
+        let fixture = fixture();
+        let slot_item = schema(
+            &fixture,
+            fixture["envelope"]["slot_item_schema"].as_str().unwrap(),
+        );
+        let resolution = &slot_item["definitions"]["OpenLoopResolution"];
+        let any_of = resolution["anyOf"].as_array().expect("resolution anyOf");
+        let slot_item_ref = slot_item["$id"].as_str().expect("slot item $id");
+        let cognition_ref =
+            slot_item_ref.replace("narrative-slot-item.schema.json", "cognition.schema.json");
+
+        assert_eq!(any_of.len(), 2);
+        assert_eq!(
+            any_of[0],
+            json!({ "$ref": format!("{cognition_ref}#/definitions/CognitionReference") })
+        );
+        assert_eq!(any_of[1]["type"], json!("object"));
+        assert_eq!(any_of[1]["additionalProperties"], Value::Bool(false));
+        assert_eq!(
+            sorted_utf16(
+                any_of[1]["required"]
+                    .as_array()
+                    .expect("required")
+                    .iter()
+                    .map(|member| member.as_str().unwrap())
+            ),
+            sorted_utf16(["text"])
+        );
+        let inline_properties = any_of[1]["properties"].as_object().expect("properties");
+        assert_eq!(
+            sorted_utf16(inline_properties.keys().map(String::as_str)),
+            sorted_utf16(["text"])
+        );
+        assert_eq!(inline_properties["text"]["type"], json!("string"));
+        assert_eq!(
+            slot_item["definitions"]["OpenLoop"]["properties"]["resolution"],
+            json!({ "$ref": format!("{slot_item_ref}#/definitions/OpenLoopResolution") })
+        );
+    }
+
 }

@@ -437,4 +437,66 @@ mod tests {
         );
         assert_eq!(pinned_a.source_set_digest, pinned_b.source_set_digest);
     }
+
+    /// The typed bound joins the pinned identity while an absent member is
+    /// never synthesized: a pre-M6 filter object serializes byte-identically,
+    /// so its `state_digest` is unchanged, and a present bound changes it
+    /// without normalizing its spelling (D8).
+    #[test]
+    fn cutoff_bound_changes_the_state_digest_and_absence_stays_byte_stable() {
+        let selection = shared_only();
+        let records = vec![("rec_a", 1u64)];
+        let source_refs = sources(&records);
+        let profiles = vec![("personality", 1u64)];
+        let plain_json = json!({
+            "assessment_context": {"context_id": "ctx_default"},
+            "q": {"min": 0.5}
+        });
+        let plain: CognitionFilter =
+            serde_json::from_value(plain_json.clone()).expect("plain filter");
+        assert_eq!(
+            json!(plain),
+            plain_json,
+            "an absent cutoff adds no member to the pinned bytes"
+        );
+        let mut bounded_json = plain_json.clone();
+        bounded_json["effective_at"] = json!({"max": "2026-07-23T06:00:00Z"});
+        let bounded: CognitionFilter =
+            serde_json::from_value(bounded_json.clone()).expect("bounded filter");
+        assert_eq!(
+            json!(bounded)["effective_at"],
+            json!({"max": "2026-07-23T06:00:00Z"}),
+            "the typed identity keeps the supplied spelling"
+        );
+        let digest = |filter: &CognitionFilter| {
+            basis_digests(&ReflectionBasis {
+                selection: &selection,
+                filter: None,
+                cognition_filter: Some(filter),
+                sources: &source_refs,
+                profile_revisions: &profiles,
+            })
+            .state_digest
+        };
+        assert_ne!(
+            digest(&plain),
+            digest(&bounded),
+            "the bound is part of the pinned identity"
+        );
+        // Independent pre-M6 golden: a basis with an absent cutoff member must
+        // hash to the value this engine produced before M6, so an incompatible
+        // digest change cannot pass by moving both sides together.
+        // Provenance: canonical JSON (RFC 8785 key order, no whitespace) of
+        //   {"cognition_filter":{"assessment_context":{"context_id":"ctx_default"},
+        //    "q":{"min":0.5}},"engine_policy_version":"spoke-memory/1.0.0-deterministic",
+        //    "filter":null,"profile_revisions":{"personality":1},
+        //    "selection":{"mode":"shared_only"},
+        //    "sources":[{"record_id":"rec_a","revision":1}]}
+        // SHA-256, computed independently of this test.
+        assert_eq!(
+            digest(&plain),
+            "465575806d0b244371eef5b72cf065961e95f14209e455561c17620679f381bb",
+            "pre-M6 absent-member golden digest"
+        );
+    }
 }

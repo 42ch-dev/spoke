@@ -50,7 +50,6 @@ fn diff_value_preserves_explicit_null_and_omission() {
         from_revision: 1,
         to_revision: 3,
         operations,
-        extensions: None,
     })
     .expect("diff response encodes");
     assert_eq!(

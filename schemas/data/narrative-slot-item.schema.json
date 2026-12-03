@@ -62,6 +62,106 @@
       },
       "additionalProperties": false,
       "description": "Closed provenance for a structured slot item: at least one complete reference, plus an optional acquisition label."
+    },
+    "OpenLoopStatus": {
+      "title": "OpenLoopStatus",
+      "type": "string",
+      "enum": ["open", "resolved", "cancelled", "invalidated"],
+      "description": "Lifecycle status of an OpenLoop record: open, or a terminal resolved/cancelled/invalidated state."
+    },
+    "OpenLoopScopeKind": {
+      "title": "OpenLoopScopeKind",
+      "type": "object",
+      "required": ["ns", "id"],
+      "properties": {
+        "ns": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]*$",
+          "description": "Namespace key in ExtensionMap key form."
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false,
+      "description": "Namespaced open-vocabulary kind metadata copied from Memory Subject.kind. Required on every OpenLoop record. Never a closed enum; never authorization input."
+    },
+    "OpenLoopResolution": {
+      "title": "OpenLoopResolution",
+      "anyOf": [
+        {
+          "$ref": "https://spoke42.invalid/schemas/data/cognition.schema.json#/definitions/CognitionReference"
+        },
+        {
+          "type": "object",
+          "required": ["text"],
+          "properties": {
+            "text": {
+              "type": "string",
+              "description": "Inline resolution text for an origin-only loop. No added non-empty constraint."
+            }
+          },
+          "additionalProperties": false
+        }
+      ],
+      "description": "Provenance-consistent resolution: a CognitionReference when provenance is present, inline text for an origin-only loop."
+    },
+    "OpenLoop": {
+      "title": "OpenLoop",
+      "description": "Closed protocol envelope for a narrative open-loop record: SlotItem's members plus the lifecycle members. Never composed with allOf, because draft-07 additionalProperties: false is not widened by a sibling allOf branch. Preserves the SlotItem envelope exactly.",
+      "type": "object",
+      "required": ["item_key", "status", "scope_kind", "statement"],
+      "properties": {
+        "item_key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Opaque item identity. No trimming and no grammar; uniqueness is scoped by (holder entry, module namespace, slot)."
+        },
+        "provenance": {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json#/definitions/SlotItemProvenance"
+        },
+        "origin": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Declared origin label for an item whose provenance is not referenced."
+        },
+        "extensions": {
+          "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/ExtensionMap",
+          "description": "Product payload bag keyed by namespace. No core validator interprets payload content; adapters round-trip unknown namespaces verbatim."
+        },
+        "supersedes_item_key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Opaque item_key of the predecessor in the same (holder entry, module namespace, slot). Lineage is acyclic and never mutates the predecessor."
+        },
+        "valid_from": {
+          "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/Timestamp",
+          "description": "Optional start of this item's validity interval; must not be later than valid_until."
+        },
+        "valid_until": {
+          "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/Timestamp",
+          "description": "Optional end of this item's validity interval; must not be earlier than valid_from."
+        },
+        "status": {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json#/definitions/OpenLoopStatus"
+        },
+        "scope_kind": {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json#/definitions/OpenLoopScopeKind"
+        },
+        "statement": {
+          "type": "string",
+          "description": "The commitment or uncertainty the loop records. No added non-empty constraint."
+        },
+        "resolution": {
+          "$ref": "https://spoke42.invalid/schemas/data/narrative-slot-item.schema.json#/definitions/OpenLoopResolution"
+        },
+        "closed_at": {
+          "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/Timestamp",
+          "description": "Present on every terminal status, absent on open."
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

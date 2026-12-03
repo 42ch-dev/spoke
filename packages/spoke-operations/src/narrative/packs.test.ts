@@ -17,6 +17,12 @@ import {
 
 type JsonObject = Record<string, unknown>;
 
+type OpenLoopFixture = {
+  slot: string;
+  definition_schema: string;
+  definition_path: [string, string];
+};
+
 type InventoryFixture = {
   schema_dir: string;
   packs: {
@@ -34,6 +40,7 @@ type InventoryFixture = {
       slots: string[];
       slot_count: number;
       item_definition: [string, string];
+      open_loop: OpenLoopFixture;
     };
     shared: {
       schema: string;
@@ -41,6 +48,7 @@ type InventoryFixture = {
       reserved_metadata: string[];
       slots: string[];
       slot_count: number;
+      open_loop: OpenLoopFixture;
     };
   };
   envelope: { slot_item_schema: string; extra_member: string };
@@ -81,12 +89,27 @@ function inventorySlots(): string[] {
   ].sort();
 }
 
-/** The wire alternatives every known slot must offer, in order. */
-function expectedSlotEnvelopes(envelopeRef: string): JsonObject[] {
+/** The wire alternatives every known slot must offer, in order. An open-loop
+ * slot adds its v2 record and one mixed legacy/v2 array branch. */
+function expectedSlotEnvelopes(
+  envelopeRef: string,
+  openLoopRef?: string,
+): JsonObject[] {
+  if (openLoopRef === undefined) {
+    return [
+      { type: "string" },
+      { $ref: envelopeRef },
+      { type: "array", items: { $ref: envelopeRef } },
+    ];
+  }
   return [
     { type: "string" },
     { $ref: envelopeRef },
-    { type: "array", items: { $ref: envelopeRef } },
+    { $ref: openLoopRef },
+    {
+      type: "array",
+      items: { anyOf: [{ $ref: envelopeRef }, { $ref: openLoopRef }] },
+    },
   ];
 }
 
@@ -187,6 +210,16 @@ describe("pack schema / inventory parity", () => {
   });
 });
 
+function openLoopRef(
+  slotItemRef: string,
+  openLoop: OpenLoopFixture,
+): string {
+  const path = openLoop.definition_path.join("/");
+  return openLoop.definition_schema === fixture.envelope.slot_item_schema
+    ? `${slotItemRef}#/${path}`
+    : `#/${path}`;
+}
+
 describe("pack slot envelope refs", () => {
   const slotItem = readJson(
     fixture.schema_dir,
@@ -199,10 +232,14 @@ describe("pack slot envelope refs", () => {
     packSchema: JsonObject,
     slots: readonly string[],
     envelopeRef: string,
+    openLoop?: { slot: string; ref: string },
   ): void {
     const properties = packSchema.properties as Record<string, JsonObject>;
-    const expected = expectedSlotEnvelopes(envelopeRef);
     for (const slot of slots) {
+      const expected = expectedSlotEnvelopes(
+        envelopeRef,
+        slot === openLoop?.slot ? openLoop.ref : undefined,
+      );
       expect(properties[slot]?.anyOf, slot).toEqual(expected);
     }
   }
@@ -215,19 +252,27 @@ describe("pack slot envelope refs", () => {
     );
   });
 
-  it("points every Dyadic slot at DyadicSlotItem", () => {
+  it("points every Dyadic slot at DyadicSlotItem, open_loop at DyadicOpenLoop", () => {
     expectEnvelopes(
       schema(fixture.packs.dyadic.schema),
       fixture.packs.dyadic.slots,
       dyadicRef,
+      {
+        slot: fixture.packs.dyadic.open_loop.slot,
+        ref: openLoopRef(slotItemRef, fixture.packs.dyadic.open_loop),
+      },
     );
   });
 
-  it("points every Shared slot at the absolute SlotItem envelope", () => {
+  it("points every Shared slot at SlotItem, open_loop at OpenLoop", () => {
     expectEnvelopes(
       schema(fixture.packs.shared.schema),
       fixture.packs.shared.slots,
       slotItemRef,
+      {
+        slot: fixture.packs.shared.open_loop.slot,
+        ref: openLoopRef(slotItemRef, fixture.packs.shared.open_loop),
+      },
     );
   });
 });
@@ -282,5 +327,119 @@ describe("DyadicSlotItem / SlotItem envelope parity", () => {
 
     expect(extraSchema.type).toBe("string");
     expect(extraSchema.minLength).toBe(1);
+  });
+});
+
+describe("OpenLoop / DyadicOpenLoop schema parity", () => {
+  const slotItem = readJson(
+    fixture.schema_dir,
+    fixture.envelope.slot_item_schema,
+  ) as JsonObject;
+  const dyadic = schema(fixture.packs.dyadic.schema) as JsonObject;
+  const slotItemDefinitions = slotItem.definitions as Record<string, JsonObject>;
+  const dyadicDefinitions = dyadic.definitions as Record<string, JsonObject>;
+
+  const openLoop = slotItemDefinitions.OpenLoop;
+  const dyadicOpenLoop = dyadicDefinitions.DyadicOpenLoop;
+  const slotItemProperties = slotItem.properties as Record<string, JsonObject>;
+  const openLoopProperties = openLoop.properties as Record<string, JsonObject>;
+  const dyadicOpenLoopProperties = dyadicOpenLoop.properties as Record<
+    string,
+    JsonObject
+  >;
+  const extra = fixture.envelope.extra_member;
+  const lifecycleMembers = [
+    "status",
+    "scope_kind",
+    "statement",
+    "resolution",
+    "closed_at",
+  ];
+
+  it("copies the SlotItem envelope and adds the five lifecycle members", () => {
+    expect([...Object.keys(openLoopProperties)].sort()).toEqual(
+      [...Object.keys(slotItemProperties), ...lifecycleMembers].sort(),
+    );
+    for (const [member, subschema] of Object.entries(slotItemProperties)) {
+      expect(openLoopProperties[member], member).toEqual(subschema);
+    }
+  });
+
+  it("keeps OpenLoop closed and required members exact", () => {
+    expect(openLoop.additionalProperties).toBe(false);
+    expect(openLoop.allOf).toBeUndefined();
+    expect([...(openLoop.required as string[])].sort()).toEqual([
+      "item_key",
+      "scope_kind",
+      "statement",
+      "status",
+    ]);
+  });
+
+  it("copies OpenLoop and adds the Dyadic-only counterparty member", () => {
+    expect([...Object.keys(dyadicOpenLoopProperties)].sort()).toEqual(
+      [...Object.keys(openLoopProperties), extra].sort(),
+    );
+    for (const [member, subschema] of Object.entries(openLoopProperties)) {
+      expect(dyadicOpenLoopProperties[member], member).toEqual(subschema);
+    }
+    expect(openLoopProperties[extra]).toBeUndefined();
+    expect(dyadicOpenLoopProperties[extra]).toEqual(
+      (dyadicDefinitions.DyadicSlotItem.properties as JsonObject)[extra],
+    );
+  });
+
+  it("requires counterparty_entry_id only on DyadicOpenLoop", () => {
+    expect([...(dyadicOpenLoop.required as string[])].sort()).toEqual(
+      ["item_key", extra, "scope_kind", "statement", "status"].sort(),
+    );
+    expect(dyadicOpenLoop.additionalProperties).toBe(false);
+    expect(dyadicOpenLoop.allOf).toBeUndefined();
+  });
+
+  it("copies the Memory Subject.kind shape into OpenLoopScopeKind", () => {
+    const subject = readJson(
+      fixture.schema_dir,
+      "subject.schema.json",
+    ) as JsonObject;
+    const subjectKind = subject.properties.kind as JsonObject;
+    const scopeKind = slotItemDefinitions.OpenLoopScopeKind;
+    const scopeKindProperties = scopeKind.properties as Record<string, JsonObject>;
+
+    expect(scopeKind.type).toBe(subjectKind.type);
+    expect(scopeKind.additionalProperties).toBe(subjectKind.additionalProperties);
+    expect([...(scopeKind.required as string[])].sort()).toEqual(
+      [...(subjectKind.required as string[])].sort(),
+    );
+    expect(Object.keys(scopeKindProperties).sort()).toEqual(
+      Object.keys(subjectKind.properties as JsonObject).sort(),
+    );
+    expect(scopeKindProperties.ns).toEqual(
+      (subjectKind.properties as Record<string, JsonObject>).ns,
+    );
+    expect(scopeKindProperties.id).toEqual(
+      (subjectKind.properties as Record<string, JsonObject>).id,
+    );
+  });
+
+  it("pins the resolution union to CognitionReference or inline text", () => {
+    const resolution = slotItemDefinitions.OpenLoopResolution as JsonObject;
+    const [reference, inline] = resolution.anyOf as JsonObject[];
+    const cognitionRef = (slotItem.$id as string).replace(
+      /narrative-slot-item\.schema\.json$/,
+      "cognition.schema.json",
+    );
+    expect(reference).toEqual({
+      $ref: `${cognitionRef}#/definitions/CognitionReference`,
+    });
+    expect(inline.type).toBe("object");
+    expect(inline.additionalProperties).toBe(false);
+    expect([...(inline.required as string[])].sort()).toEqual(["text"]);
+    const inlineProperties = inline.properties as Record<string, JsonObject>;
+    expect(Object.keys(inlineProperties)).toEqual(["text"]);
+    expect(inlineProperties.text.type).toBe("string");
+    expect(openLoopProperties.resolution).toEqual({
+      $ref: `${slotItem.$id as string}#/definitions/OpenLoopResolution`,
+    });
   });
 });

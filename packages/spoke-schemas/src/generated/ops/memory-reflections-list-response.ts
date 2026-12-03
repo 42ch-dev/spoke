@@ -318,6 +318,17 @@ export interface CognitionFilter {
   content_type?: BeliefContentTypePredicate;
   source?: BeliefSourcePredicate;
   belief_context?: BeliefContextPredicate;
+  /**
+   * Inclusive upper bound on the record effective_at, ANDed with every other predicate. Requires an exact assessment_context.context_id.
+   * @generated
+   */
+  effective_at?: {
+    /**
+     * RFC 3339 UTC datetime string.
+     * @generated
+     */
+    max: string;
+  };
 }
 /**
  * Complete namespace-bearing reference identity. Producers use one namespace only for ids assigned by the same identity authority; independent systems use distinct namespaces unless they deliberately share that authority.

@@ -389,9 +389,15 @@ Deepen families (§5–§11), computable validators (§12), and body attribute r
 | `entry_types` | `knowledgeEntry.entry_type` ∈ array |
 | `source_id` | `knowledgeEntry.source_anchor?.source_id === scope.source_id` |
 | `viewpoint` | `knowledgeEntryVisibleToViewpoint(knowledgeEntry, scope.viewpoint)` — `ke-ownership` disclosure predicate; an entry without `disclosure` always passes, `owner-private` requires an exact owner match and fails without a viewpoint (or a malformed private entry), and unknown disclosure values fail for every viewpoint |
-| `cognition` | Validate the closed selection, then apply it to closed holder records after authorization; entries without carried cognition do not match. Current view uses the injected product policy; exact filter/projection rules are in [`spoke-cognition-data-contract.md`](../cognition/spoke-cognition-data-contract.md) §5 |
+| `cognition` | Validate the closed selection, then apply it to closed holder records after authorization; entries without carried cognition do not match. Every predicate, including the inclusive `effective_at` cutoff, ANDs on one record; a cutoff requires an exact `assessment_context.context_id`. Current view uses the injected product policy; exact filter/projection rules are in [`spoke-cognition-data-contract.md`](../cognition/spoke-cognition-data-contract.md) §5 |
 
-**Cognition selection rejection:** the closed selection grammar runs on the typed selection before any record matching, so a decodable but grammar-invalid filter (`{absent: false}` on a categorical or fork predicate, a `q` range with no bound) rejects the whole call as `unsupported_cognition_requirement` with `field` at the actual request path (e.g. `scope.cognition.filter.truth.absent`) — even when the authorized source is empty and no record could reveal it. An unavailable `recorded_at` view rejects at `<fieldPath>.view`.
+**Cognition selection rejection:** the gate order differs by carrier path.
+
+- **Memory and History** run the payload-dependent cognition gate on the raw payload before typed decode and before the service probe: a carrier that declares the requirement must negotiate `spoke-cognition` (`capability_missing` otherwise), and a raw carrier that fails the closed grammar or timestamp syntax is diagnosed at its raw request path. A malformed bound is the raw timestamp grammar's own diagnostic at that carrier's path — `cognition_filter.effective_at.max` for Memory, `scope.cognition.filter.effective_at.max` for History; because such a bound may also fail typed decode, the raw gate — not a typed selection path — answers it.
+- **The Rust Scope path** first attempts the typed Scope decode. When that decode fails only on the cognition subtree, the payload declares cognition, and the remaining baseline Scope shape passes, the typed reject is deferred; the gate then diagnoses the original raw payload (capability, then closed grammar, with `scope.cognition.filter.effective_at.max` for a malformed bound), and the deferred typed reject stands only when the negotiated family serves the declared requirement. A baseline Scope shape failure still answers first, and the optional-scope knowledge ops never defer: a present-and-malformed scope answers `INVALID_INPUT` before the marker and cognition gates. The TypeScript Scope path answers its typed Scope reject before the cognition gate and does not defer.
+- **A decodable but grammar-invalid typed selection** (`{absent: false}` on a categorical or fork predicate, a `q` range with no bound, an `effective_at` bound without an exact `assessment_context.context_id`) rejects the whole call as `unsupported_cognition_requirement` with `field` at the actual request path (e.g. `scope.cognition.filter.truth.absent`, `scope.cognition.filter.effective_at`) — even when the authorized source is empty and no record could reveal it. An unavailable `recorded_at` view rejects at `<fieldPath>.view`.
+
+**Malformed carrier:** an authorized entry whose `modules.cognition` fails module validation — shape, placement or a lineage relation — rejects the whole call with `invalid_input` and `details = {reason: "invalid_cognition_record", entry_id, field: "modules.cognition"}`, never an empty cognition set and never the unsupported-requirement envelope.
 
 Ignored on KnowledgeEntry: `timeline_event_ids`, `timeline_scale`.
 
@@ -415,7 +421,8 @@ Ignored on TimelineEvent: `entry_ids`, `entry_types`, `source_id`, `parent_fork_
 |--------|---------|--------|
 | `validateCognitionRecord` / `validate_cognition_record` | Closed Belief, epistemic or Perception record rules | Pure |
 | `validateCognitionContent` / `validate_cognition_content` | Recorded-at-time Memory `Content.cognition` placement | Pure |
-| `validateCognitionModule` / `validate_cognition_module` | Closed holder `modules.cognition` module | Pure |
+| `validateCognitionModule` / `validate_cognition_module` | Closed holder `modules.cognition` module. TypeScript returns a boolean; Rust rejects with `details: {reason, field}` for the first lineage relation failure after shape and placement | Pure |
+| `cognitionModuleProblem` | TypeScript-only first lineage `{reason, field}` or `undefined`, without a boolean verdict | Pure |
 | `validateObservationModule` / `validate_observation_module` | Event observation and open access keys | Pure |
 | `validateCognitionFilter` / `validate_cognition_filter` | Closed filter grammar | Pure |
 | `validateCognitionSelection` / `validate_cognition_selection` | Closed view/filter/policy selection | Pure |
@@ -424,7 +431,7 @@ Ignored on TimelineEvent: `entry_ids`, `entry_types`, `source_id`, `parent_fork_
 | `selectCognitionRecords` / `select_cognition_records` | Group and select matching authorized records | Pure |
 | `projectCognitionRecords` / `project_cognition_records` | Attribution-preserving projection with injected policy | Pure |
 
-`CurrentViewPolicy.select` returns one traced input record id. The packages export the projection helper-facing types derived from the generated MindState carrier; they do not create a parallel wire contract. Validators perform no reference resolution, evidence judgment, probability synthesis, disagreement merging, replay, ranking, retrieval or I/O. Exact semantics: [`spoke-cognition-data-contract.md`](../cognition/spoke-cognition-data-contract.md); public surface boundaries: [`spoke-cognition-consumer-contract.md`](../cognition/spoke-cognition-consumer-contract.md).
+`CurrentViewPolicy.select` returns one traced input record id. The packages export the projection helper-facing types derived from the generated MindState carrier; they do not create a parallel wire contract. A cutoff bound is compared as a typed instant; Rust revalidates a typed filter through its original wire spelling, never a normalized UTC form, so the spelling survives typed encode and the cursor and reflection identity it feeds. The module validator names only lineage members and relations; it never rewrites a predecessor, excludes a superseded record or evaluates a validity interval. Validators perform no reference resolution, evidence judgment, probability synthesis, disagreement merging, replay, ranking, retrieval or I/O. Exact semantics: [`spoke-cognition-data-contract.md`](../cognition/spoke-cognition-data-contract.md); public surface boundaries: [`spoke-cognition-consumer-contract.md`](../cognition/spoke-cognition-consumer-contract.md).
 
 #### 9. Upsert gate — `upsert/*`
 
@@ -1052,7 +1059,9 @@ Public entry: `src/lib.rs` flat re-exports (snake_case function names) covering 
 
 #### Cognition (`cognition/*`)
 
-- [x] Validators, predicates, selection and projection helpers in §8a are exported from both package roots; Rust additionally exports the singular per-entry authorized-record helper
+- [x] Validators, predicates, selection and projection helpers in §8a are exported from both package roots; the module lineage diagnosis is TypeScript's `cognitionModuleProblem` (Rust reports it through `validate_cognition_module` details), and Rust additionally exports the singular per-entry authorized-record helper
+- [x] TypeScript's `validateCognitionModule` returns a boolean; its `cognitionModuleProblem` returns the first lineage `{reason, field}` or `undefined`; Rust's `validate_cognition_module` carries the same `{reason, field}` in its reject `details`
+- [x] The shared filter grammar carries the inclusive `effective_at` cutoff, requires an exact `assessment_context.context_id`, and compares bounds as typed instants rather than raw strings
 - [x] `validateMindState` / `validate_mind_state` remain the MindState validator names and cover derivative cognition and pointer roots
 - [x] Scope filtering applies cognition after authorization/disclosure; assemble carries the optional projection and injected current policy before truncation
 - [x] No reference resolution, inference, replay, ranking, retrieval, storage or network I/O enters the cognition helper family

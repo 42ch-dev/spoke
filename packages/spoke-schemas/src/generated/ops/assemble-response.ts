@@ -30,6 +30,12 @@ export type CognitiveView = "current" | "recorded_at";
 export type CognitionReferenceKind =
   "knowledge_entry" | "timeline_event" | "memory_record" | "memory_subject" | "principal" | "world" | "external";
 export type CognitionTargetKind = "proposition" | "question" | "perceived_content" | "episode";
+/**
+ * Lineage-capable closed cognition record shared by modules.cognition.records and projection assessments. The root CognitionRecord union stays the Memory.Content.cognition element type.
+ * @generated
+ */
+export type LineageCognitionRecord =
+  BeliefRecordWithLineage | EpistemicAssessmentWithLineage | PerceptionRecordWithLineage;
 export type Kind = "belief";
 export type AssessorRole = "holder_self_report" | "external_judgment" | "product_assessment";
 /**
@@ -199,7 +205,7 @@ export interface CognitionProjectionItem {
    * All retained authorized matching assessments; disagreements remain and selection does not overwrite or merge them.
    * @generated
    */
-  assessments: (BeliefRecord | EpistemicAssessment | PerceptionRecord)[];
+  assessments: LineageCognitionRecord[];
   /**
    * Required iff view = current and presence = assessed; recorded-at-time projection has no current selection.
    * @generated
@@ -281,7 +287,11 @@ export interface CognitionContext {
    */
   fork_id?: string;
 }
-export interface BeliefRecord {
+/**
+ * BeliefRecord plus optional record lineage. Accepted in modules.cognition.records and projection assessments; Memory.Content.cognition refuses lineage members.
+ * @generated
+ */
+export interface BeliefRecordWithLineage {
   kind: Kind;
   /**
    * Non-empty; unique within its carrier.
@@ -316,6 +326,21 @@ export interface BeliefRecord {
   content_type?: BeliefContentType;
   source?: AcquisitionPath1;
   context?: BeliefContext;
+  /**
+   * Record id this record supersedes; must exist in the same carrier with the same five-part target identity.
+   * @generated
+   */
+  supersedes_record_id?: string;
+  /**
+   * RFC 3339 UTC datetime string.
+   * @generated
+   */
+  valid_from?: string;
+  /**
+   * RFC 3339 UTC datetime string.
+   * @generated
+   */
+  valid_until?: string;
 }
 /**
  * Complete namespace-bearing reference identity. Producers use one namespace only for ids assigned by the same identity authority; independent systems use distinct namespaces unless they deliberately share that authority.
@@ -604,7 +629,11 @@ export interface CognitionMetric4 {
   calibration: CalibrationStatus;
   uncertainty?: ProbabilityUncertainty;
 }
-export interface EpistemicAssessment {
+/**
+ * EpistemicAssessment plus optional record lineage. Accepted in modules.cognition.records and projection assessments; Memory.Content.cognition refuses lineage members.
+ * @generated
+ */
+export interface EpistemicAssessmentWithLineage {
   kind: Kind3;
   /**
    * Non-empty; unique within its carrier.
@@ -641,6 +670,21 @@ export interface EpistemicAssessment {
   q: DeclaredProbability1;
   metrics?: CognitionMetrics;
   extensions: ExtensionMap;
+  /**
+   * Record id this record supersedes; must exist in the same carrier with the same five-part target identity.
+   * @generated
+   */
+  supersedes_record_id?: string;
+  /**
+   * RFC 3339 UTC datetime string.
+   * @generated
+   */
+  valid_from?: string;
+  /**
+   * RFC 3339 UTC datetime string.
+   * @generated
+   */
+  valid_until?: string;
 }
 /**
  * Complete namespace-bearing reference identity. Producers use one namespace only for ids assigned by the same identity authority; independent systems use distinct namespaces unless they deliberately share that authority.
@@ -714,10 +758,10 @@ export interface DeclaredProbability1 {
   uncertainty?: ProbabilityUncertainty;
 }
 /**
- * Perception is actual capture, separate from access metadata and optional correspondence. Event access alone never creates a Perception record or default p/q.
+ * PerceptionRecord plus optional record lineage. Accepted in modules.cognition.records and projection assessments; Memory.Content.cognition refuses lineage members.
  * @generated
  */
-export interface PerceptionRecord {
+export interface PerceptionRecordWithLineage {
   kind: Kind4;
   /**
    * Non-empty; unique within its carrier.
@@ -748,6 +792,21 @@ export interface PerceptionRecord {
   q: DeclaredProbability2;
   metrics?: CognitionMetrics1;
   extensions: ExtensionMap;
+  /**
+   * Record id this record supersedes; must exist in the same carrier with the same five-part target identity.
+   * @generated
+   */
+  supersedes_record_id?: string;
+  /**
+   * RFC 3339 UTC datetime string.
+   * @generated
+   */
+  valid_from?: string;
+  /**
+   * RFC 3339 UTC datetime string.
+   * @generated
+   */
+  valid_until?: string;
 }
 /**
  * Complete namespace-bearing reference identity. Producers use one namespace only for ids assigned by the same identity authority; independent systems use distinct namespaces unless they deliberately share that authority.

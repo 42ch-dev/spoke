@@ -95,6 +95,10 @@ export {
   type NarrativeValidationContext,
 } from "./narrative/validate.js";
 export {
+  validateOpenLoop,
+  validateOpenLoopItems,
+} from "./narrative/open-loop.js";
+export {
   DYADIC_PACK_VERSION,
   DYADIC_RESERVED_METADATA,
   NARRATIVE_PACK_IDS,
@@ -114,6 +118,7 @@ export {
 } from "./wire-scalars.js";
 
 export {
+  cognitionModuleProblem,
   validateCognitionRecord,
   validateCognitionContent,
   validateCognitionModule,
@@ -134,6 +139,7 @@ export {
   type CognitionProjection,
   type CognitionProjectionItem,
   type CognitionProjectionItemSelection,
+  type LineageCognitionRecord,
 } from "./cognition/select.js";
 
 export {

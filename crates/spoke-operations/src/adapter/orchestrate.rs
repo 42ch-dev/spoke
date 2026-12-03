@@ -3223,15 +3223,15 @@ mod tests {
     struct FirstInputPolicy;
 
     impl crate::CurrentViewPolicy for FirstInputPolicy {
-        fn select(&self, assessments: &[&spoke_schemas::CognitionRecord]) -> Option<String> {
+        fn select(&self, assessments: &[&spoke_schemas::data::cognition::LineageCognitionRecord]) -> Option<String> {
             assessments.first().map(|record| match record {
-                spoke_schemas::CognitionRecord::BeliefRecord(record) => {
+                spoke_schemas::data::cognition::LineageCognitionRecord::BeliefRecordWithLineage(record) => {
                     record.record_id.as_str().to_owned()
                 }
-                spoke_schemas::CognitionRecord::EpistemicAssessment(record) => {
+                spoke_schemas::data::cognition::LineageCognitionRecord::EpistemicAssessmentWithLineage(record) => {
                     record.record_id.as_str().to_owned()
                 }
-                spoke_schemas::CognitionRecord::PerceptionRecord(record) => {
+                spoke_schemas::data::cognition::LineageCognitionRecord::PerceptionRecordWithLineage(record) => {
                     record.record_id.as_str().to_owned()
                 }
             })
@@ -3630,7 +3630,7 @@ mod tests {
 
     use crate::cognition::CurrentViewPolicy;
     use crate::result::SpokeReject;
-    use spoke_schemas::data::cognition::CognitionRecord as VectorRecord;
+    use spoke_schemas::data::cognition::LineageCognitionRecord as VectorRecord;
     use std::path::Path;
 
     fn load_assembly_vectors() -> Vec<Value> {
@@ -3658,9 +3658,9 @@ mod tests {
                 return self.fixed.clone();
             }
             assessments.first().map(|record| match record {
-                VectorRecord::BeliefRecord(record) => record.record_id.to_string(),
-                VectorRecord::EpistemicAssessment(record) => record.record_id.to_string(),
-                VectorRecord::PerceptionRecord(record) => record.record_id.to_string(),
+                VectorRecord::BeliefRecordWithLineage(record) => record.record_id.to_string(),
+                VectorRecord::EpistemicAssessmentWithLineage(record) => record.record_id.to_string(),
+                VectorRecord::PerceptionRecordWithLineage(record) => record.record_id.to_string(),
             })
         }
     }

@@ -11,8 +11,8 @@ export const NARRATIVE_PACK_IDS: readonly NarrativePackId[] = [
 
 /** Independently versioned Pack wire versions. */
 export const PARTICIPANT_PACK_VERSION = 1;
-export const DYADIC_PACK_VERSION = 1;
-export const SHARED_PACK_VERSION = 1;
+export const DYADIC_PACK_VERSION = 2;
+export const SHARED_PACK_VERSION = 2;
 
 /** Reserved container metadata keys, sorted in UTF-16 code-unit order. */
 export const PARTICIPANT_RESERVED_METADATA: readonly string[] = [

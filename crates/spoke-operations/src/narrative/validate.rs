@@ -7,6 +7,7 @@
 //! slot validation. No manifest, router, storage or current-view selection is
 //! involved.
 
+use crate::narrative::open_loop::{validate_open_loop, validate_open_loop_items};
 use crate::narrative::packs::{
     DYADIC_RESERVED_METADATA, NARRATIVE_PACK_INVENTORY, PARTICIPANT_RESERVED_METADATA,
     SHARED_RESERVED_METADATA,
@@ -91,6 +92,14 @@ fn reserved_metadata(pack: NarrativePackId) -> &'static [&'static str] {
         NarrativePackId::Dyadic => &DYADIC_RESERVED_METADATA,
         NarrativePackId::Shared => &SHARED_RESERVED_METADATA,
     }
+}
+
+/// Served version 2 and later validate the two owning open-loop slots with the
+/// OpenLoop record rules; version 1 and every other slot keep M1 behavior.
+fn uses_open_loop_validator(module: NarrativeModule, slot: &str, version: u64) -> bool {
+    version >= 2
+        && ((module == NarrativeModule::Relational && slot == "relationship.open_loop")
+            || (module == NarrativeModule::Shared && slot == "storyworld.open_loop"))
 }
 
 /// Member names order by UTF-16 code units, matching `Object.keys().sort()`.
@@ -288,8 +297,14 @@ fn validate_container(
             module: context.module,
             slot: slot.clone(),
         };
+        let open_loop = uses_open_loop_validator(context.module, slot, stored_version);
         if let Some(items) = slot_value.as_array() {
-            if let SpokeResult::Reject(reject) = validate_slot_items(slot_value, &scope) {
+            let result = if open_loop {
+                validate_open_loop_items(slot_value, &scope)
+            } else {
+                validate_slot_items(slot_value, &scope)
+            };
+            if let SpokeResult::Reject(reject) = result {
                 return SpokeResult::Reject(reject_under_slot(reject, &slot_path));
             }
             groups.push(
@@ -303,7 +318,12 @@ fn validate_container(
                     .collect(),
             );
         } else if slot_value.is_object() {
-            if let SpokeResult::Reject(reject) = validate_slot_item(slot_value, &scope) {
+            let result = if open_loop {
+                validate_open_loop(slot_value, &scope)
+            } else {
+                validate_slot_item(slot_value, &scope)
+            };
+            if let SpokeResult::Reject(reject) = result {
                 return SpokeResult::Reject(reject_under_slot(reject, &slot_path));
             }
             groups.push(vec![LineageItem {

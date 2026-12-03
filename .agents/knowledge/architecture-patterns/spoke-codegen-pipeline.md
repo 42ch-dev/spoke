@@ -14,6 +14,8 @@ tags:
   - presence-sensitive-maps
   - contract-exports
   - self-references
+  - legacy-api-stability
+  - definition-pruning
 ---
 
 # SPOKE codegen pipeline
@@ -28,7 +30,7 @@ Hand-authored JSON Schema must produce both TypeScript (`@42ch/spoke-schemas`) a
 
 1. **SSOT** — only `schemas/**/*.schema.json` are hand-authored; generated trees are committed.
 2. **Orchestrator** — `tooling/codegen` (`pnpm -F @42ch/spoke-codegen codegen` → `node tooling/codegen/src/run.mjs`) walks schemas, localizes `$ref`s for typify, and emits mirrored `generated/{common,connect,data,ops}/` trees in both packages.
-3. **Verify** — `pnpm run verify-codegen` checks the committed trees: `tooling/codegen/assert-schema-count.mjs` → `tooling/codegen/assert-opaque-json-types.mjs` → `node --test tooling/codegen/test/deep-ref-hoist.test.mjs tooling/codegen/test/localize-schema-refs.test.mjs` → `@42ch/spoke-schemas` typecheck → `cargo check --workspace`. Regeneration is the author step (`pnpm run codegen`); CI verifies the committed output that ships, never a regenerated worktree.
+3. **Verify** — `pnpm run verify-codegen` checks the committed trees: `tooling/codegen/assert-schema-count.mjs` → `tooling/codegen/assert-opaque-json-types.mjs` → `node --test tooling/codegen/test/deep-ref-hoist.test.mjs tooling/codegen/test/localize-schema-refs.test.mjs tooling/codegen/test/prune-embedded-definitions.test.mjs` → `@42ch/spoke-schemas` typecheck → `cargo check --workspace`. Regeneration is the author step (`pnpm run codegen`); CI verifies the committed output that ships, never a regenerated worktree.
 4. **Fail-fast counts** — `assert-schema-count.mjs` holds `EXPECTED_SCHEMA_COUNT = 133`; `tooling/codegen/rust-gen/src/main.rs` holds the same constant and returns non-zero unless exactly 133 Rust schema modules are written. Bump both constants in the same commit as the schema change and the regenerated output.
 5. **Closed ops responses** — mutually exclusive success/error shapes use draft-07 `oneOf` (see `assemble-response.schema.json`).
 6. **Opaque JSON** — `#/definitions/OpaqueJson` must be an **empty schema object `{}`**. Consuming properties `$ref` that definition (e.g. `ComputableLogChange.previous` / `.next`, `ExtractionRunMetadata.coverage_hint`). Generators emit any-JSON types (`unknown` / `OpaqueJson` in TS; `serde_json::Value` in Rust).
@@ -107,6 +109,18 @@ Regenerating binding trees changes the **interface downstream host code must imp
 - The ripple lands **outside** the generated trees, so a committed regeneration can leave channels unbuildable when their handlers were not updated in the same change.
 - Per-task diff review cannot see this class: each diff looks correct in isolation, and the breakage appears only when the generated tree and its consumers compile together.
 - Handle it deliberately: land the generated ABI and the downstream handler updates as **one task**, or make the regenerating task's acceptance include "the consuming smoke/host sources still compile". Compiling the generated trees says nothing about downstream handler sources.
+
+## Shared-schema additions and legacy nominal API stability
+
+Adding titled definitions to a shared schema can change the order or identity of typify's inlined auxiliary types in every schema that references the shared root. A new definition can push a legacy inline `CognitionReference` behind a `SharedN` pointer or renumber an unrelated slot enum, breaking existing Rust consumers even though the wire JSON is unchanged.
+
+Current mitigation in `tooling/codegen/src/run.mjs` for the four narrative schemas:
+
+- `relocateTitledDefinitions` gives repeated titled definitions (`CognitionReference`, `OpenLoop*`) one named top-level definition and points dedup sites at it.
+- `pruneEmbeddedDocumentDefinitions` drops definitions inside inlined document copies that no reachable `$ref` targets.
+- Consumer compile regressions in `crates/spoke-schemas/tests/narrative_pack_wire.rs` pin legacy provenance construction and an unrelated Shared slot variant.
+
+The relocation and prune lists are explicit allowlists; a future shared-schema addition needs the same audit. A green wire round-trip does not prove generated nominal compatibility.
 
 ## What not to do
 

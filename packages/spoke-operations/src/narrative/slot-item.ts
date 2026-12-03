@@ -43,7 +43,8 @@ export interface SlotItemScope {
   slot: string;
 }
 
-const NAMESPACE_RE = /^[a-z][a-z0-9_-]*$/;
+/** @internal Shared namespace grammar for extensions, references and OpenLoop scope. */
+export const NAMESPACE_RE = /^[a-z][a-z0-9_-]*$/;
 const MEMBER_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 const SLOT_ITEM_KEYS: Record<string, true> = {
@@ -93,9 +94,11 @@ const ACQUISITION_PATHS: Record<string, true> = {
   Unknown: true,
 };
 
-type Problem = string | null;
+/** @internal `null` marks a problem at the current member, a string at its child. */
+export type Problem = string | null;
 
-type ItemProblem = {
+/** @internal M1 slot-item refusal before it is wrapped in a `SpokeReject`. */
+export type ItemProblem = {
   reason:
     | "missing_item_key"
     | "missing_provenance_or_origin"
@@ -104,11 +107,15 @@ type ItemProblem = {
   field?: string;
 };
 
-type SlotItemCheck =
+/** @internal Result of the shared envelope checks. */
+export type SlotItemCheck =
   | { ok: true; itemKey: string }
   | { ok: false; problem: ItemProblem };
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+/** @internal */
+export function isPlainObject(
+  value: unknown,
+): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false;
   }
@@ -116,11 +123,16 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
-function renderMember(name: string): string {
+/** @internal */
+export function renderMember(name: string): string {
   return MEMBER_NAME_RE.test(name) ? name : `[${JSON.stringify(name)}]`;
 }
 
-function joinMember(prefix: string, problem: Problem | undefined): string {
+/** @internal */
+export function joinMember(
+  prefix: string,
+  problem: Problem | undefined,
+): string {
   if (problem === undefined || problem === null) {
     return prefix;
   }
@@ -132,7 +144,8 @@ function joinMember(prefix: string, problem: Problem | undefined): string {
     : `${prefix}.${problem}`;
 }
 
-function firstUnknownKey(
+/** @internal */
+export function firstUnknownKey(
   value: Record<string, unknown>,
   keys: Record<string, true>,
 ): string | undefined {
@@ -218,7 +231,10 @@ function compareTimestamps(left: string, right: string): number {
   return paddedA === paddedB ? 0 : paddedA < paddedB ? -1 : 1;
 }
 
-function checkReference(value: unknown): Problem | undefined {
+/** @internal */
+export function checkCognitionReference(
+  value: unknown,
+): Problem | undefined {
   if (!isPlainObject(value)) {
     return null;
   }
@@ -254,7 +270,7 @@ function checkProvenance(value: unknown): string | undefined {
     return "provenance.references";
   }
   for (let index = 0; index < references.length; index += 1) {
-    const problem = checkReference(references[index]);
+    const problem = checkCognitionReference(references[index]);
     if (problem !== undefined) {
       return joinMember(`provenance.references[${index}]`, problem);
     }
@@ -269,14 +285,35 @@ function checkProvenance(value: unknown): string | undefined {
   return undefined;
 }
 
+function itemKeys(
+  scope: SlotItemScope,
+  additionalKnownKeys: readonly string[],
+): Record<string, true> {
+  const base =
+    scope.module === "relational" ? RELATIONAL_SLOT_ITEM_KEYS : SLOT_ITEM_KEYS;
+  if (additionalKnownKeys.length === 0) {
+    return base;
+  }
+  const keys = { ...base };
+  for (const key of additionalKnownKeys) {
+    keys[key] = true;
+  }
+  return keys;
+}
+
 /**
+ * @internal Shared M1 envelope checks, without the validity interval.
+ *
  * Frozen rule order (compass D31): object, item_key, known-member shapes in
  * member-name UTF-16 order, first unknown direct member in UTF-16 order,
- * provenance-or-origin, then the relational counterparty rule.
+ * provenance-or-origin, then the relational counterparty rule. Additional
+ * known names are admitted to the unknown-member check but their shapes are
+ * not inspected.
  */
-function checkSlotItem(
+export function checkSlotItemEnvelope(
   value: unknown,
   scope: SlotItemScope,
+  additionalKnownKeys: readonly string[] = [],
 ): SlotItemCheck {
   if (!isPlainObject(value)) {
     return { ok: false, problem: { reason: "invalid_slot_item" } };
@@ -350,10 +387,7 @@ function checkSlotItem(
       problem: { reason: "invalid_slot_item", field: "valid_until" },
     };
   }
-  const unknown = firstUnknownKey(
-    value,
-    scope.module === "relational" ? RELATIONAL_SLOT_ITEM_KEYS : SLOT_ITEM_KEYS,
-  );
+  const unknown = firstUnknownKey(value, itemKeys(scope, additionalKnownKeys));
   if (unknown !== undefined) {
     return {
       ok: false,
@@ -379,20 +413,28 @@ function checkSlotItem(
       };
     }
   }
+  return { ok: true, itemKey: value.item_key };
+}
+
+/**
+ * @internal M1 validity interval rule, applied after the envelope and any
+ * type-specific member checks.
+ */
+export function checkSlotItemInterval(
+  value: Record<string, unknown>,
+): ItemProblem | undefined {
   if (
     typeof value.valid_from === "string" &&
     typeof value.valid_until === "string" &&
     compareTimestamps(value.valid_from, value.valid_until) > 0
   ) {
-    return {
-      ok: false,
-      problem: { reason: "invalid_validity_interval", field: "valid_until" },
-    };
+    return { reason: "invalid_validity_interval", field: "valid_until" };
   }
-  return { ok: true, itemKey: value.item_key };
+  return undefined;
 }
 
-function rejectItem(problem: ItemProblem, prefix: string): SpokeReject {
+/** @internal */
+export function rejectItem(problem: ItemProblem, prefix: string): SpokeReject {
   const field =
     problem.field === undefined
       ? prefix === ""
@@ -420,8 +462,12 @@ export function validateSlotItem(
   value: unknown,
   scope: SlotItemScope,
 ): SpokeResult<void> {
-  const check = checkSlotItem(value, scope);
-  return check.ok ? spokeOk() : rejectItem(check.problem, "");
+  const check = checkSlotItemEnvelope(value, scope);
+  if (!check.ok) {
+    return rejectItem(check.problem, "");
+  }
+  const interval = checkSlotItemInterval(value as Record<string, unknown>);
+  return interval === undefined ? spokeOk() : rejectItem(interval, "");
 }
 
 /**
@@ -437,9 +483,15 @@ export function validateSlotItems(
   }
   const seen = new Set<string>();
   for (let index = 0; index < value.length; index += 1) {
-    const check = checkSlotItem(value[index], scope);
+    const check = checkSlotItemEnvelope(value[index], scope);
     if (!check.ok) {
       return rejectItem(check.problem, `[${index}]`);
+    }
+    const interval = checkSlotItemInterval(
+      value[index] as Record<string, unknown>,
+    );
+    if (interval !== undefined) {
+      return rejectItem(interval, `[${index}]`);
     }
     const itemKey = check.itemKey;
     if (seen.has(itemKey)) {

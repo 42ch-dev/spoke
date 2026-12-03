@@ -1543,6 +1543,17 @@ export interface CognitionFilter {
   content_type?: BeliefContentTypePredicate;
   source?: BeliefSourcePredicate;
   belief_context?: BeliefContextPredicate;
+  /**
+   * Inclusive upper bound on the record effective_at, ANDed with every other predicate. Requires an exact assessment_context.context_id.
+   * @generated
+   */
+  effective_at?: {
+    /**
+     * RFC 3339 UTC datetime string.
+     * @generated
+     */
+    max: string;
+  };
 }
 export interface TargetPredicate {
   carrier?: CognitionReference1;

@@ -100,6 +100,12 @@ jobs:
         # the typecheck and compile halves of the local `verify-codegen` script.
         run: pnpm run test:codegen
 
+      - name: Test the Rust generator
+        if: steps.assert.outputs.ok == 'true' && needs.changes.outputs.code == 'true'
+        # The root workspace excludes tooling/codegen/rust-gen, so the Node-only
+        # check above cannot catch a generator compile or unit-test regression.
+        run: cargo test --manifest-path tooling/codegen/rust-gen/Cargo.toml
+
   typescript:
     needs: changes
     name: typescript

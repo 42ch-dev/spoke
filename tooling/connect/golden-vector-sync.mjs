@@ -441,6 +441,20 @@ export function checkHelloSsot(ssot, problems, refreshable) {
     }
   }
 
+  // `--write` only refreshes derived `manifest_json`; the absent-member pins
+  // must be verified against the RAW manifest here, or a raw edit without a
+  // re-pin would persist a fixture whose signed bytes no longer cover it.
+  if (
+    typeof ssot.nonce === "string" &&
+    ssot.nonce.length >= 16 &&
+    BASE58.test(ssot.peer_id) &&
+    HEX528.test(ssot.jcs_hex) &&
+    B64U86.test(ssot.signature_b64u) &&
+    HEX64.test(ssot.pubkey_hex)
+  ) {
+    checkHelloPins(ssot, manifest, ssot.jcs_hex, ssot.signature_b64u, "hello", problems);
+  }
+
   // with_module_packs / with_empty_module_packs: the same key pair / nonce /
   // host manifest with the optional member present. The member is INSIDE the
   // signed host object, so both languages must reproduce these bytes +

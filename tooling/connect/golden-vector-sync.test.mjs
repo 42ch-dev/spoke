@@ -337,3 +337,22 @@ describe("derived manifest_json refresh (F3)", () => {
     }
   });
 });
+
+describe("top-level absent-member pins (DX-01)", () => {
+  it("refuses a raw manifest edit without a re-pin and writes nothing", () => {
+    const dir = stageRepo();
+    try {
+      const ssotPath = join(dir, SSOT_REL);
+      const ssot = readJson(ssotPath);
+      ssot.manifest.namespaces = ["tampered-namespace"];
+      writeFileSync(ssotPath, JSON.stringify(ssot, null, 2) + "\n");
+      assertRefusedWithoutWrites(
+        dir,
+        ssotPath,
+        /hello\.jcs_hex: not the canonical JCS bytes of the raw manifest/,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

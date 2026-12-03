@@ -8,6 +8,7 @@
 //! token above it (`9007199254740993`) is refused without an `f64` round-trip.
 
 use serde::de::{Deserializer, Error as DeError, Visitor};
+use serde::Deserialize;
 use std::fmt;
 use std::num::{NonZeroU64, ParseIntError};
 
@@ -218,4 +219,52 @@ where
     NonZeroU64::new(value)
         .map(Some)
         .ok_or_else(|| D::Error::custom("limit must be positive"))
+}
+
+/// One present array of wire integers: absence stays `None` through the field
+/// default, while a present member decodes every element as an exact integer
+/// and keeps the schema domain `[0, 2^53-1]`. An explicit `null` is refused
+/// like any other non-array, so `module_packs.<pack>: []` stays the explicit
+/// opt-out instead of collapsing into absence.
+pub fn deserialize_present_integer_array<'de, D>(
+    deserializer: D,
+) -> Result<Option<Vec<i64>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct PresentIntegerArray;
+
+    impl<'de> Visitor<'de> for PresentIntegerArray {
+        type Value = Option<Vec<i64>>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+            formatter.write_str("a present array of exact non-negative integers")
+        }
+
+        fn visit_some<De: Deserializer<'de>>(
+            self,
+            deserializer: De,
+        ) -> Result<Self::Value, De::Error> {
+            struct PackVersion(i64);
+
+            impl<'de> Deserialize<'de> for PackVersion {
+                fn deserialize<De: Deserializer<'de>>(deserializer: De) -> Result<Self, De::Error> {
+                    let value = deserializer.deserialize_any(ExactInteger)?;
+                    if value > SCHEMA_VERSION_MAX {
+                        return Err(De::Error::custom("array member outside [0, 2^53-1]"));
+                    }
+                    Ok(PackVersion(value as i64))
+                }
+            }
+
+            let values = Vec::<PackVersion>::deserialize(deserializer)?;
+            Ok(Some(values.into_iter().map(|version| version.0).collect()))
+        }
+
+        fn visit_none<E: DeError>(self) -> Result<Self::Value, E> {
+            Err(E::custom("member must not be null"))
+        }
+    }
+
+    deserializer.deserialize_option(PresentIntegerArray)
 }

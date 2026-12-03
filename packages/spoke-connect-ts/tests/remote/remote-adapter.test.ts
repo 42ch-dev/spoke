@@ -9,6 +9,7 @@ import type {
   HostCapabilityManifest,
   KnowledgeAdoptRequest,
   KnowledgeEntry,
+  KnowledgeViewRequest,
   Principal,
   Scope,
   UpsertRequest,
@@ -2547,4 +2548,492 @@ describe("assemble remote (M3)", () => {
       }),
     ).toBe(false);
   });
+});
+
+describe("knowledge view remote (M4)", () => {
+  const VIEW = "spoke-knowledge-view";
+
+  function viewManifest(hostId: string): HostCapabilityManifest {
+    const base = schemaConformantManifest();
+    return {
+      ...base,
+      host_id: hostId,
+      capabilities: [
+        ...new Set([...base.capabilities, "spoke-knowledge", VIEW]),
+      ] as [string, ...string[]],
+    };
+  }
+
+  function viewPayload(entryId = "ke-view"): Record<string, unknown> {
+    return {
+      entry_id: entryId,
+      entry_type: "note",
+      canonical_name: "View",
+      revision: 3,
+      summary: "verbatim",
+      layers: ["l0", "l1"],
+      outline: [
+        {
+          entry_id: entryId,
+          revision: 3,
+          section_id: "intro",
+          label: "Intro",
+          byte_size: 5,
+        },
+      ],
+    };
+  }
+
+  it("validates and binds the bare view success shape to the request", () => {
+    const viewContext = {
+      kind: "knowledgeView" as const,
+      layers: ["l0", "l1"] as ("l0" | "l1")[],
+      negotiated: true,
+      entryId: "ke-view",
+    };
+    expect(
+      isValidSuccessPayload("port.knowledge.get", viewPayload(), viewContext),
+    ).toBe(true);
+    expect(
+      isValidSuccessPayload(
+        "port.scope.list_knowledge_entries",
+        [viewPayload("a"), viewPayload("b")],
+        { kind: "knowledgeView", layers: ["l0", "l1"], negotiated: true },
+      ),
+    ).toBe(true);
+    expect(
+      isValidSuccessPayload("port.knowledge.get", [viewPayload()], viewContext),
+    ).toBe(false);
+
+    const digestHandle = {
+      entry_id: "ke-view",
+      revision: 3,
+      section_id: "intro",
+      label: "Intro",
+      byte_size: 5,
+      digest: { algorithm: "sha256", value: "a".repeat(64) },
+    };
+    expect(
+      isValidSuccessPayload(
+        "port.knowledge.get",
+        { ...viewPayload(), outline: [digestHandle] },
+        viewContext,
+      ),
+    ).toBe(true);
+
+    for (const malformed of [
+      // missing required revision
+      { ...viewPayload(), revision: undefined },
+      // non-canonical layer list
+      { ...viewPayload(), layers: ["l1"] },
+      // response layers disagree with the requested set
+      { ...viewPayload(), layers: ["l0"] },
+      // L1 without its outline
+      { ...viewPayload(), outline: undefined },
+      // closed member set
+      { ...viewPayload(), status: "confirmed" },
+      // handle requires a section id
+      {
+        ...viewPayload(),
+        outline: [
+          {
+            entry_id: "ke-view",
+            revision: 3,
+            section_id: "",
+            label: "Intro",
+            byte_size: 5,
+          },
+        ],
+      },
+      // incomplete range
+      {
+        ...viewPayload(),
+        outline: [
+          {
+            entry_id: "ke-view",
+            revision: 3,
+            section_id: "intro",
+            label: "Intro",
+            byte_size: 5,
+            byte_range: { start: 0 },
+          },
+        ],
+      },
+      // range width disagrees with byte_size
+      {
+        ...viewPayload(),
+        outline: [
+          {
+            entry_id: "ke-view",
+            revision: 3,
+            section_id: "intro",
+            label: "Intro",
+            byte_size: 5,
+            byte_range: { start: 0, end: 9 },
+          },
+        ],
+      },
+      // handle pinned to another entry
+      {
+        ...viewPayload(),
+        outline: [
+          {
+            entry_id: "other-entry",
+            revision: 3,
+            section_id: "intro",
+            label: "Intro",
+            byte_size: 5,
+          },
+        ],
+      },
+      // handle pinned to another revision
+      {
+        ...viewPayload(),
+        outline: [
+          {
+            entry_id: "ke-view",
+            revision: 4,
+            section_id: "intro",
+            label: "Intro",
+            byte_size: 5,
+          },
+        ],
+      },
+      // digest is closed to algorithm and value
+      {
+        ...viewPayload(),
+        outline: [
+          { ...digestHandle, digest: { ...digestHandle.digest, extra: "x" } },
+        ],
+      },
+    ]) {
+      expect(
+        isValidSuccessPayload("port.knowledge.get", malformed, viewContext),
+      ).toBe(false);
+    }
+    expect(
+      isValidSuccessPayload(
+        "port.scope.list_knowledge_entries",
+        [viewPayload(), { ...viewPayload(), revision: 1.5 }],
+        { kind: "knowledgeView", layers: ["l0", "l1"], negotiated: true },
+      ),
+    ).toBe(false);
+    // An entry selector swap is never a success for the requested read.
+    expect(
+      isValidSuccessPayload("port.knowledge.get", viewPayload("other"), viewContext),
+    ).toBe(false);
+    // L0 requested: an L1 outline is not accepted.
+    expect(
+      isValidSuccessPayload("port.knowledge.get", viewPayload(), {
+        kind: "knowledgeView",
+        layers: ["l0"],
+        negotiated: true,
+        entryId: "ke-view",
+      }),
+    ).toBe(false);
+    // An invalid (L2/unsupported) request binds to an empty layer list, so
+    // even a revision-bearing baseline full entry is refused.
+    expect(
+      isValidSuccessPayload(
+        "port.knowledge.get",
+        freshEntry("ke-view", "View"),
+        { kind: "knowledgeView", layers: [], negotiated: true, entryId: "ke-view" },
+      ),
+    ).toBe(false);
+  });
+
+  async function viewResultWithOverride(
+    payload: unknown,
+    request: { layers: ["l0"] | ["l0", "l1"] | ["l2"] },
+    entryId = "ke-view",
+  ) {
+    const dialed = await dial(new ToyWorldAdapter(), {
+      clientManifest: viewManifest("view-client-binding"),
+      hostManifest: viewManifest("view-host-binding"),
+      hostResponseOverride: (req) => ({
+        session_id: req.session_id,
+        sequence: req.sequence,
+        request_id: req.request_id,
+        payload,
+      }),
+    });
+    try {
+      return await dialed.client.getKnowledgeEntryView(entryId, request);
+    } finally {
+      dialed.client.close();
+      dialed.host.close();
+      dialed.pair.client.close();
+      dialed.pair.server.close();
+    }
+  }
+
+  function expectTransportReject(result: Awaited<ReturnType<typeof viewResultWithOverride>>): void {
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
+    expect(result.details?.kind).toBe("transport");
+  }
+
+  it("rejects a baseline full-entry success for a view request", async () => {
+    expectTransportReject(
+      await viewResultWithOverride(freshEntry("ke-view", "View"), {
+        layers: ["l0"],
+      }),
+    );
+  });
+
+  it("rejects success whose layers or selector disagree with the request", async () => {
+    // L1 requested, L0 card served.
+    const l0Card = { ...viewPayload(), layers: ["l0"], outline: undefined };
+    expectTransportReject(
+      await viewResultWithOverride(l0Card, { layers: ["l0", "l1"] }),
+    );
+    // One entry requested, another entry's card served.
+    expectTransportReject(
+      await viewResultWithOverride(viewPayload("other-entry"), {
+        layers: ["l0", "l1"],
+      }),
+    );
+    // Negotiated L2: a revision-bearing baseline full entry is not success.
+    expectTransportReject(
+      await viewResultWithOverride(freshEntry("ke-view", "View"), {
+        layers: ["l2"],
+      }),
+    );
+  });
+
+  it("rejects malformed outline ranges, cross-entry pins and open digests at the client boundary", async () => {
+    const baseHandle = {
+      entry_id: "ke-view",
+      revision: 3,
+      section_id: "intro",
+      label: "Intro",
+      byte_size: 5,
+    };
+    for (const outline of [
+      [{ ...baseHandle, byte_range: { start: 0 } }],
+      [{ ...baseHandle, byte_range: { start: 0, end: 9 } }],
+      [{ ...baseHandle, byte_range: { start: 4, end: 2 } }],
+      [{ ...baseHandle, entry_id: "other-entry" }],
+      [{ ...baseHandle, revision: 4 }],
+      [
+        {
+          ...baseHandle,
+          digest: {
+            algorithm: "sha256",
+            value: "a".repeat(64),
+            extra: "x",
+          },
+        },
+      ],
+    ]) {
+      expectTransportReject(
+        await viewResultWithOverride(
+          { ...viewPayload(), outline },
+          { layers: ["l0", "l1"] },
+        ),
+      );
+    }
+  });
+
+  it("maps a malformed capability-gated get success to INTERNAL_ERROR transport", async () => {
+    const dialed = await dial(new ToyWorldAdapter(), {
+      clientManifest: viewManifest("view-client"),
+      hostManifest: viewManifest("view-host"),
+      hostResponseOverride: (request) => ({
+        session_id: request.session_id,
+        sequence: request.sequence,
+        request_id: request.request_id,
+        payload: {
+          entry_id: "ke-view",
+          entry_type: "note",
+          canonical_name: "View",
+          layers: ["l0", "l1"],
+        },
+      }),
+    });
+    try {
+      const result = await dialed.client.getKnowledgeEntryView("ke-view", {
+        layers: ["l0"],
+      });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
+      expect(result.details?.kind).toBe("transport");
+    } finally {
+      dialed.client.close();
+      dialed.host.close();
+      dialed.pair.client.close();
+      dialed.pair.server.close();
+    }
+  });
+
+  it("maps a malformed capability-gated list success to INTERNAL_ERROR transport", async () => {
+    const dialed = await dial(new ToyWorldAdapter(), {
+      clientManifest: viewManifest("view-client-list"),
+      hostManifest: viewManifest("view-host-list"),
+      hostResponseOverride: (request) => ({
+        session_id: request.session_id,
+        sequence: request.sequence,
+        request_id: request.request_id,
+        payload: [viewPayload(), "not-an-entry"],
+      }),
+    });
+    try {
+      const result = await dialed.client.listKnowledgeEntriesView(
+        { scope_id: "toy-scope-001" },
+        { layers: ["l0"] },
+      );
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
+      expect(result.details?.kind).toBe("transport");
+    } finally {
+      dialed.client.close();
+      dialed.host.close();
+      dialed.pair.client.close();
+      dialed.pair.server.close();
+    }
+  });
+
+  const EMPTY_PACKET = {
+    packet: {
+      schema_version: 1,
+      packet_id: "empty-packet",
+      entries: [],
+      extensions: {},
+    },
+  };
+
+  function unnegotiatedManifest(hostId: string): HostCapabilityManifest {
+    return {
+      ...viewManifest(hostId),
+      capabilities: ["spoke-baseline", "spoke-knowledge"] as [string, ...string[]],
+    };
+  }
+
+  it("fails closed on the response layer for unnegotiated or empty-layer requests", () => {
+    expect(
+      isValidSuccessPayload("port.scope.list_knowledge_entries", [], {
+        kind: "knowledgeView",
+        layers: ["l0"],
+        negotiated: true,
+      }),
+    ).toBe(true);
+    for (const context of [
+      { kind: "knowledgeView" as const, layers: [] as ("l0" | "l1")[], negotiated: true },
+      { kind: "knowledgeView" as const, layers: ["l0"] as ("l0" | "l1")[], negotiated: false },
+    ]) {
+      expect(
+        isValidSuccessPayload("port.scope.list_knowledge_entries", [], context),
+      ).toBe(false);
+      expect(
+        isValidSuccessPayload("port.knowledge.get", viewPayload(), context),
+      ).toBe(false);
+    }
+    const assembleContext = (layers: ("l0" | "l1")[], negotiated: boolean) => ({
+      kind: "assemble" as const,
+      requireRevisions: true,
+      knowledgeView: { layers, negotiated },
+    });
+    expect(
+      isValidSuccessPayload("assemble", EMPTY_PACKET, assembleContext(["l0"], true)),
+    ).toBe(true);
+    expect(
+      isValidSuccessPayload("assemble", EMPTY_PACKET, assembleContext([], true)),
+    ).toBe(false);
+    expect(
+      isValidSuccessPayload("assemble", EMPTY_PACKET, assembleContext(["l0"], false)),
+    ).toBe(false);
+  });
+
+  it("rejects an empty view success when the view was not negotiated", async () => {
+    const dialed = await dial(new ToyWorldAdapter(), {
+      clientManifest: unnegotiatedManifest("unnegotiated-list-client"),
+      hostManifest: viewManifest("unnegotiated-list-host"),
+      hostResponseOverride: (request) => ({
+        session_id: request.session_id,
+        sequence: request.sequence,
+        request_id: request.request_id,
+        payload: [],
+      }),
+    });
+    try {
+      const result = await dialed.client.listKnowledgeEntriesView(
+        { scope_id: "toy-scope-001" },
+        { layers: ["l0"] },
+      );
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
+      expect(result.details?.kind).toBe("transport");
+    } finally {
+      dialed.client.close();
+      dialed.host.close();
+      dialed.pair.client.close();
+      dialed.pair.server.close();
+    }
+  });
+
+  it("rejects an empty L2 view success on the client boundary", async () => {
+    const dialed = await dial(new ToyWorldAdapter(), {
+      clientManifest: viewManifest("l2-list-client"),
+      hostManifest: viewManifest("l2-list-host"),
+      hostResponseOverride: (request) => ({
+        session_id: request.session_id,
+        sequence: request.sequence,
+        request_id: request.request_id,
+        payload: [],
+      }),
+    });
+    try {
+      const result = await dialed.client.listKnowledgeEntriesView(
+        { scope_id: "toy-scope-001" },
+        { layers: ["l2"] },
+      );
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
+      expect(result.details?.kind).toBe("transport");
+    } finally {
+      dialed.client.close();
+      dialed.host.close();
+      dialed.pair.client.close();
+      dialed.pair.server.close();
+    }
+  });
+
+  it("rejects an empty assemble packet for an unnegotiated or L2 view request", async () => {
+    for (const [client, layers] of [
+      [unnegotiatedManifest("assemble-unnegotiated-client"), ["l0"]],
+      [viewManifest("assemble-l2-client"), ["l2"]],
+    ] as const) {
+      const dialed = await dial(new ToyWorldAdapter(), {
+        clientManifest: client,
+        hostManifest: viewManifest("assemble-empty-host"),
+        hostResponseOverride: (request) => ({
+          session_id: request.session_id,
+          sequence: request.sequence,
+          request_id: request.request_id,
+          payload: EMPTY_PACKET,
+        }),
+      });
+      try {
+        const result = await dialed.client.assemble({
+          scope: { scope_id: "toy-scope-001" },
+          knowledge_view: { layers } as unknown as KnowledgeViewRequest,
+        });
+        expect(result.ok).toBe(false);
+        if (result.ok) return;
+        expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
+        expect(result.details?.kind).toBe("transport");
+      } finally {
+        dialed.client.close();
+        dialed.host.close();
+        dialed.pair.client.close();
+        dialed.pair.server.close();
+      }
+    }
+  });
+
 });

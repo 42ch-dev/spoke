@@ -125,11 +125,30 @@ Requests carrying `Scope.cognition` require the negotiated `spoke-cognition` fla
 | `scope` | Assembly scope selector |
 | `max_entries` | Optional entry limit hint in `[1, 2^53-1]` (not enforced by the protocol) |
 | `exclude_injected` | Optional exact `(entry_id, revision)` exclusion pairs (`spoke-assemble-exclusion`); absent or empty adds no payload-dependent dispatch requirement |
+| `knowledge_view` | Optional `KnowledgeViewRequest` (`spoke-knowledge-view`); adds `summary`, `layers` and `outline` to each packet entry |
 | `extensions` | Optional transport metadata |
 
 Under a negotiated composing capability — `spoke-assemble-exclusion` or `spoke-knowledge-view` — every returned entry carries the candidate's current `revision` exactly once, including when the exclusion list is absent or empty; with neither capability the baseline entry shape is unchanged and no `revision` is emitted. A capability-gated candidate without a concrete `revision` fails the whole operation closed with `INVALID_PACKET_INPUT` and `details = { entry_id, field: "revision", capability }` (`capability` is `spoke-assemble-exclusion` whenever exclusion is active, otherwise `spoke-knowledge-view`); absence is never a wildcard and the candidate is never silently omitted. Authorization, disclosure and scope filtering run first, the cognition projection second, exact-pair exclusion third, and `max_entries` truncation last: an exact `(entry_id, revision)` pair removes the candidate, a stale pair matches nothing, duplicate pairs behave as one, and excluded entries do not consume the packet budget. The truncation boundary is the reference builder/responder guarantee — the wire member stays advisory. The cognition projection is identical with and without exclusion.
 
 When `scope.cognition` is present, `packet.cognition` is a `CognitionProjection` `{ view, items[], extensions }` selected over the authorized source set. Each item carries its own `holder`, `target`, `assessment_context`, `presence` (`assessed` or `no_record`) and `assessments[]`; a `current` assessed item also carries `selection: { policy, input_record_ids[], selected_record_id }`. The projection is computed before `max_entries` truncation — the limit narrows the slim packet entries, never which authorized cognition was requested — and is absent when the request carries no cognitive selection. See [Data model reference §Selection and projection](/reference/data-model#selection-and-projection).
+
+## Knowledge views (`spoke-knowledge-view`)
+
+`spoke-knowledge-view` adds a capability-gated view projection to the three knowledge reads — `port.knowledge.get`, `port.scope.list_knowledge_entries`, and `assemble`. On the two reads an optional `knowledge_view` request replaces the full entry with a `KnowledgeViewEntry` (or `KnowledgeViewEntry[]` for the list op). `assemble` keeps its `{ packet }` response and decorates each `AssembleEntry` with `summary`, `layers` and `outline`; the baseline `snippet` remains.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `layers` | `("l0" \| "l1" \| "l2")[]` | Non-empty and unique. `l1` includes `l0`; input order carries no meaning. `l2` is schema-valid only for the separate hydration surface and is refused here |
+
+Response facts: canonical `layers` is exactly `["l0"]` or `["l0", "l1"]`, `revision` is the pinned concrete revision, `summary` copies `KnowledgeEntry.body.summary` verbatim when that member is present (the assemble `snippet` stays separate), and `outline` is present only when `l1` is served, not for an L0-only request — including an explicitly present `[]` for a section-less entry. A view never carries `body`, `status`, attribute maps, section text or descendant bodies.
+
+Every outline item is a `HydrationHandle`: `entry_id` plus the exact `revision`, a provider-defined non-empty `section_id` stable only within that revision, a required non-empty `label`, `byte_size` as the exact UTF-8 byte length (zero is valid), an optional half-open `byte_range` whose length (`end - start`) equals `byte_size` and whose offsets are relative to the provider's canonical representation for that revision, and an optional `digest` (`{ algorithm: "sha256", value }`, 64 lowercase hex characters over the exact bytes). Handles are data, not credentials.
+
+Composition: view fields appear only when `knowledge_view` is requested under the negotiated capability. Independently, under either composing capability (`spoke-assemble-exclusion` or `spoke-knowledge-view`) every returned assemble entry carries its current `revision` exactly once, even without a view request; only when neither capability is negotiated are the baseline packet bytes unchanged.
+
+Refusals keep capability and shape order: a declared `knowledge_view` without the negotiated flag answers `capability_missing` before admission or any provider read; a malformed carrier or an empty, duplicate or unknown layer set answers `invalid_input` with no `details.reason`; a negotiated `l2` answers `invalid_input` with `details = { reason: "unsupported_view_layer", layer: "l2" }` and no fallback or partial result; a capability-gated candidate without a concrete revision fails the whole operation with `INVALID_PACKET_INPUT` and `details = { entry_id, field: "revision", capability }`, where attribution is exclusion-first — `capability` is `spoke-assemble-exclusion` whenever exclusion is active, otherwise `spoke-knowledge-view`.
+
+Baseline and composition: when neither composing capability is negotiated, get/list return the full `KnowledgeEntry` and assemble packet bytes are unchanged. Without a requested view under a negotiated view capability, get/list still return the full entry and assemble entries gain only `revision`; `summary`, `layers` and `outline` require the view request. See [Connect reference §The knowledge-view gate](/reference/connect#the-knowledge-view-gate-spoke-knowledge-view) for the serving order.
 
 ## Optional op (`ke-extraction`)
 

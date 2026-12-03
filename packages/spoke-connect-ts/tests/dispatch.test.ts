@@ -88,6 +88,19 @@ describe("dispatch gate (port of dispatch.rs)", () => {
     }
   });
 
+  it("keeps knowledge views payload-dependent, never a static row", () => {
+    expect(CAPABILITY_SPOKE_KNOWLEDGE_VIEW).toBe("spoke-knowledge-view");
+    // The view flag adds a payload-dependent conjunct at the remote
+    // boundary; it never becomes some op's static required capability.
+    expect(requiredCapability("port.knowledge.get")).toBeUndefined();
+    expect(
+      dispatchAllowed("port.knowledge.get", [CAPABILITY_SPOKE_KNOWLEDGE_VIEW]),
+    ).toBe(false);
+    expect(
+      dispatchAllowed("assemble", [CAPABILITY_SPOKE_KNOWLEDGE_VIEW]),
+    ).toBe(false);
+  });
+
   it("unknown ops fail closed", () => {
     expect(requiredCapability("custom-op")).toBeUndefined();
     expect(dispatchAllowed("custom-op", ["spoke-baseline"])).toBe(false);

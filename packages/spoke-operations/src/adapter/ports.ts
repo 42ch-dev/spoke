@@ -92,6 +92,7 @@ import type {
   HistoryRevisionList,
 } from "../history.js";
 import type { SpokeResult } from "../result.js";
+import type { KnowledgeViewSectionCatalog } from "../knowledge-view.js";
 
 /** Knowledge entry persistence — get / put by entry id. */
 export interface KnowledgeEntryPort {
@@ -529,4 +530,35 @@ export interface AdoptionPort {
  */
 export interface AdoptionPorts {
   asAdoption?: () => AdoptionPort | undefined;
+}
+
+/**
+ * Optional `spoke-knowledge-view` family — the injected product boundary for
+ * provider-owned section catalogs backing L1 outlines.
+ *
+ * Standalone like `HistoryPort` and `AdoptionPort`: `KnowledgeViewPort` is
+ * NOT part of `BaselinePorts` / `FullPorts` or the adapter aliases, and
+ * `ScopedKnowledgePort` keeps its full-entry shape. The library contains no
+ * section discovery or document parser; providers own section identities,
+ * labels, text, byte ranges, digests and deterministic outline order for a
+ * pinned `(entry_id, revision)`. Callers read this catalog only after the
+ * entry has been authorized, disclosed and scope-filtered. Rust parity:
+ * `crates/spoke-operations/src/adapter/ports.rs` `KnowledgeViewPort`.
+ */
+export interface KnowledgeViewPort {
+  getKnowledgeViewSectionCatalog(
+    entryId: string,
+    revision: number,
+  ): Promise<SpokeResult<KnowledgeViewSectionCatalog>>;
+}
+
+/**
+ * Availability probe for the standalone `spoke-knowledge-view` family,
+ * mirroring `AdoptionPorts`: adapters that serve views expose
+ * `asKnowledgeView` returning themselves; dynamically assembled boundaries
+ * omit it and the probe reads as `undefined` (parity with
+ * `requirePortMethod` miss).
+ */
+export interface KnowledgeViewPorts {
+  asKnowledgeView?: () => KnowledgeViewPort | undefined;
 }

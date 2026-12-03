@@ -113,6 +113,17 @@ export {
   SHARED_RESERVED_METADATA,
 } from "./narrative/packs.js";
 export { isValidSourceAnchor } from "./source-anchor/validate.js";
+export {
+  KNOWLEDGE_VIEW_CAPABILITY,
+  projectKnowledgeViewEntry,
+  validateKnowledgeViewLayers,
+  validateKnowledgeViewRequest,
+  type KnowledgeViewSection,
+  type KnowledgeViewSectionByteRange,
+  type KnowledgeViewSectionCatalog,
+  type KnowledgeViewSectionDigest,
+  type ValidatedKnowledgeViewRequest,
+} from "./knowledge-view.js";
 export { isStrictTimestamp } from "./timestamp.js";
 export {
   isRevisionInteger,
@@ -265,6 +276,8 @@ export type {
   HistoryPorts,
   AdoptionPort,
   AdoptionPorts,
+  KnowledgeViewPort,
+  KnowledgeViewPorts,
 } from "./adapter/ports.js";
 
 export {

@@ -177,6 +177,31 @@ pub fn assemble_exclusion_requirement_present(op: &str, payload: &Value) -> bool
         .is_some_and(|list| !list.is_empty())
 }
 
+/// Whether `op`'s payload declares a `spoke-knowledge-view` requirement: a
+/// present `knowledge_view` object on the two knowledge reads and `assemble`
+/// (spoke-knowledge-view contract). The dispatch boundary then requires
+/// [`CAPABILITY_SPOKE_KNOWLEDGE_VIEW`] in the negotiated set, in addition to
+/// the op's static row.
+///
+/// Declared-location predicate on the RAW payload, mirroring
+/// [`assemble_exclusion_requirement_present`]: layer-set well-formedness is
+/// the full-request shape validator's job and runs first, so a malformed set
+/// answers `INVALID_INPUT` before this conjunct is evaluated. Only an object
+/// declares the requirement — an absent member, `null`, or an array declares
+/// nothing.
+#[must_use]
+pub fn knowledge_view_requirement_present(op: &str, payload: &Value) -> bool {
+    if !matches!(
+        op,
+        "port.knowledge.get" | "port.scope.list_knowledge_entries" | "assemble"
+    ) {
+        return false;
+    }
+    payload
+        .get("knowledge_view")
+        .is_some_and(Value::is_object)
+}
+
 /// The minimum capability required to dispatch `op`, per the protocol v1
 /// core-op table. Product-defined `op` values return `None` — their required
 /// capability is documented by the product and configured outside the core

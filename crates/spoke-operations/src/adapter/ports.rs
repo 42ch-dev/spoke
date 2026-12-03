@@ -9,6 +9,7 @@
 use async_trait::async_trait;
 use crate::result::SpokeResult;
 use crate::history::{HistoryPruneResult, HistoryRevisionDiff, HistoryRevisionList};
+use crate::knowledge_view::KnowledgeViewSectionCatalog;
 use serde_json::Value;
 use spoke_schemas::{
     ComputeRequest, ComputeResponse, ExtractRequest, Finding, HostCapabilityManifest,
@@ -764,6 +765,45 @@ where
     T: AdoptionPort,
 {
     fn as_adoption(&self) -> Option<&dyn AdoptionPort> {
+        Some(self)
+    }
+}
+
+/// Optional `spoke-knowledge-view` family — the injected product boundary
+/// for provider-owned section catalogs backing L1 outlines.
+///
+/// Standalone like [`HistoryPort`] and [`AdoptionPort`]: `KnowledgeViewPort`
+/// is NOT part of [`BaselinePorts`] / [`FullPorts`] or the adapter aliases,
+/// and [`ScopedKnowledgePort`] keeps its full-entry shape. The library
+/// contains no section discovery or document parser; providers own section
+/// identities, labels, text, byte ranges, digests and deterministic outline
+/// order for a pinned `(entry_id, revision)`. Callers read this catalog only
+/// after the entry has been authorized, disclosed and scope-filtered.
+#[async_trait]
+pub trait KnowledgeViewPort: Send + Sync {
+    /// Provider section catalog for exactly one pinned entry revision.
+    async fn get_knowledge_view_section_catalog(
+        &self,
+        entry_id: &str,
+        revision: u64,
+    ) -> SpokeResult<KnowledgeViewSectionCatalog>;
+}
+
+/// Availability probe for the standalone `spoke-knowledge-view` family,
+/// mirroring [`AdoptionPorts`]: types that implement [`KnowledgeViewPort`]
+/// get the blanket `Some(self)` probe, while dynamically assembled
+/// boundaries MAY implement this trait with the default `None`.
+pub trait KnowledgeViewPorts {
+    fn as_knowledge_view(&self) -> Option<&dyn KnowledgeViewPort> {
+        None
+    }
+}
+
+impl<T> KnowledgeViewPorts for T
+where
+    T: KnowledgeViewPort,
+{
+    fn as_knowledge_view(&self) -> Option<&dyn KnowledgeViewPort> {
         Some(self)
     }
 }

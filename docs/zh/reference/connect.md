@@ -178,10 +178,11 @@ RemoteAdapter（TypeScript `./remote` 子路径、Rust `remote-adapter` feature�
 | 携带非空 `scope.viewpoint` 的 `port.scope.list_knowledge_entries`、`port.scope.list_timeline_events`、`port.fork.list_timeline_events` | 该行能力**外加** `ke-ownership` |
 | 声明 `scope` 的 `port.knowledge.get`、`port.knowledge.put` | 该行能力**外加** `spoke-knowledge-scoped` |
 | 携带非空 `exclude_injected` 的 `assemble` | 该行能力**外加** `spoke-assemble-exclusion` |
+| 声明 `knowledge_view` 的 `port.knowledge.get`、`port.scope.list_knowledge_entries`、`assemble` | 该行能力**外加** `spoke-knowledge-view` |
 | 携带其声明认知载体的 `assemble`（或任何已列出 op） | 该行能力**外加** `spoke-cognition` |
 | 产品自定义操作 | 产品文档化的能力 |
 
-`assemble` 保持其静态 `spoke-baseline` 行，响应方在 TypeScript 与 Rust 中经知识准入面提供该 op：先进行完整原始请求形状校验，然后是认知合取、排除合取、准入与准入作用域相等/收窄检查，最后才是编排。在这些准入前步骤上的形状或能力拒绝不产生任何提供者或原始处理器调用：形状合法的非空 `exclude_injected` 在未协商 `spoke-assemble-exclusion` 时以 `capability_missing` 拒绝；畸形请求以 `INVALID_INPUT` 拒绝。准入拒绝或声明作用域不等于准入作用域时，在准入面执行之后以 `NOT_AUTHORIZED` 拒绝，因此不产生任何端口读取（准入调用本身不是端口读取）；匹配的选择器在任何端口读取之前收窄到准入作用域。零服务预算在任何准入之前返回已签名的超时，因此不产生任何准入、提供者或原始处理器调用；正预算下准入与读取共享同一个 deadline。能力门控的候选缺少 `revision` 时失败发生得更晚，在候选读取之后：响应方回答签名的 `INVALID_PACKET_INPUT` ErrorEnvelope，携带 `details = { entry_id, field, capability }` 且不含包，adapter 将其映射回 `INVALID_PACKET_INPUT`。`RemoteAdapter.assemble(request)` 原样发送该 op 并校验签名成功：当任一组合能力（`spoke-assemble-exclusion` 或 `spoke-knowledge-view`）协商成功时，每个返回条目恰好携带一次 `revision`；能力门控的成功缺少 `revision` 时映射为 `INTERNAL_ERROR`，`details.kind = "transport"`。Rust 原始节点在其配置的处理器之前应用相同的 形状 → 认知 → 排除 顺序。
+`assemble` 保持其静态 `spoke-baseline` 行，响应方在 TypeScript 与 Rust 中经知识准入面提供该 op：先进行完整原始请求形状校验，然后是认知合取、排除合取、视图能力合取与其已协商 L2 拒绝、准入与准入作用域相等/收窄检查，最后才是编排。在这些准入前步骤上的形状或能力拒绝不产生任何提供者或原始处理器调用：形状合法的非空 `exclude_injected` 在未协商 `spoke-assemble-exclusion` 时以 `capability_missing` 拒绝；畸形请求以 `INVALID_INPUT` 拒绝。准入拒绝或声明作用域不等于准入作用域时，在准入面执行之后以 `NOT_AUTHORIZED` 拒绝，因此不产生任何端口读取（准入调用本身不是端口读取）；匹配的选择器在任何端口读取之前收窄到准入作用域。零服务预算在任何准入之前返回已签名的超时，因此不产生任何准入、提供者或原始处理器调用；正预算下准入与读取共享同一个 deadline。能力门控的候选缺少 `revision` 时失败发生得更晚，在候选读取之后：响应方回答签名的 `INVALID_PACKET_INPUT` ErrorEnvelope，携带 `details = { entry_id, field, capability }` 且不含包，adapter 将其映射回 `INVALID_PACKET_INPUT`。`RemoteAdapter.assemble(request)` 原样发送该 op 并校验签名成功：当任一组合能力（`spoke-assemble-exclusion` 或 `spoke-knowledge-view`）协商成功时，每个返回条目恰好携带一次 `revision`；能力门控的成功缺少 `revision` 时映射为 `INTERNAL_ERROR`，`details.kind = "transport"`。Rust 原始节点在其配置的处理器之前应用相同的 形状 → 认知 → 排除 顺序。
 
 能力令牌授权为其 `capabilities[]` 覆盖的 ops 授权会话成员资格，但并不取代 `negotiated_capabilities` —— 令牌门禁生效时，令牌授权与协商集都必须允许该 op。令牌匹配必须精确命名所需标志：覆盖三个知识操作的授权须包含 `spoke-knowledge`。会话分派与路由同样采用精确成员规则；`spoke-baseline` 只授权基线操作，绝不能替代 `spoke-knowledge`。提供知识服务的基线主机必须声明 `spoke-knowledge` 并挂载作用域知识面。
 
@@ -307,6 +308,12 @@ RemoteAdapter 在已建立的会话上像任何基线方法一样代理这三个
 三个 Scope 承载操作 —— `port.scope.list_knowledge_entries`、`port.scope.list_timeline_events`、`port.fork.list_timeline_events` —— 在 `payload.scope.viewpoint` 为非空字符串时，要求在其行能力之外**另加** `ke-ownership`。门禁按原样读取 `payload.scope.viewpoint`，并把任何非空字符串视为承载归属，因此其它任何 Scope 形状都仅按其行能力放行。畸形 Scope 仍是既有的 `INVALID_INPUT` 拒绝。`viewpoint` 是请求载荷中携带的读者上下文；查询返回的条目与治理字段保持不变。
 
 该要求是能力：它在远程分派边界依据请求载荷求值，分派表把它施加于上述三个 Scope 承载行。响应方在行能力门禁之后、探测或调用 provider 之前，把它作为补充门禁施加；路由器在选对等节点时把它作为硬能力过滤器，因此通告为过滤器提供输入，而被选中的对等节点仍施加自身门禁并可拒绝。拨号方 adapter 直接把请求发给对等节点，并呈现对等节点的拒绝。
+
+### 知识视图门控（`spoke-knowledge-view`）
+
+两个受作用域约束的知识读取与 `assemble` 仅在会话协商出 `spoke-knowledge-view` 时接受可选的 `knowledge_view: { layers }`。RemoteAdapter 以 `getKnowledgeEntryView` / `listKnowledgeEntriesView` 暴露读取；响应以 `KnowledgeViewEntry` 取代完整条目，其 `layers` 为规范值（`["l0"]` 或 `["l0", "l1"]`），`summary` 原样复制 `body.summary`，`outline` 恰在提供 L1 时出现 —— 无 section 的条目为 `[]`。在 `assemble` 上，响应仍为 `{ packet }`，packet 保留基线 `snippet`，且仅当请求视图时每个条目才增加 `summary`、`layers` 与 `outline`。层为 `l0`（卡片）与 `l1`（固定 hydration handle 的大纲）；`outline` 仅在 L1 时出现，`l2` 仅对独立的 hydration 表面模式合法。在任一组合能力下，每个 assemble 条目即使没有视图请求也携带 `revision`；只有两个能力都未协商时基线 packet 字节才保持不变，缺少修订时按排除优先归因拒绝。
+
+服务顺序为形状优先、能力其次、准入再次、投影最后：先校验完整原始请求（含视图载体与条目选择器），再进行归属与认知合取；声明视图但未协商该标志时，在 ports 探测、准入或任何提供方调用之前返回 `capability_missing`；只有已协商请求才到达 L2 命名拒绝，即 `invalid_input` 与 `details = { reason: "unsupported_view_layer", layer: "l2" }`。准入与声明对已准入作用域的检查先于提供方 section catalog 读取，因此早期的形状、能力或准入拒绝不产生任何提供方读取，也不返回部分结果；缺少具体修订只会在已授权条目读取之后被发现并仍拒绝整个操作，因此该较晚拒绝不承诺零读取。畸形层集合为不带 reason 细节的 `invalid_input`，已授权候选缺少具体修订时整个读取以 `INVALID_PACKET_INPUT` 失败。未请求视图时 get/list 响应保持基线；只有两个组合能力都未协商时 assemble packet 字节才保持不变，因为任一能力都会发出 `revision`，即使没有视图请求。
 
 ### 拒绝面（Refusal surfaces）
 

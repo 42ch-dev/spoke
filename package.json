@@ -12,7 +12,8 @@
   "//": "Cold-clone gate is `ci:typescript`; ci.yml's `typescript` job runs the same composite script (`build:operations` precedes every typecheck that resolves @42ch/spoke-operations from dist/, then the demo typechecks + `test:demo`). The composite `typecheck` script is a warm-tree helper only.",
   "scripts": {
     "codegen": "pnpm -F @42ch/spoke-codegen codegen",
-    "test:codegen": "node tooling/codegen/assert-schema-count.mjs && node tooling/codegen/assert-opaque-json-types.mjs && node --test tooling/codegen/test/deep-ref-hoist.test.mjs tooling/codegen/test/localize-schema-refs.test.mjs tooling/codegen/test/prune-embedded-definitions.test.mjs tooling/codegen/test/assemble-exclusion-schema.test.mjs",
+    "test:typed-wire": "tsc -p tooling/codegen/test/tsconfig.typed-wire.json && node tooling/codegen/test/typescript-view-wire-check.ts && node tooling/codegen/test/typescript-assemble-response-wire-check.ts",
+    "test:codegen": "node tooling/codegen/assert-schema-count.mjs && node tooling/codegen/assert-opaque-json-types.mjs && node --test tooling/codegen/test/deep-ref-hoist.test.mjs tooling/codegen/test/localize-schema-refs.test.mjs tooling/codegen/test/prune-embedded-definitions.test.mjs tooling/codegen/test/assemble-exclusion-schema.test.mjs tooling/codegen/test/knowledge-view-schema.test.mjs tooling/codegen/test/view-layer-emission.test.mjs && pnpm run test:typed-wire",
     "verify-codegen": "pnpm run test:codegen && pnpm -F @42ch/spoke-schemas typecheck && cargo check --workspace",
     "typecheck": "pnpm -F @42ch/spoke-schemas typecheck && pnpm -F @42ch/spoke-operations typecheck && pnpm -F @42ch/spoke-connect typecheck && pnpm -F @42ch/spoke-demo-server typecheck && pnpm -F @42ch/spoke-demo-client typecheck && pnpm -F @42ch/spoke-fixture-message-board typecheck",
     "build:schema": "pnpm -F @42ch/spoke-schemas build",

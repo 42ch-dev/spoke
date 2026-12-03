@@ -31,6 +31,8 @@ import {
   validateToolArguments,
   type BaselineAdapter,
   type FullAdapter,
+  type KnowledgeViewPort,
+  type KnowledgeViewSectionCatalog,
   type SpokeResult,
 } from "@42ch/spoke-operations";
 
@@ -150,6 +152,40 @@ export class ToyWorldAdapter implements FullAdapter {
 
   async listTimelineEvents(_scope: Scope): Promise<SpokeResult<TimelineEvent[]>> {
     return this.store.listTimelineEvents();
+  }
+
+  /** Provider section source: one summary section per fixture entry. */
+  asKnowledgeView(): KnowledgeViewPort {
+    return {
+      getKnowledgeViewSectionCatalog: async (
+        entryId: string,
+        revision: number,
+      ): Promise<SpokeResult<KnowledgeViewSectionCatalog>> => {
+        const entry = await this.getKnowledgeEntry(entryId);
+        if (!entry.ok) {
+          return entry;
+        }
+        // Current-only provider: never label newer text as an older revision.
+        if (entry.value.revision !== revision) {
+          return spokeReject(
+            SpokeRejectCode.NOT_FOUND,
+            `Catalog revision ${revision} is not current for ${entryId}`,
+            { entry_id: entryId, revision },
+          );
+        }
+        const summary = entry.value.body?.summary;
+        // Blank means the empty string only; whitespace and Unicode spacing
+        // characters still name their own bytes deterministically in Rust.
+        const hasSummary = typeof summary === "string" && summary.length > 0;
+        return spokeOk({
+          entry_id: entryId,
+          revision,
+          sections: hasSummary
+            ? [{ section_id: "summary", label: "Summary", text: summary }]
+            : [],
+        });
+      },
+    };
   }
 
   async putFindings(findings: Finding[]): Promise<SpokeResult<Finding[]>> {

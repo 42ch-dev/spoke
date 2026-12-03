@@ -1339,3 +1339,120 @@ describe("signed member domain (Rust core/jcs.rs parity)", () => {
     ).rejects.toMatchObject({ kind: "envelope_auth_invalid" });
   });
 });
+
+describe("knowledge-view handle numeric paths (M4)", () => {
+  const ENDPOINT = 2 ** 53;
+
+  function viewEntry(): Record<string, unknown> {
+    return {
+      entry_id: "ke-view",
+      entry_type: "note",
+      canonical_name: "View",
+      revision: ENDPOINT,
+      layers: ["l0", "l1"],
+      outline: [
+        {
+          entry_id: "ke-view",
+          revision: ENDPOINT,
+          section_id: "s1",
+          label: "Intro",
+          byte_size: ENDPOINT,
+          byte_range: { start: 0, end: ENDPOINT },
+        },
+        {
+          entry_id: "ke-view",
+          revision: ENDPOINT,
+          section_id: "s2",
+          label: "Tail",
+          byte_size: 0,
+          // Zero-length range at the endpoint: detects a missing
+          // `byte_range.start` path, which a `start: 0` range cannot.
+          byte_range: { start: ENDPOINT, end: ENDPOINT },
+        },
+      ],
+    };
+  }
+
+  it("admits the endpoint at every outline numeric member on both knowledge reads and assemble", async () => {
+    const cases = [
+      ["port.knowledge.get", viewEntry()],
+      ["port.scope.list_knowledge_entries", [viewEntry()]],
+      [
+        "assemble",
+        {
+          packet: {
+            schema_version: 1,
+            packet_id: "p1",
+            entries: [
+              {
+                entry_id: "ke-view",
+                entry_type: "note",
+                canonical_name: "View",
+                revision: ENDPOINT,
+                layers: ["l0", "l1"],
+                outline: [
+                  {
+                    entry_id: "ke-view",
+                    revision: ENDPOINT,
+                    section_id: "s1",
+                    label: "Intro",
+                    byte_size: ENDPOINT,
+                    byte_range: { start: 0, end: ENDPOINT },
+                  },
+                ],
+              },
+            ],
+            extensions: {},
+          },
+        },
+      ],
+    ] as const;
+    for (const [op, payload] of cases) {
+      const response = await authenticateInvokeResponse(
+        EMITTER_SEED,
+        { session_id: SESSION_ID, sequence: 0, request_id: "req-0001", payload },
+        {},
+        op,
+      );
+      await expect(
+        verifyInvokeResponseAuth(EMITTER_PUBKEY, response, SESSION_ID, op),
+      ).resolves.toBeUndefined();
+    }
+  });
+
+  it("refuses an outline member past the endpoint", async () => {
+    for (const op of [
+      "port.knowledge.get",
+      "port.scope.list_knowledge_entries",
+    ] as const) {
+      const entry = viewEntry();
+      const handle = (entry.outline as Record<string, unknown>[])[0];
+      handle.byte_size = ENDPOINT + 2;
+      const payload = op === "port.knowledge.get" ? entry : [entry];
+      await expect(
+        authenticateInvokeResponse(
+          EMITTER_SEED,
+          { session_id: SESSION_ID, sequence: 0, request_id: "req-0001", payload },
+          {},
+          op,
+        ),
+      ).rejects.toMatchObject({ kind: "envelope_auth_invalid" });
+    }
+    const entry = viewEntry();
+    const handle = (entry.outline as Record<string, unknown>[])[0];
+    (handle.byte_range as Record<string, unknown>).end = ENDPOINT + 2;
+    await expect(
+      authenticateInvokeResponse(
+        EMITTER_SEED,
+        {
+          session_id: SESSION_ID,
+          sequence: 0,
+          request_id: "req-0001",
+          payload: entry,
+        },
+        {},
+        "port.knowledge.get",
+      ),
+    ).rejects.toMatchObject({ kind: "envelope_auth_invalid" });
+  });
+});

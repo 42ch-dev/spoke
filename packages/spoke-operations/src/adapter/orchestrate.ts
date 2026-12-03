@@ -27,6 +27,7 @@ import type {
 import { assertAdoptionAnchorPreserved } from "../adoption.js";
 import {
   buildAssemblePacket,
+  validateAssembleCandidateRevisions,
   type AssembleCapabilities,
 } from "../assemble/builder.js";
 import type { CurrentViewPolicy } from "../cognition/select.js";
@@ -36,6 +37,12 @@ import {
 } from "../computable/validate.js";
 import { assertUniqueActiveKnowledgeEntry } from "../knowledge-entry/uniqueness.js";
 import { isValidKnowledgeEntryStatusTransition } from "../knowledge-entry/transition.js";
+import {
+  validateKnowledgeViewLayers,
+  validateKnowledgeViewRequest,
+  type KnowledgeViewSectionCatalog,
+  type ValidatedKnowledgeViewRequest,
+} from "../knowledge-view.js";
 import { assertRevisionMatch } from "../occ/assert-revision.js";
 import {
   applyPromoteAcceptance,
@@ -64,6 +71,8 @@ import type {
   ExtractionPort,
   ForkPorts,
   KnowledgeEntryPort,
+  KnowledgeViewPort,
+  KnowledgeViewPorts,
   RelationPort,
   RunExtractor,
 } from "./ports.js";
@@ -423,6 +432,82 @@ function assertAssembleExclusionCapability(
 }
 
 /**
+ * Entry gate: a malformed `knowledge_view` layer set is `INVALID_INPUT` before
+ * every capability verdict (cognition, exclusion and view) and before any port
+ * read. A schema-valid set, including L2, passes here; receiver support is a
+ * later capability decision.
+ */
+function validateAssembleViewShape(request: AssembleRequest): SpokeResult<void> {
+  if (request.knowledge_view === undefined) {
+    return spokeOk();
+  }
+  const shape = validateKnowledgeViewLayers(request.knowledge_view);
+  return shape.ok ? spokeOk() : shape;
+}
+
+/**
+ * Payload-dependent gate: a requested `knowledge_view` requires the negotiated
+ * view capability; its shape was already validated at entry.
+ */
+function resolveAssembleKnowledgeView(
+  request: AssembleRequest,
+  capabilities: AssembleCapabilities,
+): SpokeResult<ValidatedKnowledgeViewRequest | undefined> {
+  const view = request.knowledge_view;
+  if (view === undefined) {
+    return spokeOk<ValidatedKnowledgeViewRequest | undefined>(undefined);
+  }
+  // Shape first: a malformed set is INVALID_INPUT whether or not the
+  // capability was negotiated.
+  const shape = validateKnowledgeViewLayers(view);
+  if (!shape.ok) {
+    return shape;
+  }
+  if (!capabilities.knowledgeView) {
+    return spokeReject(
+      SpokeRejectCode.CAPABILITY_MISSING,
+      "knowledge_view requires the negotiated spoke-knowledge-view capability",
+      {
+        reason: "capability_missing",
+        field: "knowledge_view",
+        capability: "spoke-knowledge-view",
+      },
+    );
+  }
+  return validateKnowledgeViewRequest(view);
+}
+
+/**
+ * Read provider section catalogs for the already authorized, revision-checked
+ * candidates, keyed by `(entry_id, revision)`.
+ */
+async function loadAssembleSectionCatalogs(
+  provider: KnowledgeViewPort,
+  entries: KnowledgeEntry[],
+): Promise<
+  SpokeResult<Map<string, Map<number, KnowledgeViewSectionCatalog>>>
+> {
+  const catalogs = new Map<string, Map<number, KnowledgeViewSectionCatalog>>();
+  for (const entry of entries) {
+    const revision = entry.revision;
+    if (revision === undefined) {
+      continue; // unreachable after validateAssembleCandidateRevisions
+    }
+    const catalog = await provider.getKnowledgeViewSectionCatalog(
+      entry.entry_id,
+      revision,
+    );
+    if (!catalog.ok) {
+      return catalog;
+    }
+    const byRevision = catalogs.get(entry.entry_id) ?? new Map();
+    byRevision.set(revision, catalog.value);
+    catalogs.set(entry.entry_id, byRevision);
+  }
+  return spokeOk(catalogs);
+}
+
+/**
  * Query scoped KnowledgeEntries/events, apply scope helpers, build AssemblePacket.
  * A current cognition selection requires the injected product policy; it is
  * called only after authorization and its identity is traced in the packet.
@@ -431,11 +516,20 @@ function assertAssembleExclusionCapability(
  * rejects before any port I/O.
  */
 export async function orchestrateAssemble(
-  ports: Pick<BaselinePorts, "listKnowledgeEntries" | "listTimelineEvents">,
+  ports: Pick<
+    BaselinePorts,
+    "listKnowledgeEntries" | "listTimelineEvents"
+  > &
+    KnowledgeViewPorts,
   request: AssembleRequest,
   capabilities: AssembleCapabilities,
   currentViewPolicy?: CurrentViewPolicy,
 ): Promise<SpokeResult<AssembleResponse>> {
+  const viewShape = validateAssembleViewShape(request);
+  if (!viewShape.ok) {
+    return viewShape;
+  }
+
   const cognition = assertSupportedCognitionSelection(
     request.scope.cognition,
     "scope.cognition",
@@ -450,6 +544,20 @@ export async function orchestrateAssemble(
   );
   if (!exclusionGate.ok) {
     return exclusionGate;
+  }
+
+  const knowledgeView = resolveAssembleKnowledgeView(request, capabilities);
+  if (!knowledgeView.ok) {
+    return knowledgeView;
+  }
+  const viewProvider =
+    knowledgeView.value === undefined ? undefined : ports.asKnowledgeView?.();
+  if (knowledgeView.value !== undefined && viewProvider === undefined) {
+    return spokeReject(
+      SpokeRejectCode.CAPABILITY_PORT_MISSING,
+      "Optional port method missing: getKnowledgeViewSectionCatalog",
+      { method: "getKnowledgeViewSectionCatalog" },
+    );
   }
 
   const scope = baselineScope(request.scope);
@@ -470,6 +578,26 @@ export async function orchestrateAssemble(
     knowledgeEntryPassesScopeAuthorization(knowledgeEntry, scope),
   );
 
+  let sectionCatalogs:
+    | Map<string, Map<number, KnowledgeViewSectionCatalog>>
+    | undefined;
+  if (viewProvider !== undefined) {
+    // Validate every authorized candidate revision before any catalog read so
+    // a provider error can never mask the frozen missing-revision refusal.
+    const revisionGate = validateAssembleCandidateRevisions(
+      entries,
+      capabilities,
+    );
+    if (!revisionGate.ok) {
+      return revisionGate;
+    }
+    const catalogs = await loadAssembleSectionCatalogs(viewProvider, entries);
+    if (!catalogs.ok) {
+      return catalogs;
+    }
+    sectionCatalogs = catalogs.value;
+  }
+
   const packetResult = buildAssemblePacket({
     packetId: `assemble:${request.scope.scope_id}`,
     knowledgeEntries: entries,
@@ -478,6 +606,10 @@ export async function orchestrateAssemble(
     cognitionSelection: request.scope.cognition,
     currentViewPolicy,
     excludeInjected: request.exclude_injected,
+    ...(knowledgeView.value === undefined
+      ? {}
+      : { knowledgeView: knowledgeView.value }),
+    ...(sectionCatalogs === undefined ? {} : { sectionCatalogs }),
     capabilities,
   });
   if (!packetResult.ok) {
@@ -640,11 +772,16 @@ export async function orchestrateForkCheck(
  * rejects before any port I/O.
  */
 export async function orchestrateForkAssemble(
-  ports: ForkPorts,
+  ports: ForkPorts & KnowledgeViewPorts,
   request: AssembleRequest,
   capabilities: AssembleCapabilities,
   currentViewPolicy?: CurrentViewPolicy,
 ): Promise<SpokeResult<AssembleResponse>> {
+  const viewShape = validateAssembleViewShape(request);
+  if (!viewShape.ok) {
+    return viewShape;
+  }
+
   const capability = requirePortMethod(ports, "listForkTimelineEvents");
   if (!capability.ok) {
     return capability;
@@ -671,6 +808,20 @@ export async function orchestrateForkAssemble(
     return exclusionGate;
   }
 
+  const knowledgeView = resolveAssembleKnowledgeView(request, capabilities);
+  if (!knowledgeView.ok) {
+    return knowledgeView;
+  }
+  const viewProvider =
+    knowledgeView.value === undefined ? undefined : ports.asKnowledgeView?.();
+  if (knowledgeView.value !== undefined && viewProvider === undefined) {
+    return spokeReject(
+      SpokeRejectCode.CAPABILITY_PORT_MISSING,
+      "Optional port method missing: getKnowledgeViewSectionCatalog",
+      { method: "getKnowledgeViewSectionCatalog" },
+    );
+  }
+
   const scope = baselineScope(request.scope);
 
   const entriesResult = await ports.listKnowledgeEntries(scope);
@@ -691,6 +842,26 @@ export async function orchestrateForkAssemble(
     knowledgeEntryPassesScopeAuthorization(knowledgeEntry, scope),
   );
 
+  let sectionCatalogs:
+    | Map<string, Map<number, KnowledgeViewSectionCatalog>>
+    | undefined;
+  if (viewProvider !== undefined) {
+    // Validate every authorized candidate revision before any catalog read so
+    // a provider error can never mask the frozen missing-revision refusal.
+    const revisionGate = validateAssembleCandidateRevisions(
+      entries,
+      capabilities,
+    );
+    if (!revisionGate.ok) {
+      return revisionGate;
+    }
+    const catalogs = await loadAssembleSectionCatalogs(viewProvider, entries);
+    if (!catalogs.ok) {
+      return catalogs;
+    }
+    sectionCatalogs = catalogs.value;
+  }
+
   const packetResult = buildAssemblePacket({
     packetId: `assemble:${request.scope.scope_id}`,
     knowledgeEntries: entries,
@@ -699,6 +870,10 @@ export async function orchestrateForkAssemble(
     cognitionSelection: request.scope.cognition,
     currentViewPolicy,
     excludeInjected: request.exclude_injected,
+    ...(knowledgeView.value === undefined
+      ? {}
+      : { knowledgeView: knowledgeView.value }),
+    ...(sectionCatalogs === undefined ? {} : { sectionCatalogs }),
     capabilities,
   });
   if (!packetResult.ok) {

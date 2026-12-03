@@ -50,6 +50,9 @@ default = []
 # operations crate itself is a plain dependency (see above) — this feature
 # gates the remote module, not the cognition grammar.
 remote-adapter = []
+# Test-only deterministic clock override for the serve-deadline boundaries.
+# Behavior is unchanged when the feature is off; used by Task 5 regressions.
+test-clock = []
 # Loopback smoke host FFI (binding smokes only — NOT implied by remote-adapter or ffi).
 ffi-smoke-host = ["remote-adapter"]
 # Exports the sync-core facade through uniffi (see src/ffi.rs). Non-default:

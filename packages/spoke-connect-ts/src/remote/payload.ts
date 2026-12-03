@@ -653,14 +653,25 @@ const ASSEMBLE_PACKET_WIRE_KEYS = new Set([
   "cognition",
 ]);
 
+const ASSEMBLE_ENTRY_WIRE_KEYS = new Set([
+  "entry_id",
+  "entry_type",
+  "canonical_name",
+  "snippet",
+  "revision",
+]);
+
 /**
  * Served `assemble` success payload (assemble-response schema `OneOf0`):
- * the closed top-level member set `{packet, extensions?}` and the closed
- * packet member set, with every entry carrying the required slim-entry
- * members. When either composing capability was negotiated
- * (`requireRevisions`), every entry must also carry its injected
- * `revision` — a capability-gated packet with an unversioned entry is a
- * provider fault, never a servable success (M3 contract).
+ * the closed top-level member set `{packet, extensions?}` with an
+ * `ExtensionMap` when supplied, the closed packet member set (with
+ * `modules` as a ModuleMap when present), and closed slim-entry members
+ * with a non-empty `canonical_name`. Revision composition is negotiated:
+ * when either composing capability (`spoke-assemble-exclusion` /
+ * `spoke-knowledge-view`) was negotiated (`requireRevisions`), every entry
+ * must carry its injected `revision`; under neither capability no entry may
+ * carry one — a packet that disagrees with the session's negotiated set is
+ * a provider fault, never a servable success (M3 contract).
  */
 function isValidAssembleSuccessPayload(
   value: unknown,
@@ -673,6 +684,13 @@ function isValidAssembleSuccessPayload(
     if (!ASSEMBLE_RESPONSE_WIRE_KEYS.has(key)) {
       return false;
     }
+  }
+  if (
+    "extensions" in value &&
+    value.extensions !== undefined &&
+    !isValidExtensionMap(value.extensions)
+  ) {
+    return false;
   }
   const packet = value.packet;
   if (!isRecord(packet)) {
@@ -689,16 +707,35 @@ function isValidAssembleSuccessPayload(
   if (!isValidExtensionMap(packet.extensions)) {
     return false;
   }
+  if ("modules" in packet && !isValidModulesMap(packet.modules)) {
+    return false;
+  }
   const entries = packet.entries;
   if (!Array.isArray(entries)) {
     return false;
   }
-  return entries.every(
-    (entry) =>
-      isRecord(entry) &&
-      matchesShape(entry, ASSEMBLE_ENTRY_SHAPE) &&
-      (!requireRevisions || isRevisionInteger(entry.revision)),
-  );
+  return entries.every((entry) => {
+    if (!isRecord(entry)) {
+      return false;
+    }
+    for (const key of Object.keys(entry)) {
+      if (!ASSEMBLE_ENTRY_WIRE_KEYS.has(key)) {
+        return false;
+      }
+    }
+    if (!matchesShape(entry, ASSEMBLE_ENTRY_SHAPE)) {
+      return false;
+    }
+    if (
+      typeof entry.canonical_name !== "string" ||
+      entry.canonical_name.length === 0
+    ) {
+      return false;
+    }
+    return requireRevisions
+      ? isRevisionInteger(entry.revision)
+      : !("revision" in entry);
+  });
 }
 
 export { isRevisionInteger } from "@42ch/spoke-operations";

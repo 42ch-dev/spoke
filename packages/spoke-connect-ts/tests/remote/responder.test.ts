@@ -3378,6 +3378,13 @@ describe("validateAssembleRequestPayload (M3 raw request shape)", () => {
         extensions: {},
       }),
     ).toBeNull();
+    // A shape-valid cognition selection passes shape validation; the
+    // capability and availability gates judge it later.
+    expect(
+      validateAssembleRequestPayload({
+        scope: { scope_id: "s", cognition: { view: "recorded_at", filter: {} } },
+      }),
+    ).toBeNull();
   });
 
   it("rejects malformed requests the wire cannot carry from a TS client", () => {
@@ -3391,6 +3398,8 @@ describe("validateAssembleRequestPayload (M3 raw request shape)", () => {
       { scope, exclude_injected: null },
       { scope, exclude_injected: [{ entry_id: "entry-a", revision: 2 ** 53 + 2 }] },
       { scope, extensions: { BAD: {} } },
+      { scope: { scope_id: "s", cognition: null } },
+      { scope: { scope_id: "s", cognition: { bogus: 1 } } },
     ] as unknown[]) {
       const reject = validateAssembleRequestPayload(payload);
       expect(reject, JSON.stringify(payload)).not.toBeNull();
@@ -3628,6 +3637,31 @@ describe("connectResponder assemble serving (M3)", () => {
       // Shape validation precedes both payload-dependent conjuncts: the
       // malformed pair wins over the unnegotiated cognition requirement.
       expect(result.code).toBe(SpokeRejectCode.INVALID_INPUT);
+      expectZeroPortReads(stub);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("answers INVALID_INPUT for a malformed cognition member on a baseline session, with zero port reads", async () => {
+    const { responder, client, stub } = await dialAssemble({
+      entries: [assembleEntry("entry-a", 4)],
+      capabilities: ["spoke-baseline"],
+    });
+    try {
+      for (const cognition of [null, { bogus: 1 }]) {
+        const result = await client.assemble({
+          scope: { scope_id: ADMITTED_SCOPE.scope_id, cognition },
+        } as unknown as AssembleRequest);
+        expect(result.ok, JSON.stringify(cognition)).toBe(false);
+        if (result.ok) continue;
+        // A malformed cognition member is a shape failure, never the
+        // cognition conjunct's capability verdict.
+        expect(result.code, JSON.stringify(cognition)).toBe(
+          SpokeRejectCode.INVALID_INPUT,
+        );
+      }
       expectZeroPortReads(stub);
     } finally {
       client.close();

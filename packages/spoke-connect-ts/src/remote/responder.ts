@@ -637,6 +637,17 @@ export function validateAssembleRequestPayload(
   if (scopeError !== null) {
     return scopePayloadReject("assemble", scopeError);
   }
+  // The cognition member's closed grammar is part of the full request
+  // shape: a malformed selection (e.g. `cognition: null`) is `INVALID_INPUT`
+  // here, never a `capability_missing` from the later conjunct. A
+  // shape-valid selection still passes through the `spoke-cognition`
+  // capability and availability gates in `#cognitionGate`.
+  if ("cognition" in scope) {
+    const selection = validateCognitionSelection(scope.cognition);
+    if (!selection.ok) {
+      return scopePayloadReject("assemble", selection.message);
+    }
+  }
   if ("max_entries" in payload && payload.max_entries !== undefined) {
     const maxEntries = payload.max_entries;
     if (

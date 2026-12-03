@@ -2194,6 +2194,60 @@ describe("assemble remote (M3)", () => {
 
   it("rejects a malformed assemble success with INTERNAL_ERROR transport kind", async () => {
     const hostAdapter = ToyWorldAdapter.withCommittedFixtures();
+    const wellFormedEntry = {
+      entry_id: "entry-a",
+      entry_type: "character",
+      canonical_name: "Entry entry-a",
+    };
+    const wellFormedPacket = {
+      schema_version: 1,
+      packet_id: "assemble:toy-scope-001",
+      entries: [wellFormedEntry],
+      extensions: {},
+    };
+    const malformedPayloads: Record<string, unknown>[] = [
+      // Entry member of the wrong JSON kind.
+      { packet: { ...wellFormedPacket, entries: [{ entry_id: 42 }] } },
+      // Response-level extensions must be an ExtensionMap when present.
+      { packet: wellFormedPacket, extensions: null },
+      // Packet-level extensions must be an ExtensionMap.
+      { packet: { ...wellFormedPacket, extensions: null } },
+      // Packet modules must be a ModuleMap when present.
+      { packet: { ...wellFormedPacket, modules: { BAD: {} } } },
+      // canonical_name is minLength 1 on the wire.
+      { packet: { ...wellFormedPacket, entries: [{ ...wellFormedEntry, canonical_name: "" }] } },
+      // Entries are closed: an unknown member is a provider fault.
+      { packet: { ...wellFormedPacket, entries: [{ ...wellFormedEntry, junk: true }] } },
+    ];
+    let next = 0;
+    const { client, host } = await dial(hostAdapter, {
+      hostResponseOverride: (request) => ({
+        session_id: request.session_id,
+        sequence: request.sequence,
+        request_id: request.request_id,
+        payload: malformedPayloads[next] ?? {},
+        extensions: {},
+      }),
+    });
+    try {
+      for (const [index, payload] of malformedPayloads.entries()) {
+        next = index;
+        const result = await client.assemble({ scope: ASSEMBLE_SCOPE });
+        expect(result.ok, JSON.stringify(payload)).toBe(false);
+        if (result.ok) continue;
+        expect(result.code, JSON.stringify(payload)).toBe(
+          SpokeRejectCode.INTERNAL_ERROR,
+        );
+        expect(result.details?.kind, JSON.stringify(payload)).toBe("transport");
+      }
+    } finally {
+      client.close();
+      host.close();
+    }
+  });
+
+  it("rejects a baseline-session packet whose entries carry revisions", async () => {
+    const hostAdapter = ToyWorldAdapter.withCommittedFixtures();
     const { client, host } = await dial(hostAdapter, {
       hostResponseOverride: (request) => ({
         session_id: request.session_id,
@@ -2203,7 +2257,14 @@ describe("assemble remote (M3)", () => {
           packet: {
             schema_version: 1,
             packet_id: "assemble:toy-scope-001",
-            entries: [{ entry_id: 42 }],
+            entries: [
+              {
+                entry_id: "entry-a",
+                entry_type: "character",
+                canonical_name: "Entry entry-a",
+                revision: 4,
+              },
+            ],
             extensions: {},
           },
         },
@@ -2211,6 +2272,8 @@ describe("assemble remote (M3)", () => {
       }),
     });
     try {
+      // Neither composing capability negotiated: an injected revision on
+      // the wire is a provider fault, not a servable baseline packet.
       const result = await client.assemble({ scope: ASSEMBLE_SCOPE });
       expect(result.ok).toBe(false);
       if (result.ok) return;
@@ -2268,27 +2331,52 @@ describe("assemble remote (M3)", () => {
   });
 
   it("validates the assemble success shape directly", () => {
+    const baseEntry = {
+      entry_id: "entry-a",
+      entry_type: "character",
+      canonical_name: "Entry entry-a",
+    };
     const packet = {
       schema_version: 1,
       packet_id: "assemble:s",
-      entries: [
-        {
-          entry_id: "entry-a",
-          entry_type: "character",
-          canonical_name: "Entry entry-a",
-          revision: 4,
-        },
-      ],
+      entries: [baseEntry],
       extensions: {},
     };
+    const versionedPacket = {
+      ...packet,
+      entries: [{ ...baseEntry, revision: 4 }],
+    };
+    // Revision composition is negotiated: the versioned packet is valid
+    // only when a composing capability was negotiated, the unversioned one
+    // only under neither.
     expect(isValidSuccessPayload("assemble", { packet })).toBe(true);
+    expect(isValidSuccessPayload("assemble", { packet, extensions: {} })).toBe(
+      true,
+    );
+    expect(isValidSuccessPayload("assemble", { packet: versionedPacket })).toBe(
+      false,
+    );
+    expect(
+      isValidSuccessPayload(
+        "assemble",
+        { packet: versionedPacket },
+        { kind: "assemble", requireRevisions: true },
+      ),
+    ).toBe(true);
     expect(
       isValidSuccessPayload(
         "assemble",
         { packet },
         { kind: "assemble", requireRevisions: true },
       ),
-    ).toBe(true);
+    ).toBe(false);
+    expect(
+      isValidSuccessPayload(
+        "assemble",
+        { packet: versionedPacket },
+        { kind: "assemble", requireRevisions: false },
+      ),
+    ).toBe(false);
     // Unknown top-level and packet members are refused (closed shapes).
     expect(
       isValidSuccessPayload("assemble", { packet, junk: true }),
@@ -2314,29 +2402,53 @@ describe("assemble remote (M3)", () => {
     ).toBe(false);
     // A present revision obeys the shared exact-integer domain.
     expect(
+      isValidSuccessPayload(
+        "assemble",
+        {
+          packet: {
+            ...versionedPacket,
+            entries: [{ ...baseEntry, revision: 1.5 }],
+          },
+        },
+        { kind: "assemble", requireRevisions: true },
+      ),
+    ).toBe(false);
+    // Response and packet extensions must be ExtensionMaps when present.
+    expect(
+      isValidSuccessPayload("assemble", { packet, extensions: null }),
+    ).toBe(false);
+    expect(
+      isValidSuccessPayload("assemble", {
+        packet: { ...packet, extensions: null },
+      }),
+    ).toBe(false);
+    // Optional packet members keep their wire shapes.
+    expect(
+      isValidSuccessPayload("assemble", {
+        packet: { ...packet, modules: { BAD: {} } },
+      }),
+    ).toBe(false);
+    expect(
+      isValidSuccessPayload("assemble", {
+        packet: { ...packet, cognition: null },
+      }),
+    ).toBe(false);
+    // canonical_name is minLength 1 and entries are closed.
+    expect(
       isValidSuccessPayload("assemble", {
         packet: {
           ...packet,
-          entries: [{ ...packet.entries[0], revision: 1.5 }],
+          entries: [{ ...baseEntry, canonical_name: "" }],
         },
       }),
     ).toBe(false);
-    // Capability-gated responses require the injected revision on every entry.
-    const unversioned = {
-      ...packet,
-      entries: [
-        { entry_id: "entry-a", entry_type: "character", canonical_name: "n" },
-      ],
-    };
-    expect(isValidSuccessPayload("assemble", { packet: unversioned })).toBe(
-      true,
-    );
     expect(
-      isValidSuccessPayload(
-        "assemble",
-        { packet: unversioned },
-        { kind: "assemble", requireRevisions: true },
-      ),
+      isValidSuccessPayload("assemble", {
+        packet: {
+          ...packet,
+          entries: [{ ...baseEntry, junk: true }],
+        },
+      }),
     ).toBe(false);
   });
 });

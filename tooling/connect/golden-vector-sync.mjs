@@ -406,10 +406,6 @@ export function checkHelloSsot(ssot, problems, refreshable) {
     problems.push(`manifest.schema_version: expected 1, got ${JSON.stringify(manifest.schema_version)}`);
   }
 
-  // manifest_json must be the canonical serde serialization of manifest —
-  // FFI smokes pass it verbatim to sign_hello_ed25519, so byte parity with
-  // the pinned JCS/signature requires the exact field order. It is DERIVED,
-  // so a stale/missing value is a check error but a refreshable write action.
   const manifestPacksOk =
     !Object.hasOwn(manifest, "module_packs") ||
     checkModulePacksShape(
@@ -417,26 +413,52 @@ export function checkHelloSsot(ssot, problems, refreshable) {
       "manifest.module_packs",
       problems,
     );
-  if (typeof ssot.manifest_json !== "string") {
-    refreshable.push("manifest_json: expected a string");
-  } else {
-    let roundTrip;
-    try {
-      roundTrip = JSON.parse(ssot.manifest_json);
-    } catch {
-      refreshable.push("manifest_json: not valid JSON");
-    }
-    if (roundTrip !== undefined) {
-      if (!deepEqual(roundTrip, manifest)) {
-        refreshable.push("manifest_json: does not round-trip to manifest");
+
+  // `--write` only refreshes derived `manifest_json`; the absent-member pins
+  // must verify against the RAW manifest first, or a raw edit without a re-pin
+  // would persist a fixture whose signed bytes no longer cover it. Derived
+  // drift is only classified as refreshable once those pins pass, so one stale
+  // pin never shows up as both a structural failure and a refresh candidate.
+  let helloPinsOk = false;
+  if (
+    typeof ssot.nonce === "string" &&
+    ssot.nonce.length >= 16 &&
+    BASE58.test(ssot.peer_id) &&
+    HEX528.test(ssot.jcs_hex) &&
+    B64U86.test(ssot.signature_b64u) &&
+    HEX64.test(ssot.pubkey_hex)
+  ) {
+    const beforePins = problems.length;
+    checkHelloPins(ssot, manifest, ssot.jcs_hex, ssot.signature_b64u, "hello", problems);
+    helloPinsOk = problems.length === beforePins;
+  }
+
+  if (helloPinsOk) {
+    // manifest_json must be the canonical serde serialization of manifest —
+    // FFI smokes pass it verbatim to sign_hello_ed25519, so byte parity with
+    // the pinned JCS/signature requires the exact field order. It is DERIVED,
+    // so a stale/missing value is a check error but a refreshable write action.
+    if (typeof ssot.manifest_json !== "string") {
+      refreshable.push("manifest_json: expected a string");
+    } else {
+      let roundTrip;
+      try {
+        roundTrip = JSON.parse(ssot.manifest_json);
+      } catch {
+        refreshable.push("manifest_json: not valid JSON");
       }
-      if (
-        manifestPacksOk &&
-        ssot.manifest_json !== canonicalManifestJson(manifest)
-      ) {
-        refreshable.push(
-          "manifest_json: not the canonical serde serialization of manifest",
-        );
+      if (roundTrip !== undefined) {
+        if (!deepEqual(roundTrip, manifest)) {
+          refreshable.push("manifest_json: does not round-trip to manifest");
+        }
+        if (
+          manifestPacksOk &&
+          ssot.manifest_json !== canonicalManifestJson(manifest)
+        ) {
+          refreshable.push(
+            "manifest_json: not the canonical serde serialization of manifest",
+          );
+        }
       }
     }
   }

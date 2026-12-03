@@ -399,6 +399,39 @@ mod tests {
             .expect("verify with-member golden hello");
     }
 
+    /// Inbound parity: peers may spell an integral Pack version as `1.0` /
+    /// `1e0`. Decoding must canonicalize to the same typed integer so the
+    /// pinned TypeScript signature still verifies over the signed host object.
+    #[test]
+    fn received_hello_decodes_integral_float_pack_spellings() {
+        let case = golden_with_module_packs();
+        let raw_manifest = case["manifest"].to_string();
+        let participant = raw_manifest.replace("\"participant\":[1]", "\"participant\":[1.0]");
+        let dyadic = participant.replace("\"dyadic\":[2]", "\"dyadic\":[2e0]");
+        assert_ne!(participant, raw_manifest, "participant spelling replaced");
+        assert_ne!(dyadic, participant, "dyadic spelling replaced");
+
+        let envelope = format!(
+            r#"{{"protocol_version":1,"peer_id":"{}","nonce":"{}","host":{dyadic},"signature":"{}","extensions":{{}}}}"#,
+            golden().peer_id.as_str(),
+            golden().nonce.as_str(),
+            case["signature_b64u"].as_str().expect("signature_b64u"),
+        );
+        let received: ConnectHello = serde_json::from_str(&envelope)
+            .expect("raw integral float spellings decode into the typed hello");
+        let packs = received.host.module_packs.as_ref().expect("member present");
+        assert_eq!(packs.participant.as_deref(), Some(&[1][..]));
+        assert_eq!(packs.dyadic.as_deref(), Some(&[2][..]));
+
+        let wire = serde_json::to_string(&received.host).expect("serialize manifest");
+        assert!(
+            wire.contains("\"participant\":[1]"),
+            "typed canonicalization restores the integer spelling: {wire}"
+        );
+        verify_hello_ed25519(&golden_pubkey(), golden().peer_id.as_str(), &received, None)
+            .expect("pinned signature verifies after typed canonicalization");
+    }
+
     /// The `with_empty_module_packs` block: a wire-legal explicit empty Pack
     /// array must survive typed decode/encode, so the bytes pinned from the
     /// TypeScript signer still verify at a Rust peer.

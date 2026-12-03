@@ -165,6 +165,14 @@ const ABOUT_BOXED_SCHEMAS: &[&str] = &[
 const NEVER_BOXED_ABOUT_TYPES: &[&str] =
     &["String", "Self", "Vec", "Box", "Option", "Result"];
 
+/// Per-module presence decoder emitted by the optional-array rewrite.
+const PRESENCE_ARRAY_DECODER: &str = "deserialize_presence_sensitive_array";
+
+/// Shared exact-integer array decoder for modules whose members are bounded
+/// integers (Narrative Pack advertisements): integral float spellings decode,
+/// while `null`, negative, fractional and above-maximum members are refused.
+const INTEGER_ARRAY_DECODER: &str = "crate::integers::deserialize_present_integer_array";
+
 const PRESENCE_ARRAY_HELPER: &str = r#"
 /// Presence-sensitive array decode: `Some` keeps an explicitly present array
 /// (including `[]`) distinct from an absent member, while an explicit `null`
@@ -1366,7 +1374,14 @@ fn normalize_module_packs_arrays(rust: &str) -> Result<String, String> {
             ));
         }
     }
-    normalize_arrays_matching(rust, is_module_packs_array, "module_packs presence", true)
+    normalize_arrays_with_decoder(
+        rust,
+        is_module_packs_array,
+        "module_packs presence",
+        true,
+        INTEGER_ARRAY_DECODER,
+        false,
+    )
 }
 
 /// Rewrite every `serde(default)` `Vec` wire field selected by `matches` to
@@ -1377,6 +1392,20 @@ fn normalize_arrays_matching(
     matches: fn(&str, &str, &str) -> bool,
     rule: &str,
     require_any: bool,
+) -> Result<String, String> {
+    normalize_arrays_with_decoder(rust, matches, rule, require_any, PRESENCE_ARRAY_DECODER, true)
+}
+
+/// [`normalize_arrays_matching`] with the decoder named in every rewritten
+/// attribute. `emit_helper` controls the per-module presence helper, which a
+/// rule pointing at a shared crate decoder does not consume.
+fn normalize_arrays_with_decoder(
+    rust: &str,
+    matches: fn(&str, &str, &str) -> bool,
+    rule: &str,
+    require_any: bool,
+    decoder: &str,
+    emit_helper: bool,
 ) -> Result<String, String> {
     // Intended arrays, read from the generator's own emitted shapes: every
     // selected `serde(default)` `Vec` wire field. Required arrays must stay
@@ -1427,7 +1456,9 @@ fn normalize_arrays_matching(
             continue;
         }
         keys.insert((owner, name.to_string()));
-        out.push_str("# [serde (default , deserialize_with = \"deserialize_presence_sensitive_array\" , skip_serializing_if = \"::std::option::Option::is_none\")] pub ");
+        out.push_str(&format!(
+            "# [serde (default , deserialize_with = \"{decoder}\" , skip_serializing_if = \"::std::option::Option::is_none\")] pub "
+        ));
         out.push_str(name);
         out.push_str(" : :: std :: option :: Option < :: std :: vec :: Vec <");
         out.push_str(&after[open + 1..close]);
@@ -1536,7 +1567,7 @@ fn normalize_arrays_matching(
     with_setters.push_str(rest);
     // Two presence rules may select fields in the same module; the shared
     // decode helper is emitted once.
-    if !with_setters.contains("fn deserialize_presence_sensitive_array") {
+    if emit_helper && !with_setters.contains("fn deserialize_presence_sensitive_array") {
         with_setters.push_str(PRESENCE_ARRAY_HELPER);
     }
 
@@ -4208,9 +4239,9 @@ mod tests {
         assert!(error.contains("DateTime"), "{error}");
     }
 
-    fn presence_rewrote(rewritten: &str, field_name: &str) -> bool {
+    fn integer_array_rewrote(rewritten: &str, field_name: &str) -> bool {
         rewritten.contains(&format!(
-            "# [serde (default , deserialize_with = \"deserialize_presence_sensitive_array\" , \
+            "# [serde (default , deserialize_with = \"crate::integers::deserialize_present_integer_array\" , \
              skip_serializing_if = \"::std::option::Option::is_none\")] pub {field_name} : \
              :: std :: option :: Option <"
         ))
@@ -4228,8 +4259,12 @@ mod tests {
         );
         let rewritten = normalize_module_packs_arrays(&source).expect("complete member rewrites");
         for field in MODULE_PACKS_ARRAY_FIELDS {
-            assert!(presence_rewrote(&rewritten, field), "{field} not rewritten");
+            assert!(integer_array_rewrote(&rewritten, field), "{field} not rewritten");
         }
+        assert!(
+            !rewritten.contains("fn deserialize_presence_sensitive_array"),
+            "a shared integer decoder must not emit the per-module presence helper"
+        );
     }
 
     #[test]

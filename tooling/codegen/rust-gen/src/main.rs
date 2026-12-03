@@ -1319,19 +1319,51 @@ fn normalize_scope_arrays(rust: &str) -> Result<String, String> {
     )
 }
 
+/// Schemas whose emitted output must carry the three Pack advertisement
+/// arrays: the standalone manifest and the hello-inlined copy.
+const MODULE_PACKS_ARRAY_SCHEMAS: &[&str] = &[
+    "data/host-capability-manifest.schema.json",
+    "connect/connect-hello.schema.json",
+];
+
+/// The Pack advertisement arrays, required independently by the presence rule.
+const MODULE_PACKS_ARRAY_FIELDS: [&str; 3] = ["participant", "dyadic", "shared"];
+
+/// Emitted owner of the Pack advertisement member in both listed schemas.
+const MODULE_PACKS_OWNER: &str = "HostCapabilityManifestModulePacks";
+
 /// Narrative Pack advertisement presence: a wire-legal explicit `[]` is the
 /// host's opt-out (`module_packs.<pack>: []`), so the typed decoder must keep
 /// it distinct from an absent Pack key — otherwise the hello signer's and
-/// verifier's JCS bytes disagree. Applies to the standalone manifest and every
+/// verifier's JCS bytes disagree. Applies to the standalone manifest and the
 /// hello-inlined copy of the same struct.
 fn is_module_packs_array(owner: &str, name: &str, _type_text: &str) -> bool {
-    owner.ends_with("HostCapabilityManifestModulePacks")
-        && matches!(name, "participant" | "dyadic" | "shared")
+    owner.ends_with(MODULE_PACKS_OWNER) && MODULE_PACKS_ARRAY_FIELDS.contains(&name)
 }
 
 /// Narrative Pack advertisement presence rule (see [`is_module_packs_array`]).
+///
+/// Fail-closed: the emitted manifest of every listed schema must carry all
+/// three Pack arrays under the inlining owner before the rewrite runs, so a
+/// renamed type or a dropped field fails generation instead of silently
+/// skipping the rewrite. The rewrite itself keeps
+/// [`normalize_arrays_matching`]'s builder/setter coverage checks.
 fn normalize_module_packs_arrays(rust: &str) -> Result<String, String> {
-    normalize_arrays_matching(rust, is_module_packs_array, "module_packs presence", false)
+    let (optional, required) = struct_array_fields(rust);
+    let mut found: BTreeSet<&str> = BTreeSet::new();
+    for (owner, name, _type_text) in optional.iter().chain(required.iter()) {
+        if owner.ends_with(MODULE_PACKS_OWNER) {
+            found.insert(name.as_str());
+        }
+    }
+    for field in MODULE_PACKS_ARRAY_FIELDS {
+        if !found.contains(field) {
+            return Err(format!(
+                "module_packs presence: expected array field {field} on {MODULE_PACKS_OWNER}"
+            ));
+        }
+    }
+    normalize_arrays_matching(rust, is_module_packs_array, "module_packs presence", true)
 }
 
 /// Rewrite every `serde(default)` `Vec` wire field selected by `matches` to
@@ -2894,6 +2926,7 @@ fn generate_schema_rust(
     about_boxed: bool,
     stored_timestamps: bool,
     narrative_wire_members: bool,
+    module_packs_arrays: bool,
 ) -> Result<(), String> {
     let content = fs::read_to_string(schema_path)
         .map_err(|err| format!("failed to read {}: {err}", schema_path.display()))?;
@@ -3054,12 +3087,16 @@ fn generate_schema_rust(
     // The Pack advertisement arrays keep an explicit `[]` opt-out on the typed
     // path, so a TypeScript-signed hello with an empty Pack array verifies at a
     // Rust peer.
-    let rust = normalize_module_packs_arrays(&rust).map_err(|err| {
-        format!(
-            "module_packs presence normalization failed for {}: {err}",
-            schema_path.display()
-        )
-    })?;
+    let rust = if module_packs_arrays {
+        normalize_module_packs_arrays(&rust).map_err(|err| {
+            format!(
+                "module_packs presence normalization failed for {}: {err}",
+                schema_path.display()
+            )
+        })?
+    } else {
+        rust
+    };
 
     let rust = rewrite_string_only_digest_algorithm(&rust).map_err(|err| {
         format!(
@@ -3153,6 +3190,7 @@ fn main() {
         let about_boxed = ABOUT_BOXED_SCHEMAS.contains(&rel_key.as_str());
         let stored_timestamps = STORED_TIMESTAMP_SCHEMAS.contains(&rel_key.as_str());
         let narrative_wire_members = NARRATIVE_WIRE_SCHEMAS.contains(&rel_key.as_str());
+        let module_packs_arrays = MODULE_PACKS_ARRAY_SCHEMAS.contains(&rel_key.as_str());
 
         match generate_schema_rust(
             schema_path,
@@ -3163,6 +3201,7 @@ fn main() {
             about_boxed,
             stored_timestamps,
             narrative_wire_members,
+            module_packs_arrays,
         ) {
             Ok(()) => {
                 generated_files.insert(out_path.clone());
@@ -4002,8 +4041,18 @@ mod tests {
         let schema_path = dir.join("fixture.schema.json");
         fs::write(&schema_path, schema.to_string()).expect("write schema");
         let out = dir.join("fixture.rs");
-        generate_schema_rust(&schema_path, &dir, &out, false, false, false, false, false)
-            .expect("generates");
+        generate_schema_rust(
+            &schema_path,
+            &dir,
+            &out,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+        )
+        .expect("generates");
         let rust = fs::read_to_string(&out).expect("read output");
         let _ = fs::remove_dir_all(&dir);
         let compact = rust.split_whitespace().collect::<String>();
@@ -4154,5 +4203,55 @@ mod tests {
         );
         let error = normalize_narrative_wire_members(&source).expect_err("bare DateTime must fail");
         assert!(error.contains("DateTime"), "{error}");
+    }
+
+    fn presence_rewrote(rewritten: &str, field_name: &str) -> bool {
+        rewritten.contains(&format!(
+            "# [serde (default , deserialize_with = \"deserialize_presence_sensitive_array\" , \
+             skip_serializing_if = \"::std::option::Option::is_none\")] pub {field_name} : \
+             :: std :: option :: Option <"
+        ))
+    }
+
+    #[test]
+    fn module_packs_presence_rewrites_all_three_arrays() {
+        let source = module_with_owner(
+            MODULE_PACKS_OWNER,
+            &[
+                (OPTIONAL_ATTR, "participant"),
+                (OPTIONAL_ATTR, "dyadic"),
+                (OPTIONAL_ATTR, "shared"),
+            ],
+        );
+        let rewritten = normalize_module_packs_arrays(&source).expect("complete member rewrites");
+        for field in MODULE_PACKS_ARRAY_FIELDS {
+            assert!(presence_rewrote(&rewritten, field), "{field} not rewritten");
+        }
+    }
+
+    #[test]
+    fn module_packs_presence_fails_closed_on_a_missing_pack_array() {
+        let source = module_with_owner(
+            MODULE_PACKS_OWNER,
+            &[(OPTIONAL_ATTR, "participant"), (OPTIONAL_ATTR, "dyadic")],
+        );
+        let error = normalize_module_packs_arrays(&source)
+            .expect_err("a missing Pack array must fail generation");
+        assert!(error.contains("shared"), "{error}");
+    }
+
+    #[test]
+    fn module_packs_presence_fails_closed_on_a_renamed_inlined_owner() {
+        let source = module_with_owner(
+            "RenamedModulePacks",
+            &[
+                (OPTIONAL_ATTR, "participant"),
+                (OPTIONAL_ATTR, "dyadic"),
+                (OPTIONAL_ATTR, "shared"),
+            ],
+        );
+        let error = normalize_module_packs_arrays(&source)
+            .expect_err("a renamed inlined owner must fail generation");
+        assert!(error.contains(MODULE_PACKS_OWNER), "{error}");
     }
 }

@@ -432,6 +432,32 @@ mod tests {
         );
         verify_hello_ed25519(&golden_pubkey(), golden().peer_id.as_str(), &hello, None)
             .expect("verify empty-array golden hello");
+
+        // Inbound path: the production verifier consumes a decoded
+        // `ConnectHello` envelope, not a locally signed struct. Build that
+        // envelope from the fixture's raw host plus the pinned TypeScript
+        // signature and verify it after deserialization.
+        let envelope = serde_json::json!({
+            "protocol_version": 1,
+            "peer_id": golden().peer_id.as_str(),
+            "nonce": golden().nonce.as_str(),
+            "host": case["manifest"].clone(),
+            "signature": case["signature_b64u"].clone(),
+            "extensions": {},
+        });
+        let received: ConnectHello =
+            serde_json::from_value(envelope).expect("received hello envelope decodes");
+        assert_eq!(
+            received
+                .host
+                .module_packs
+                .as_ref()
+                .and_then(|packs| packs.participant.as_deref()),
+            Some(&[][..]),
+            "the received envelope keeps the explicit empty Pack array"
+        );
+        verify_hello_ed25519(&golden_pubkey(), golden().peer_id.as_str(), &received, None)
+            .expect("pinned TypeScript signature verifies on the decoded hello envelope");
     }
 
     /// An older peer's CLOSED manifest — the pre-member schema with

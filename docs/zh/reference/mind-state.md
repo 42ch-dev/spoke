@@ -61,6 +61,12 @@ title: MindState
 
 已知 Pack 槽位下的结构化值是一个封闭槽位条目：`item_key`（不透明，在持有者/模块/槽位内唯一），以及 `provenance` 或 `origin` 至少其一；另含命名空间化的 `extensions` 载荷袋、Dyadic 条目上必填且其他条目上禁止的 `counterparty_entry_id`，以及可选的 `supersedes_item_key` / `valid_from` / `valid_until`。Pack 容器由属于该 Pack（Participant 容器则为该字段槽位组）的至少一个已知槽位键识别；`pack_version` 为保留元数据，Participant 容器还可携带保留的 `psychometric_profile` / `velocity_tier`。声明该 Pack 的主机校验存储版本并报告已知 / 保留 / 扩展分区；lineage 限定在同一 `(holder entry, module, slot)` 内，且协议不选择当前视图。原始 `ModuleMap` 合并是值等价的，已知槽位的条目数组在 `item_key` 序列一致时逐项合并，生成类型中显式 `extensions: {}` 与缺失袋保持可区分。校验契约见 [Pack 校验画像](https://github.com/42ch-dev/spoke/blob/main/.agents/specs/domain-profiles/domain-profile-narrative-pack-validation.md)。
 
+## 开放循环（OpenLoop）
+
+Dyadic Pack 槽位 `relationship.open_loop` 与 Shared Pack 槽位 `storyworld.open_loop` 自 Pack version 2 起接受一种封闭生命周期记录：dyadic 槽位承载 `DyadicOpenLoop`（OpenLoop 的成员加上必填的 `counterparty_entry_id`），shared 槽位承载 `OpenLoop`。每条记录携带 `status`（`open`，或终态 `resolved` / `cancelled` / `invalidated`）、必填的命名空间化 `scope_kind`（`{ ns, id }` 开放词汇 kind，拷贝自 Memory `Subject.kind`，永不作为授权输入）以及 `statement`；`closed_at` 在每个终态上必填、在 `open` 上缺席，`resolution` 仅允许出现在 `resolved` 上——与记录 provenance 一致的 `CognitionReference`，或仅供 origin-only 循环使用的内联文本。
+
+生命周期单向：仅 `open → resolved`、`open → cancelled`、`open → invalidated` 三条边有效。已关闭的循环永不重开，终态到终态的迁移被拒绝，续期承诺是通过 `supersedes_item_key` 链接的新条目而非迁移。纯函数、非变更的 helper `isOpenLoopStatusTransition` / `transitionOpenLoopStatus`（TypeScript）与 `is_open_loop_status_transition` / `transition_open_loop_status`（Rust，基于公开的 `OpenLoopRecord` trait）接受字符串 status 输入：未知字符串以 `INVALID_STATUS`（`{ status }`）拒绝，每条被拒绝的边以 `INVALID_STATUS_TRANSITION`（`{ from, to }`）拒绝；在允许的边上返回一条新记录，仅改变 `status` 与 `closed_at`，并保留具体变体。Rust `OpenLoopRecord::set_closed` 返回 `SpokeResult<()>`，并以 `INVALID_INPUT`（`{ field: "closed_at", reason: "out_of_range" }`）拒绝调用方构造的、UTC 年份超出四位数范围的 `Timestamp`；TypeScript 逐字拷贝传入的 `closedAt` 字符串。两类 helper 都不决定循环是否应当关闭、不设置 `resolution`，也不执行召回、排序或自动关闭。
+
 ## `spoke-cognition` 能力
 
 `spoke-cognition` 是单一可选能力标志，无子标志。在该表面上，主机实现 `MindState` 时间记录、持有者 KnowledgeEntry 上的 `modules.cognition`、`TimelineEvent.modules` 上的 `modules.observation`，以及带归因保真投影的 `Scope.cognition` 选择。同时提供记忆的主机还实现记录时点 `Content.cognition` 校验与 `cognition_filter` 读取。声明只覆盖主机实际提供的表面，manifest 字符串本身不是合规证据；协商复用签名握手的交集，不受支持的要求会以 `details.reason: "unsupported_cognition_requirement"` 拒绝整个请求。心智引擎（信念修订、ToM 推理、观察渲染）归产品所有。见 [协议参考 —— 认知协商与拒绝](/zh/reference/protocol#cognition-negotiation-and-rejection)。
@@ -79,6 +85,8 @@ title: MindState
 - [槽位条目画像](https://github.com/42ch-dev/spoke/blob/main/.agents/specs/domain-profiles/domain-profile-narrative-slot-item.md) —— 封闭条目信封、`item_key` 作用域、provenance-or-origin 与 `MindDelta.item_key`。
 - [叙事 Pack 参考包](https://github.com/42ch-dev/spoke/blob/main/.agents/specs/domain-profiles/narrative-pack-reference-bundle.md) —— 载体、25/10/5 槽位清单、schema 契约与版本化。
 - [叙事 Pack 校验画像](https://github.com/42ch-dev/spoke/blob/main/.agents/specs/domain-profiles/domain-profile-narrative-pack-validation.md) —— 识别、版本选择、分区、lineage 与诊断。
+- [OpenLoop 线上定义](https://github.com/42ch-dev/spoke/blob/main/schemas/data/narrative-slot-item.schema.json) —— `OpenLoop`、`OpenLoopStatus`、`OpenLoopScopeKind`、`OpenLoopResolution`；所属槽位见 [Dyadic](https://github.com/42ch-dev/spoke/blob/main/schemas/data/narrative-dyadic-pack.schema.json) 与 [Shared](https://github.com/42ch-dev/spoke/blob/main/schemas/data/narrative-shared-pack.schema.json) Pack schema。
+- OpenLoop 迁移 helper —— [`open-loop.ts`](https://github.com/42ch-dev/spoke/blob/main/packages/spoke-operations/src/narrative/open-loop.ts)（TypeScript）与 [`open_loop.rs`](https://github.com/42ch-dev/spoke/blob/main/crates/spoke-operations/src/narrative/open_loop.rs)（Rust `OpenLoopRecord`）。
 - [MindState schema](https://github.com/42ch-dev/spoke/blob/main/schemas/data/mind-state.schema.json) —— 已提交的线上 schema。
 
 ## 相关页面

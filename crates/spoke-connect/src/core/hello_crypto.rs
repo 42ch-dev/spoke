@@ -496,9 +496,9 @@ mod tests {
     /// Forward compatibility of the current contract: the
     /// `older-peer-closed-schema-rejects-member` vector's host was rejected by
     /// the pre-member closed schema, and the production manifest type must
-    /// accept it today and preserve the whole `module_packs` member.
+    /// accept it today while refusing members outside its closed grammar.
     #[test]
-    fn current_manifest_type_accepts_and_preserves_module_packs() {
+    fn current_manifest_type_accepts_module_packs_and_rejects_unknown_members() {
         let vectors: serde_json::Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../fixtures/narrative/module-packs-decision-vectors.json"
@@ -520,6 +520,17 @@ mod tests {
         assert_eq!(packs.participant.as_deref(), Some(&[1][..]));
         assert_eq!(packs.dyadic.as_deref(), Some(&[2][..]));
         assert_eq!(packs.shared.as_deref(), Some(&[2][..]));
+
+        // The production type is closed: the same valid host plus an unknown
+        // member must be refused, not silently dropped.
+        let mut unknown = vector["manifest"].clone();
+        unknown["future_member"] = serde_json::json!(true);
+        let err = serde_json::from_value::<HostCapabilityManifest>(unknown)
+            .expect_err("the product manifest type must reject an unknown member");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected rejection: {err}"
+        );
 
         // The absent-member golden host still decodes as no member at all.
         let absent: HostCapabilityManifest = serde_json::from_value(golden().manifest.clone())

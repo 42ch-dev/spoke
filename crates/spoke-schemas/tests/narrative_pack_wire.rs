@@ -527,6 +527,49 @@ fn module_packs_arrays_decode_integral_float_spellings() {
 }
 
 #[test]
+fn module_packs_member_is_strict_optional_in_both_generated_copies() {
+    use spoke_schemas::connect::connect_hello::HostCapabilityManifest as HelloManifest;
+
+    let null = manifest_with_packs("null");
+    assert!(
+        serde_json::from_str::<HostCapabilityManifest>(&null).is_err(),
+        "standalone manifest: a present null is not absence"
+    );
+    assert!(
+        serde_json::from_str::<HelloManifest>(&null).is_err(),
+        "hello-inlined manifest: a present null is not absence"
+    );
+
+    let absent = r#"{"schema_version":1,"host_id":"host_a","roles":["data-store"],"capabilities":["spoke-baseline"],"namespaces":["core"],"extensions":{}}"#;
+    assert!(
+        serde_json::from_str::<HostCapabilityManifest>(absent)
+            .expect("standalone manifest: absence decodes")
+            .module_packs
+            .is_none()
+    );
+    assert!(
+        serde_json::from_str::<HelloManifest>(absent)
+            .expect("hello-inlined manifest: absence decodes")
+            .module_packs
+            .is_none()
+    );
+
+    let empty = manifest_with_packs("{}");
+    assert!(
+        serde_json::from_str::<HostCapabilityManifest>(&empty)
+            .expect("standalone manifest: an empty object is a present member")
+            .module_packs
+            .is_some()
+    );
+    assert!(
+        serde_json::from_str::<HelloManifest>(&empty)
+            .expect("hello-inlined manifest: an empty object is a present member")
+            .module_packs
+            .is_some()
+    );
+}
+
+#[test]
 fn module_packs_arrays_refuse_members_outside_the_integer_domain() {
     for member in ["1.5", "-1", "9007199254740992", "\"1\"", "true", "null"] {
         let raw = manifest_with_packs(&format!(r#"{{"participant":[{member}]}}"#));

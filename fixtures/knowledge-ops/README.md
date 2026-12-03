@@ -44,20 +44,23 @@ surviving entries. Composition `entry_members` includes the baseline `snippet`.
 - Connect vectors use valid scoped requests. `expected.paths` records provider
   calls for the responder path and raw-handler calls for the Rust raw-node
   path; a capability refusal records zero calls on both paths.
-- Shape validation precedes the exclusion capability verdict on both Connect
-  paths: a malformed pair is `INVALID_INPUT` with zero provider and raw-handler
-  calls, even when the capability is absent.
-- When both capabilities are negotiated, the absent-revision
-  `details.capability` is `spoke-assemble-exclusion`; a view-only negotiation
-  names `spoke-knowledge-view`. The precedence is fixed so both language stacks
-  sign the same detail.
+- Shape validation of the full raw request precedes every payload-dependent gate
+  on both Connect paths: a malformed pair or field is `INVALID_INPUT` with zero
+  provider and raw-handler calls, even when an exclusion or cognition capability
+  is absent (`connect.exclusion.invalid-input-cognition`).
+- `details.capability` is `spoke-assemble-exclusion` whenever exclusion is
+  active, otherwise `spoke-knowledge-view` when view is active. The attribution
+  is fixed so both language stacks sign the same detail.
 - `max_entries` stays an advisory wire hint. `ordering.max-entries-*` bind the
   reference builder/responder truncation guarantee, not arbitrary host
   behavior, because v0.1 conformance does not prescribe assembly.
 - Assemble scope vectors describe the authenticated peer's admitted scope: a
   declared scope outside admission is `NOT_AUTHORIZED` before any port read.
-  The Rust raw node's configured handler owns admission, so those vectors bind
-  the composed responder path only.
+  A matching selector still narrows: the effective scope passed to the baseline
+  port is the admitted authority intersected with the request, so a wider
+  request entry set yields only admitted entries
+  (`connect.scope.matching-selector-narrowing`). The Rust raw node's configured
+  handler owns admission, so those vectors bind the composed responder path only.
 - `composition.both-view-request` names its requested L0/L1 layer set, so
   `outline` presence is derivable from the request rather than from the
   expected output.
@@ -134,11 +137,13 @@ const requiredIds = [
   'composition.both-view-request',
   'connect.exclusion.capability-missing',
   'connect.exclusion.invalid-input',
+  'connect.exclusion.invalid-input-cognition',
   'connect.exclusion.absent-baseline',
   'connect.exclusion.empty-baseline',
   'connect.exclusion.capability-present',
   'connect.scope.out-of-admission-baseline',
   'connect.scope.out-of-admission-exclusion',
+  'connect.scope.matching-selector-narrowing',
 ];
 for (const id of requiredIds) assert.ok(byId.has(id), `missing vector: ${id}`);
 
@@ -313,6 +318,21 @@ for (const id of ['connect.scope.out-of-admission-baseline', 'connect.scope.out-
     'connect.responder': { provider_calls: 0, raw_handler_calls: 0 },
   }, id);
 }
+const mixedFault = byId.get('connect.exclusion.invalid-input-cognition');
+assert.equal(mixedFault.input.request.scope.cognition.view, 'recorded_at');
+assert.deepEqual(mixedFault.expected.error, { code: 'INVALID_INPUT' });
+assert.equal(mixedFault.expected.partial_result, false);
+for (const path of ['connect.responder', 'rust.raw-node']) {
+  assert.deepEqual(mixedFault.expected.paths[path], { provider_calls: 0, raw_handler_calls: 0 }, path);
+}
+const narrowing = byId.get('connect.scope.matching-selector-narrowing');
+assert.equal(narrowing.input.admission_scope.scope_id, narrowing.input.request.scope.scope_id);
+assert.deepEqual(narrowing.input.request.scope.entry_ids, ['entry-a', 'entry-b']);
+assert.deepEqual(narrowing.expected.served_scope, { scope_id: 'fixture-scope', entry_ids: ['entry-a'] });
+assert.deepEqual(narrowing.expected.entries, [{ entry_id: 'entry-a' }]);
+assert.deepEqual(narrowing.expected.paths, {
+  'connect.responder': { provider_calls: 1, raw_handler_calls: 0 },
+});
 for (const id of ['connect.exclusion.absent-baseline', 'connect.exclusion.empty-baseline', 'connect.exclusion.capability-present']) {
   assert.deepEqual(byId.get(id).expected.paths['connect.responder'], { provider_calls: 1, raw_handler_calls: 0 }, id);
   assert.deepEqual(byId.get(id).expected.paths['rust.raw-node'], { provider_calls: 0, raw_handler_calls: 1 }, id);
@@ -325,5 +345,5 @@ NODE
 Expected output:
 
 ```text
-OK: 50 vectors across 9 groups; UTF-8 handles and scoped expectations verified
+OK: 52 vectors across 9 groups; UTF-8 handles and scoped expectations verified
 ```

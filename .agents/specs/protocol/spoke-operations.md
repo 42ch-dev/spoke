@@ -251,7 +251,7 @@ Rust mirrors the types as `AssembleCapabilities { exclude_injected, knowledge_vi
 **Builder order (normative):**
 
 1. Validate packet input and every authorized candidate.
-2. When either capability is true, require every candidate revision and reject the whole build with `INVALID_PACKET_INPUT` and `details = {entry_id, field: "revision", capability}` on the first absent value. Validation covers the full authorized set before cognition projection, exclusion and truncation. `capability` is `spoke-assemble-exclusion` when both capabilities are true, otherwise `spoke-knowledge-view`; the precedence is fixed for cross-language parity.
+2. When either capability is true, require every candidate revision and reject the whole build with `INVALID_PACKET_INPUT` and `details = {entry_id, field: "revision", capability}` on the first absent value. Validation covers the full authorized set before cognition projection, exclusion and truncation. `capability` is `spoke-assemble-exclusion` whenever exclusion is active, otherwise `spoke-knowledge-view` when view is active; the attribution is fixed for cross-language parity and matches the exclusion-only and dual-flag vectors (vectors `revision.absent.exclusion`, `revision.absent.view`, `revision.absent.both`).
 3. Map entries and set `revision` exactly once when either capability is true; never synthesize revision `0` and never return an unversioned entry.
 4. Compute the cognition projection from the original authorized candidate set, never from the filtered or truncated packet entries.
 5. Apply exact `(entry_id, revision)` pair filtering only when `excludeInjected` is true; a stale pair is a no-op, repeated pairs are independent and duplicate identical pairs are idempotent.

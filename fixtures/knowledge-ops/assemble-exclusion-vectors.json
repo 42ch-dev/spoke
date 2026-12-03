@@ -1091,6 +1091,33 @@
       }
     },
     {
+      "id": "connect.exclusion.invalid-input-cognition",
+      "group": "connect-capability-gate",
+      "surface": "connect",
+      "implementations": ["typescript", "rust"],
+      "input": {
+        "capabilities": ["spoke-baseline"],
+        "candidate_ids": ["entry-a"],
+        "request": {
+          "scope": {
+            "scope_id": "fixture-scope",
+            "entry_ids": ["entry-a"],
+            "cognition": { "view": "recorded_at", "filter": {} }
+          },
+          "exclude_injected": [{ "entry_id": "entry-a", "revision": -1 }]
+        }
+      },
+      "expected": {
+        "success": false,
+        "error": { "code": "INVALID_INPUT" },
+        "paths": {
+          "connect.responder": { "provider_calls": 0, "raw_handler_calls": 0 },
+          "rust.raw-node": { "provider_calls": 0, "raw_handler_calls": 0 }
+        },
+        "partial_result": false
+      }
+    },
+    {
       "id": "connect.exclusion.absent-baseline",
       "group": "connect-capability-gate",
       "surface": "connect",
@@ -1198,6 +1225,28 @@
           "connect.responder": { "provider_calls": 0, "raw_handler_calls": 0 }
         },
         "partial_result": false
+      }
+    },
+    {
+      "id": "connect.scope.matching-selector-narrowing",
+      "group": "connect-scope-admission",
+      "surface": "connect.responder",
+      "implementations": ["typescript", "rust"],
+      "input": {
+        "capabilities": ["spoke-baseline"],
+        "candidate_ids": ["entry-a", "entry-b"],
+        "admission_scope": { "scope_id": "fixture-scope", "entry_ids": ["entry-a"] },
+        "request": {
+          "scope": { "scope_id": "fixture-scope", "entry_ids": ["entry-a", "entry-b"] }
+        }
+      },
+      "expected": {
+        "success": true,
+        "served_scope": { "scope_id": "fixture-scope", "entry_ids": ["entry-a"] },
+        "entries": [{ "entry_id": "entry-a" }],
+        "paths": {
+          "connect.responder": { "provider_calls": 1, "raw_handler_calls": 0 }
+        }
       }
     }
   ]

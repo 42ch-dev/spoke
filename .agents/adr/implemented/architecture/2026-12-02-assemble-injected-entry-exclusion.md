@@ -36,7 +36,7 @@ exclude_injected?: Array<{ entry_id: string; revision: integer }>;
 
 `AssemblePacket` itself gains no member: no "excluded" echo, no count, no honoured-list. Every returned entry is one the host did not exclude, so an echo would repeat what the packet already shows. A host that returns a stale entry thereby tells the caller it is current.
 
-**Composition with knowledge views.** `2026-12-02-knowledge-view-levels-and-hydration.md` adds the same `revision` member to `AssembleEntry` under `spoke-knowledge-view`, plus view fields. The two capabilities compose by one rule per member:
+**Composition with knowledge views.** `2026-12-02-knowledge-view-levels.md` adds the same `revision` member to `AssembleEntry` under `spoke-knowledge-view`, plus view fields. The two capabilities compose by one rule per member:
 
 | `AssembleEntry` member | Present when |
 |---|---|

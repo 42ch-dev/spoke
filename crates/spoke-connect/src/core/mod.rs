@@ -41,7 +41,8 @@ pub use capability_token::{
 pub use correlate::{check_response_correlation, Correlation};
 pub use dispatch::{
     assemble_exclusion_requirement_present, capability_satisfies, cognition_requirement_field,
-    cognition_requirement_present, dispatch_allowed, required_capability, reserved_prefix_op,
+    cognition_requirement_present, dispatch_allowed, knowledge_view_requirement_present,
+    required_capability, reserved_prefix_op,
     token_authorizes_op, CAPABILITY_KE_EXTRACTION, CAPABILITY_KE_OWNERSHIP,
     CAPABILITY_L2_COMPUTABLE, CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION, CAPABILITY_SPOKE_BASELINE,
     CAPABILITY_SPOKE_COGNITION, CAPABILITY_SPOKE_CONNECT, CAPABILITY_SPOKE_HISTORY,

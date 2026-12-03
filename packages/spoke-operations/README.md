@@ -1,6 +1,6 @@
 # @42ch/spoke-operations
 
-Hand-written TypeScript lifecycle helpers for [SPOKE](https://github.com/42ch-dev/spoke): extension merge/preserve, Finding status transitions, OpenLoop status transitions, promote acceptance gates, Scope/upsert/relate validators, `body.attributes` read helpers, timeline sequence helpers, `AssemblePacket` builders, **capability-sliced adapter ports**, and **injection orchestration**.
+Hand-written TypeScript lifecycle helpers for [SPOKE](https://github.com/42ch-dev/spoke): extension merge/preserve, Finding status transitions, OpenLoop status transitions, promote acceptance gates, Scope/upsert/relate validators, `body.attributes` read helpers, timeline sequence helpers, `AssemblePacket` builders, **knowledge-view projection** (`spoke-knowledge-view`), **capability-sliced adapter ports**, and **injection orchestration**.
 
 Depends on [`@42ch/spoke-schemas`](https://www.npmjs.com/package/@42ch/spoke-schemas) for wire types. Behavioral parity with the Rust crate [`spoke-operations`](https://crates.io/crates/spoke-operations).
 
@@ -82,6 +82,7 @@ Optional capabilities use the composed port types (`ComputablePorts`, `ForkPorts
 - `isOpenLoopStatusTransition` — boolean predicate over string status inputs: `true` for exactly `open → resolved | cancelled | invalidated`, `false` for an unknown status or any other pair. `transitionOpenLoopStatus` — non-mutating helper returning `SpokeResult<TransitionedOpenLoop<T>>`: an unknown string refuses `INVALID_STATUS` with `{ status }`, every refused edge refuses `INVALID_STATUS_TRANSITION` with `{ from, to }`, and an allowed edge yields a new record preserving the concrete `OpenLoop` / `DyadicOpenLoop` variant and every member except `status` / `closed_at`. Rust parity: `is_open_loop_status_transition` (same boolean contract) and `transition_open_loop_status<T: OpenLoopRecord>`; the public `OpenLoopRecord` trait (`status()`, `set_closed() -> SpokeResult<()>`) preserves the variant, and `set_closed` refuses a caller-constructed `Timestamp` outside the four-digit UTC year with `INVALID_INPUT` (`{ field: "closed_at", reason: "out_of_range" }`) instead of panicking
 - `validatePromoteRequest`, `applyPromoteAcceptance`
 - `knowledgeEntryToAssembleEntry`, `buildAssemblePacket`
+- `validateKnowledgeViewRequest`, `projectKnowledgeViewEntry`, `KNOWLEDGE_VIEW_CAPABILITY` — L0 cards and L1 hydration-handle outlines for scoped get/list and `assemble`; malformed layer sets and a negotiated L2 refuse `INVALID_INPUT`, an unnegotiated view refuses `capability_missing` before admission, and `orchestrateAssemble` composes view fields only under the negotiated capability
 - Scope matchers, OCC revision assert, KnowledgeEntry status/uniqueness, upsert/relate gates, computable validators, `validateMindState` (wire-shape gate for the optional `spoke-cognition` capability)
 - `listBodyAttributes`, `filterBodyAttributesByTraitType`, `findBodyAttribute` — read/filter `body.attributes` by `trait_type`
 - `filterTimelineEventsByMomentScale`, `orderTimelineEventsByIds`, `orderTimelineEventsByPrecedes` — filter and order moment-scale TimelineEvents from caller-supplied sets

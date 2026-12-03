@@ -363,37 +363,261 @@ pub(crate) fn assemble_success_optional_members_valid(payload: &Value) -> bool {
                     return false;
                 }
             }
+            if !knowledge_view_entry_raw_valid(entry) {
+                return false;
+            }
         }
     }
     true
 }
 
-/// Response-revision composition for a served `assemble` success (M3): when
-/// either composing capability (`spoke-assemble-exclusion` /
-/// `spoke-knowledge-view`) was negotiated, every returned `AssembleEntry`
-/// must carry its injected revision in the exact-integer domain; under
-/// neither capability no entry may carry one. A packet that disagrees with
-/// the session's negotiated set is a provider fault, never a servable
-/// success. Applied by the responder before signing and by the dialer after
-/// its typed decode.
-pub(crate) fn assemble_response_revisions_valid(
+/// Response-revision composition plus view projection validation for a
+/// served `assemble` success (M3/M4): when either composing capability
+/// (`spoke-assemble-exclusion` / `spoke-knowledge-view`) was negotiated,
+/// every returned `AssembleEntry` must carry its injected revision in the
+/// exact-integer domain; under neither capability no entry may carry one. A
+/// request that declared a view additionally binds every entry to the
+/// requested canonical layers, the outline exactly when L1 is carried, and
+/// distinct pinned hydration handles (one per section id). A packet that
+/// disagrees with the session's
+/// negotiated set or the requested view is a provider fault, never a
+/// servable success. Applied by the responder before signing and by the
+/// dialer after its typed decode.
+pub(crate) fn assemble_response_valid(
     response: &spoke_schemas::AssembleResponse,
     require_revisions: bool,
+    view_layers: Option<&[spoke_schemas::KnowledgeViewEntryLayer]>,
 ) -> bool {
+    if view_layers.is_some_and(|layers| layers.is_empty()) {
+        return false;
+    }
     match response {
         spoke_schemas::AssembleResponse::Variant0 { packet, .. } => {
             packet.entries.iter().all(|entry| {
-                if require_revisions {
+                let revision_ok = if require_revisions {
                     entry
                         .revision
                         .is_some_and(|revision| revision <= crate::core::jcs::EXACT_INTEGER_BOUND)
                 } else {
                     entry.revision.is_none()
+                };
+                if !revision_ok {
+                    return false;
+                }
+                match view_layers {
+                    Some(layers) => {
+                        let layers_ok = entry
+                            .layers
+                            .as_ref()
+                            .is_some_and(|got| same_assemble_layers(got, layers));
+                        if !layers_ok {
+                            return false;
+                        }
+                        match entry.outline.as_ref() {
+                            Some(outline) if layers.len() == 2 => {
+                                let mut section_ids =
+                                    std::collections::HashSet::with_capacity(outline.len());
+                                outline.iter().all(|handle| {
+                                    assemble_handle_valid(
+                                        handle,
+                                        &entry.entry_id,
+                                        entry.revision.unwrap_or(0),
+                                    ) && section_ids.insert(handle.section_id.as_str())
+                                })
+                            }
+                            None if layers.len() == 1 => true,
+                            _ => false,
+                        }
+                    }
+                    None => {
+                        entry.layers.is_none() && entry.outline.is_none() && entry.summary.is_none()
+                    }
                 }
             })
         }
         spoke_schemas::AssembleResponse::Variant1 { .. } => false,
     }
+}
+
+fn view_layer_item(
+    layer: spoke_schemas::KnowledgeViewEntryLayer,
+) -> spoke_schemas::data::knowledge_view::KnowledgeViewEntryLayersItem {
+    match layer {
+        spoke_schemas::KnowledgeViewEntryLayer::L0 => {
+            spoke_schemas::data::knowledge_view::KnowledgeViewEntryLayersItem::L0
+        }
+        spoke_schemas::KnowledgeViewEntryLayer::L1 => {
+            spoke_schemas::data::knowledge_view::KnowledgeViewEntryLayersItem::L1
+        }
+    }
+}
+
+fn same_view_layers(
+    got: &[spoke_schemas::data::knowledge_view::KnowledgeViewEntryLayersItem],
+    expected: &[spoke_schemas::KnowledgeViewEntryLayer],
+) -> bool {
+    got.len() == expected.len()
+        && got
+            .iter()
+            .zip(expected)
+            .all(|(got, expected)| *got == view_layer_item(*expected))
+}
+
+fn same_assemble_layers(
+    got: &[spoke_schemas::ops::assemble_response::Shared0LayersItem],
+    expected: &[spoke_schemas::KnowledgeViewEntryLayer],
+) -> bool {
+    use spoke_schemas::ops::assemble_response::Shared0LayersItem;
+    got.len() == expected.len()
+        && got.iter().zip(expected).all(|(got, expected)| {
+            matches!(
+                (got, expected),
+                (Shared0LayersItem::L0, spoke_schemas::KnowledgeViewEntryLayer::L0)
+                    | (Shared0LayersItem::L1, spoke_schemas::KnowledgeViewEntryLayer::L1)
+            )
+        })
+}
+
+/// One served bare `KnowledgeViewEntry`, bound to the request's canonical
+/// layers and, for a bare get, its entry selector: closed member set,
+/// non-empty name, canonical layers, and a pinned outline exactly when L1 is
+/// carried, with one handle per section id. Shared by the get/list client
+/// validation and (through the outline/handle rules) assemble entry
+/// validation.
+pub(crate) fn knowledge_view_entry_valid(
+    entry: &spoke_schemas::KnowledgeViewEntry,
+    layers: &[spoke_schemas::KnowledgeViewEntryLayer],
+    expected_entry_id: Option<&str>,
+) -> bool {
+    if layers.is_empty() || entry.canonical_name.is_empty() {
+        return false;
+    }
+    if expected_entry_id.is_some_and(|id| entry.entry_id != id) {
+        return false;
+    }
+    if !same_view_layers(&entry.layers, layers) {
+        return false;
+    }
+    match entry.outline.as_ref() {
+        Some(outline) if layers.len() == 2 => {
+            let mut section_ids = std::collections::HashSet::with_capacity(outline.len());
+            outline.iter().all(|handle| {
+                hydration_handle_valid(handle, &entry.entry_id, entry.revision)
+                    && section_ids.insert(handle.section_id.as_str())
+            })
+        }
+        None if layers.len() == 1 => true,
+        _ => false,
+    }
+}
+
+/// A pinned section handle: non-empty section/label, parent entry/revision
+/// equality, and a complete bounded half-open byte range whose width equals
+/// `byte_size` in the exact-integer `[0, 2^53]` domain. A digest, when
+/// present, is a lowercase sha256 hex.
+fn hydration_handle_valid(
+    handle: &spoke_schemas::HydrationHandle,
+    parent_entry_id: &str,
+    parent_revision: u64,
+) -> bool {
+    handle_parts_valid(
+        &handle.section_id,
+        &handle.label,
+        &handle.entry_id,
+        parent_entry_id,
+        handle.revision,
+        parent_revision,
+        handle.byte_size,
+        handle
+            .byte_range
+            .as_ref()
+            .map(|range| (range.start, range.end)),
+        handle.digest.as_ref().map(|digest| {
+            (
+                matches!(
+                    digest.algorithm,
+                    spoke_schemas::data::knowledge_view::HydrationHandleDigestAlgorithm::Sha256
+                ),
+                digest.value.as_str(),
+            )
+        }),
+    )
+}
+
+/// Assemble-entry handle validation: the assemble response re-declares its
+/// own `HydrationHandle`/`Shared0` wire types, so the same field rules are
+/// applied to those.
+fn assemble_handle_valid(
+    handle: &spoke_schemas::ops::assemble_response::HydrationHandle,
+    parent_entry_id: &str,
+    parent_revision: u64,
+) -> bool {
+    handle_parts_valid(
+        &handle.section_id,
+        &handle.label,
+        &handle.entry_id,
+        parent_entry_id,
+        handle.revision,
+        parent_revision,
+        handle.byte_size,
+        handle
+            .byte_range
+            .as_ref()
+            .map(|range| (range.start, range.end)),
+        handle.digest.as_ref().map(|digest| {
+            (
+                matches!(
+                    digest.algorithm,
+                    spoke_schemas::ops::assemble_response::HydrationHandleDigestAlgorithm::Sha256
+                ),
+                digest.value.as_str(),
+            )
+        }),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_parts_valid(
+    section_id: &str,
+    label: &str,
+    entry_id: &str,
+    parent_entry_id: &str,
+    revision: u64,
+    parent_revision: u64,
+    byte_size: i64,
+    byte_range: Option<(i64, i64)>,
+    digest: Option<(bool, &str)>,
+) -> bool {
+    const BOUND: i64 = 1 << 53;
+    if section_id.is_empty() || label.is_empty() {
+        return false;
+    }
+    if entry_id != parent_entry_id || revision != parent_revision {
+        return false;
+    }
+    if !(0..=BOUND).contains(&byte_size) {
+        return false;
+    }
+    if let Some((start, end)) = byte_range {
+        if !(0..=BOUND).contains(&start)
+            || !(0..=BOUND).contains(&end)
+            || start > end
+            || end - start != byte_size
+        {
+            return false;
+        }
+    }
+    if let Some((is_sha256, value)) = digest {
+        if !is_sha256
+            || value.len() != 64
+            || !value
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
+            return false;
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -640,6 +864,92 @@ mod capability_matrix {
             "port.relation.get: the product map still applies outside reserved families"
         );
     }
+
+    /// The payload-dependent knowledge-view matrix: the declared-carrier
+    /// predicate, the router's selection verdict (static row + view
+    /// conjunct), and the invariant that the static serve gate keeps
+    /// answering for the op row only.
+    #[test]
+    fn the_knowledge_view_cases_match_the_router_and_the_predicate() {
+        use crate::core::knowledge_view_requirement_present;
+
+        let matrix: serde_json::Value =
+            serde_json::from_str(FIXTURE).expect("capability matrix is valid JSON");
+        let cases = matrix["knowledge_view_cases"]
+            .as_array()
+            .expect("knowledge_view_cases is an array");
+        assert!(
+            !cases.is_empty(),
+            "the matrix must carry knowledge view cases"
+        );
+
+        for case in cases {
+            let name = case["name"].as_str().expect("name is a string");
+            let op = case["op"].as_str().expect("op is a string");
+            let payload = case["payload"].clone();
+            let negotiated: Vec<String> = case["negotiated"]
+                .as_array()
+                .expect("negotiated is an array")
+                .iter()
+                .map(|cap| cap.as_str().expect("capabilities are strings").to_owned())
+                .collect();
+            let expected = &case["expected"];
+
+            assert_eq!(
+                knowledge_view_requirement_present(op, &payload),
+                expected["requirement_present"]
+                    .as_bool()
+                    .expect("requirement_present is a boolean"),
+                "{name}: declared-carrier predicate"
+            );
+
+            let allowed = expected["allowed"]
+                .as_bool()
+                .expect("expected.allowed is a boolean");
+            match (allowed, select_peer_for_op(&[candidate(&negotiated)], op, &payload)) {
+                (true, SpokeResult::Ok(peer)) => assert_eq!(
+                    peer.peer_id, "peer-matrix",
+                    "{name}: router selected an unexpected peer"
+                ),
+                (true, SpokeResult::Reject(reject)) => panic!(
+                    "{name}: router rejected an allowed case for negotiated {negotiated:?}: {reject:?}"
+                ),
+                (false, SpokeResult::Ok(peer)) => panic!(
+                    "{name}: router selected {} for a denied case with negotiated {negotiated:?}",
+                    peer.peer_id
+                ),
+                (false, SpokeResult::Reject(reject)) => {
+                    assert_eq!(
+                        reject.details.as_ref().and_then(|details| details.get("wire_code")),
+                        Some(&serde_json::json!("no_capable_peer")),
+                        "{name}: {reject:?}"
+                    );
+                    if let Some(required) = expected["required"].as_str() {
+                        assert!(
+                            reject.message.contains(required),
+                            "{name}: the deny must name {required}: {}",
+                            reject.message
+                        );
+                    }
+                }
+            }
+
+            // The static gate answers for the op row only: a payload-
+            // dependent denial never moves into it.
+            assert_eq!(
+                port_dispatch_allowed(op, &negotiated),
+                capability_satisfies(
+                    &negotiated,
+                    if op == "assemble" {
+                        "spoke-baseline"
+                    } else {
+                        "spoke-knowledge"
+                    }
+                ),
+                "{name}: static gate must stay op-only"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -756,9 +1066,227 @@ mod tests {
     }
 }
 
+/// Raw pre-decode check for a bare/assemble view entry: a present `null`
+/// on the optional members (`summary`, `layers`, `outline`) or on a nested
+/// handle member (`byte_range`, `digest`, range/digest fields) is malformed,
+/// even though the generated `Option<T>` decoders collapse it to absent.
+/// Legal omission stays accepted.
+pub(crate) fn knowledge_view_entry_raw_valid(value: &Value) -> bool {
+    let Some(entry) = value.as_object() else {
+        return false;
+    };
+    view_entry_raw_valid(entry)
+}
+
+fn view_entry_raw_valid(entry: &serde_json::Map<String, Value>) -> bool {
+    for member in ["summary", "layers", "outline"] {
+        if entry.get(member).is_some_and(Value::is_null) {
+            return false;
+        }
+    }
+    if let Some(outline) = entry.get("outline") {
+        let Some(handles) = outline.as_array() else {
+            return false;
+        };
+        if !handles.iter().all(handle_raw_valid) {
+            return false;
+        }
+    }
+    true
+}
+
+fn handle_raw_valid(handle: &Value) -> bool {
+    let Some(handle) = handle.as_object() else {
+        return false;
+    };
+    for member in ["byte_range", "digest", "byte_size", "section_id", "label", "entry_id", "revision"] {
+        if handle.get(member).is_some_and(Value::is_null) {
+            return false;
+        }
+    }
+    if let Some(range) = handle.get("byte_range") {
+        let Some(range) = range.as_object() else {
+            return false;
+        };
+        if range
+            .iter()
+            .any(|(member, value)| matches!(member.as_str(), "start" | "end") && value.is_null())
+        {
+            return false;
+        }
+    }
+    if let Some(digest) = handle.get("digest") {
+        let Some(digest) = digest.as_object() else {
+            return false;
+        };
+        if digest.iter().any(|(member, value)| {
+            matches!(member.as_str(), "algorithm" | "value") && value.is_null()
+        }) {
+            return false;
+        }
+    }
+    true
+}
+
+/// List counterpart: every element is a bare view entry.
+pub(crate) fn knowledge_view_list_raw_valid(value: &Value) -> bool {
+    value
+        .as_array()
+        .is_some_and(|entries| entries.iter().all(knowledge_view_entry_raw_valid))
+}
+
+#[cfg(test)]
+mod knowledge_view_response {
+    use super::{assemble_response_valid, knowledge_view_entry_valid};
+    use serde_json::json;
+    use spoke_schemas::{KnowledgeViewEntry, KnowledgeViewEntryLayer};
+
+    const L0: [KnowledgeViewEntryLayer; 1] = [KnowledgeViewEntryLayer::L0];
+    const L01: [KnowledgeViewEntryLayer; 2] =
+        [KnowledgeViewEntryLayer::L0, KnowledgeViewEntryLayer::L1];
+
+    fn view_entry(overrides: serde_json::Value) -> KnowledgeViewEntry {
+        let mut entry = json!({
+            "entry_id": "ke-a",
+            "entry_type": "note",
+            "canonical_name": "A",
+            "revision": 4,
+            "layers": ["l0", "l1"],
+            "summary": "alpha",
+            "outline": [{
+                "entry_id": "ke-a",
+                "revision": 4,
+                "section_id": "intro",
+                "label": "Intro",
+                "byte_size": 5,
+                "byte_range": {"start": 0, "end": 5},
+                "digest": {"algorithm": "sha256", "value":
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+            }],
+        });
+        if let (Some(entry), Some(patch)) = (entry.as_object_mut(), overrides.as_object()) {
+            for (key, value) in patch {
+                entry.insert(key.clone(), value.clone());
+            }
+        }
+        serde_json::from_value(entry).expect("shaped view entry decodes")
+    }
+
+    #[test]
+    fn bare_view_success_binds_layers_entry_selector_and_pinned_outline() {
+        let entry = view_entry(json!({}));
+        assert!(knowledge_view_entry_valid(&entry, &L01, Some("ke-a")));
+        assert!(!knowledge_view_entry_valid(&entry, &L01, Some("ke-b")));
+        assert!(!knowledge_view_entry_valid(&entry, &L0, None));
+
+        // Outline is present exactly when l1 is carried.
+        let mut l0 = view_entry(json!({"layers": ["l0"]}));
+        l0.outline = None;
+        assert!(knowledge_view_entry_valid(&l0, &L0, None));
+        let l0_with_outline = view_entry(json!({"layers": ["l0"]}));
+        assert!(!knowledge_view_entry_valid(&l0_with_outline, &L0, None));
+        let mut l1_without_outline = view_entry(json!({}));
+        l1_without_outline.outline = None;
+        assert!(!knowledge_view_entry_valid(&l1_without_outline, &L01, None));
+
+        // Handle width must equal byte_size and pin the parent.
+        let bad_width = view_entry(json!({
+            "outline": [{
+                "entry_id": "ke-a", "revision": 4, "section_id": "intro",
+                "label": "Intro", "byte_size": 6,
+                "byte_range": {"start": 0, "end": 5},
+            }],
+        }));
+        assert!(!knowledge_view_entry_valid(&bad_width, &L01, None));
+        let bad_pin = view_entry(json!({
+            "outline": [{
+                "entry_id": "ke-a", "revision": 3, "section_id": "intro",
+                "label": "Intro", "byte_size": 5,
+            }],
+        }));
+        assert!(!knowledge_view_entry_valid(&bad_pin, &L01, None));
+
+        // Repeated section handles conflict; distinct sections remain valid.
+        let duplicate_handles = view_entry(json!({
+            "outline": [{
+                "entry_id": "ke-a", "revision": 4, "section_id": "intro",
+                "label": "Intro", "byte_size": 5,
+            }, {
+                "entry_id": "ke-a", "revision": 4, "section_id": "intro",
+                "label": "Intro", "byte_size": 5,
+            }],
+        }));
+        assert!(!knowledge_view_entry_valid(&duplicate_handles, &L01, None));
+        let distinct_handles = view_entry(json!({
+            "outline": [{
+                "entry_id": "ke-a", "revision": 4, "section_id": "intro",
+                "label": "Intro", "byte_size": 5,
+            }, {
+                "entry_id": "ke-a", "revision": 4, "section_id": "body",
+                "label": "Body", "byte_size": 5,
+            }],
+        }));
+        assert!(knowledge_view_entry_valid(&distinct_handles, &L01, None));
+    }
+
+    #[test]
+    fn assemble_success_binds_requested_view_layers() {
+        let response: spoke_schemas::AssembleResponse = serde_json::from_value(json!({
+            "packet": {
+                "schema_version": 1,
+                "packet_id": "assemble:scope-a",
+                "entries": [{
+                    "entry_id": "ke-a",
+                    "entry_type": "note",
+                    "canonical_name": "A",
+                    "revision": 4,
+                    "layers": ["l0", "l1"],
+                    "summary": "alpha",
+                    "outline": [{
+                        "entry_id": "ke-a", "revision": 4, "section_id": "intro",
+                        "label": "Intro", "byte_size": 0,
+                    }],
+                }],
+                "extensions": {},
+            },
+        }))
+        .expect("shaped assemble success decodes");
+        assert!(assemble_response_valid(&response, true, Some(&L01)));
+        assert!(!assemble_response_valid(&response, true, Some(&L0)));
+        assert!(!assemble_response_valid(&response, true, Some(&[])));
+        // A view request that was never negotiated can never be a success.
+        assert!(!assemble_response_valid(&response, true, None));
+
+        let duplicated: spoke_schemas::AssembleResponse = serde_json::from_value(json!({
+            "packet": {
+                "schema_version": 1,
+                "packet_id": "assemble:scope-a",
+                "entries": [{
+                    "entry_id": "ke-a",
+                    "entry_type": "note",
+                    "canonical_name": "A",
+                    "revision": 4,
+                    "layers": ["l0", "l1"],
+                    "summary": "alpha",
+                    "outline": [{
+                        "entry_id": "ke-a", "revision": 4, "section_id": "intro",
+                        "label": "Intro", "byte_size": 0,
+                    }, {
+                        "entry_id": "ke-a", "revision": 4, "section_id": "intro",
+                        "label": "Intro", "byte_size": 0,
+                    }],
+                }],
+                "extensions": {},
+            },
+        }))
+        .expect("shaped assemble success decodes");
+        assert!(!assemble_response_valid(&duplicated, true, Some(&L01)));
+    }
+}
+
 #[cfg(test)]
 mod assemble_response_revisions {
-    use super::assemble_response_revisions_valid;
+    use super::assemble_response_valid;
     use serde_json::{json, Value};
     use spoke_schemas::AssembleResponse;
 
@@ -788,28 +1316,33 @@ mod assemble_response_revisions {
 
     #[test]
     fn requires_the_injected_revision_exactly_when_a_composing_capability_is_negotiated() {
-        assert!(assemble_response_revisions_valid(
+        assert!(assemble_response_valid(
             &response(vec![entry("ke-a", Some(1)), entry("ke-b", Some(0))]),
-            true
+            true,
+            None,
         ));
         // A missing capability-gated revision is a provider fault.
-        assert!(!assemble_response_revisions_valid(
+        assert!(!assemble_response_valid(
             &response(vec![entry("ke-a", None)]),
-            true
+            true,
+            None,
         ));
         // Under neither capability an injected revision is equally invalid.
-        assert!(assemble_response_revisions_valid(
+        assert!(assemble_response_valid(
             &response(vec![entry("ke-a", None)]),
-            false
+            false,
+            None,
         ));
-        assert!(!assemble_response_revisions_valid(
+        assert!(!assemble_response_valid(
             &response(vec![entry("ke-a", Some(1))]),
-            false
+            false,
+            None,
         ));
         // The exact-integer domain is enforced on the composed value.
-        assert!(assemble_response_revisions_valid(
+        assert!(assemble_response_valid(
             &response(vec![entry("ke-a", Some(1 << 53))]),
-            true
+            true,
+            None,
         ));
     }
 }

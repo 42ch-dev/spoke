@@ -4,15 +4,16 @@ pub mod orchestrate;
 pub mod ports;
 
 pub use orchestrate::{
-    orchestrate_assemble, orchestrate_check, orchestrate_compute, orchestrate_fork_assemble,
-    orchestrate_fork_check, orchestrate_project, orchestrate_promote, orchestrate_relate,
-    orchestrate_upsert, CheckRunInput,
+    orchestrate_assemble, orchestrate_assemble_with_view, orchestrate_check, orchestrate_compute,
+    orchestrate_fork_assemble, orchestrate_fork_assemble_with_view, orchestrate_fork_check,
+    orchestrate_project, orchestrate_promote, orchestrate_relate, orchestrate_upsert, CheckRunInput,
 };
 pub use ports::{
     AdoptionPort, AdoptionPorts, BaselineAdapter, BaselinePorts, ComputableAdapter, ComputablePort,
     ComputablePorts, FindingPort, ForkAdapter, ForkPorts, ForkTimelineQueryPort, FullAdapter,
     FullPorts, HistoryPort, HistoryPorts, HostManifestPort, KnowledgeEntryPort, KnowledgeQueryPort,
-    MemoryPort, MemoryPorts, RelationPort, RuleQueryPort, ScopeQueryPort, ScopedKnowledgePort,
+    KnowledgeViewPort, KnowledgeViewPorts, MemoryPort, MemoryPorts, RelationPort, RuleQueryPort,
+    ScopeQueryPort, ScopedKnowledgePort,
 };
 
 /// Parity export checklist — mirrors TS `adapter/ports.test.ts` "adapter port exports"

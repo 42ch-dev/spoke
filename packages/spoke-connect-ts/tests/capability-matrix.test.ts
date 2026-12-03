@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import type { HostCapabilityManifest } from "@42ch/spoke-schemas";
 
-import { capabilitySatisfies, requiredCapability, reservedPrefixOp, assembleExclusionRequirementPresent } from "../src/core/dispatch.js";
+import { capabilitySatisfies, requiredCapability, reservedPrefixOp, assembleExclusionRequirementPresent, knowledgeViewRequirementPresent } from "../src/core/dispatch.js";
 import { selectPeerForOp, type SelectablePeer } from "../src/remote/multi-peer-router.js";
 import { PORT_OP_CAPABILITY_REQUIREMENTS, portDispatchAllowed } from "../src/remote/responder.js";
 
@@ -47,6 +47,19 @@ interface AssembleExclusionCase {
   };
 }
 
+/** A payload-dependent knowledge-view case (M4): the same shape as the exclusion section. */
+interface KnowledgeViewCase {
+  name: string;
+  op: string;
+  payload: Record<string, unknown>;
+  negotiated: string[];
+  expected: {
+    allowed: boolean;
+    requirement_present: boolean;
+    required?: string;
+  };
+}
+
 const MATRIX = JSON.parse(
   readFileSync(fileURLToPath(new URL("./fixtures/capability-matrix.json", import.meta.url)), "utf8"),
 ) as {
@@ -54,6 +67,7 @@ const MATRIX = JSON.parse(
   cases: CapabilityCase[];
   request_scope_cases: RequestScopeCase[];
   assemble_exclusion_cases: AssembleExclusionCase[];
+  knowledge_view_cases: KnowledgeViewCase[];
 };
 
 const TS_FIXTURE_BYTES = readFileSync(
@@ -142,6 +156,62 @@ describe("shared capability matrix", () => {
     expect(
       cases.some(
         (row) => row.expected.requirement_present && row.expected.allowed,
+      ),
+    ).toBe(true);
+  });
+
+  it("executes the payload-dependent knowledge-view cases", () => {
+    const cases = MATRIX.knowledge_view_cases;
+    expect(cases.length).toBeGreaterThan(0);
+    for (const row of cases) {
+      expect(
+        knowledgeViewRequirementPresent(row.op, row.payload),
+        `${row.name}: declared-carrier predicate`,
+      ).toBe(row.expected.requirement_present);
+
+      const selection = selectPeerForOp(
+        [candidate(row.negotiated)],
+        row.op,
+        row.payload,
+      );
+      expect(selection.ok, `${row.name}: router verdict`).toBe(
+        row.expected.allowed,
+      );
+      if (!selection.ok) {
+        expect(selection.code, row.name).toBe("CAPABILITY_PORT_MISSING");
+        expect(selection.details?.wire_code, row.name).toBe("no_capable_peer");
+        if (row.expected.required !== undefined) {
+          expect(selection.message, row.name).toContain(row.expected.required);
+        }
+      }
+
+      expect(
+        portDispatchAllowed(row.op, row.negotiated),
+        `${row.name}: static gate stays op-only`,
+      ).toBe(
+        capabilitySatisfies(
+          row.negotiated,
+          row.op === "assemble" ? "spoke-baseline" : "spoke-knowledge",
+        ),
+      );
+    }
+    // Both conjunct states, both denial classes, and the static-row
+    // precedence are pinned.
+    expect(cases.some((row) => row.expected.requirement_present)).toBe(true);
+    expect(cases.some((row) => !row.expected.requirement_present)).toBe(true);
+    expect(
+      cases.some(
+        (row) => row.expected.requirement_present && !row.expected.allowed,
+      ),
+    ).toBe(true);
+    expect(
+      cases.some(
+        (row) => row.expected.requirement_present && row.expected.allowed,
+      ),
+    ).toBe(true);
+    expect(
+      cases.some(
+        (row) => row.expected.required === "spoke-knowledge-view",
       ),
     ).toBe(true);
   });

@@ -21,9 +21,11 @@ import {
 import {
   CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION,
   CAPABILITY_SPOKE_COGNITION,
+  CAPABILITY_SPOKE_KNOWLEDGE_VIEW,
   assembleExclusionRequirementPresent,
   capabilitySatisfies,
   cognitionRequirementPresent,
+  knowledgeViewRequirementPresent,
   requiredCapability as coreRequiredCapability,
 } from "../core/dispatch.js";
 import type { RemoteAdapterState } from "./remote-adapter.js";
@@ -259,6 +261,18 @@ export function selectPeerForOp(
       return noCapablePeer(
         op,
         `no peer advertises capability "${CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION}"`,
+      );
+    }
+  }
+
+  if (knowledgeViewRequirementPresent(op, payload)) {
+    survivors = survivors.filter((candidate) =>
+      candidate.manifest.capabilities.includes(CAPABILITY_SPOKE_KNOWLEDGE_VIEW),
+    );
+    if (survivors.length === 0) {
+      return noCapablePeer(
+        op,
+        `no peer advertises capability "${CAPABILITY_SPOKE_KNOWLEDGE_VIEW}"`,
       );
     }
   }

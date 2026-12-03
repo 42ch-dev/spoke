@@ -46,6 +46,7 @@ export {
   cognitionRequirementField,
   cognitionRequirementPresent,
   dispatchAllowed,
+  knowledgeViewRequirementPresent,
   requiredCapability,
   reservedPrefixOp,
   tokenAuthorizesOp,

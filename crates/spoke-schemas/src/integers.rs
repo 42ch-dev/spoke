@@ -219,3 +219,31 @@ where
         .map(Some)
         .ok_or_else(|| D::Error::custom("limit must be positive"))
 }
+
+/// One pinned section byte fact: exactly an integer in `[0, 2^53]`. The schema
+/// domain is non-negative and within the exact-integer ceiling, so a negative
+/// or above-ceiling value fails decode instead of reaching the typed carrier.
+fn byte_offset<'de, D>(deserializer: D) -> Result<i64, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    revision(exact_integer(deserializer)?)
+        .and_then(|value| i64::try_from(value).ok())
+        .ok_or_else(|| D::Error::custom("byte value outside [0, 2^53]"))
+}
+
+/// `HydrationHandle.byte_size` (see [`byte_offset`]).
+pub fn deserialize_byte_size<'de, D>(deserializer: D) -> Result<i64, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    byte_offset(deserializer)
+}
+
+/// `HydrationHandle.byte_range.start` / `.end` (see [`byte_offset`]).
+pub fn deserialize_byte_offset<'de, D>(deserializer: D) -> Result<i64, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    byte_offset(deserializer)
+}

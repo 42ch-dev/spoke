@@ -28,6 +28,9 @@ pub enum SpokeRejectCode {
     RelationNotFound,
     RelationAlreadyExists,
     CapabilityPortMissing,
+    /// The request requires a capability the peer has not negotiated; the
+    /// pre-handler Connect gate maps it to the wire `capability_missing`.
+    CapabilityMissing,
     /// Unexpected internal / server-side failure (HTTP 500 class). Distinct from
     /// the 4xx validation codes above; hosts raise it for storage or runtime
     /// errors that are not the caller's fault.
@@ -120,6 +123,7 @@ impl SpokeRejectCode {
             Self::RelationNotFound => "RELATION_NOT_FOUND",
             Self::RelationAlreadyExists => "RELATION_ALREADY_EXISTS",
             Self::CapabilityPortMissing => "CAPABILITY_PORT_MISSING",
+            Self::CapabilityMissing => "CAPABILITY_MISSING",
             Self::InternalError => "INTERNAL_ERROR",
             Self::NotFound => "NOT_FOUND",
             Self::NotAuthorized => "NOT_AUTHORIZED",
@@ -171,6 +175,7 @@ impl SpokeRejectCode {
             "RELATION_NOT_FOUND" => Some(Self::RelationNotFound),
             "RELATION_ALREADY_EXISTS" => Some(Self::RelationAlreadyExists),
             "CAPABILITY_PORT_MISSING" => Some(Self::CapabilityPortMissing),
+            "CAPABILITY_MISSING" => Some(Self::CapabilityMissing),
             "INTERNAL_ERROR" => Some(Self::InternalError),
             "NOT_FOUND" => Some(Self::NotFound),
             "NOT_AUTHORIZED" => Some(Self::NotAuthorized),

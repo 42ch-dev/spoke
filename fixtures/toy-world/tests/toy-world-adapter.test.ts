@@ -262,7 +262,7 @@ describe("ToyWorldAdapter baseline orchestration", () => {
         provisionalMira({
           entry_id: "kb_tw_blank",
           revision: 1,
-          body: { summary: "   " },
+          body: { summary: "" },
         }),
       ],
     });
@@ -284,12 +284,55 @@ describe("ToyWorldAdapter baseline orchestration", () => {
     expect(entry).toMatchObject({
       entry_id: "kb_tw_blank",
       revision: 1,
-      summary: "   ",
+      summary: "",
       layers: ["l0", "l1"],
       outline: [],
     });
     expect(entry).not.toHaveProperty("snippet");
   });
+
+  it.each([
+    ["\uFEFF", 3],
+    ["\u0085", 2],
+  ])(
+    "treats a non-empty Unicode summary (%j) as a summary section",
+    async (summary, byteSize) => {
+      const adapter = new ToyWorldAdapter({
+        entries: [
+          provisionalMira({
+            entry_id: "kb_tw_unicode",
+            revision: 1,
+            body: { summary },
+          }),
+        ],
+      });
+      const request: AssembleRequest = {
+        scope: { scope_id: "toy-scope-unicode", entry_ids: ["kb_tw_unicode"] },
+        knowledge_view: { layers: ["l0", "l1"] },
+      };
+
+      const result = await orchestrateAssemble(adapter, request, {
+        excludeInjected: false,
+        knowledgeView: true,
+      });
+
+      expect(result.ok).toBe(true);
+      if (!result.ok) {
+        return;
+      }
+      const entry = result.value.packet.entries[0];
+      expect(entry?.summary).toBe(summary);
+      expect(entry?.outline).toEqual([
+        {
+          entry_id: "kb_tw_unicode",
+          revision: 1,
+          section_id: "summary",
+          label: "Summary",
+          byte_size: byteSize,
+        },
+      ]);
+    },
+  );
 
   it("putKnowledgeEntry rejects OCC mismatch (STORED_REVISION_STALE)", async () => {
     const stored = provisionalMira({

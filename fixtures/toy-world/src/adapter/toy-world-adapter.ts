@@ -174,8 +174,9 @@ export class ToyWorldAdapter implements FullAdapter {
           );
         }
         const summary = entry.value.body?.summary;
-        const hasSummary =
-          typeof summary === "string" && summary.trim().length > 0;
+        // Blank means the empty string only; whitespace and Unicode spacing
+        // characters still name their own bytes deterministically in Rust.
+        const hasSummary = typeof summary === "string" && summary.length > 0;
         return spokeOk({
           entry_id: entryId,
           revision,

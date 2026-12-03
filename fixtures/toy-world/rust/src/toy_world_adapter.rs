@@ -163,7 +163,9 @@ impl KnowledgeViewPort for ToyWorldAdapter {
             );
         }
         let sections = match entry.body.summary {
-            Some(summary) if !summary.trim().is_empty() => vec![KnowledgeViewSection {
+            // Blank means the empty string only; whitespace and Unicode spacing
+            // characters still name their own bytes deterministically in TS.
+            Some(summary) if !summary.is_empty() => vec![KnowledgeViewSection {
                 section_id: "summary".into(),
                 label: "Summary".into(),
                 text: summary,

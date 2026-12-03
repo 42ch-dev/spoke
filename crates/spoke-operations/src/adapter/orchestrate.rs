@@ -496,28 +496,46 @@ struct AssembleViewInput {
     catalogs: HashMap<String, HashMap<u64, KnowledgeViewSectionCatalog>>,
 }
 
-/// Payload-dependent gate: a requested `knowledge_view` requires the
-/// negotiated view capability and a section source; its layer set is
-/// shape-validated before any port read.
-fn resolve_assemble_view(
+/// Generated Rust re-declares the view family per wire module; convert at the
+/// established boundary once per request.
+fn convert_assemble_view(
     request: &AssembleRequest,
-    capabilities: AssembleCapabilities,
-    view_port: Option<&dyn KnowledgeViewPort>,
-) -> SpokeResult<Option<ValidatedKnowledgeViewRequest>> {
+) -> SpokeResult<Option<spoke_schemas::KnowledgeViewRequest>> {
     let Some(view) = request.knowledge_view.as_ref() else {
         return spoke_ok(None);
     };
-    // Generated Rust re-declares the view family per wire module; validate the
-    // canonical shape through the established conversion boundary.
-    let view: spoke_schemas::KnowledgeViewRequest = match wire_convert(view) {
-        SpokeResult::Ok(view) => view,
-        SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
-    };
-    // Shape first: a malformed set is INVALID_INPUT whether or not the
-    // capability was negotiated.
-    if let SpokeResult::Reject(reject) = validate_knowledge_view_layers(&view) {
-        return SpokeResult::Reject(reject);
+    match wire_convert(view) {
+        SpokeResult::Ok(view) => spoke_ok(Some(view)),
+        SpokeResult::Reject(reject) => SpokeResult::Reject(reject),
     }
+}
+
+/// Entry gate: a malformed layer set is `INVALID_INPUT` before every
+/// capability verdict (cognition, exclusion and view). A schema-valid set,
+/// including L2, passes here; receiver support is a later decision.
+fn validate_assemble_view_shape(
+    view: Option<&spoke_schemas::KnowledgeViewRequest>,
+) -> SpokeResult<()> {
+    match view {
+        None => spoke_ok_unit(),
+        Some(view) => match validate_knowledge_view_layers(view) {
+            SpokeResult::Ok(_) => spoke_ok_unit(),
+            SpokeResult::Reject(reject) => SpokeResult::Reject(reject),
+        },
+    }
+}
+
+/// Payload-dependent gate: a requested `knowledge_view` requires the
+/// negotiated view capability and a section source; its shape was validated at
+/// entry.
+fn resolve_assemble_view(
+    capabilities: AssembleCapabilities,
+    view_port: Option<&dyn KnowledgeViewPort>,
+    view: Option<&spoke_schemas::KnowledgeViewRequest>,
+) -> SpokeResult<Option<ValidatedKnowledgeViewRequest>> {
+    let Some(view) = view else {
+        return spoke_ok(None);
+    };
     if !capabilities.knowledge_view {
         let mut details = Map::new();
         details.insert("reason".into(), Value::String("capability_missing".into()));
@@ -532,7 +550,7 @@ fn resolve_assemble_view(
             Some(details),
         );
     }
-    let validated = match validate_knowledge_view_request(&view) {
+    let validated = match validate_knowledge_view_request(view) {
         SpokeResult::Ok(validated) => validated,
         SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
     };
@@ -698,6 +716,15 @@ async fn orchestrate_assemble_inner(
     capabilities: AssembleCapabilities,
     current_view_policy: Option<&(dyn CurrentViewPolicy + Send + Sync)>,
 ) -> SpokeResult<AssembleResponse> {
+    // Shape before every capability verdict (cognition, exclusion, view).
+    let canonical_view = match convert_assemble_view(&request) {
+        SpokeResult::Ok(view) => view,
+        SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
+    };
+    if let SpokeResult::Reject(reject) = validate_assemble_view_shape(canonical_view.as_ref()) {
+        return SpokeResult::Reject(reject);
+    }
+
     let scope = match scope_from_assemble_request(&request.scope) {
         SpokeResult::Ok(scope) => scope,
         SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
@@ -712,7 +739,8 @@ async fn orchestrate_assemble_inner(
     {
         return SpokeResult::Reject(reject);
     }
-    let validated_view = match resolve_assemble_view(&request, capabilities, view_port) {
+    let validated_view =
+        match resolve_assemble_view(capabilities, view_port, canonical_view.as_ref()) {
         SpokeResult::Ok(view) => view,
         SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
     };
@@ -959,6 +987,15 @@ async fn orchestrate_fork_assemble_inner(
     capabilities: AssembleCapabilities,
     current_view_policy: Option<&dyn CurrentViewPolicy>,
 ) -> SpokeResult<AssembleResponse> {
+    // Shape before every capability verdict (cognition, exclusion, view).
+    let canonical_view = match convert_assemble_view(&request) {
+        SpokeResult::Ok(view) => view,
+        SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
+    };
+    if let SpokeResult::Reject(reject) = validate_assemble_view_shape(canonical_view.as_ref()) {
+        return SpokeResult::Reject(reject);
+    }
+
     if let SpokeResult::Reject(reject) =
         require_port_method(ports.as_fork_timeline().is_some(), "listForkTimelineEvents")
     {
@@ -984,7 +1021,8 @@ async fn orchestrate_fork_assemble_inner(
     {
         return SpokeResult::Reject(reject);
     }
-    let validated_view = match resolve_assemble_view(&request, capabilities, view_port) {
+    let validated_view =
+        match resolve_assemble_view(capabilities, view_port, canonical_view.as_ref()) {
         SpokeResult::Ok(view) => view,
         SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
     };
@@ -5560,5 +5598,96 @@ mod tests {
             serde_json::to_value(&baseline.cognition).expect("baseline cognition"),
             serde_json::to_value(&viewed.cognition).expect("viewed cognition"),
         );
+    }
+
+    #[test]
+    fn view_assemble_validates_shape_before_the_exclusion_verdict() {
+        let ports = MemoryBaselinePorts::with_entries(vec![view_entry("kb_a", Some(4))]);
+        let request = assemble_request(json!({
+            "scope": { "scope_id": "world_1", "entry_ids": ["kb_a"] },
+            "exclude_injected": [{ "entry_id": "kb_a", "revision": 4 }],
+            "knowledge_view": { "layers": [] }
+        }));
+
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            AssembleCapabilities::default(),
+            None,
+        ));
+
+        let SpokeResult::Reject(reject) = result else {
+            panic!("malformed layers must reject before exclusion");
+        };
+        assert_eq!(reject.code, SpokeRejectCode::InvalidInput);
+        let details = reject.details.expect("details");
+        assert_eq!(details["field"], "layers");
+        let store = ports.store.lock().expect("store lock");
+        assert_eq!(store.knowledge_entry_list_calls, 0);
+        assert_eq!(store.timeline_list_calls, 0);
+    }
+
+    #[test]
+    fn view_assemble_validates_shape_before_combined_verdicts() {
+        let ports = MemoryBaselinePorts::with_entries(vec![view_entry("kb_a", Some(4))]);
+        let view_port = RecordingViewPort::new(vec![RecordingViewPort::catalog(
+            "kb_a", 4, "Protagonist",
+        )]);
+        let request = assemble_request(json!({
+            "scope": { "scope_id": "world_1", "entry_ids": ["kb_a"] },
+            "exclude_injected": [{ "entry_id": "kb_a", "revision": 4 }],
+            "knowledge_view": { "layers": ["l0", "l0"] }
+        }));
+
+        let result = pollster::block_on(orchestrate_assemble_with_view(
+            &ports,
+            &view_port,
+            request,
+            AssembleCapabilities {
+                exclude_injected: true,
+                knowledge_view: true,
+            },
+            None,
+        ));
+
+        let SpokeResult::Reject(reject) = result else {
+            panic!("duplicate layers must reject");
+        };
+        assert_eq!(reject.code, SpokeRejectCode::InvalidInput);
+        let details = reject.details.expect("details");
+        assert_eq!(details["field"], "layers");
+        assert_eq!(details.get("reason"), None);
+        assert!(view_port.reads().is_empty());
+        let store = ports.store.lock().expect("store lock");
+        assert_eq!(store.knowledge_entry_list_calls, 0);
+        assert_eq!(store.timeline_list_calls, 0);
+    }
+
+    #[test]
+    fn fork_view_assemble_validates_shape_before_entry_verdicts() {
+        let baseline = MemoryBaselinePorts::with_entries(vec![view_entry("kb_a", Some(4))]);
+        let ports = MemoryForkPorts::new(baseline);
+        let request = assemble_request(json!({
+            "scope": { "scope_id": "world_1", "fork_id": "fork_a" },
+            "knowledge_view": { "layers": [] }
+        }));
+
+        let result = pollster::block_on(orchestrate_fork_assemble(
+            &ports,
+            request,
+            AssembleCapabilities::default(),
+            None,
+        ));
+
+        let SpokeResult::Reject(reject) = result else {
+            panic!("malformed fork layers must reject");
+        };
+        assert_eq!(reject.code, SpokeRejectCode::InvalidInput);
+        let details = reject.details.expect("details");
+        assert_eq!(details["field"], "layers");
+        assert!(ports.fork_list_calls.lock().expect("fork calls").is_empty());
+        let store = ports.baseline.store.lock().expect("store lock");
+        assert_eq!(store.knowledge_entry_list_calls, 0);
+        assert_eq!(store.timeline_list_calls, 0);
     }
 }

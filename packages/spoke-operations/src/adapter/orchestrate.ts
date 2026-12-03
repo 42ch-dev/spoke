@@ -432,8 +432,22 @@ function assertAssembleExclusionCapability(
 }
 
 /**
+ * Entry gate: a malformed `knowledge_view` layer set is `INVALID_INPUT` before
+ * every capability verdict (cognition, exclusion and view) and before any port
+ * read. A schema-valid set, including L2, passes here; receiver support is a
+ * later capability decision.
+ */
+function validateAssembleViewShape(request: AssembleRequest): SpokeResult<void> {
+  if (request.knowledge_view === undefined) {
+    return spokeOk();
+  }
+  const shape = validateKnowledgeViewLayers(request.knowledge_view);
+  return shape.ok ? spokeOk() : shape;
+}
+
+/**
  * Payload-dependent gate: a requested `knowledge_view` requires the negotiated
- * view capability, and its layer set is shape-validated before any port read.
+ * view capability; its shape was already validated at entry.
  */
 function resolveAssembleKnowledgeView(
   request: AssembleRequest,
@@ -511,6 +525,11 @@ export async function orchestrateAssemble(
   capabilities: AssembleCapabilities,
   currentViewPolicy?: CurrentViewPolicy,
 ): Promise<SpokeResult<AssembleResponse>> {
+  const viewShape = validateAssembleViewShape(request);
+  if (!viewShape.ok) {
+    return viewShape;
+  }
+
   const cognition = assertSupportedCognitionSelection(
     request.scope.cognition,
     "scope.cognition",
@@ -758,6 +777,11 @@ export async function orchestrateForkAssemble(
   capabilities: AssembleCapabilities,
   currentViewPolicy?: CurrentViewPolicy,
 ): Promise<SpokeResult<AssembleResponse>> {
+  const viewShape = validateAssembleViewShape(request);
+  if (!viewShape.ok) {
+    return viewShape;
+  }
+
   const capability = requirePortMethod(ports, "listForkTimelineEvents");
   if (!capability.ok) {
     return capability;

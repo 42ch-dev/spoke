@@ -2469,4 +2469,91 @@ describe("orchestrateAssemble knowledge view sourcing", () => {
     }
     expect(reads).toEqual([]);
   });
+
+  function countingPorts(seed: Parameters<typeof createMemoryBaselinePorts>[0]) {
+    const baseline = createMemoryBaselinePorts(seed);
+    const calls = { knowledge: 0, events: 0 };
+    const ports = {
+      ...baseline,
+      async listKnowledgeEntries(scope: Parameters<typeof baseline.listKnowledgeEntries>[0]) {
+        calls.knowledge += 1;
+        return baseline.listKnowledgeEntries(scope);
+      },
+      async listTimelineEvents(scope: Parameters<typeof baseline.listTimelineEvents>[0]) {
+        calls.events += 1;
+        return baseline.listTimelineEvents(scope);
+      },
+      asKnowledgeView: () => ({
+        async getKnowledgeViewSectionCatalog(): Promise<never> {
+          throw new Error("catalog read before shape validation");
+        },
+      }),
+    };
+    return { ports, calls };
+  }
+
+  it("validates shape before an unnegotiated exclusion verdict", async () => {
+    const { ports, calls } = countingPorts({
+      entries: [makeKnowledgeEntry({ entry_id: "kb_a", revision: 4 })],
+    });
+    const request: AssembleRequest = {
+      scope: { scope_id: "world_1", entry_ids: ["kb_a"] },
+      exclude_injected: [{ entry_id: "kb_a", revision: 4 }],
+      knowledge_view: { layers: [] },
+    };
+
+    const result = await orchestrateAssemble(ports, request, BASELINE_CAPABILITIES);
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe(SpokeRejectCode.INVALID_INPUT);
+      expect(result.details).toEqual({ field: "layers" });
+    }
+    expect(calls).toEqual({ knowledge: 0, events: 0 });
+  });
+
+  it("validates shape before combined exclusion and view verdicts", async () => {
+    const { ports, calls } = countingPorts({
+      entries: [makeKnowledgeEntry({ entry_id: "kb_a", revision: 4 })],
+    });
+    const request: AssembleRequest = {
+      scope: { scope_id: "world_1", entry_ids: ["kb_a"] },
+      exclude_injected: [{ entry_id: "kb_a", revision: 4 }],
+      knowledge_view: { layers: ["l0", "l0"] },
+    };
+
+    const result = await orchestrateAssemble(ports, request, BOTH_CAPABILITIES);
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe(SpokeRejectCode.INVALID_INPUT);
+      expect(result.details).toEqual({ field: "layers" });
+    }
+    expect(calls).toEqual({ knowledge: 0, events: 0 });
+  });
+
+  it("validates shape before the fork entry verdicts", async () => {
+    const { ports, calls } = countingPorts({
+      entries: [makeKnowledgeEntry({ entry_id: "kb_a", revision: 4 })],
+    });
+    const forkPorts = withForkPorts(ports);
+    const request: AssembleRequest = {
+      scope: { scope_id: "world_1", fork_id: "fork_a" },
+      knowledge_view: { layers: ["l9" as never] },
+    };
+
+    const result = await orchestrateForkAssemble(
+      forkPorts,
+      request,
+      BASELINE_CAPABILITIES,
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe(SpokeRejectCode.INVALID_INPUT);
+      expect(result.details).toEqual({ field: "layers" });
+    }
+    expect(calls).toEqual({ knowledge: 0, events: 0 });
+    expect(forkPorts.forkListCalls).toEqual([]);
+  });
 });

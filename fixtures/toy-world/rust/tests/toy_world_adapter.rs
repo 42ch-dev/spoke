@@ -515,7 +515,7 @@ fn knowledge_view_keeps_blank_summary_verbatim_with_an_empty_outline() {
     let blank = provisional_mira(json!({
         "entry_id": "kb_tw_blank",
         "revision": 1,
-        "body": { "summary": "   " }
+        "body": { "summary": "" }
     }));
     let adapter = ToyWorldAdapter::new(Some(MemoryStoreSeed {
         entries: vec![blank],
@@ -545,8 +545,49 @@ fn knowledge_view_keeps_blank_summary_verbatim_with_an_empty_outline() {
     let wire = serde_json::to_value(entry).expect("entry wire");
     assert_eq!(wire["entry_id"], "kb_tw_blank");
     assert_eq!(wire["revision"], 1);
-    assert_eq!(wire["summary"], "   ");
+    assert_eq!(wire["summary"], "");
     assert_eq!(wire["layers"], json!(["l0", "l1"]));
     assert_eq!(wire["outline"], json!([]));
     assert!(wire.get("snippet").is_none());
+}
+
+#[test]
+fn knowledge_view_treats_non_empty_unicode_summaries_as_sections() {
+    for (summary, byte_size) in [("\u{FEFF}", 3), ("\u{0085}", 2)] {
+        let entry = provisional_mira(json!({
+            "entry_id": "kb_tw_unicode",
+            "revision": 1,
+            "body": { "summary": summary }
+        }));
+        let adapter = ToyWorldAdapter::new(Some(MemoryStoreSeed {
+            entries: vec![entry],
+            ..Default::default()
+        }));
+        let request: AssembleRequest = serde_json::from_value(json!({
+            "scope": { "scope_id": "toy-scope-unicode", "entry_ids": ["kb_tw_unicode"] },
+            "knowledge_view": { "layers": ["l0", "l1"] }
+        }))
+        .expect("AssembleRequest");
+
+        let result = pollster::block_on(orchestrate_assemble_with_view(
+            &adapter,
+            &adapter,
+            request,
+            AssembleCapabilities {
+                exclude_injected: false,
+                knowledge_view: true,
+            },
+            None,
+        ));
+
+        let SpokeResult::Ok(spoke_schemas::AssembleResponse::Variant0 { packet, .. }) = result
+        else {
+            panic!("unicode-summary view must succeed: {result:?}");
+        };
+        let wire = serde_json::to_value(&packet.entries[0]).expect("entry wire");
+        assert_eq!(wire["summary"], summary);
+        assert_eq!(wire["outline"].as_array().expect("outline").len(), 1);
+        assert_eq!(wire["outline"][0]["section_id"], "summary");
+        assert_eq!(wire["outline"][0]["byte_size"], byte_size);
+    }
 }

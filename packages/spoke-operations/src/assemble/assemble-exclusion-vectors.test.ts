@@ -724,10 +724,21 @@ describe("knowledge-view shared vectors (TypeScript parity)", () => {
         expect(projected.ok, vector.id).toBe(true);
         if (!projected.ok) return;
         const handles = projected.value.outline ?? [];
-        for (const handle of handles) {
-          expect(handle.entry_id, vector.id).toBe(catalog.entry_id);
-          expect(handle.revision, vector.id).toBe(catalog.revision);
-        }
+        const expectedHandles: NonNullable<KnowledgeViewEntry["outline"]> =
+          catalog.sections.map((section) => ({
+          entry_id: catalog.entry_id,
+          revision: catalog.revision,
+          section_id: section.section_id,
+          label: section.label,
+          byte_size: section.byte_size,
+          ...(section.byte_range === undefined ? {} : { byte_range: section.byte_range }),
+          ...(section.digest === undefined
+            ? {}
+            : { digest: section.digest as KnowledgeViewSection["digest"] }),
+        }));
+        // Exact ordered equality pins section_id, parent entry/revision,
+        // label, byte_size, range and digest for every handle.
+        expect(handles, vector.id).toEqual(expectedHandles);
         if (vector.expected.handle_count !== undefined) {
           expect(handles.length, vector.id).toBe(vector.expected.handle_count);
         }

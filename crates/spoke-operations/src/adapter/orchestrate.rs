@@ -5577,17 +5577,34 @@ mod tests {
                         }
                     };
                     let outline = projected.outline.clone().unwrap_or_default();
-                    for handle in &outline {
-                        let wire = serde_json::to_value(handle).expect("handle wire");
-                        assert_eq!(
-                            wire["entry_id"], catalog_json["entry_id"],
-                            "{id}: handle entry_id"
-                        );
-                        assert_eq!(
-                            wire["revision"], catalog_json["revision"],
-                            "{id}: handle revision"
-                        );
-                    }
+                    // Exact ordered equality pins section_id, parent
+                    // entry/revision, label, byte_size, range and digest.
+                    let handles_wire: Vec<Value> = outline
+                        .iter()
+                        .map(|handle| serde_json::to_value(handle).expect("handle wire"))
+                        .collect();
+                    let expected_handles: Vec<Value> = catalog_json["sections"]
+                        .as_array()
+                        .expect("sections")
+                        .iter()
+                        .map(|section| {
+                            let mut handle = json!({
+                                "entry_id": catalog_json["entry_id"],
+                                "revision": catalog_json["revision"],
+                                "section_id": section["section_id"],
+                                "label": section["label"],
+                                "byte_size": section["byte_size"],
+                            });
+                            if let Some(range) = section.get("byte_range") {
+                                handle["byte_range"] = range.clone();
+                            }
+                            if let Some(digest) = section.get("digest") {
+                                handle["digest"] = digest.clone();
+                            }
+                            handle
+                        })
+                        .collect();
+                    assert_eq!(handles_wire, expected_handles, "{id}: ordered handles");
                     if let Some(count) = expected["handle_count"].as_u64() {
                         assert_eq!(outline.len() as u64, count, "{id}: handle count");
                     }

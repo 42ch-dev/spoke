@@ -313,7 +313,7 @@ RemoteAdapter 在已建立的会话上像任何基线方法一样代理这三个
 
 两个受作用域约束的知识读取与 `assemble` 仅在会话协商出 `spoke-knowledge-view` 时接受可选的 `knowledge_view: { layers }`。RemoteAdapter 以 `getKnowledgeEntryView` / `listKnowledgeEntriesView` 暴露读取；响应以 `KnowledgeViewEntry` 取代完整条目，其 `layers` 为规范值（`["l0"]` 或 `["l0", "l1"]`），`summary` 原样复制 `body.summary`，`outline` 恰在提供 L1 时出现 —— 无 section 的条目为 `[]`。在 `assemble` 上，响应仍为 `{ packet }`，packet 保留基线 `snippet`，且仅当请求视图时每个条目才增加 `summary`、`layers` 与 `outline`。层为 `l0`（卡片）与 `l1`（固定 hydration handle 的大纲）；`outline` 仅在 L1 时出现，`l2` 仅对独立的 hydration 表面模式合法。在任一组合能力下，每个 assemble 条目即使没有视图请求也携带 `revision`；只有两个能力都未协商时基线 packet 字节才保持不变，缺少修订时按排除优先归因拒绝。
 
-服务顺序为形状优先、能力其次、准入再次、投影最后：先校验完整原始请求（含视图载体与条目选择器），再进行归属与认知合取；声明视图但未协商该标志时，在 ports 探测、准入或任何提供方调用之前返回 `capability_missing`；只有已协商请求才到达 L2 命名拒绝，即 `invalid_input` 与 `details = { reason: "unsupported_view_layer", layer: "l2" }`。准入与声明对已准入作用域的检查先于提供方 section catalog 读取，因此被拒绝的请求不产生任何提供方读取，也不返回部分结果。畸形层集合为不带 reason 细节的 `invalid_input`，已授权候选缺少具体修订时整个读取以 `INVALID_PACKET_INPUT` 失败。未请求视图时，基线 get/list 与 packet 形状保持不变。
+服务顺序为形状优先、能力其次、准入再次、投影最后：先校验完整原始请求（含视图载体与条目选择器），再进行归属与认知合取；声明视图但未协商该标志时，在 ports 探测、准入或任何提供方调用之前返回 `capability_missing`；只有已协商请求才到达 L2 命名拒绝，即 `invalid_input` 与 `details = { reason: "unsupported_view_layer", layer: "l2" }`。准入与声明对已准入作用域的检查先于提供方 section catalog 读取，因此早期的形状、能力或准入拒绝不产生任何提供方读取，也不返回部分结果；缺少具体修订只会在已授权条目读取之后被发现并仍拒绝整个操作，因此该较晚拒绝不承诺零读取。畸形层集合为不带 reason 细节的 `invalid_input`，已授权候选缺少具体修订时整个读取以 `INVALID_PACKET_INPUT` 失败。未请求视图时 get/list 响应保持基线；只有两个组合能力都未协商时 assemble packet 字节才保持不变，因为任一能力都会发出 `revision`，即使没有视图请求。
 
 ### 拒绝面（Refusal surfaces）
 

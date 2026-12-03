@@ -93,6 +93,10 @@ export {
   type NarrativeValidationContext,
 } from "./narrative/validate.js";
 export {
+  validateOpenLoop,
+  validateOpenLoopItems,
+} from "./narrative/open-loop.js";
+export {
   DYADIC_PACK_VERSION,
   DYADIC_RESERVED_METADATA,
   NARRATIVE_PACK_IDS,

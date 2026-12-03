@@ -1,0 +1,1632 @@
+{
+  "vectors": [
+    {
+      "id": "open-minimal-origin",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_1",
+        "origin": "product:world",
+        "status": "open",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "The gate stays sealed."
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "open-minimal-provenance",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_2",
+        "provenance": {
+          "references": [
+            {
+              "kind": "knowledge_entry",
+              "namespace": "kb",
+              "id": "entry_1"
+            }
+          ]
+        },
+        "status": "open",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": ""
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "resolved-reference-match",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_3",
+        "provenance": {
+          "references": [
+            {
+              "kind": "knowledge_entry",
+              "namespace": "kb",
+              "id": "entry_1"
+            }
+          ]
+        },
+        "status": "resolved",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "The debt is settled.",
+        "closed_at": "2026-03-01T00:00:00Z",
+        "resolution": {
+          "kind": "timeline_event",
+          "namespace": "kb",
+          "id": "event_9"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "resolved-multi-namespace-match",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_4",
+        "provenance": {
+          "references": [
+            {
+              "kind": "knowledge_entry",
+              "namespace": "kb",
+              "id": "entry_1"
+            },
+            {
+              "kind": "world",
+              "namespace": "world",
+              "id": "gate"
+            }
+          ]
+        },
+        "status": "resolved",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "The gate opened.",
+        "closed_at": "2026-03-01T00:00:00Z",
+        "resolution": {
+          "kind": "world",
+          "namespace": "world",
+          "id": "gate_open"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "resolved-without-resolution",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_5",
+        "origin": "product:world",
+        "status": "resolved",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "Closed without a recorded resolution.",
+        "closed_at": "2026-03-01T00:00:00Z"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "resolved-inline-text",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_6",
+        "origin": "product:world",
+        "status": "resolved",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "The debt is settled.",
+        "closed_at": "2026-03-01T00:00:00Z",
+        "resolution": {
+          "text": "Paid in full."
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "resolved-inline-empty-text",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_7",
+        "origin": "product:world",
+        "status": "resolved",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "The debt is settled.",
+        "closed_at": "2026-03-01T00:00:00Z",
+        "resolution": {
+          "text": ""
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "cancelled-terminal",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_8",
+        "origin": "product:world",
+        "status": "cancelled",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "The plan was abandoned.",
+        "closed_at": "2026-03-01T00:00:00Z"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "invalidated-terminal",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_9",
+        "origin": "product:world",
+        "status": "invalidated",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "The premise was false.",
+        "closed_at": "2026-03-01T00:00:00Z"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "dyadic-open-valid",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "relational",
+        "slot": "relationship.open_loop"
+      },
+      "input": {
+        "item_key": "loop_10",
+        "origin": "product:dyad",
+        "counterparty_entry_id": "kb_tw_alice",
+        "status": "open",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "shared_subject"
+        },
+        "statement": "One promised reply is outstanding."
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "dyadic-resolved-valid",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "relational",
+        "slot": "relationship.open_loop"
+      },
+      "input": {
+        "item_key": "loop_11",
+        "origin": "product:dyad",
+        "counterparty_entry_id": "kb_tw_alice",
+        "status": "resolved",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "shared_subject"
+        },
+        "statement": "One promised reply is outstanding.",
+        "closed_at": "2026-03-01T00:00:00Z"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "open-validity-interval-ordered",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_12",
+        "origin": "product:world",
+        "status": "open",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "Still open.",
+        "valid_from": "2026-01-01T00:00:00Z",
+        "valid_until": "2026-02-01T00:00:00Z"
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "item-not-object",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": "open loop",
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": null
+        }
+      }
+    },
+    {
+      "id": "missing-item-key",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "origin": "o",
+        "status": "open",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s"
+      },
+      "expect": {
+        "reject": {
+          "reason": "missing_item_key",
+          "field": "item_key"
+        }
+      }
+    },
+    {
+      "id": "empty-item-key",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "",
+        "origin": "o",
+        "status": "open",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "item_key"
+        }
+      }
+    },
+    {
+      "id": "missing-provenance-or-origin",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_13",
+        "status": "open",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s"
+      },
+      "expect": {
+        "reject": {
+          "reason": "missing_provenance_or_origin",
+          "field": null
+        }
+      }
+    },
+    {
+      "id": "malformed-extensions",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_14",
+        "origin": "o",
+        "extensions": {
+          "Product": {}
+        },
+        "status": "open",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "extensions.Product"
+        }
+      }
+    },
+    {
+      "id": "loop-id-unknown",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_15",
+        "origin": "o",
+        "loop_id": "loop_1",
+        "status": "open",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "loop_id"
+        }
+      }
+    },
+    {
+      "id": "unknown-member",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_16",
+        "origin": "o",
+        "priority": "high",
+        "status": "open",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "priority"
+        }
+      }
+    },
+    {
+      "id": "shared-counterparty-is-unknown",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_17",
+        "origin": "o",
+        "counterparty_entry_id": "kb_tw_alice",
+        "status": "open",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "counterparty_entry_id"
+        }
+      }
+    },
+    {
+      "id": "dyadic-missing-counterparty",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "relational",
+        "slot": "relationship.open_loop"
+      },
+      "input": {
+        "item_key": "loop_18",
+        "origin": "o",
+        "status": "open",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "counterparty_entry_id"
+        }
+      }
+    },
+    {
+      "id": "dyadic-self-counterparty",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_tw_bo",
+        "module": "relational",
+        "slot": "relationship.open_loop"
+      },
+      "input": {
+        "item_key": "loop_19",
+        "origin": "o",
+        "counterparty_entry_id": "kb_tw_bo",
+        "status": "open",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "counterparty_entry_id"
+        }
+      }
+    },
+    {
+      "id": "unknown-member-before-status",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_20",
+        "origin": "o",
+        "loop_id": "loop_1",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "loop_id"
+        }
+      }
+    },
+    {
+      "id": "missing-status",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_21",
+        "origin": "o",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "status"
+        }
+      }
+    },
+    {
+      "id": "unknown-status",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_22",
+        "origin": "o",
+        "status": "done",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "status"
+        }
+      }
+    },
+    {
+      "id": "status-before-scope",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_23",
+        "origin": "o",
+        "status": "done",
+        "scope_kind": {
+          "ns": "Bad",
+          "id": ""
+        },
+        "statement": "s"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "status"
+        }
+      }
+    },
+    {
+      "id": "missing-scope-kind",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_24",
+        "origin": "o",
+        "status": "open",
+        "statement": "s"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "scope_kind"
+        }
+      }
+    },
+    {
+      "id": "scope-kind-non-object",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_25",
+        "origin": "o",
+        "status": "open",
+        "scope_kind": "memory",
+        "statement": "s"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "scope_kind"
+        }
+      }
+    },
+    {
+      "id": "scope-kind-unknown-member",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_26",
+        "origin": "o",
+        "status": "open",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1",
+          "kind": "x"
+        },
+        "statement": "s"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "scope_kind.kind"
+        }
+      }
+    },
+    {
+      "id": "scope-kind-invalid-namespace",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_27",
+        "origin": "o",
+        "status": "open",
+        "scope_kind": {
+          "ns": "Memory",
+          "id": "subject_1"
+        },
+        "statement": "s"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "scope_kind.ns"
+        }
+      }
+    },
+    {
+      "id": "scope-kind-empty-id",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_28",
+        "origin": "o",
+        "status": "open",
+        "scope_kind": {
+          "ns": "memory",
+          "id": ""
+        },
+        "statement": "s"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "scope_kind.id"
+        }
+      }
+    },
+    {
+      "id": "scope-before-statement",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_29",
+        "origin": "o",
+        "status": "open",
+        "scope_kind": {
+          "ns": "Bad",
+          "id": ""
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "scope_kind.ns"
+        }
+      }
+    },
+    {
+      "id": "missing-statement",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_30",
+        "origin": "o",
+        "status": "open",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "statement"
+        }
+      }
+    },
+    {
+      "id": "non-string-statement",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_31",
+        "origin": "o",
+        "status": "open",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": 1
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "statement"
+        }
+      }
+    },
+    {
+      "id": "statement-before-closed-at",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_32",
+        "origin": "o",
+        "status": "open",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "closed_at": "2026-03-01T00:00:00Z"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "statement"
+        }
+      }
+    },
+    {
+      "id": "open-with-closed-at",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_33",
+        "origin": "o",
+        "status": "open",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s",
+        "closed_at": "2026-03-01T00:00:00Z"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "closed_at"
+        }
+      }
+    },
+    {
+      "id": "resolved-missing-closed-at",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_34",
+        "origin": "o",
+        "status": "resolved",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "closed_at"
+        }
+      }
+    },
+    {
+      "id": "cancelled-missing-closed-at",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_35",
+        "origin": "o",
+        "status": "cancelled",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "closed_at"
+        }
+      }
+    },
+    {
+      "id": "invalidated-invalid-closed-at",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_36",
+        "origin": "o",
+        "status": "invalidated",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s",
+        "closed_at": "not-a-timestamp"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "closed_at"
+        }
+      }
+    },
+    {
+      "id": "closed-at-before-resolution",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_37",
+        "origin": "o",
+        "status": "open",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s",
+        "closed_at": "2026-03-01T00:00:00Z",
+        "resolution": {
+          "text": "x"
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "closed_at"
+        }
+      }
+    },
+    {
+      "id": "open-with-resolution",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_38",
+        "origin": "o",
+        "status": "open",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s",
+        "resolution": {
+          "text": "x"
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "resolution"
+        }
+      }
+    },
+    {
+      "id": "cancelled-with-resolution",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_39",
+        "origin": "o",
+        "status": "cancelled",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s",
+        "closed_at": "2026-03-01T00:00:00Z",
+        "resolution": {
+          "text": "x"
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "resolution"
+        }
+      }
+    },
+    {
+      "id": "invalidated-with-resolution",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_40",
+        "provenance": {
+          "references": [
+            {
+              "kind": "knowledge_entry",
+              "namespace": "kb",
+              "id": "entry_1"
+            }
+          ]
+        },
+        "status": "invalidated",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s",
+        "closed_at": "2026-03-01T00:00:00Z",
+        "resolution": {
+          "kind": "knowledge_entry",
+          "namespace": "kb",
+          "id": "entry_2"
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "resolution"
+        }
+      }
+    },
+    {
+      "id": "resolution-status-before-interval",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_41",
+        "origin": "o",
+        "status": "cancelled",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s",
+        "closed_at": "2026-03-01T00:00:00Z",
+        "resolution": {
+          "text": "x"
+        },
+        "valid_from": "2026-02-01T00:00:00Z",
+        "valid_until": "2026-01-01T00:00:00Z"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "resolution"
+        }
+      }
+    },
+    {
+      "id": "provenance-inline-text",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_42",
+        "provenance": {
+          "references": [
+            {
+              "kind": "knowledge_entry",
+              "namespace": "kb",
+              "id": "entry_1"
+            }
+          ]
+        },
+        "status": "resolved",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s",
+        "closed_at": "2026-03-01T00:00:00Z",
+        "resolution": {
+          "text": "inline"
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "resolution.text"
+        }
+      }
+    },
+    {
+      "id": "provenance-namespace-mismatch",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_43",
+        "provenance": {
+          "references": [
+            {
+              "kind": "knowledge_entry",
+              "namespace": "kb",
+              "id": "entry_1"
+            },
+            {
+              "kind": "world",
+              "namespace": "world",
+              "id": "gate"
+            }
+          ]
+        },
+        "status": "resolved",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s",
+        "closed_at": "2026-03-01T00:00:00Z",
+        "resolution": {
+          "kind": "knowledge_entry",
+          "namespace": "other",
+          "id": "entry_2"
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "resolution.namespace"
+        }
+      }
+    },
+    {
+      "id": "provenance-reference-malformed",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_44",
+        "provenance": {
+          "references": [
+            {
+              "kind": "knowledge_entry",
+              "namespace": "kb",
+              "id": "entry_1"
+            }
+          ]
+        },
+        "status": "resolved",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s",
+        "closed_at": "2026-03-01T00:00:00Z",
+        "resolution": {
+          "kind": "made_up",
+          "namespace": "kb",
+          "id": "entry_2"
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "resolution.kind"
+        }
+      }
+    },
+    {
+      "id": "provenance-explicit-null-resolution",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_45",
+        "provenance": {
+          "references": [
+            {
+              "kind": "knowledge_entry",
+              "namespace": "kb",
+              "id": "entry_1"
+            }
+          ]
+        },
+        "status": "resolved",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s",
+        "closed_at": "2026-03-01T00:00:00Z",
+        "resolution": null
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "resolution"
+        }
+      }
+    },
+    {
+      "id": "origin-reference-resolution",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_46",
+        "origin": "o",
+        "status": "resolved",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s",
+        "closed_at": "2026-03-01T00:00:00Z",
+        "resolution": {
+          "kind": "knowledge_entry",
+          "namespace": "kb",
+          "id": "entry_1"
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "resolution.id"
+        }
+      }
+    },
+    {
+      "id": "origin-text-unknown-member",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_47",
+        "origin": "o",
+        "status": "resolved",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s",
+        "closed_at": "2026-03-01T00:00:00Z",
+        "resolution": {
+          "text": "x",
+          "kind": "knowledge_entry"
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "resolution.kind"
+        }
+      }
+    },
+    {
+      "id": "origin-text-non-string",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_48",
+        "origin": "o",
+        "status": "resolved",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s",
+        "closed_at": "2026-03-01T00:00:00Z",
+        "resolution": {
+          "text": 1
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "resolution.text"
+        }
+      }
+    },
+    {
+      "id": "origin-non-object-resolution",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_49",
+        "origin": "o",
+        "status": "resolved",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s",
+        "closed_at": "2026-03-01T00:00:00Z",
+        "resolution": "done"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "resolution"
+        }
+      }
+    },
+    {
+      "id": "origin-explicit-null-resolution",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_50",
+        "origin": "o",
+        "status": "resolved",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s",
+        "closed_at": "2026-03-01T00:00:00Z",
+        "resolution": null
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "resolution"
+        }
+      }
+    },
+    {
+      "id": "interval-inverted-after-open-loop-rules",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_51",
+        "origin": "o",
+        "status": "open",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "s",
+        "valid_from": "2026-02-01T00:00:00Z",
+        "valid_until": "2026-01-01T00:00:00Z"
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_validity_interval",
+          "field": "valid_until"
+        }
+      }
+    },
+    {
+      "id": "items-empty",
+      "kind": "items",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": [],
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "items-all-four-statuses",
+      "kind": "items",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": [
+        {
+          "item_key": "a",
+          "origin": "o",
+          "status": "open",
+          "scope_kind": {
+            "ns": "memory",
+            "id": "s"
+          },
+          "statement": "s"
+        },
+        {
+          "item_key": "b",
+          "origin": "o",
+          "status": "resolved",
+          "scope_kind": {
+            "ns": "memory",
+            "id": "s"
+          },
+          "statement": "s",
+          "closed_at": "2026-03-01T00:00:00Z"
+        },
+        {
+          "item_key": "c",
+          "origin": "o",
+          "status": "cancelled",
+          "scope_kind": {
+            "ns": "memory",
+            "id": "s"
+          },
+          "statement": "s",
+          "closed_at": "2026-03-01T00:00:00Z"
+        },
+        {
+          "item_key": "d",
+          "origin": "o",
+          "status": "invalidated",
+          "scope_kind": {
+            "ns": "memory",
+            "id": "s"
+          },
+          "statement": "s",
+          "closed_at": "2026-03-01T00:00:00Z"
+        }
+      ],
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "items-duplicate-key",
+      "kind": "items",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": [
+        {
+          "item_key": "dup",
+          "origin": "o",
+          "status": "open",
+          "scope_kind": {
+            "ns": "memory",
+            "id": "s"
+          },
+          "statement": "s"
+        },
+        {
+          "item_key": "dup",
+          "origin": "o2",
+          "status": "open",
+          "scope_kind": {
+            "ns": "memory",
+            "id": "s"
+          },
+          "statement": "s"
+        }
+      ],
+      "expect": {
+        "reject": {
+          "reason": "duplicate_item_key",
+          "field": "[1]",
+          "item_key": "dup"
+        }
+      }
+    },
+    {
+      "id": "items-second-record-failure",
+      "kind": "items",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": [
+        {
+          "item_key": "a",
+          "origin": "o",
+          "status": "open",
+          "scope_kind": {
+            "ns": "memory",
+            "id": "s"
+          },
+          "statement": "s"
+        },
+        {
+          "item_key": "b",
+          "origin": "o",
+          "status": "open",
+          "scope_kind": {
+            "ns": "memory",
+            "id": "s"
+          }
+        }
+      ],
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "[1].statement"
+        }
+      }
+    },
+    {
+      "id": "items-non-object-element",
+      "kind": "items",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": [
+        "text"
+      ],
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "[0]"
+        }
+      }
+    }
+  ]
+}

@@ -460,25 +460,12 @@ mod tests {
             .expect("pinned TypeScript signature verifies on the decoded hello envelope");
     }
 
-    /// An older peer's CLOSED manifest — the pre-member schema with
-    /// `deny_unknown_fields` — must reject a hello host carrying
-    /// `module_packs`: vector `older-peer-closed-schema-rejects-member`.
+    /// Forward compatibility of the current contract: the
+    /// `older-peer-closed-schema-rejects-member` vector's host was rejected by
+    /// the pre-member closed schema, and the production manifest type must
+    /// accept it today and preserve the whole `module_packs` member.
     #[test]
-    fn closed_manifest_without_module_packs_rejects_the_member() {
-        // Decode-only shape: the fields exist so serde requires them; the
-        // rejection is the assertion, so nothing reads them.
-        #[derive(Debug, serde::Deserialize)]
-        #[serde(deny_unknown_fields)]
-        #[allow(dead_code)]
-        struct ClosedHostCapabilityManifest {
-            capabilities: Vec<String>,
-            extensions: serde_json::Map<String, serde_json::Value>,
-            host_id: String,
-            namespaces: Vec<String>,
-            roles: Vec<String>,
-            schema_version: u64,
-        }
-
+    fn current_manifest_type_accepts_and_preserves_module_packs() {
         let vectors: serde_json::Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../fixtures/narrative/module-packs-decision-vectors.json"
@@ -491,17 +478,22 @@ mod tests {
             .find(|vector| vector["id"] == "older-peer-closed-schema-rejects-member")
             .expect("older_peer closed-schema vector");
 
-        // Control: the same closed shape accepts the absent-member golden
-        // manifest, so the rejection below is the member, not a broken struct.
-        serde_json::from_value::<ClosedHostCapabilityManifest>(golden().manifest.clone())
-            .expect("closed manifest accepts the absent-member golden manifest");
+        let decoded: HostCapabilityManifest =
+            serde_json::from_value(vector["manifest"].clone())
+                .expect("current manifest type accepts the older-peer host");
+        let packs = decoded
+            .module_packs
+            .expect("the accepted host keeps its module_packs member");
+        assert_eq!(packs.participant.as_deref(), Some(&[1][..]));
+        assert_eq!(packs.dyadic.as_deref(), Some(&[2][..]));
+        assert_eq!(packs.shared.as_deref(), Some(&[2][..]));
 
-        let err =
-            serde_json::from_value::<ClosedHostCapabilityManifest>(vector["manifest"].clone())
-                .expect_err("closed manifest must reject module_packs");
+        // The absent-member golden host still decodes as no member at all.
+        let absent: HostCapabilityManifest = serde_json::from_value(golden().manifest.clone())
+            .expect("current manifest type accepts the absent-member golden host");
         assert!(
-            err.to_string().contains("unknown field"),
-            "unexpected rejection: {err}"
+            absent.module_packs.is_none(),
+            "absent member must decode as None, not an empty declaration"
         );
     }
 

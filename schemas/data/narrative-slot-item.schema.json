@@ -85,7 +85,7 @@
         }
       },
       "additionalProperties": false,
-      "description": "Optional namespaced kind metadata. Absence = kind unspecified. Never a closed enum; never authorization input."
+      "description": "Namespaced open-vocabulary kind metadata copied from Memory Subject.kind. Required on every OpenLoop record. Never a closed enum; never authorization input."
     },
     "OpenLoopResolution": {
       "title": "OpenLoopResolution",

@@ -37,7 +37,7 @@ export type OpenLoopResolution =
     };
 
 /**
- * Open container for one participant's narrative state toward one named counterpart, carried as the modules.relational value. Reserved metadata and the 10 known slots are typed; any other key is an extension slot preserved verbatim. Structured items use the closed DyadicSlotItem envelope, which adds the required counterparty_entry_id to SlotItem's members. relationship.open_loop has been a structured slot since Pack version 2 and accepts DyadicOpenLoop records.
+ * Open container for one participant's narrative state toward one named counterpart, carried as the modules.relational value. Reserved metadata and the 10 known slots are typed; any other key is an extension slot preserved verbatim. Structured items use the closed DyadicSlotItem envelope, which adds the required counterparty_entry_id to SlotItem's members. relationship.open_loop serves structured DyadicSlotItem records at version 1 and accepts DyadicOpenLoop records from version 2.
  * @generated
  */
 export interface NarrativeDyadicPack {
@@ -202,7 +202,7 @@ export interface ExtensionMap1 {
   [k: string]: ExtensionValue | undefined;
 }
 /**
- * Optional namespaced kind metadata. Absence = kind unspecified. Never a closed enum; never authorization input.
+ * Namespaced open-vocabulary kind metadata copied from Memory Subject.kind. Required on every OpenLoop record. Never a closed enum; never authorization input.
  * @generated
  */
 export interface OpenLoopScopeKind {

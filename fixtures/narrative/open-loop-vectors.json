@@ -1627,6 +1627,81 @@
           "field": "[0]"
         }
       }
+    },
+    {
+      "id": "resolved-provenance-and-origin-reference",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_60",
+        "provenance": {
+          "references": [
+            {
+              "kind": "knowledge_entry",
+              "namespace": "kb",
+              "id": "entry_1"
+            }
+          ]
+        },
+        "origin": "product:world",
+        "status": "resolved",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "The debt is settled.",
+        "closed_at": "2026-03-01T00:00:00Z",
+        "resolution": {
+          "kind": "timeline_event",
+          "namespace": "kb",
+          "id": "event_9"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "provenance-and-origin-inline-text-rejected",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_60",
+        "provenance": {
+          "references": [
+            {
+              "kind": "knowledge_entry",
+              "namespace": "kb",
+              "id": "entry_1"
+            }
+          ]
+        },
+        "origin": "product:world",
+        "status": "resolved",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "The debt is settled.",
+        "closed_at": "2026-03-01T00:00:00Z",
+        "resolution": {
+          "text": "Paid in full."
+        }
+      },
+      "expect": {
+        "reject": {
+          "reason": "invalid_slot_item",
+          "field": "resolution.text"
+        }
+      }
     }
   ]
 }

@@ -74,8 +74,35 @@ const _provenance: SlotItemProvenance = {
 };
 const _resolvedByReference: OpenLoopResolution = referenceResolution;
 
+// Consumer-side narrowing: these fail to compile if the generated slot or its
+// mixed array loses the v2 branch, because the v2 shapes are otherwise
+// structurally assignable to the legacy shapes.
+type SharedOpenLoopSlot = NonNullable<NarrativeSharedPack["storyworld.open_loop"]>;
+type DyadicOpenLoopSlot = NonNullable<NarrativeDyadicPack["relationship.open_loop"]>;
+type SharedV2Branch = Extract<SharedOpenLoopSlot, { status: OpenLoopStatus }>;
+type DyadicV2Branch = Extract<DyadicOpenLoopSlot, { status: OpenLoopStatus }>;
+type SharedArrayItem = Extract<SharedOpenLoopSlot, readonly unknown[]>[number];
+type DyadicArrayItem = Extract<DyadicOpenLoopSlot, readonly unknown[]>[number];
+
+const _sharedV2Narrowed: SharedV2Branch = openLoop;
+const _dyadicV2Narrowed: DyadicV2Branch = dyadicOpenLoop;
+const _sharedArrayV2: SharedArrayItem = openLoop;
+const _dyadicArrayV2: DyadicArrayItem = dyadicOpenLoop;
+const _sharedArrayLegacy: SharedArrayItem = legacyItem;
+const _dyadicArrayLegacy: DyadicArrayItem = dyadicLegacy;
+const _sharedLegacyBranch: SharedOpenLoopSlot = legacyItem;
+const _dyadicLegacyBranch: DyadicOpenLoopSlot = dyadicLegacy;
+
 void _provenance;
 void _resolvedByReference;
+void _sharedV2Narrowed;
+void _dyadicV2Narrowed;
+void _sharedArrayV2;
+void _dyadicArrayV2;
+void _sharedArrayLegacy;
+void _dyadicArrayLegacy;
+void _sharedLegacyBranch;
+void _dyadicLegacyBranch;
 void dyadicV2;
 void dyadicMixed;
 void sharedV2;

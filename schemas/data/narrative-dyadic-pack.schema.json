@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://spoke42.invalid/schemas/data/narrative-dyadic-pack.schema.json",
   "title": "NarrativeDyadicPack",
-  "description": "Open container for one participant's narrative state toward one named counterpart, carried as the modules.relational value. Reserved metadata and the 10 known slots are typed; any other key is an extension slot preserved verbatim. Structured items use the closed DyadicSlotItem envelope, which adds the required counterparty_entry_id to SlotItem's members. relationship.open_loop has been a structured slot since Pack version 2 and accepts DyadicOpenLoop records.",
+  "description": "Open container for one participant's narrative state toward one named counterpart, carried as the modules.relational value. Reserved metadata and the 10 known slots are typed; any other key is an extension slot preserved verbatim. Structured items use the closed DyadicSlotItem envelope, which adds the required counterparty_entry_id to SlotItem's members. relationship.open_loop serves structured DyadicSlotItem records at version 1 and accepts DyadicOpenLoop records from version 2.",
   "type": "object",
   "additionalProperties": {},
   "properties": {

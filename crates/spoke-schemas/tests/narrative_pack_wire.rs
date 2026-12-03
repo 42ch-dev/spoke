@@ -440,3 +440,43 @@ fn participant_slot_variants_keep_their_public_names() {
         other => panic!("unexpected avatar.identity variant: {other:?}"),
     }
 }
+
+#[test]
+fn legacy_provenance_references_and_shared_history_variant_are_unchanged() {
+    use spoke_schemas::data::narrative_shared_pack::{
+        NarrativeSharedPackStoryworldHistory, Shared2,
+    };
+    use spoke_schemas::data::narrative_slot_item::CognitionReference;
+
+    fn references_of(provenance: &SlotItemProvenance) -> &Vec<CognitionReference> {
+        &provenance.references
+    }
+
+    let provenance: SlotItemProvenance = serde_json::from_value(json!({
+        "references": [
+            { "kind": "principal", "namespace": "core", "id": "principal_1" },
+        ],
+    }))
+    .expect("SlotItemProvenance decodes");
+    assert_eq!(references_of(&provenance).len(), 1);
+
+    let single: NarrativeSharedPack = serde_json::from_value(json!({
+        "storyworld.history": { "item_key": "history_1" },
+    }))
+    .expect("shared pack decodes");
+    match single.storyworld_history {
+        Some(NarrativeSharedPackStoryworldHistory::Shared2(Shared2 { .. })) => {}
+        other => panic!("unexpected storyworld.history variant: {other:?}"),
+    }
+
+    let array: NarrativeSharedPack = serde_json::from_value(json!({
+        "storyworld.history": [{ "item_key": "history_1" }],
+    }))
+    .expect("shared pack array decodes");
+    match array.storyworld_history {
+        Some(NarrativeSharedPackStoryworldHistory::Array(items)) => {
+            assert!(matches!(items.as_slice(), [Shared2 { .. }]));
+        }
+        other => panic!("unexpected storyworld.history array variant: {other:?}"),
+    }
+}

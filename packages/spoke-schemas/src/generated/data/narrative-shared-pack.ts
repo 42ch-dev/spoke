@@ -137,7 +137,7 @@ export interface ExtensionValue {
   [k: string]: unknown | undefined;
 }
 /**
- * Optional namespaced kind metadata. Absence = kind unspecified. Never a closed enum; never authorization input.
+ * Namespaced open-vocabulary kind metadata copied from Memory Subject.kind. Required on every OpenLoop record. Never a closed enum; never authorization input.
  *
  * This interface was referenced by `SlotItem`'s JSON-Schema
  * via the `definition` "OpenLoopScopeKind".

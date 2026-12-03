@@ -3,7 +3,7 @@
  * SPOKE codegen orchestrator — json-schema-to-typescript + typify (Rust).
  */
 import { compileFromFile } from "json-schema-to-typescript";
-import { hoistDeepRefs } from "./deep-ref-hoist.mjs";
+import { hoistDeepRefs, resolveJsonPointer } from "./deep-ref-hoist.mjs";
 import $RefParser from "@apidevtools/json-schema-ref-parser";
 import { glob } from "glob";
 import { execFileSync, execSync } from "node:child_process";
@@ -225,18 +225,118 @@ async function buildLocalizedSchemaTree() {
 
 /**
  * ref-parser inlines a referenced document wholesale, including definitions its
- * root cannot reach, and hoistDeepRefs then turns those into `SharedN` entries.
- * Those extra entries shift typify's numbering for the definitions that are
- * reachable, changing the generated public API of unrelated Pack modules.
+ * root cannot reach, and dedups repeated subtrees by keeping one canonical
+ * inline copy and pointing every other site at it. Both effects leak into
+ * typify: unreachable definitions shift `SharedN` numbering, and a canonical
+ * copy that lands inside a new definition (for example `CognitionReference`
+ * inside `OpenLoopResolution`) turns a legacy inline type into a `SharedN`
+ * reference. Either way the generated public API of an unchanged Pack module
+ * moves.
  *
- * Prune unreferenced definitions inside inlined copies before hoisting, using
- * true reachability from refs outside each copy. This is limited to the Pack
- * schemas whose public slot variants must stay stable; other modules keep their
- * existing bundled output.
+ * Two pre-hoist passes keep legacy declarations stable:
+ *
+ * 1. `relocateTitledDefinitions` gives selected titled targets one named
+ *    top-level definition and points every site at it, so dedup cannot push a
+ *    legacy inline type behind a `SharedN` pointer and new OpenLoop types do
+ *    not consume `SharedN` numbers ahead of legacy content.
+ * 2. `pruneEmbeddedDocumentDefinitions` drops definitions inside inlined
+ *    document copies that no reachable `$ref` targets, so unreachable entries
+ *    cannot shift numbering either.
  */
 const PRUNE_EMBEDDED_DEFINITIONS_SCHEMAS = new Set([
+  "data/narrative-slot-item.schema.json",
+  "data/narrative-dyadic-pack.schema.json",
+  "data/narrative-shared-pack.schema.json",
   "data/narrative-participant-pack.schema.json",
 ]);
+
+const RELOCATE_TITLED_DEFINITION_SCHEMAS = new Set([
+  "data/narrative-slot-item.schema.json",
+  "data/narrative-dyadic-pack.schema.json",
+  "data/narrative-shared-pack.schema.json",
+]);
+
+const RELOCATE_TITLED_DEFINITIONS = new Set([
+  "CognitionReference",
+  "OpenLoop",
+  "OpenLoopStatus",
+  "OpenLoopScopeKind",
+  "OpenLoopResolution",
+]);
+
+function relocateTitledDefinitions(bundle) {
+  const definitions = (bundle.definitions ??= {});
+  const relocated = new Map();
+  const hashOf = (value) => JSON.stringify(value);
+
+  const visit = (node) => {
+    if (Array.isArray(node)) return node.forEach(visit);
+    if (node === null || typeof node !== "object") return;
+    if (typeof node.$ref === "string" && node.$ref.startsWith("#/")) {
+      let target;
+      try {
+        target = resolveJsonPointer(bundle, node.$ref.slice(1));
+      } catch {
+        target = undefined;
+      }
+      if (
+        target !== null &&
+        typeof target === "object" &&
+        !Array.isArray(target) &&
+        target.$schema === undefined &&
+        typeof target.title === "string" &&
+        RELOCATE_TITLED_DEFINITIONS.has(target.title)
+      ) {
+        const title = target.title;
+        const hash = hashOf(target);
+        if (definitions[title] === undefined) {
+          definitions[title] = structuredClone(target);
+          relocated.set(title, hash);
+          // The clone's own refs still point into inlined copies; relocate them too.
+          visit(definitions[title]);
+        }
+        if (hashOf(definitions[title]) === hash) {
+          node.$ref = `#/definitions/${title}`;
+          return;
+        }
+      }
+    }
+    Object.values(node).forEach(visit);
+  };
+  visit(bundle);
+
+  // Dedup leaves one canonical inline copy per target; point it at the named
+  // definition as well so typify emits exactly one titled type.
+  if (relocated.size > 0) {
+    const replace = (node, parent, key) => {
+      if (Array.isArray(node)) {
+        node.forEach((child, index) => replace(child, node, index));
+        return;
+      }
+      if (node === null || typeof node !== "object") return;
+      if (parent === definitions && relocated.has(key)) {
+        Object.entries(node).forEach(([childKey, child]) =>
+          replace(child, node, childKey),
+        );
+        return;
+      }
+      if (typeof node.$ref !== "string") {
+        const hash = hashOf(node);
+        for (const [title, targetHash] of relocated) {
+          if (targetHash === hash) {
+            parent[key] = { $ref: `#/definitions/${title}` };
+            return;
+          }
+        }
+      }
+      Object.entries(node).forEach(([childKey, child]) =>
+        replace(child, node, childKey),
+      );
+    };
+    Object.entries(bundle).forEach(([key, child]) => replace(child, bundle, key));
+  }
+  return bundle;
+}
 
 function pruneEmbeddedDocumentDefinitions(bundle) {
   const pointerKey = (key) => key.replace(/~/g, "~0").replace(/\//g, "~1");
@@ -326,6 +426,9 @@ async function buildDereferencedSchemaTree(schemaPaths) {
   for (const relSchema of schemaPaths) {
     const input = path.join(LOCAL_SCHEMAS_DIR, relSchema);
     const bundled = await $RefParser.bundle(input);
+    if (RELOCATE_TITLED_DEFINITION_SCHEMAS.has(relSchema)) {
+      relocateTitledDefinitions(bundled);
+    }
     if (PRUNE_EMBEDDED_DEFINITIONS_SCHEMAS.has(relSchema)) {
       pruneEmbeddedDocumentDefinitions(bundled);
     }

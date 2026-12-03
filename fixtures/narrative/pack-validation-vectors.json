@@ -1595,10 +1595,11 @@
           "item_key": "loop_1",
           "counterparty_entry_id": "kb_tw_alice",
           "origin": "o",
-          "status": "open",
+          "status": "resolved",
           "scope_kind": { "ns": "memory", "id": "s" },
           "statement": "s",
-          "closed_at": "2026-03-01T00:00:00Z"
+          "closed_at": "2026-03-01T00:00:00Z",
+          "resolution": { "text": "settled" }
         }
       },
       "expect": {
@@ -1722,21 +1723,6 @@
           "reason": "unsupported_pack_version",
           "field": "pack_version",
           "pack": "dyadic",
-          "version": 1
-        }
-      }
-    },
-    {
-      "id": "shared-declared-2-stored-1",
-      "holder_entry_id": "kb_grp",
-      "module": "shared",
-      "declared_packs": { "participant": [1], "dyadic": [1], "shared": [2] },
-      "input": { "pack_version": 1, "storyworld.state": "s" },
-      "expect": {
-        "reject": {
-          "reason": "unsupported_pack_version",
-          "field": "pack_version",
-          "pack": "shared",
           "version": 1
         }
       }

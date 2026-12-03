@@ -4599,6 +4599,7 @@ mod tests {
                 peer_keys: HashMap::new(),
                 ports: None,
                 invoke_timeout_ms: None,
+                assemble_view_policy: None,
             }));
             let negotiated = vec![
                 "spoke-history".to_owned(),

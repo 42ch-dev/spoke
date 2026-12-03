@@ -851,6 +851,8 @@ mod tests {
             max_entries: None,
             cognition_selection: Some(&selection),
             current_view_policy: Some(&FirstInputPolicy),
+            exclude_injected: None,
+            capabilities: AssembleCapabilities::default(),
         });
 
         let packet = match result {

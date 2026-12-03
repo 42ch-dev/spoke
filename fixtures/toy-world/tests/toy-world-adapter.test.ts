@@ -214,6 +214,37 @@ describe("ToyWorldAdapter baseline orchestration", () => {
     ]);
   });
 
+  it("orchestrateAssemble composes the adapter knowledge view", async () => {
+    const adapter = ToyWorldAdapter.withCommittedFixtures();
+    const request: AssembleRequest = {
+      scope: {
+        scope_id: "toy-scope-001",
+        entry_ids: ["kb_tw_mira", "kb_tw_harbor"],
+      },
+      knowledge_view: { layers: ["l0", "l1"] },
+    };
+
+    const result = await orchestrateAssemble(adapter, request, {
+      excludeInjected: false,
+      knowledgeView: true,
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+    const mira = result.value.packet.entries.find(
+      (entry) => entry.entry_id === "kb_tw_mira",
+    );
+    expect(mira?.revision).toBe(1);
+    expect(mira?.summary).toBe(
+      "Reluctant cartographer who charts coastal towns.",
+    );
+    expect(mira?.layers).toEqual(["l0", "l1"]);
+    expect(mira?.outline).toHaveLength(1);
+    expect(mira?.outline?.[0]?.section_id).toBe("summary");
+  });
+
   it("putKnowledgeEntry rejects OCC mismatch (STORED_REVISION_STALE)", async () => {
     const stored = provisionalMira({
       entry_id: "kb_tw_occ",

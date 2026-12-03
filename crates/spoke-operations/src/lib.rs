@@ -99,9 +99,10 @@ pub use result::{
     spoke_ok, spoke_ok_unit, spoke_reject, SpokeReject, SpokeRejectCode, SpokeResult,
 };
 pub use adapter::{
-    orchestrate_assemble, orchestrate_check, orchestrate_compute, orchestrate_fork_assemble,
-    orchestrate_fork_check, orchestrate_project, orchestrate_promote, orchestrate_relate,
-    orchestrate_upsert, BaselineAdapter, BaselinePorts, CheckRunInput, ComputableAdapter,
+    orchestrate_assemble, orchestrate_assemble_with_view, orchestrate_check, orchestrate_compute,
+    orchestrate_fork_assemble, orchestrate_fork_assemble_with_view, orchestrate_fork_check,
+    orchestrate_project, orchestrate_promote, orchestrate_relate, orchestrate_upsert,
+    BaselineAdapter, BaselinePorts, CheckRunInput, ComputableAdapter,
     ComputablePort, ComputablePorts, FindingPort, ForkAdapter, ForkPorts, ForkTimelineQueryPort,
     FullAdapter, FullPorts, HostManifestPort, KnowledgeEntryPort, KnowledgeQueryPort,
     RelationPort, RuleQueryPort, ScopeQueryPort, ScopedKnowledgePort,

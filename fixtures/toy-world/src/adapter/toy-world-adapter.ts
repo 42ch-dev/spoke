@@ -31,6 +31,8 @@ import {
   validateToolArguments,
   type BaselineAdapter,
   type FullAdapter,
+  type KnowledgeViewPort,
+  type KnowledgeViewSectionCatalog,
   type SpokeResult,
 } from "@42ch/spoke-operations";
 
@@ -150,6 +152,30 @@ export class ToyWorldAdapter implements FullAdapter {
 
   async listTimelineEvents(_scope: Scope): Promise<SpokeResult<TimelineEvent[]>> {
     return this.store.listTimelineEvents();
+  }
+
+  /** Provider section source: one summary section per fixture entry. */
+  asKnowledgeView(): KnowledgeViewPort {
+    return {
+      getKnowledgeViewSectionCatalog: async (
+        entryId: string,
+        revision: number,
+      ): Promise<SpokeResult<KnowledgeViewSectionCatalog>> => {
+        const entry = await this.getKnowledgeEntry(entryId);
+        if (!entry.ok) {
+          return entry;
+        }
+        const summary = entry.value.body?.summary;
+        return spokeOk({
+          entry_id: entryId,
+          revision,
+          sections:
+            typeof summary === "string"
+              ? [{ section_id: "summary", label: "Summary", text: summary }]
+              : [],
+        });
+      },
+    };
   }
 
   async putFindings(findings: Finding[]): Promise<SpokeResult<Finding[]>> {

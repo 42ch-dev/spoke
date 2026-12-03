@@ -2,6 +2,9 @@
 
 use crate::cognition::{project_cognition_records, CurrentViewPolicy};
 use crate::extensions::ExtensionMap;
+use crate::knowledge_view::{
+    project_knowledge_view_entry, KnowledgeViewSectionCatalog, ValidatedKnowledgeViewRequest,
+};
 use crate::result::{spoke_ok, spoke_ok_unit, spoke_reject, SpokeRejectCode, SpokeResult};
 use crate::scope::{assert_supported_cognition_selection, cognition_records_of_authorized_entries};
 use crate::util::{
@@ -11,8 +14,9 @@ use crate::util::{
 use serde_json::{Map, Value};
 use spoke_schemas::generated::ops::assemble_request::AssembleExclusionPair;
 use spoke_schemas::assemble_packet::{
-    AssembleEntry, AssembleEntryCanonicalName, AssemblePacket,
+    AssembleEntry, AssembleEntryCanonicalName, AssembleEntryLayersItem, AssemblePacket,
     CognitionProjection as PacketedCognitionProjection, ExtensionKey,
+    HydrationHandle as AssembleHydrationHandle,
 };
 use spoke_schemas::data::cognition::{
     CognitionProjection as CognitionProjectionWire, CognitionSelection as CognitionSelectionWire,
@@ -197,6 +201,10 @@ pub struct BuildAssemblePacketInput<'a> {
     /// Exact pairs to exclude when the exclusion capability is active. The
     /// wire carrier is borrowed directly so the orchestrator never copies IDs.
     pub exclude_injected: Option<&'a [AssembleExclusionPair]>,
+    /// Validated view request; view fields appear only when present and capable.
+    pub knowledge_view: Option<&'a ValidatedKnowledgeViewRequest>,
+    /// Provider section catalogs keyed by `entry_id`, already authorized.
+    pub section_catalogs: Option<&'a HashMap<String, KnowledgeViewSectionCatalog>>,
     /// Negotiated capabilities; revision composition and exclusion gate on these.
     pub capabilities: AssembleCapabilities,
 }
@@ -256,6 +264,22 @@ pub fn build_assemble_packet(
         );
     }
 
+    // A requested view without the negotiated capability is never silently
+    // served as a baseline entry (no requested layer is dropped).
+    if input.knowledge_view.is_some() && !input.capabilities.knowledge_view {
+        let mut details = Map::new();
+        details.insert("field".into(), Value::String("knowledge_view".into()));
+        details.insert(
+            "capability".into(),
+            Value::String("spoke-knowledge-view".into()),
+        );
+        return spoke_reject(
+            SpokeRejectCode::InvalidPacketInput,
+            "knowledge_view requires the negotiated spoke-knowledge-view capability",
+            Some(details),
+        );
+    }
+
     // Fail closed on the full authorized set before cognition, exclusion and
     // truncation: a capability-gated candidate must carry an exact integer
     // revision in [0, 2^53] (never synthesized, never a wildcard, never
@@ -295,6 +319,45 @@ pub fn build_assemble_packet(
             SpokeResult::Ok(mut entry) => {
                 if compose_revision {
                     entry.revision = knowledge_entry.entry.revision;
+                }
+                if let Some(view) = input.knowledge_view {
+                    let catalog = input
+                        .section_catalogs
+                        .and_then(|catalogs| catalogs.get(&knowledge_entry.entry.entry_id));
+                    let Some(catalog) = catalog else {
+                        let mut details = Map::new();
+                        details.insert(
+                            "entry_id".into(),
+                            Value::String(knowledge_entry.entry.entry_id.clone()),
+                        );
+                        details.insert("field".into(), Value::String("sections".into()));
+                        return spoke_reject(
+                            SpokeRejectCode::InvalidPacketInput,
+                            "provider section catalog missing for the pinned entry revision",
+                            Some(details),
+                        );
+                    };
+                    let projected =
+                        match project_knowledge_view_entry(&knowledge_entry.entry, view, catalog) {
+                            SpokeResult::Ok(projected) => projected,
+                            SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
+                        };
+                    entry.summary = projected.summary;
+                    entry.layers = match wire_convert::<_, Vec<AssembleEntryLayersItem>>(
+                        &projected.layers,
+                    ) {
+                        SpokeResult::Ok(layers) => Some(layers),
+                        SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
+                    };
+                    entry.outline = match projected.outline {
+                        None => None,
+                        Some(handles) => {
+                            match wire_convert::<_, Vec<AssembleHydrationHandle>>(&handles) {
+                                SpokeResult::Ok(outline) => Some(outline),
+                                SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
+                            }
+                        }
+                    };
                 }
                 entries.push(entry);
             }
@@ -493,6 +556,8 @@ mod tests {
             cognition_selection: None,
             current_view_policy: None,
             exclude_injected: None,
+            knowledge_view: None,
+            section_catalogs: None,
             capabilities: AssembleCapabilities::default(),
         });
 
@@ -518,6 +583,8 @@ mod tests {
             cognition_selection: None,
             current_view_policy: None,
             exclude_injected: None,
+            knowledge_view: None,
+            section_catalogs: None,
             capabilities: AssembleCapabilities::default(),
         });
 
@@ -593,6 +660,8 @@ mod tests {
             cognition_selection: None,
             current_view_policy: None,
             exclude_injected: None,
+            knowledge_view: None,
+            section_catalogs: None,
             capabilities: AssembleCapabilities::default(),
         });
 
@@ -633,6 +702,8 @@ mod tests {
             cognition_selection: None,
             current_view_policy: None,
             exclude_injected: None,
+            knowledge_view: None,
+            section_catalogs: None,
             capabilities: AssembleCapabilities::default(),
         });
 
@@ -674,6 +745,8 @@ mod tests {
                 cognition_selection: None,
                 current_view_policy: None,
                 exclude_injected: None,
+                knowledge_view: None,
+                section_catalogs: None,
                 capabilities: AssembleCapabilities::default(),
             });
             if should_reject {
@@ -706,6 +779,8 @@ mod tests {
             cognition_selection: None,
             current_view_policy: None,
             exclude_injected: None,
+            knowledge_view: None,
+            section_catalogs: None,
             capabilities: AssembleCapabilities::default(),
         });
 
@@ -735,6 +810,8 @@ mod tests {
             cognition_selection: None,
             current_view_policy: None,
             exclude_injected: None,
+            knowledge_view: None,
+            section_catalogs: None,
             capabilities: AssembleCapabilities::default(),
         });
 
@@ -754,6 +831,8 @@ mod tests {
             cognition_selection: None,
             current_view_policy: None,
             exclude_injected: None,
+            knowledge_view: None,
+            section_catalogs: None,
             capabilities: AssembleCapabilities::default(),
         });
 
@@ -876,6 +955,8 @@ mod tests {
             cognition_selection: Some(&selection),
             current_view_policy: Some(&FirstInputPolicy),
             exclude_injected: None,
+            knowledge_view: None,
+            section_catalogs: None,
             capabilities: AssembleCapabilities::default(),
         });
 
@@ -905,6 +986,8 @@ mod tests {
             cognition_selection: Some(&selection),
             current_view_policy: None,
             exclude_injected: None,
+            knowledge_view: None,
+            section_catalogs: None,
             capabilities: AssembleCapabilities::default(),
         });
 
@@ -942,6 +1025,8 @@ mod tests {
             cognition_selection: Some(&selection),
             current_view_policy: Some(&policy),
             exclude_injected: None,
+            knowledge_view: None,
+            section_catalogs: None,
             capabilities: AssembleCapabilities::default(),
         });
 
@@ -1003,6 +1088,8 @@ mod tests {
             cognition_selection: None,
             current_view_policy: None,
             exclude_injected,
+            knowledge_view: None,
+            section_catalogs: None,
             capabilities,
         })
     }
@@ -1314,6 +1401,8 @@ mod tests {
             cognition_selection: Some(&selection),
             current_view_policy: Some(&policy),
             exclude_injected: None,
+            knowledge_view: None,
+            section_catalogs: None,
             capabilities: exclusion_capabilities(),
         });
         let excluded = build_assemble_packet(BuildAssemblePacketInput {
@@ -1324,6 +1413,8 @@ mod tests {
             cognition_selection: Some(&selection),
             current_view_policy: Some(&policy),
             exclude_injected: Some(&pairs[..1]),
+            knowledge_view: None,
+            section_catalogs: None,
             capabilities: exclusion_capabilities(),
         });
 
@@ -1340,5 +1431,248 @@ mod tests {
             .map(|entry| entry.entry_id.as_str())
             .collect();
         assert_eq!(excluded_ids, vec!["entry-b"]);
+    }
+
+    // Composition with `spoke-knowledge-view`: view fields appear only for a
+    // requested view under the negotiated capability; `snippet` stays baseline.
+    fn view_validated(
+        layers: Vec<spoke_schemas::KnowledgeViewLayer>,
+    ) -> ValidatedKnowledgeViewRequest {
+        match crate::knowledge_view::validate_knowledge_view_request(
+            &spoke_schemas::KnowledgeViewRequest { layers },
+        ) {
+            SpokeResult::Ok(view) => view,
+            SpokeResult::Reject(reject) => panic!("view request must validate: {reject:?}"),
+        }
+    }
+
+    fn view_section(section_id: &str, label: &str, text: &str) -> crate::knowledge_view::KnowledgeViewSection {
+        crate::knowledge_view::KnowledgeViewSection {
+            section_id: section_id.into(),
+            label: label.into(),
+            text: text.into(),
+            byte_range: None,
+            digest: None,
+        }
+    }
+
+    fn view_catalog(
+        entry_id: &str,
+        revision: u64,
+        sections: Vec<crate::knowledge_view::KnowledgeViewSection>,
+    ) -> KnowledgeViewSectionCatalog {
+        KnowledgeViewSectionCatalog {
+            entry_id: entry_id.into(),
+            revision,
+            sections,
+        }
+    }
+
+    fn view_entry() -> KnowledgeEntryForAssemble {
+        let mut entry = make_knowledge_entry(|entry| {
+            entry.entry_id = "entry-view".into();
+            entry.canonical_name = KnowledgeEntryCanonicalName::try_from("View".to_owned()).unwrap();
+            entry.revision = Some(4);
+        });
+        entry.body.summary = Some("  Hero  ".into());
+        KnowledgeEntryForAssemble::from_entry(entry)
+    }
+
+    fn view_capabilities() -> AssembleCapabilities {
+        AssembleCapabilities {
+            exclude_injected: false,
+            knowledge_view: true,
+        }
+    }
+
+    #[test]
+    fn view_l0_composes_verbatim_summary_with_baseline_snippet() {
+        let entry = view_entry();
+        let view = view_validated(vec![spoke_schemas::KnowledgeViewLayer::L0]);
+        let catalogs = HashMap::from([(
+            "entry-view".to_string(),
+            view_catalog("entry-view", 4, Vec::new()),
+        )]);
+        let result = build_assemble_packet(BuildAssemblePacketInput {
+            packet_id: "pkt_view_l0",
+            knowledge_entries: std::slice::from_ref(&entry),
+            extensions: None,
+            max_entries: None,
+            cognition_selection: None,
+            current_view_policy: None,
+            exclude_injected: None,
+            knowledge_view: Some(&view),
+            section_catalogs: Some(&catalogs),
+            capabilities: view_capabilities(),
+        });
+
+        let SpokeResult::Ok(packet) = result else {
+            panic!("view build must succeed: {result:?}");
+        };
+        let wire = serde_json::to_value(&packet.entries[0]).expect("entry wire");
+        assert_eq!(wire["summary"], "  Hero  ");
+        assert_eq!(wire["snippet"], "Hero");
+        assert_eq!(wire["revision"], 4);
+        assert_eq!(wire["layers"], json!(["l0"]));
+        assert!(wire.get("outline").is_none());
+    }
+
+    #[test]
+    fn view_l1_composes_provider_ordered_outline_handles() {
+        let entry = view_entry();
+        let view = view_validated(vec![spoke_schemas::KnowledgeViewLayer::L1]);
+        let catalogs = HashMap::from([(
+            "entry-view".to_string(),
+            view_catalog(
+                "entry-view",
+                4,
+                vec![
+                    view_section("first", "First", "Hello"),
+                    view_section("second", "Second", "World!"),
+                ],
+            ),
+        )]);
+        let result = build_assemble_packet(BuildAssemblePacketInput {
+            packet_id: "pkt_view_l1",
+            knowledge_entries: std::slice::from_ref(&entry),
+            extensions: None,
+            max_entries: None,
+            cognition_selection: None,
+            current_view_policy: None,
+            exclude_injected: None,
+            knowledge_view: Some(&view),
+            section_catalogs: Some(&catalogs),
+            capabilities: view_capabilities(),
+        });
+
+        let SpokeResult::Ok(packet) = result else {
+            panic!("view build must succeed: {result:?}");
+        };
+        let wire = serde_json::to_value(&packet.entries[0]).expect("entry wire");
+        assert_eq!(wire["layers"], json!(["l0", "l1"]));
+        let outline = wire["outline"].as_array().expect("outline array");
+        assert_eq!(outline.len(), 2);
+        assert_eq!(outline[0]["section_id"], "first");
+        assert_eq!(outline[0]["byte_size"], 5);
+        assert_eq!(outline[1]["section_id"], "second");
+        assert_eq!(outline[1]["byte_size"], 6);
+    }
+
+    #[test]
+    fn view_capability_without_request_emits_only_revision() {
+        let entries = [vector_entry("entry-a", "A", Some(4))];
+        let result = build_assemble_packet(BuildAssemblePacketInput {
+            packet_id: "pkt_view_unrequested",
+            knowledge_entries: &entries,
+            extensions: None,
+            max_entries: None,
+            cognition_selection: None,
+            current_view_policy: None,
+            exclude_injected: None,
+            knowledge_view: None,
+            section_catalogs: None,
+            capabilities: view_capabilities(),
+        });
+
+        let SpokeResult::Ok(packet) = result else {
+            panic!("view-capable build must succeed: {result:?}");
+        };
+        let wire = serde_json::to_value(&packet.entries[0]).expect("entry wire");
+        assert_eq!(wire["revision"], 4);
+        assert!(wire.get("summary").is_none());
+        assert!(wire.get("layers").is_none());
+        assert!(wire.get("outline").is_none());
+    }
+
+    #[test]
+    fn requested_view_without_capability_rejects() {
+        let entry = view_entry();
+        let view = view_validated(vec![spoke_schemas::KnowledgeViewLayer::L0]);
+        let catalogs = HashMap::from([(
+            "entry-view".to_string(),
+            view_catalog("entry-view", 4, Vec::new()),
+        )]);
+        let result = build_assemble_packet(BuildAssemblePacketInput {
+            packet_id: "pkt_view_unnegotiated",
+            knowledge_entries: std::slice::from_ref(&entry),
+            extensions: None,
+            max_entries: None,
+            cognition_selection: None,
+            current_view_policy: None,
+            exclude_injected: None,
+            knowledge_view: Some(&view),
+            section_catalogs: Some(&catalogs),
+            capabilities: AssembleCapabilities::default(),
+        });
+
+        let SpokeResult::Reject(reject) = result else {
+            panic!("unnegotiated view must reject");
+        };
+        assert_eq!(reject.code, SpokeRejectCode::InvalidPacketInput);
+        let details = reject.details.expect("details");
+        assert_eq!(details["field"], "knowledge_view");
+        assert_eq!(details["capability"], "spoke-knowledge-view");
+    }
+
+    #[test]
+    fn requested_view_without_a_catalog_rejects() {
+        let entry = view_entry();
+        let view = view_validated(vec![spoke_schemas::KnowledgeViewLayer::L0]);
+        let result = build_assemble_packet(BuildAssemblePacketInput {
+            packet_id: "pkt_view_no_catalog",
+            knowledge_entries: std::slice::from_ref(&entry),
+            extensions: None,
+            max_entries: None,
+            cognition_selection: None,
+            current_view_policy: None,
+            exclude_injected: None,
+            knowledge_view: Some(&view),
+            section_catalogs: None,
+            capabilities: view_capabilities(),
+        });
+
+        let SpokeResult::Reject(reject) = result else {
+            panic!("missing catalog must reject");
+        };
+        assert_eq!(reject.code, SpokeRejectCode::InvalidPacketInput);
+        let details = reject.details.expect("details");
+        assert_eq!(details["entry_id"], "entry-view");
+        assert_eq!(details["field"], "sections");
+    }
+
+    #[test]
+    fn view_request_preserves_exclusion_attribution_for_absent_revision() {
+        let entries = [
+            vector_entry("entry-a", "A", Some(4)),
+            vector_entry("entry-missing-revision", "Missing revision", None),
+        ];
+        let view = view_validated(vec![spoke_schemas::KnowledgeViewLayer::L0]);
+        let catalogs = HashMap::from([(
+            "entry-a".to_string(),
+            view_catalog("entry-a", 4, Vec::new()),
+        )]);
+        let result = build_assemble_packet(BuildAssemblePacketInput {
+            packet_id: "pkt_view_absent",
+            knowledge_entries: &entries,
+            extensions: None,
+            max_entries: None,
+            cognition_selection: None,
+            current_view_policy: None,
+            exclude_injected: None,
+            knowledge_view: Some(&view),
+            section_catalogs: Some(&catalogs),
+            capabilities: AssembleCapabilities {
+                exclude_injected: true,
+                knowledge_view: true,
+            },
+        });
+
+        let SpokeResult::Reject(reject) = result else {
+            panic!("absent revision must reject");
+        };
+        let details = reject.details.expect("details");
+        assert_eq!(details["entry_id"], "entry-missing-revision");
+        assert_eq!(details["field"], "revision");
+        assert_eq!(details["capability"], "spoke-assemble-exclusion");
     }
 }

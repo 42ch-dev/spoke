@@ -5,10 +5,11 @@ use spoke_fixture_toy_world::{
     as_baseline_only, toy_world_fixtures_root, MemoryStoreSeed, ToyWorldAdapter,
 };
 use spoke_operations::{
-    orchestrate_assemble, orchestrate_check, orchestrate_compute, orchestrate_fork_check,
-    orchestrate_project, orchestrate_promote, orchestrate_relate, orchestrate_upsert, spoke_ok,
-    AssembleCapabilities, CheckRunInput, ComputablePort, ForkTimelineQueryPort, FullAdapter,
-    HostManifestPort, KnowledgeEntryPort, RelationPort, SpokeRejectCode, SpokeResult,
+    orchestrate_assemble, orchestrate_assemble_with_view, orchestrate_check, orchestrate_compute,
+    orchestrate_fork_check, orchestrate_project, orchestrate_promote, orchestrate_relate,
+    orchestrate_upsert, spoke_ok, AssembleCapabilities, CheckRunInput, ComputablePort,
+    ForkTimelineQueryPort, FullAdapter, HostManifestPort, KnowledgeEntryPort, RelationPort,
+    SpokeRejectCode, SpokeResult,
 };
 use spoke_schemas::{
     AssembleRequest, CheckRequest, ComputeRequest, ComputeResponse, Finding, HostCapabilityManifest,
@@ -214,6 +215,49 @@ fn orchestrate_assemble_builds_packet_from_scoped_knowledge_entries() {
         let mut ids: Vec<_> = packet.entries.iter().map(|e| e.entry_id.clone()).collect();
         ids.sort();
         assert_eq!(ids, vec!["kb_tw_harbor".to_string(), "kb_tw_mira".to_string()]);
+    } else {
+        panic!("expected assemble success");
+    }
+}
+
+#[test]
+fn orchestrate_assemble_with_view_composes_the_adapter_section_catalog() {
+    let adapter = ToyWorldAdapter::with_committed_fixtures();
+    let request: AssembleRequest = serde_json::from_value(json!({
+        "scope": {
+            "scope_id": "toy-scope-001",
+            "entry_ids": ["kb_tw_mira", "kb_tw_harbor"]
+        },
+        "knowledge_view": { "layers": ["l0", "l1"] }
+    }))
+    .expect("AssembleRequest");
+
+    let result = pollster::block_on(orchestrate_assemble_with_view(
+        &adapter,
+        &adapter,
+        request,
+        AssembleCapabilities {
+            exclude_injected: false,
+            knowledge_view: true,
+        },
+        None,
+    ));
+    assert!(result.is_ok(), "{result:?}");
+    if let SpokeResult::Ok(spoke_schemas::AssembleResponse::Variant0 { packet, .. }) = result {
+        let mira = packet
+            .entries
+            .iter()
+            .find(|entry| entry.entry_id == "kb_tw_mira")
+            .expect("mira entry");
+        assert_eq!(mira.revision, Some(1));
+        assert_eq!(
+            mira.summary.as_deref(),
+            Some("Reluctant cartographer who charts coastal towns.")
+        );
+        let wire = serde_json::to_value(mira).expect("mira wire");
+        assert_eq!(wire["layers"], json!(["l0", "l1"]));
+        assert_eq!(wire["outline"].as_array().expect("outline").len(), 1);
+        assert_eq!(wire["outline"][0]["section_id"], "summary");
     } else {
         panic!("expected assemble success");
     }

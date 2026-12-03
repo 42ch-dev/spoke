@@ -1,6 +1,11 @@
 import type { CognitionSelection, KnowledgeEntry } from "@42ch/spoke-schemas";
 import { describe, expect, it } from "vitest";
 
+import {
+  validateKnowledgeViewRequest,
+  type KnowledgeViewSection,
+  type KnowledgeViewSectionCatalog,
+} from "../knowledge-view.js";
 import { SpokeRejectCode } from "../result.js";
 import {
   buildAssemblePacket,
@@ -658,6 +663,198 @@ describe("buildAssemblePacket exclusion ordering (ordering vectors)", () => {
         "entry-b",
         "entry-c",
       ]);
+    }
+  });
+});
+
+// Composition with `spoke-knowledge-view`: view fields appear only for a
+// requested view under the negotiated capability; `snippet` stays baseline.
+function validatedView(layers: ("l0" | "l1")[] = ["l0"]) {
+  const result = validateKnowledgeViewRequest({ layers } as never);
+  if (!result.ok) {
+    throw new Error("test view request must validate");
+  }
+  return result.value;
+}
+
+function catalogOf(
+  entryId: string,
+  revision: number,
+  sections: KnowledgeViewSection[] = [],
+): KnowledgeViewSectionCatalog {
+  return { entry_id: entryId, revision, sections };
+}
+
+const VIEW_ENTRY = makeKnowledgeEntry({
+  entry_id: "entry-view",
+  canonical_name: "View",
+  revision: 4,
+  body: { summary: "  Hero  " },
+});
+
+describe("buildAssemblePacket knowledge view composition", () => {
+  it("composes L0 for a requested view: verbatim summary and baseline snippet", () => {
+    const result = buildAssemblePacket({
+      packetId: "pkt_view_l0",
+      knowledgeEntries: [VIEW_ENTRY],
+      knowledgeView: validatedView(["l0"]),
+      sectionCatalogs: new Map([["entry-view", catalogOf("entry-view", 4)]]),
+      capabilities: VIEW_CAPABILITIES,
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.entries[0]).toEqual({
+        entry_id: "entry-view",
+        entry_type: "character",
+        canonical_name: "View",
+        snippet: "Hero",
+        revision: 4,
+        summary: "  Hero  ",
+        layers: ["l0"],
+      });
+    }
+  });
+
+  it("composes provider-ordered L1 outline handles", () => {
+    const result = buildAssemblePacket({
+      packetId: "pkt_view_l1",
+      knowledgeEntries: [VIEW_ENTRY],
+      knowledgeView: validatedView(["l1"]),
+      sectionCatalogs: new Map([
+        [
+          "entry-view",
+          catalogOf("entry-view", 4, [
+            { section_id: "first", label: "First", text: "Hello" },
+            { section_id: "second", label: "Second", text: "World!" },
+          ]),
+        ],
+      ]),
+      capabilities: VIEW_CAPABILITIES,
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.entries[0]?.layers).toEqual(["l0", "l1"]);
+      expect(result.value.entries[0]?.outline).toEqual([
+        {
+          entry_id: "entry-view",
+          revision: 4,
+          section_id: "first",
+          label: "First",
+          byte_size: 5,
+        },
+        {
+          entry_id: "entry-view",
+          revision: 4,
+          section_id: "second",
+          label: "Second",
+          byte_size: 6,
+        },
+      ]);
+    }
+  });
+
+  it("emits only revision when the view capability is negotiated without a request", () => {
+    const result = buildAssemblePacket({
+      packetId: "pkt_view_unrequested",
+      knowledgeEntries: [VIEW_ENTRY],
+      capabilities: VIEW_CAPABILITIES,
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.entries[0]).toEqual({
+        entry_id: "entry-view",
+        entry_type: "character",
+        canonical_name: "View",
+        snippet: "Hero",
+        revision: 4,
+      });
+    }
+  });
+
+  it("rejects a requested view without the negotiated capability", () => {
+    const result = buildAssemblePacket({
+      packetId: "pkt_view_unnegotiated",
+      knowledgeEntries: [VIEW_ENTRY],
+      knowledgeView: validatedView(["l0"]),
+      sectionCatalogs: new Map([["entry-view", catalogOf("entry-view", 4)]]),
+      capabilities: BASELINE_CAPABILITIES,
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe(SpokeRejectCode.INVALID_PACKET_INPUT);
+      expect(result.details).toEqual({
+        field: "knowledge_view",
+        capability: "spoke-knowledge-view",
+      });
+    }
+  });
+
+  it("rejects the whole packet when a requested catalog is missing", () => {
+    const result = buildAssemblePacket({
+      packetId: "pkt_view_no_catalog",
+      knowledgeEntries: [VIEW_ENTRY],
+      knowledgeView: validatedView(["l0"]),
+      capabilities: VIEW_CAPABILITIES,
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe(SpokeRejectCode.INVALID_PACKET_INPUT);
+      expect(result.details).toMatchObject({
+        entry_id: "entry-view",
+        field: "sections",
+      });
+    }
+  });
+
+  it("keeps exclusion attribution for an absent revision under a view request", () => {
+    const result = buildAssemblePacket({
+      packetId: "pkt_view_absent_revision",
+      knowledgeEntries: [VIEW_ENTRY, ENTRY_MISSING_REVISION],
+      knowledgeView: validatedView(["l0"]),
+      sectionCatalogs: new Map([["entry-view", catalogOf("entry-view", 4)]]),
+      capabilities: BOTH_CAPABILITIES,
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe(SpokeRejectCode.INVALID_PACKET_INPUT);
+      expect(result.details).toEqual({
+        entry_id: "entry-missing-revision",
+        field: "revision",
+        capability: "spoke-assemble-exclusion",
+      });
+    }
+  });
+
+  it("keeps neither-capability packets byte-identical", () => {
+    const result = buildAssemblePacket({
+      packetId: "pkt_view_neither",
+      knowledgeEntries: [ENTRY_A],
+      capabilities: BASELINE_CAPABILITIES,
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(JSON.stringify(result.value)).toBe(
+        JSON.stringify({
+          schema_version: 1,
+          packet_id: "pkt_view_neither",
+          entries: [
+            {
+              entry_id: "entry-a",
+              entry_type: "character",
+              canonical_name: "A",
+              snippet: "A summary",
+            },
+          ],
+          extensions: {},
+        }),
+      );
     }
   });
 });

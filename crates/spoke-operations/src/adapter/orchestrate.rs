@@ -2,7 +2,7 @@
 
 use crate::adapter::ports::{
     BaselinePorts, ComputablePorts, ExtractRunInput, ExtractionPort, ExtractionResult, ForkPorts,
-    KnowledgeEntryPort, RelationPort,
+    KnowledgeEntryPort, KnowledgeViewPort, RelationPort,
 };
 use crate::adoption::assert_adoption_anchor_preserved;
 use crate::assemble::{
@@ -15,6 +15,9 @@ use crate::extensions::ExtensionMap;
 use crate::knowledge_entry::{
     assert_unique_active_knowledge_entry, is_valid_knowledge_entry_status_transition,
     AssertUniqueActiveKnowledgeEntryInput,
+};
+use crate::knowledge_view::{
+    validate_knowledge_view_request, KnowledgeViewSectionCatalog, ValidatedKnowledgeViewRequest,
 };
 use crate::occ::assert_revision_match;
 use crate::promote::{apply_promote_acceptance, validate_promote_request};
@@ -34,6 +37,7 @@ use spoke_schemas::{
     PromoteRequest, PromoteResponse, RelateRequest, RelateResponse, Relation, Rule, Scope,
     TimelineEvent, UpsertRequest, UpsertResponse,
 };
+use std::collections::HashMap;
 use std::future::Future;
 
 /// Checker callback input after ports load scoped data and rules.
@@ -485,12 +489,93 @@ fn baseline_only_scope(scope: &Scope) -> Scope {
     baseline
 }
 
+/// Authorized view request plus the catalogs already read for its candidates.
+struct AssembleViewInput {
+    request: ValidatedKnowledgeViewRequest,
+    catalogs: HashMap<String, KnowledgeViewSectionCatalog>,
+}
+
+/// Payload-dependent gate: a requested `knowledge_view` requires the
+/// negotiated view capability and a section source; its layer set is
+/// shape-validated before any port read.
+fn resolve_assemble_view(
+    request: &AssembleRequest,
+    capabilities: AssembleCapabilities,
+    view_port: Option<&dyn KnowledgeViewPort>,
+) -> SpokeResult<Option<ValidatedKnowledgeViewRequest>> {
+    let Some(view) = request.knowledge_view.as_ref() else {
+        return spoke_ok(None);
+    };
+    if !capabilities.knowledge_view {
+        let mut details = Map::new();
+        details.insert("field".into(), Value::String("knowledge_view".into()));
+        details.insert(
+            "capability".into(),
+            Value::String("spoke-knowledge-view".into()),
+        );
+        return spoke_reject(
+            SpokeRejectCode::InvalidInput,
+            "knowledge_view requires the negotiated spoke-knowledge-view capability",
+            Some(details),
+        );
+    }
+    // Generated Rust re-declares the view family per wire module; validate the
+    // canonical shape through the established conversion boundary.
+    let view: spoke_schemas::KnowledgeViewRequest = match wire_convert(view) {
+        SpokeResult::Ok(view) => view,
+        SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
+    };
+    let validated = match validate_knowledge_view_request(&view) {
+        SpokeResult::Ok(validated) => validated,
+        SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
+    };
+    if view_port.is_none() {
+        let mut details = Map::new();
+        details.insert(
+            "method".into(),
+            Value::String("getKnowledgeViewSectionCatalog".into()),
+        );
+        return spoke_reject(
+            SpokeRejectCode::CapabilityPortMissing,
+            "Optional port method missing: getKnowledgeViewSectionCatalog",
+            Some(details),
+        );
+    }
+    spoke_ok(Some(validated))
+}
+
+/// Read provider section catalogs for the already authorized candidates. The
+/// frozen absent-revision attribution stays in the builder; an unversioned
+/// candidate is never sent to the provider.
+async fn load_assemble_section_catalogs(
+    view_port: &dyn KnowledgeViewPort,
+    entries: &[KnowledgeEntry],
+) -> SpokeResult<HashMap<String, KnowledgeViewSectionCatalog>> {
+    let mut catalogs = HashMap::with_capacity(entries.len());
+    for entry in entries {
+        let Some(revision) = entry.revision.filter(|revision| *revision <= (1u64 << 53)) else {
+            continue;
+        };
+        match view_port
+            .get_knowledge_view_section_catalog(&entry.entry_id, revision)
+            .await
+        {
+            SpokeResult::Ok(catalog) => {
+                catalogs.insert(entry.entry_id.clone(), catalog);
+            }
+            SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
+        }
+    }
+    spoke_ok(catalogs)
+}
+
 fn assemble_packet_response(
     scope: &Scope,
     entries: &[KnowledgeEntry],
     request: &AssembleRequest,
     capabilities: AssembleCapabilities,
     current_view_policy: Option<&dyn CurrentViewPolicy>,
+    view: Option<&AssembleViewInput>,
 ) -> SpokeResult<AssembleResponse> {
     let for_assemble: Vec<KnowledgeEntryForAssemble> = entries
         .iter()
@@ -532,6 +617,8 @@ fn assemble_packet_response(
         cognition_selection: scope.cognition.as_ref(),
         current_view_policy,
         exclude_injected: Some(&request.exclude_injected),
+        knowledge_view: view.map(|view| &view.request),
+        section_catalogs: view.map(|view| &view.catalogs),
         capabilities,
     }) {
         SpokeResult::Ok(packet) => packet,
@@ -577,6 +664,35 @@ pub async fn orchestrate_assemble(
     // fork orchestrator keeps the bare `dyn` because its future is not spawned.
     current_view_policy: Option<&(dyn CurrentViewPolicy + Send + Sync)>,
 ) -> SpokeResult<AssembleResponse> {
+    orchestrate_assemble_inner(ports, None, request, capabilities, current_view_policy).await
+}
+
+/// Capability-aware assemble that reads provider section catalogs for a
+/// requested view after authorization, disclosure and scope filtering.
+pub async fn orchestrate_assemble_with_view(
+    ports: &(impl BaselinePorts + ?Sized),
+    view_port: &dyn KnowledgeViewPort,
+    request: AssembleRequest,
+    capabilities: AssembleCapabilities,
+    current_view_policy: Option<&(dyn CurrentViewPolicy + Send + Sync)>,
+) -> SpokeResult<AssembleResponse> {
+    orchestrate_assemble_inner(
+        ports,
+        Some(view_port),
+        request,
+        capabilities,
+        current_view_policy,
+    )
+    .await
+}
+
+async fn orchestrate_assemble_inner(
+    ports: &(impl BaselinePorts + ?Sized),
+    view_port: Option<&dyn KnowledgeViewPort>,
+    request: AssembleRequest,
+    capabilities: AssembleCapabilities,
+    current_view_policy: Option<&(dyn CurrentViewPolicy + Send + Sync)>,
+) -> SpokeResult<AssembleResponse> {
     let scope = match scope_from_assemble_request(&request.scope) {
         SpokeResult::Ok(scope) => scope,
         SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
@@ -591,6 +707,10 @@ pub async fn orchestrate_assemble(
     {
         return SpokeResult::Reject(reject);
     }
+    let validated_view = match resolve_assemble_view(&request, capabilities, view_port) {
+        SpokeResult::Ok(view) => view,
+        SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
+    };
     let baseline_scope = baseline_only_scope(&scope);
 
     let entries_result = match ports.list_knowledge_entries(&baseline_scope).await {
@@ -612,6 +732,20 @@ pub async fn orchestrate_assemble(
             .cloned()
             .collect();
 
+    let view = match (validated_view, view_port) {
+        (Some(view_request), Some(view_port)) => {
+            let catalogs = match load_assemble_section_catalogs(view_port, &entries).await {
+                SpokeResult::Ok(catalogs) => catalogs,
+                SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
+            };
+            Some(AssembleViewInput {
+                request: view_request,
+                catalogs,
+            })
+        }
+        _ => None,
+    };
+
     assemble_packet_response(
         &scope,
         &entries,
@@ -621,6 +755,7 @@ pub async fn orchestrate_assemble(
             let policy: &dyn CurrentViewPolicy = policy;
             policy
         }),
+        view.as_ref(),
     )
 }
 
@@ -779,6 +914,35 @@ pub async fn orchestrate_fork_assemble(
     capabilities: AssembleCapabilities,
     current_view_policy: Option<&dyn CurrentViewPolicy>,
 ) -> SpokeResult<AssembleResponse> {
+    orchestrate_fork_assemble_inner(ports, None, request, capabilities, current_view_policy).await
+}
+
+/// Fork-aware assemble that reads provider section catalogs for a requested
+/// view after authorization, disclosure and scope filtering.
+pub async fn orchestrate_fork_assemble_with_view(
+    ports: &(impl ForkPorts + ?Sized),
+    view_port: &dyn KnowledgeViewPort,
+    request: AssembleRequest,
+    capabilities: AssembleCapabilities,
+    current_view_policy: Option<&dyn CurrentViewPolicy>,
+) -> SpokeResult<AssembleResponse> {
+    orchestrate_fork_assemble_inner(
+        ports,
+        Some(view_port),
+        request,
+        capabilities,
+        current_view_policy,
+    )
+    .await
+}
+
+async fn orchestrate_fork_assemble_inner(
+    ports: &(impl ForkPorts + ?Sized),
+    view_port: Option<&dyn KnowledgeViewPort>,
+    request: AssembleRequest,
+    capabilities: AssembleCapabilities,
+    current_view_policy: Option<&dyn CurrentViewPolicy>,
+) -> SpokeResult<AssembleResponse> {
     if let SpokeResult::Reject(reject) =
         require_port_method(ports.as_fork_timeline().is_some(), "listForkTimelineEvents")
     {
@@ -804,6 +968,10 @@ pub async fn orchestrate_fork_assemble(
     {
         return SpokeResult::Reject(reject);
     }
+    let validated_view = match resolve_assemble_view(&request, capabilities, view_port) {
+        SpokeResult::Ok(view) => view,
+        SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
+    };
     let baseline_scope = baseline_only_scope(&scope);
     let baseline_fork_scope = baseline_only_scope(&fork_scope);
 
@@ -832,12 +1000,27 @@ pub async fn orchestrate_fork_assemble(
             .cloned()
             .collect();
 
+    let view = match (validated_view, view_port) {
+        (Some(view_request), Some(view_port)) => {
+            let catalogs = match load_assemble_section_catalogs(view_port, &entries).await {
+                SpokeResult::Ok(catalogs) => catalogs,
+                SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
+            };
+            Some(AssembleViewInput {
+                request: view_request,
+                catalogs,
+            })
+        }
+        _ => None,
+    };
+
     assemble_packet_response(
         &scope,
         &entries,
         &request,
         capabilities,
         current_view_policy,
+        view.as_ref(),
     )
 }
 
@@ -4963,5 +5146,304 @@ mod tests {
                 .collect();
             assert_eq!(selected, ["rec-entry-a"]);
         }
+    }
+
+    use crate::knowledge_view::{KnowledgeViewSection, KnowledgeViewSectionCatalog};
+
+    /// Provider probe: records every catalog read and answers from a fixture map.
+    struct RecordingViewPort {
+        catalogs: HashMap<String, KnowledgeViewSectionCatalog>,
+        reads: Mutex<Vec<String>>,
+    }
+
+    impl RecordingViewPort {
+        fn new(catalogs: Vec<KnowledgeViewSectionCatalog>) -> Self {
+            Self {
+                catalogs: catalogs
+                    .into_iter()
+                    .map(|catalog| (catalog.entry_id.clone(), catalog))
+                    .collect(),
+                reads: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn catalog(entry_id: &str, revision: u64, summary: &str) -> KnowledgeViewSectionCatalog {
+            KnowledgeViewSectionCatalog {
+                entry_id: entry_id.into(),
+                revision,
+                sections: vec![KnowledgeViewSection {
+                    section_id: "body".into(),
+                    label: "Body".into(),
+                    text: summary.into(),
+                    byte_range: None,
+                    digest: None,
+                }],
+            }
+        }
+
+        fn reads(&self) -> Vec<String> {
+            self.reads.lock().expect("view reads").clone()
+        }
+    }
+
+    #[async_trait]
+    impl KnowledgeViewPort for RecordingViewPort {
+        async fn get_knowledge_view_section_catalog(
+            &self,
+            entry_id: &str,
+            revision: u64,
+        ) -> SpokeResult<KnowledgeViewSectionCatalog> {
+            self.reads
+                .lock()
+                .expect("view reads")
+                .push(format!("{entry_id}@{revision}"));
+            match self.catalogs.get(entry_id) {
+                Some(catalog) => spoke_ok(catalog.clone()),
+                None => spoke_reject(
+                    SpokeRejectCode::NotFound,
+                    format!("no catalog: {entry_id}"),
+                    None,
+                ),
+            }
+        }
+    }
+
+    fn view_entry(entry_id: &str, revision: Option<u64>) -> KnowledgeEntry {
+        let mut value = json!({
+            "schema_version": 1,
+            "entry_id": entry_id,
+            "entry_type": "character",
+            "canonical_name": "View Entry",
+            "status": "provisional",
+            "body": { "summary": "Protagonist" },
+            "extensions": {}
+        });
+        if let Some(revision) = revision {
+            value["revision"] = json!(revision);
+        }
+        ke(value)
+    }
+
+    fn view_capabilities() -> AssembleCapabilities {
+        AssembleCapabilities {
+            exclude_injected: false,
+            knowledge_view: true,
+        }
+    }
+
+    #[test]
+    fn view_assemble_reads_catalogs_only_for_authorized_candidates() {
+        let ports =
+            MemoryBaselinePorts::with_entries(vec![view_entry("kb_a", Some(4)), view_entry("kb_outside", Some(2))]);
+        let view_port = RecordingViewPort::new(vec![
+            RecordingViewPort::catalog("kb_a", 4, "Protagonist"),
+            RecordingViewPort::catalog("kb_outside", 2, "Outside"),
+        ]);
+        let request = assemble_request(json!({
+            "scope": { "scope_id": "world_1", "entry_ids": ["kb_a"] },
+            "knowledge_view": { "layers": ["l0", "l1"] }
+        }));
+
+        let result = pollster::block_on(orchestrate_assemble_with_view(
+            &ports,
+            &view_port,
+            request,
+            view_capabilities(),
+            None,
+        ));
+
+        assert_eq!(view_port.reads(), vec!["kb_a@4".to_string()]);
+        let SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) = result else {
+            panic!("view assemble must succeed: {result:?}");
+        };
+        assert_eq!(packet.entries.len(), 1);
+        let wire = serde_json::to_value(&packet.entries[0]).expect("entry wire");
+        assert_eq!(wire["revision"], 4);
+        assert_eq!(wire["summary"], "Protagonist");
+        assert_eq!(wire["layers"], json!(["l0", "l1"]));
+        assert_eq!(wire["outline"].as_array().expect("outline").len(), 1);
+    }
+
+    #[test]
+    fn view_assemble_rejects_unnegotiated_request_before_provider_read() {
+        let ports = MemoryBaselinePorts::with_entries(vec![view_entry("kb_a", Some(4))]);
+        let view_port = RecordingViewPort::new(vec![RecordingViewPort::catalog(
+            "kb_a", 4, "Protagonist",
+        )]);
+        let request = assemble_request(json!({
+            "scope": { "scope_id": "world_1", "entry_ids": ["kb_a"] },
+            "knowledge_view": { "layers": ["l0"] }
+        }));
+
+        let result = pollster::block_on(orchestrate_assemble_with_view(
+            &ports,
+            &view_port,
+            request,
+            AssembleCapabilities::default(),
+            None,
+        ));
+
+        let SpokeResult::Reject(reject) = result else {
+            panic!("unnegotiated view must reject");
+        };
+        assert_eq!(reject.code, SpokeRejectCode::InvalidInput);
+        let details = reject.details.expect("details");
+        assert_eq!(details["field"], "knowledge_view");
+        assert_eq!(details["capability"], "spoke-knowledge-view");
+        assert!(view_port.reads().is_empty());
+    }
+
+    #[test]
+    fn view_assemble_refuses_l2_before_provider_read() {
+        let ports = MemoryBaselinePorts::with_entries(vec![view_entry("kb_a", Some(4))]);
+        let view_port = RecordingViewPort::new(vec![RecordingViewPort::catalog(
+            "kb_a", 4, "Protagonist",
+        )]);
+        let request = assemble_request(json!({
+            "scope": { "scope_id": "world_1", "entry_ids": ["kb_a"] },
+            "knowledge_view": { "layers": ["l2"] }
+        }));
+
+        let result = pollster::block_on(orchestrate_assemble_with_view(
+            &ports,
+            &view_port,
+            request,
+            view_capabilities(),
+            None,
+        ));
+
+        let SpokeResult::Reject(reject) = result else {
+            panic!("l2 must reject");
+        };
+        assert_eq!(reject.code, SpokeRejectCode::InvalidInput);
+        let details = reject.details.expect("details");
+        assert_eq!(details["reason"], "unsupported_view_layer");
+        assert_eq!(details["layer"], "l2");
+        assert!(view_port.reads().is_empty());
+    }
+
+    #[test]
+    fn view_assemble_applies_exclusion_and_max_entries_to_survivors() {
+        let ports = MemoryBaselinePorts::with_entries(vec![
+            view_entry("kb_a", Some(4)),
+            view_entry("kb_b", Some(5)),
+            view_entry("kb_c", Some(6)),
+        ]);
+        let view_port = RecordingViewPort::new(vec![
+            RecordingViewPort::catalog("kb_a", 4, "A"),
+            RecordingViewPort::catalog("kb_b", 5, "B"),
+            RecordingViewPort::catalog("kb_c", 6, "C"),
+        ]);
+        let request = assemble_request(json!({
+            "scope": { "scope_id": "world_1" },
+            "exclude_injected": [{ "entry_id": "kb_a", "revision": 4 }],
+            "max_entries": 1,
+            "knowledge_view": { "layers": ["l0"] }
+        }));
+
+        let result = pollster::block_on(orchestrate_assemble_with_view(
+            &ports,
+            &view_port,
+            request,
+            AssembleCapabilities {
+                exclude_injected: true,
+                knowledge_view: true,
+            },
+            None,
+        ));
+
+        let SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) = result else {
+            panic!("view assemble must succeed: {result:?}");
+        };
+        assert_eq!(packet.entries.len(), 1);
+        assert_eq!(packet.entries[0].entry_id, "kb_b");
+        assert_eq!(
+            serde_json::to_value(&packet.entries[0]).expect("entry wire")["layers"],
+            json!(["l0"])
+        );
+    }
+
+    #[test]
+    fn view_assemble_keeps_exclusion_attribution_for_absent_revision() {
+        let ports = MemoryBaselinePorts::with_entries(vec![
+            view_entry("kb_a", Some(4)),
+            view_entry("kb_missing", None),
+        ]);
+        let view_port = RecordingViewPort::new(vec![RecordingViewPort::catalog(
+            "kb_a", 4, "A",
+        )]);
+        let request = assemble_request(json!({
+            "scope": { "scope_id": "world_1" },
+            "knowledge_view": { "layers": ["l0"] }
+        }));
+
+        let result = pollster::block_on(orchestrate_assemble_with_view(
+            &ports,
+            &view_port,
+            request,
+            AssembleCapabilities {
+                exclude_injected: true,
+                knowledge_view: true,
+            },
+            None,
+        ));
+
+        let SpokeResult::Reject(reject) = result else {
+            panic!("absent revision must reject");
+        };
+        let details = reject.details.expect("details");
+        assert_eq!(details["entry_id"], "kb_missing");
+        assert_eq!(details["capability"], "spoke-assemble-exclusion");
+    }
+
+    #[test]
+    fn view_assemble_leaves_cognition_unchanged() {
+        let mut entry = cognition_assembly_entry();
+        entry.revision = Some(1);
+        let ports = MemoryBaselinePorts::with_entry(entry);
+        let view_port = RecordingViewPort::new(vec![RecordingViewPort::catalog(
+            "kb_mira", 1, "Protagonist",
+        )]);
+        let policy = VectorPolicy {
+            selects_first: true,
+            fixed: None,
+        };
+        let base_scope = json!({
+            "scope_id": "world_1",
+            "viewpoint": "kb_mira",
+            "cognition": {
+                "view": "current",
+                "filter": {
+                    "holder": { "kind": "knowledge_entry", "namespace": "world_a", "id": "kb_mira" }
+                },
+                "selection_policy": { "policy_id": "pol_t2", "policy_version": "v1" }
+            }
+        });
+        let without_view = pollster::block_on(orchestrate_assemble(
+            &ports,
+            assemble_request(json!({ "scope": base_scope.clone() })),
+            view_capabilities(),
+            Some(&policy),
+        ));
+        let mut with_view_request = json!({ "scope": base_scope });
+        with_view_request["knowledge_view"] = json!({ "layers": ["l0"] });
+        let with_view = pollster::block_on(orchestrate_assemble_with_view(
+            &ports,
+            &view_port,
+            assemble_request(with_view_request),
+            view_capabilities(),
+            Some(&policy),
+        ));
+
+        let SpokeResult::Ok(AssembleResponse::Variant0 { packet: baseline, .. }) = without_view else {
+            panic!("baseline assemble must succeed: {without_view:?}");
+        };
+        let SpokeResult::Ok(AssembleResponse::Variant0 { packet: viewed, .. }) = with_view else {
+            panic!("view assemble must succeed: {with_view:?}");
+        };
+        assert_eq!(
+            serde_json::to_value(&baseline.cognition).expect("baseline cognition"),
+            serde_json::to_value(&viewed.cognition).expect("viewed cognition"),
+        );
     }
 }

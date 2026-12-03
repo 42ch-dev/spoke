@@ -95,6 +95,14 @@ const NARRATIVE_WIRE_SCHEMAS: &[&str] = &[
 
 const NARRATIVE_VALIDITY_FIELDS: [&str; 2] = ["valid_from", "valid_until"];
 
+/// Optional terminal timestamp on OpenLoop records. Participant has no
+/// open-loop slot, so its absence from a Pack schema is expected.
+const NARRATIVE_CLOSED_AT_FIELD: &str = "closed_at";
+
+/// Optional resolution on OpenLoop records: an explicit `null` is outside the
+/// `anyOf`, so it must stay invalid instead of collapsing into absence.
+const NARRATIVE_RESOLUTION_FIELD: &str = "resolution";
+
 // Decoded members carry this attribute in a wire struct (`pub` field) and in
 // an enum's inline struct variant (private field); both decode from JSON, so
 // both get the presence-sensitive decoder.
@@ -1882,8 +1890,8 @@ impl ::std::convert::From<WireTimestamp> for ::std::string::String {
 
 /// Narrative wire members (`NARRATIVE_WIRE_SCHEMAS`): `supersedes_item_key`
 /// refuses an explicit `null` instead of collapsing it into absence, and the
-/// two validity bounds keep their validated wire string through
-/// `WireTimestamp`. The newtype and decoder helper are appended once.
+/// two validity bounds plus the optional `closed_at` keep their validated wire
+/// string through `WireTimestamp`. The newtype and decoder helper are appended once.
 fn normalize_narrative_wire_members(rust: &str) -> Result<String, String> {
     let rule = "narrative wire member";
     if rust.contains("fn deserialize_presence_sensitive<")
@@ -1920,6 +1928,26 @@ fn normalize_narrative_wire_members(rust: &str) -> Result<String, String> {
         }
         validity += count;
     }
+    let mut closed_at = 0usize;
+    for owner in ["pub ", ""] {
+        let from = format!(
+            "{PLAIN_OPTION_ATTR}{owner}{NARRATIVE_CLOSED_AT_FIELD} : {OPTION_DATETIME_TYPE}"
+        );
+        let to = format!(
+            "{PRESENT_OPTION_ATTR}{owner}{NARRATIVE_CLOSED_AT_FIELD} : {OPTION_WIRE_TYPE}"
+        );
+        closed_at += out.matches(&from).count();
+        out = out.replace(&from, &to);
+    }
+    // The resolution enum is inlined under a generated name in Pack modules,
+    // so match the field prefix rather than a specific type.
+    let mut resolution = 0usize;
+    for owner in ["pub ", ""] {
+        let from = format!("{PLAIN_OPTION_ATTR}{owner}{NARRATIVE_RESOLUTION_FIELD} : ");
+        let to = format!("{PRESENT_OPTION_ATTR}{owner}{NARRATIVE_RESOLUTION_FIELD} : ");
+        resolution += out.matches(&from).count();
+        out = out.replace(&from, &to);
+    }
     // Builder struct fields and setter bounds share the same optional inner
     // type inside `mod builder`; nothing else in these modules is a `DateTime`
     // field by this point.
@@ -1936,7 +1964,7 @@ fn normalize_narrative_wire_members(rust: &str) -> Result<String, String> {
     out.push_str(PRESENCE_OPTION_HELPER);
     out.push_str(WIRE_TIMESTAMP_IMPL);
     eprintln!(
-        "{rule}s: {supersedes} supersedes field(s), {validity} validity field(s), {builder} builder type(s)"
+        "{rule}s: {supersedes} supersedes field(s), {validity} validity field(s), {closed_at} closed_at field(s), {resolution} resolution field(s), {builder} builder type(s)"
     );
     Ok(out)
 }
@@ -2253,11 +2281,17 @@ fn source_schemas_dir(root: &Path) -> PathBuf {
 const CONTRACT_DEFINITION_EXPORTS: &[(&str, &[&str])] = &[
     (
         "data/narrative-slot-item.schema.json",
-        &["SlotItemProvenance"],
+        &[
+            "SlotItemProvenance",
+            "OpenLoopStatus",
+            "OpenLoopScopeKind",
+            "OpenLoopResolution",
+            "OpenLoop",
+        ],
     ),
     (
         "data/narrative-dyadic-pack.schema.json",
-        &["DyadicSlotItem"],
+        &["DyadicSlotItem", "DyadicOpenLoop"],
     ),
 ];
 

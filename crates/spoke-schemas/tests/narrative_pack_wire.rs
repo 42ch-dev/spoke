@@ -10,8 +10,8 @@
 
 use serde_json::{json, Value};
 use spoke_schemas::{
-    DyadicSlotItem, NarrativeDyadicPack, NarrativeParticipantPack, NarrativeSharedPack, SlotItem,
-    SlotItemProvenance,
+    DyadicOpenLoop, DyadicSlotItem, NarrativeDyadicPack, NarrativeParticipantPack,
+    NarrativeSharedPack, OpenLoop, SlotItem, SlotItemProvenance,
 };
 
 fn round_trip<Root>(value: &Value) -> Value
@@ -268,4 +268,215 @@ fn pack_roots_preserve_validity_wire_spelling() {
     dyadic_item["counterparty_entry_id"] = json!("entry_bob");
     let dyadic = json!({ "relationship.position": dyadic_item });
     assert_eq!(round_trip::<NarrativeDyadicPack>(&dyadic), dyadic);
+}
+
+fn open_loop_item(status: &str) -> Value {
+    json!({
+        "item_key": "loop_1",
+        "provenance": {
+            "references": [
+                { "kind": "principal", "namespace": "core", "id": "principal_1" },
+            ],
+        },
+        "status": status,
+        "scope_kind": { "ns": "game", "id": "quest" },
+        "statement": "Will the bridge hold?",
+    })
+}
+
+fn resolved_open_loop_item() -> Value {
+    let mut item = open_loop_item("resolved");
+    item["resolution"] = json!({ "text": "The bridge held." });
+    item["closed_at"] = json!("2026-12-03T00:00:00Z");
+    item
+}
+
+#[test]
+fn open_loop_contract_definitions_are_exported_from_crate_root() {
+    let open = open_loop_item("open");
+    let decoded: OpenLoop = serde_json::from_value(open.clone()).expect("OpenLoop decodes");
+    assert_eq!(serde_json::to_value(&decoded).expect("OpenLoop encodes"), open);
+
+    let resolved = resolved_open_loop_item();
+    let decoded: OpenLoop = serde_json::from_value(resolved.clone()).expect("resolved decodes");
+    assert_eq!(serde_json::to_value(&decoded).expect("encodes"), resolved);
+
+    let mut dyadic = resolved.clone();
+    dyadic["counterparty_entry_id"] = json!("entry_bob");
+    let decoded: DyadicOpenLoop =
+        serde_json::from_value(dyadic.clone()).expect("DyadicOpenLoop decodes");
+    assert_eq!(serde_json::to_value(&decoded).expect("encodes"), dyadic);
+}
+
+#[test]
+fn open_loop_resolution_round_trips_reference_and_inline_text() {
+    let mut reference = open_loop_item("resolved");
+    reference["resolution"] = json!({
+        "kind": "knowledge_entry",
+        "namespace": "core",
+        "id": "knowledge_1",
+    });
+    reference["closed_at"] = json!("2026-12-03T00:00:00Z");
+    assert_eq!(round_trip::<OpenLoop>(&reference), reference);
+
+    let inline = resolved_open_loop_item();
+    assert_eq!(round_trip::<OpenLoop>(&inline), inline);
+}
+
+#[test]
+fn open_loop_slots_round_trip_legacy_v2_and_mixed_arrays() {
+    let mut dyadic_v2 = resolved_open_loop_item();
+    dyadic_v2["counterparty_entry_id"] = json!("entry_bob");
+    let dyadic = json!({
+        "pack_version": 2,
+        "relationship.open_loop": [
+            { "item_key": "legacy_1", "counterparty_entry_id": "entry_bob" },
+            dyadic_v2,
+        ],
+    });
+    assert_eq!(round_trip::<NarrativeDyadicPack>(&dyadic), dyadic);
+
+    let shared = json!({
+        "pack_version": 2,
+        "storyworld.open_loop": [
+            { "item_key": "legacy_1" },
+            open_loop_item("open"),
+        ],
+    });
+    assert_eq!(round_trip::<NarrativeSharedPack>(&shared), shared);
+
+    let dyadic_v2_only = json!({
+        "pack_version": 2,
+        "relationship.open_loop": dyadic_v2,
+    });
+    assert_eq!(
+        round_trip::<NarrativeDyadicPack>(&dyadic_v2_only),
+        dyadic_v2_only
+    );
+
+    let shared_v2_only = json!({
+        "pack_version": 2,
+        "storyworld.open_loop": open_loop_item("open"),
+    });
+    assert_eq!(
+        round_trip::<NarrativeSharedPack>(&shared_v2_only),
+        shared_v2_only
+    );
+}
+
+#[test]
+fn open_loop_closed_at_is_presence_sensitive() {
+    let absent = open_loop_item("open");
+    assert_eq!(round_trip::<OpenLoop>(&absent), absent);
+
+    let mut null = open_loop_item("resolved");
+    null["closed_at"] = Value::Null;
+    rejects_null::<OpenLoop>(null);
+
+    let resolved = resolved_open_loop_item();
+    assert_eq!(round_trip::<OpenLoop>(&resolved), resolved);
+}
+
+#[test]
+fn open_loop_resolution_rejects_explicit_null() {
+    let mut open = resolved_open_loop_item();
+    open["resolution"] = Value::Null;
+    rejects_null::<OpenLoop>(open);
+
+    let mut dyadic_open = resolved_open_loop_item();
+    dyadic_open["counterparty_entry_id"] = json!("entry_bob");
+    dyadic_open["resolution"] = Value::Null;
+    rejects_null::<DyadicOpenLoop>(dyadic_open);
+
+    let mut dyadic_pack = resolved_open_loop_item();
+    dyadic_pack["counterparty_entry_id"] = json!("entry_bob");
+    dyadic_pack["resolution"] = Value::Null;
+    rejects_null::<NarrativeDyadicPack>(json!({ "relationship.open_loop": dyadic_pack }));
+
+    let mut shared_pack = resolved_open_loop_item();
+    shared_pack["resolution"] = Value::Null;
+    rejects_null::<NarrativeSharedPack>(json!({ "storyworld.open_loop": shared_pack }));
+
+    let reference = json!({
+        "kind": "principal",
+        "namespace": "core",
+        "id": "principal_1",
+    });
+    let mut open = resolved_open_loop_item();
+    open["resolution"] = reference;
+    assert_eq!(round_trip::<OpenLoop>(&open), open);
+
+    let inline = resolved_open_loop_item();
+    assert_eq!(round_trip::<OpenLoop>(&inline), inline);
+}
+
+#[test]
+fn participant_slot_variants_keep_their_public_names() {
+    use spoke_schemas::data::narrative_participant_pack::{
+        NarrativeParticipantPackAvatarCapability, NarrativeParticipantPackAvatarIdentity, Shared0,
+        Shared2,
+    };
+
+    let capability: NarrativeParticipantPackAvatarCapability =
+        serde_json::from_value(json!({ "item_key": "item_1" })).expect("capability decodes");
+    match capability {
+        NarrativeParticipantPackAvatarCapability::Shared2(Shared2 { .. }) => {}
+        other => panic!("unexpected avatar.capability variant: {other:?}"),
+    }
+
+    let capability_array: NarrativeParticipantPackAvatarCapability =
+        serde_json::from_value(json!([{ "item_key": "item_1" }])).expect("array decodes");
+    match capability_array {
+        NarrativeParticipantPackAvatarCapability::Array(items) => {
+            assert!(matches!(items.as_slice(), [Shared2 { .. }]));
+        }
+        other => panic!("unexpected avatar.capability array variant: {other:?}"),
+    }
+
+    let identity: NarrativeParticipantPackAvatarIdentity =
+        serde_json::from_value(json!({ "item_key": "item_1" })).expect("identity decodes");
+    match identity {
+        NarrativeParticipantPackAvatarIdentity::Shared0(Shared0 { .. }) => {}
+        other => panic!("unexpected avatar.identity variant: {other:?}"),
+    }
+}
+
+#[test]
+fn legacy_provenance_references_and_shared_history_variant_are_unchanged() {
+    use spoke_schemas::data::narrative_shared_pack::{
+        NarrativeSharedPackStoryworldHistory, Shared2,
+    };
+    use spoke_schemas::data::narrative_slot_item::CognitionReference;
+
+    fn references_of(provenance: &SlotItemProvenance) -> &Vec<CognitionReference> {
+        &provenance.references
+    }
+
+    let provenance: SlotItemProvenance = serde_json::from_value(json!({
+        "references": [
+            { "kind": "principal", "namespace": "core", "id": "principal_1" },
+        ],
+    }))
+    .expect("SlotItemProvenance decodes");
+    assert_eq!(references_of(&provenance).len(), 1);
+
+    let single: NarrativeSharedPack = serde_json::from_value(json!({
+        "storyworld.history": { "item_key": "history_1" },
+    }))
+    .expect("shared pack decodes");
+    match single.storyworld_history {
+        Some(NarrativeSharedPackStoryworldHistory::Shared2(Shared2 { .. })) => {}
+        other => panic!("unexpected storyworld.history variant: {other:?}"),
+    }
+
+    let array: NarrativeSharedPack = serde_json::from_value(json!({
+        "storyworld.history": [{ "item_key": "history_1" }],
+    }))
+    .expect("shared pack array decodes");
+    match array.storyworld_history {
+        Some(NarrativeSharedPackStoryworldHistory::Array(items)) => {
+            assert!(matches!(items.as_slice(), [Shared2 { .. }]));
+        }
+        other => panic!("unexpected storyworld.history array variant: {other:?}"),
+    }
 }

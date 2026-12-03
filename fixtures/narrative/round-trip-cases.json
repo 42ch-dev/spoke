@@ -609,6 +609,125 @@
           }
         }
       }
+    },
+    {
+      "id": "dyadic-open-loop-preserved",
+      "source": {
+        "relational": {
+          "pack_version": 2,
+          "relationship.open_loop": {
+            "item_key": "loop_1",
+            "counterparty_entry_id": "kb_tw_alice",
+            "origin": "product:dyad",
+            "status": "resolved",
+            "scope_kind": { "ns": "memory", "id": "shared_subject" },
+            "statement": "One promised reply is outstanding.",
+            "closed_at": "2026-03-01T00:00:00Z",
+            "resolution": { "text": "Reply delivered." },
+            "extensions": {
+              "toy": {
+                "recall_hint": {
+                  "tags": ["promise", "reply"],
+                  "weight": 1
+                }
+              }
+            }
+          }
+        }
+      },
+      "target": {
+        "relational": {
+          "pack_version": 2,
+          "relationship.open_loop": {
+            "item_key": "loop_1",
+            "counterparty_entry_id": "kb_tw_alice",
+            "origin": "product:dyad",
+            "status": "resolved",
+            "scope_kind": { "ns": "memory", "id": "shared_subject" },
+            "statement": "One promised reply is outstanding.",
+            "closed_at": "2026-03-01T00:00:00Z",
+            "resolution": { "text": "Reply delivered." }
+          }
+        }
+      }
+    },
+    {
+      "id": "shared-open-loop-array-preserved",
+      "source": {
+        "shared": {
+          "pack_version": 2,
+          "storyworld.open_loop": [
+            {
+              "item_key": "loop_open",
+              "origin": "product:world",
+              "status": "open",
+              "scope_kind": { "ns": "memory", "id": "subject_1" },
+              "statement": "The gate stays sealed."
+            },
+            {
+              "item_key": "loop_resolved",
+              "provenance": {
+                "references": [
+                  {
+                    "kind": "knowledge_entry",
+                    "namespace": "kb",
+                    "id": "entry_1"
+                  }
+                ]
+              },
+              "status": "resolved",
+              "scope_kind": { "ns": "memory", "id": "subject_1" },
+              "statement": "The gate opened.",
+              "closed_at": "2026-03-01T00:00:00Z",
+              "resolution": {
+                "kind": "timeline_event",
+                "namespace": "kb",
+                "id": "event_9"
+              },
+              "extensions": {
+                "world": {
+                  "gate": { "state": "open" }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "target": {
+        "shared": {
+          "pack_version": 2,
+          "storyworld.open_loop": [
+            {
+              "item_key": "loop_open",
+              "origin": "product:world",
+              "status": "open",
+              "scope_kind": { "ns": "memory", "id": "subject_1" },
+              "statement": "The gate stays sealed."
+            },
+            {
+              "item_key": "loop_resolved",
+              "provenance": {
+                "references": [
+                  {
+                    "kind": "knowledge_entry",
+                    "namespace": "kb",
+                    "id": "entry_1"
+                  }
+                ]
+              },
+              "status": "resolved",
+              "scope_kind": { "ns": "memory", "id": "subject_1" },
+              "statement": "The gate opened.",
+              "closed_at": "2026-03-01T00:00:00Z",
+              "resolution": {
+                "kind": "timeline_event",
+                "namespace": "kb",
+                "id": "event_9"
+              }
+            }
+          ]
+        }
+      }
     }
   ]
 }

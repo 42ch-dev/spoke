@@ -92,7 +92,7 @@ canonical result per vector id:
   `connect`-surface vectors through the Rust raw-node gate and asserts the
   `rust.raw-node` call counts.
 
-The 17 M4 knowledge-view vectors (`knowledge.get` / `knowledge.list`, plus
+The 17 knowledge-view vectors (`knowledge.get` / `knowledge.list`, plus
 `view.l2.assemble` and `composition.both-view-request`) execute in the same two
 operations harness files through `validateKnowledgeViewRequest` /
 `projectKnowledgeViewEntry` and `buildAssemblePacket` (TS), and

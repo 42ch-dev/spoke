@@ -285,6 +285,12 @@ describe("module-packs decision vectors", () => {
         problems.push(`${vector.id}: expect.module_packs`);
         continue;
       }
+      // `null` is the only omitted representation; {} would claim a member
+      // with no surviving Pack (D18 step 3).
+      if (Object.keys(composed).length === 0) {
+        problems.push(`${vector.id}: empty composed member must be null`);
+        continue;
+      }
       for (const [pack, versions] of Object.entries(composed)) {
         if (versions.length === 0) {
           problems.push(`${vector.id}: composed ${pack} must not be empty`);

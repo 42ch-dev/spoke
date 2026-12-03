@@ -1,7 +1,7 @@
 {
   "fixture": "assemble-exclusion",
   "version": 1,
-  "description": "Provider-neutral contract vectors for candidate revisions, section handles, knowledge views, exact exclusion, ordering, capability composition, and Connect pre-handler refusal.",
+  "description": "Provider-neutral contract vectors for candidate revisions, section handles, knowledge views, exact exclusion, ordering, capability composition, Connect pre-handler refusal, and peer-admitted assemble scope.",
   "decision_sources": {
     "Q1": {
       "compass": ["D9", "D14"],
@@ -51,7 +51,7 @@
   "groups": {
     "candidate-revision": {
       "decisions": ["Q1"],
-      "purpose": "Required revision under either capability, fail-closed absence, baseline compatibility, and exact revision zero."
+      "purpose": "Required revision under either capability, deterministic dual-capability attribution, fail-closed absence, baseline compatibility, and exact revision zero."
     },
     "exclusion-pairs": {
       "decisions": ["Q1", "Q4"],
@@ -79,7 +79,11 @@
     },
     "connect-capability-gate": {
       "decisions": ["Q4"],
-      "purpose": "Valid non-empty exclusion without capability is refused before provider or raw-handler side effects."
+      "purpose": "Shape-invalid exclusion input is INVALID_INPUT and a valid non-empty exclusion without capability is capability_missing, both before provider or raw-handler side effects."
+    },
+    "connect-scope-admission": {
+      "decisions": ["Q4"],
+      "purpose": "An assemble scope outside the authenticated peer's admitted scope is NOT_AUTHORIZED before any port read, with or without exclusion pairs."
     }
   },
   "subjects": {
@@ -323,6 +327,29 @@
         "error": {
           "code": "INVALID_PACKET_INPUT",
           "envelope": "signed ErrorEnvelope",
+          "details": {
+            "entry_id": "entry-missing-revision",
+            "field": "revision",
+            "capability": "spoke-assemble-exclusion"
+          }
+        },
+        "partial_result": false
+      }
+    },
+    {
+      "id": "revision.absent.both",
+      "group": "candidate-revision",
+      "surface": "assemble",
+      "input": {
+        "capabilities": ["spoke-assemble-exclusion", "spoke-knowledge-view"],
+        "candidate_ids": ["entry-missing-revision"],
+        "authorized_entry_ids": ["entry-missing-revision"],
+        "scope_entry_ids": ["entry-missing-revision"]
+      },
+      "expected": {
+        "success": false,
+        "error": {
+          "code": "INVALID_PACKET_INPUT",
           "details": {
             "entry_id": "entry-missing-revision",
             "field": "revision",
@@ -1005,13 +1032,15 @@
       "input": {
         "capabilities": ["spoke-assemble-exclusion", "spoke-knowledge-view"],
         "candidate_ids": ["entry-a"],
-        "knowledge_view_requested": true
+        "knowledge_view_requested": true,
+        "view_layers": ["l0", "l1"]
       },
       "expected": {
         "success": true,
         "snippet": "Alpha summary",
         "revision_count": 1,
         "view_fields_present": true,
+        "layers": ["l0", "l1"],
         "entry_members": ["entry_id", "entry_type", "canonical_name", "snippet", "revision", "summary", "layers", "outline"]
       }
     },
@@ -1031,6 +1060,29 @@
       "expected": {
         "success": false,
         "error": { "code": "capability_missing" },
+        "paths": {
+          "connect.responder": { "provider_calls": 0, "raw_handler_calls": 0 },
+          "rust.raw-node": { "provider_calls": 0, "raw_handler_calls": 0 }
+        },
+        "partial_result": false
+      }
+    },
+    {
+      "id": "connect.exclusion.invalid-input",
+      "group": "connect-capability-gate",
+      "surface": "connect",
+      "implementations": ["typescript", "rust"],
+      "input": {
+        "capabilities": ["spoke-baseline"],
+        "candidate_ids": ["entry-a"],
+        "request": {
+          "scope": { "scope_id": "fixture-scope", "entry_ids": ["entry-a"] },
+          "exclude_injected": [{ "entry_id": "entry-a", "revision": -1 }]
+        }
+      },
+      "expected": {
+        "success": false,
+        "error": { "code": "INVALID_INPUT" },
         "paths": {
           "connect.responder": { "provider_calls": 0, "raw_handler_calls": 0 },
           "rust.raw-node": { "provider_calls": 0, "raw_handler_calls": 0 }
@@ -1101,6 +1153,51 @@
           "connect.responder": { "provider_calls": 1, "raw_handler_calls": 0 },
           "rust.raw-node": { "provider_calls": 0, "raw_handler_calls": 1 }
         }
+      }
+    },
+    {
+      "id": "connect.scope.out-of-admission-baseline",
+      "group": "connect-scope-admission",
+      "surface": "connect.responder",
+      "implementations": ["typescript", "rust"],
+      "input": {
+        "capabilities": ["spoke-baseline"],
+        "candidate_ids": ["entry-a"],
+        "admission_scope": { "scope_id": "fixture-scope", "entry_ids": ["entry-a"] },
+        "request": {
+          "scope": { "scope_id": "other-scope", "entry_ids": ["entry-a"] }
+        }
+      },
+      "expected": {
+        "success": false,
+        "error": { "code": "NOT_AUTHORIZED" },
+        "paths": {
+          "connect.responder": { "provider_calls": 0, "raw_handler_calls": 0 }
+        },
+        "partial_result": false
+      }
+    },
+    {
+      "id": "connect.scope.out-of-admission-exclusion",
+      "group": "connect-scope-admission",
+      "surface": "connect.responder",
+      "implementations": ["typescript", "rust"],
+      "input": {
+        "capabilities": ["spoke-baseline", "spoke-assemble-exclusion"],
+        "candidate_ids": ["entry-a"],
+        "admission_scope": { "scope_id": "fixture-scope", "entry_ids": ["entry-a"] },
+        "request": {
+          "scope": { "scope_id": "other-scope", "entry_ids": ["entry-a"] },
+          "exclude_injected": [{ "entry_id": "entry-a", "revision": 4 }]
+        }
+      },
+      "expected": {
+        "success": false,
+        "error": { "code": "NOT_AUTHORIZED" },
+        "paths": {
+          "connect.responder": { "provider_calls": 0, "raw_handler_calls": 0 }
+        },
+        "partial_result": false
       }
     }
   ]

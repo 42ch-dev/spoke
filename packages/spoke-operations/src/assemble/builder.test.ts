@@ -706,12 +706,11 @@ const VIEW_ENTRY = makeKnowledgeEntry({
 });
 
 describe("buildAssemblePacket knowledge view composition", () => {
-  it("composes L0 for a requested view: verbatim summary and baseline snippet", () => {
+  it("composes L0 for a requested view without a caller catalog", () => {
     const result = buildAssemblePacket({
       packetId: "pkt_view_l0",
       knowledgeEntries: [VIEW_ENTRY],
       knowledgeView: validatedView(["l0"]),
-      sectionCatalogs: catalogMap(catalogOf("entry-view", 4)),
       capabilities: VIEW_CAPABILITIES,
     });
 
@@ -803,11 +802,11 @@ describe("buildAssemblePacket knowledge view composition", () => {
     }
   });
 
-  it("rejects the whole packet when a requested catalog is missing", () => {
+  it("rejects the whole packet when a requested L1 catalog is missing", () => {
     const result = buildAssemblePacket({
       packetId: "pkt_view_no_catalog",
       knowledgeEntries: [VIEW_ENTRY],
-      knowledgeView: validatedView(["l0"]),
+      knowledgeView: validatedView(["l1"]),
       capabilities: VIEW_CAPABILITIES,
     });
 

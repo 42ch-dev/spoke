@@ -125,7 +125,7 @@ View projection adds no ordering of its own to `assemble`. Previously frozen ord
 
 Section catalogs are provider work, so they are read only where needed:
 
-- On get/list, an L0-only request performs no catalog read. An L1 request reads exactly one catalog for the selected entry revision, after admission and the authorized read.
+- On get/list, an L0-only request performs no catalog read. A bare get L1 request reads the selected entry revision's catalog once; a list L1 request reads exactly one catalog per listed entry revision, each after admission and the authorized read.
 - On `assemble`, L0-only performs no catalog read. For an L1 request the host validates every authorized candidate's revision, applies exclusion and `max_entries`, and then reads catalogs only for the surviving entries. A dropped candidate never needs a catalog and cannot fail the request through one.
 - When L1 is requested and no `KnowledgeViewPort` is available, the operation refuses `CAPABILITY_PORT_MISSING` with `details.method = "getKnowledgeViewSectionCatalog"` rather than serving a catalog-less outline.
 

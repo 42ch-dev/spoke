@@ -490,10 +490,11 @@ fn baseline_only_scope(scope: &Scope) -> Scope {
     baseline
 }
 
-/// Authorized view request plus the catalogs already read for its candidates.
+/// Authorized view request plus the catalogs already read for its L1 candidates.
 struct AssembleViewInput {
     request: ValidatedKnowledgeViewRequest,
-    catalogs: HashMap<String, HashMap<u64, KnowledgeViewSectionCatalog>>,
+    /// `None` for an L0-only view: the builder synthesizes the empty catalog.
+    catalogs: Option<HashMap<String, HashMap<u64, KnowledgeViewSectionCatalog>>>,
 }
 
 /// Generated Rust re-declares the view family per wire module; convert at the
@@ -603,33 +604,6 @@ async fn load_assemble_section_catalogs(
     spoke_ok(catalogs)
 }
 
-/// L0 projection returns before reading sections, so a pinned empty catalog
-/// serves it without a provider.
-fn empty_assemble_section_catalogs(
-    entries: &[&KnowledgeEntryForAssemble],
-) -> HashMap<String, HashMap<u64, KnowledgeViewSectionCatalog>> {
-    let mut catalogs: HashMap<String, HashMap<u64, KnowledgeViewSectionCatalog>> =
-        HashMap::with_capacity(entries.len());
-    for knowledge_entry in entries {
-        let entry = &knowledge_entry.entry;
-        let Some(revision) = entry.revision else {
-            continue; // unreachable after validate_assemble_candidate_revisions
-        };
-        catalogs
-            .entry(entry.entry_id.clone())
-            .or_default()
-            .insert(
-                revision,
-                KnowledgeViewSectionCatalog {
-                    entry_id: entry.entry_id.clone(),
-                    revision,
-                    sections: Vec::new(),
-                },
-            );
-    }
-    catalogs
-}
-
 /// Parse the wire `max_entries` hint before any port read or catalog fetch.
 /// The wire hint is a JSON-safe integer >= 1; the u64 domain is checked
 /// before narrowing so a 32-bit `usize` cannot wrap or truncate a larger
@@ -677,7 +651,7 @@ fn assemble_packet_response(
         current_view_policy,
         exclude_injected: Some(&request.exclude_injected),
         knowledge_view: view.map(|view| &view.request),
-        section_catalogs: view.map(|view| &view.catalogs),
+        section_catalogs: view.and_then(|view| view.catalogs.as_ref()),
         capabilities,
     }) {
         SpokeResult::Ok(packet) => packet,
@@ -831,14 +805,16 @@ async fn orchestrate_assemble_inner(
                 .layers
                 .iter()
                 .any(|layer| *layer == KnowledgeViewEntryLayer::L1);
+            // L0 needs no caller catalog: the builder synthesizes the pinned
+            // empty one. Only L1 survivors reach the provider.
             let catalogs = match (serves_l1, view_port) {
                 (true, Some(view_port)) => {
                     match load_assemble_section_catalogs(view_port, &survivors).await {
-                        SpokeResult::Ok(catalogs) => catalogs,
+                        SpokeResult::Ok(catalogs) => Some(catalogs),
                         SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
                     }
                 }
-                _ => empty_assemble_section_catalogs(&survivors),
+                _ => None,
             };
             Some(AssembleViewInput {
                 request: view_request,
@@ -1143,14 +1119,16 @@ async fn orchestrate_fork_assemble_inner(
                 .layers
                 .iter()
                 .any(|layer| *layer == KnowledgeViewEntryLayer::L1);
+            // L0 needs no caller catalog: the builder synthesizes the pinned
+            // empty one. Only L1 survivors reach the provider.
             let catalogs = match (serves_l1, view_port) {
                 (true, Some(view_port)) => {
                     match load_assemble_section_catalogs(view_port, &survivors).await {
-                        SpokeResult::Ok(catalogs) => catalogs,
+                        SpokeResult::Ok(catalogs) => Some(catalogs),
                         SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
                     }
                 }
-                _ => empty_assemble_section_catalogs(&survivors),
+                _ => None,
             };
             Some(AssembleViewInput {
                 request: view_request,

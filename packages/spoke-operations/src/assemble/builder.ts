@@ -315,9 +315,13 @@ export function buildAssemblePacket(
     if (knowledgeView !== undefined) {
       // The revision gate above guarantees a concrete revision here; an
       // unversioned candidate can never match an authorized catalog.
-      const catalog = sectionCatalogs
-        ?.get(knowledgeEntry.entry_id)
-        ?.get(knowledgeEntry.revision ?? -1);
+      const revision = knowledgeEntry.revision ?? -1;
+      // L0 reads no sections, so an L0-only view ignores caller catalogs and
+      // uses the pinned empty one. L1 still requires the provider's catalog.
+      const catalog =
+        knowledgeView.layers.length === 1
+          ? { entry_id: knowledgeEntry.entry_id, revision, sections: [] }
+          : sectionCatalogs?.get(knowledgeEntry.entry_id)?.get(revision);
       if (catalog === undefined) {
         return spokeReject(
           SpokeRejectCode.INVALID_PACKET_INPUT,

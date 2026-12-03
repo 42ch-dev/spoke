@@ -2361,7 +2361,7 @@ describe("orchestrateAssemble knowledge view sourcing", () => {
         revision,
       }),
     );
-    const { ports } = createViewPorts(
+    const { ports, reads } = createViewPorts(
       { entries },
       entries.map((entry) =>
         catalog(entry.entry_id, entry.revision!, entry.canonical_name),
@@ -2377,6 +2377,7 @@ describe("orchestrateAssemble knowledge view sourcing", () => {
     const result = await orchestrateAssemble(ports, request, BOTH_CAPABILITIES);
 
     expect(result.ok).toBe(true);
+    expect(reads).toEqual([]);
     if (result.ok) {
       expect(result.value.packet.entries.map((entry) => entry.entry_id)).toEqual([
         "kb_1",

@@ -219,7 +219,7 @@ Returned KnowledgeEntry also sets `status: "confirmed"`. Other fields are shallo
 | Export | Purpose | Purity |
 |-------------------|---------|--------|
 | `knowledgeEntryToAssembleEntry(knowledgeEntry)` | Baseline-only map `KnowledgeEntry` → slim `AssembleEntry` per rules below; never adds `revision` | Pure |
-| `buildAssemblePacket(input)` | Build valid `AssemblePacket`; validates candidate revisions, composes `revision`, applies exact-pair exclusion, truncates the surviving input order (no sort/rank), and projects requested L0/L1 view members from supplied provider catalogs | Pure |
+| `buildAssemblePacket(input)` | Build valid `AssemblePacket`; validates candidate revisions, composes `revision`, applies exact-pair exclusion, truncates the surviving input order (no sort/rank), and projects requested L0/L1 view members from supplied provider catalogs, synthesizing the empty catalog for an L0-only view | Pure |
 | `validateKnowledgeViewLayers(request)` | Shape-only view check: non-empty, unique layers from `l0` / `l1` / `l2`; otherwise `INVALID_INPUT` with no reason code | Pure |
 | `validateKnowledgeViewRequest(request)` | Canonicalises a view set (`["l0"]` or `["l0", "l1"]`) and refuses `l2` with `details.reason = "unsupported_view_layer"` | Pure |
 | `projectKnowledgeViewEntry(entry, request, catalog)` | Projects one authorized entry's bare `KnowledgeViewEntry`; fails closed on an absent revision or malformed provider catalog | Pure |
@@ -266,7 +266,7 @@ Rust mirrors the types as `AssembleCapabilities { exclude_injected, knowledge_vi
 4. Compute the cognition projection from the original authorized candidate set, never from the filtered or truncated packet entries.
 5. Apply exact `(entry_id, revision)` pair filtering only when `excludeInjected` is true; a stale pair is a no-op, repeated pairs are independent and duplicate identical pairs are idempotent.
 6. Truncate the surviving entries to `maxEntries` in input order.
-7. When `knowledgeView` is present, the builder looks up a pinned catalog for every survivor and composes that survivor's `summary`, `layers` and, for L1, `outline`. A missing catalog for any survivor's pinned revision, or malformed catalog data, rejects the build with `INVALID_PACKET_INPUT`. L0 projection reads no sections; orchestration supplies a pinned empty catalog for L0 and reads provider catalogs only for L1 survivors. A dropped candidate never needs a catalog.
+7. When `knowledgeView` is present, the builder composes each survivor's `summary` and `layers`; for L1 it also reads that survivor's pinned catalog and composes `outline`. An L0-only view needs no caller catalog: the builder synthesizes the pinned empty catalog, so a direct caller may pass none. For L1 a missing catalog for any survivor's pinned revision, or malformed catalog data, rejects the build with `INVALID_PACKET_INPUT`; orchestration reads provider catalogs only for L1 survivors. A dropped candidate never needs a catalog.
 
 `knowledgeEntryToAssembleEntry` stays a baseline mapper; capability composition belongs to the builder so direct mapper callers do not silently gain `revision`.
 

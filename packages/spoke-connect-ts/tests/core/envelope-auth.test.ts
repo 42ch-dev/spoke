@@ -473,6 +473,63 @@ describe("signed member domain (Rust core/jcs.rs parity)", () => {
     expect(jcs).toContain('"revision":9007199254740992');
   });
 
+  it("signs the assemble request and response revision endpoints", async () => {
+    const request = requestInput({
+      op: "assemble",
+      payload: {
+        scope: { scope_id: "scope-1" },
+        exclude_injected: [{ entry_id: "entry-a", revision: ENDPOINT }],
+      },
+    });
+    const signedRequest = await authenticateInvokeRequest(EMITTER_SEED, request);
+    await expect(
+      verifyInvokeRequestAuth(EMITTER_PUBKEY, signedRequest, SESSION_ID),
+    ).resolves.toBeUndefined();
+
+    const response = await authenticateInvokeResponse(
+      EMITTER_SEED,
+      {
+        session_id: SESSION_ID,
+        sequence: 0,
+        request_id: "req-0001",
+        payload: {
+          packet: {
+            schema_version: 1,
+            packet_id: "pkt-1",
+            entries: [
+              {
+                entry_id: "entry-a",
+                entry_type: "character",
+                canonical_name: "A",
+                revision: ENDPOINT,
+              },
+            ],
+            extensions: {},
+          },
+        },
+      },
+      {},
+      "assemble",
+    );
+    await expect(
+      verifyInvokeResponseAuth(EMITTER_PUBKEY, response, SESSION_ID, "assemble"),
+    ).resolves.toBeUndefined();
+
+    // The same value outside its owning path stays refused.
+    await expect(
+      authenticateInvokeRequest(
+        EMITTER_SEED,
+        requestInput({
+          op: "assemble",
+          payload: {
+            scope: { scope_id: "scope-1" },
+            extensions: { revision: ENDPOINT },
+          },
+        }),
+      ),
+    ).rejects.toMatchObject({ kind: "envelope_auth_invalid" });
+  });
+
   it("refuses an opaque `metadata.revision` and `metadata.counter` identically", async () => {
     const messages: string[] = [];
     for (const opaqueMember of ["revision", "counter"]) {

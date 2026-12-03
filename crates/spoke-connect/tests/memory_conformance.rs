@@ -175,6 +175,7 @@ async fn start_host(
         allowlist: vec![peer_id_client.clone()],
         peer_keys: std::collections::HashMap::from([(peer_id_client, pubkey_client())]),
         ports: Some(ports),
+        assemble_view_policy: None,
         invoke_timeout_ms: None,
     })
     .await;

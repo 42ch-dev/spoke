@@ -7,8 +7,8 @@ use spoke_fixture_toy_world::{
 use spoke_operations::{
     orchestrate_assemble, orchestrate_check, orchestrate_compute, orchestrate_fork_check,
     orchestrate_project, orchestrate_promote, orchestrate_relate, orchestrate_upsert, spoke_ok,
-    CheckRunInput, ComputablePort, ForkTimelineQueryPort, FullAdapter, HostManifestPort,
-    KnowledgeEntryPort, RelationPort, SpokeRejectCode, SpokeResult,
+    AssembleCapabilities, CheckRunInput, ComputablePort, ForkTimelineQueryPort, FullAdapter,
+    HostManifestPort, KnowledgeEntryPort, RelationPort, SpokeRejectCode, SpokeResult,
 };
 use spoke_schemas::{
     AssembleRequest, CheckRequest, ComputeRequest, ComputeResponse, Finding, HostCapabilityManifest,
@@ -201,7 +201,12 @@ fn orchestrate_assemble_builds_packet_from_scoped_knowledge_entries() {
 
     // The fixture scope carries no current cognition selection, so the
     // injected product policy is explicitly absent like the other consumers.
-    let result = pollster::block_on(orchestrate_assemble(&adapter, request, None));
+    let result = pollster::block_on(orchestrate_assemble(
+        &adapter,
+        request,
+        AssembleCapabilities::default(),
+        None,
+    ));
     assert!(result.is_ok(), "{result:?}");
     if let SpokeResult::Ok(spoke_schemas::AssembleResponse::Variant0 { packet, .. }) = result {
         assert_eq!(packet.packet_id, "assemble:toy-scope-001");

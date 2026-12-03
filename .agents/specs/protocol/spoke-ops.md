@@ -150,8 +150,8 @@ No separate “slim embed” type — `Rule` schema is intentionally lean (no ch
 
 | Direction | Core payload |
 |-----------|--------------|
-| Request | `scope: Scope` (required); optional `max_entries: integer` (hint only); optional `extensions` |
-| Response (success) | `packet: AssemblePacket` |
+| Request | `scope: Scope` (required); optional `max_entries: integer` in `[1, 2^53-1]` (advisory wire hint for interoperability; the reference builder and responder truncate survivors — see §Capability-gated exclusion and revision composition); optional `exclude_injected: Array<{ entry_id: string; revision: integer }>` under `spoke-assemble-exclusion` (see §Capability-gated exclusion and revision composition); optional `extensions` |
+| Response (success) | `packet: AssemblePacket`; every `AssembleEntry` carries `revision: integer` exactly once when `spoke-assemble-exclusion` or `spoke-knowledge-view` is negotiated (see §Capability-gated exclusion and revision composition) |
 | Response (failure) | `error: ErrorEnvelope`; optional `extensions` |
 
 **Product rule:** `assemble` MUST NOT return `Finding[]` or imply ranking/retrieval in required protocol fields.
@@ -274,6 +274,39 @@ v0.1 standardizes **only** the `AssemblePacket` shape exchanged when a product p
 4. **Conformance in v0.1** means a product can emit or consume a valid `AssemblePacket` on the wire, not that it runs assembly the same way as another product.
 5. **Optional cognition projection:** when `Scope.cognition` is present under `spoke-cognition`, `AssemblePacket.cognition` carries the attribution-preserving projection computed from authorized entries before `max_entries` truncation. Per-item `assessment_context` and current-policy trace are preserved; no protocol selection algorithm is implied. See [`spoke-cognition-consumer-contract.md`](../cognition/spoke-cognition-consumer-contract.md).
 6. **No `assemble` "engine" schema** — there is no `AssembleComputeRequest` or pipeline config in v0.1.
+
+#### Capability-gated exclusion and revision composition (normative)
+
+`spoke-assemble-exclusion` is an optional capability flag declared in `HostCapabilityManifest.capabilities` and negotiated by exact membership. It does not raise baseline conformance. It gates one request member and one response member:
+
+- Request `exclude_injected?: Array<{ entry_id: string; revision: integer }>` states facts the caller owns — *I hold entry X at revision N*. It names no cache, snapshot, KV prefix, token count or host state; those stay product-local.
+- Response `AssembleEntry.revision?: integer` is emitted exactly once per entry when `spoke-assemble-exclusion` or `spoke-knowledge-view` is negotiated, and is absent otherwise. The value is the revision observed on the `KnowledgeEntry` read for this assemble; the protocol promises no snapshot lock.
+
+**Pair matching.** Each `(entry_id, revision)` pair is evaluated independently against the revision the assembler would inject. An entry is excluded only when its `entry_id` appears in a pair **and** that pair's `revision` equals the candidate revision. A stale pair at any other revision is a no-op and does not affect another pair. Repeated pairs, repeated `entry_id` values at equal or different revisions, and duplicate identical pairs are ordinary input. A pair naming an unauthorized, nonexistent or out-of-scope entry produces no entry and no error and never widens visibility.
+
+**Shape validation.** `entry_id` is non-empty; `revision` is an exact integer in `[0, 2^53]` ([`spoke-data-model.md`](spoke-data-model.md) §Shared wire scalars). A negative, non-integer or out-of-range revision is `INVALID_INPUT`; repeated `entry_id` values are not rejected. Shape validation of the full raw `AssembleRequest` runs after envelope/static/token checks and precedes both payload-dependent capability verdicts on every serving path — the `spoke-cognition` conjunct first, then the `spoke-assemble-exclusion` conjunct — and every admission or handler decision. A shape-valid cognition selection without negotiated `spoke-cognition` answers `capability_missing` with zero provider and raw-handler calls (vector `connect.cognition.capability-missing`). The Connect responder and the Rust raw node both validate the request shape first, so malformed non-empty input is `INVALID_INPUT` with zero provider and zero raw-handler calls, never `capability_missing` or `op_unsupported`; a malformed pair together with an unnegotiated cognition requirement is `INVALID_INPUT` (vector `connect.exclusion.invalid-input-cognition`).
+
+**Absent candidate revision.** `KnowledgeEntry.revision` remains optional for baseline compatibility. Every authorized candidate adapted to a capability-gated assemble or knowledge-view response must carry a concrete revision; validation covers the full authorized candidate set before exclusion and `max_entries`. An absent revision fails the whole operation with no successful packet and no partial result — revision `0` is never synthesized, absence is never a wildcard, and the candidate is never silently omitted or returned unversioned. This requirement applies only to the slim capability-gated `AssembleEntry` and to view responses. A no-view knowledge get/list — regardless of whether `spoke-knowledge-view` is negotiated — keeps the full `KnowledgeEntry` / `KnowledgeEntry[]` shape and preserves any existing optional `revision` unchanged.
+
+| Boundary | Required absent-revision result |
+|---|---|
+| Local builder/orchestrator | `SpokeResult` reject `INVALID_PACKET_INPUT`; `details = {entry_id, field: "revision", capability}` |
+| Connect responder | Signed `ErrorEnvelope` `code: "INVALID_PACKET_INPUT"` with the same details; no success payload or partial packet |
+| RemoteAdapter client receiving a conforming host reject | `INVALID_PACKET_INPUT` |
+| RemoteAdapter client receiving a malformed capability-gated success missing `revision` | `INTERNAL_ERROR` with `details.kind = "transport"` |
+| Neither capability negotiated | Baseline behavior: an absent revision is allowed and no `revision` member is emitted |
+
+`details.capability` is `spoke-assemble-exclusion` whenever exclusion is active, otherwise `spoke-knowledge-view` when view is active; with neither capability active baseline behavior applies and no absent-revision reject exists. This attribution is fixed so TypeScript and Rust sign the same detail. Vectors: `revision.absent.exclusion`, `revision.absent.view`, `revision.absent.both`.
+
+**Ordering.** (1) Validate the request shape, then enforce the pre-handler capability gate — the `spoke-cognition` conjunct, then `spoke-assemble-exclusion`. (2) Authorize/disclose and scope candidates, validate revisions across the full authorized candidate set, and compute the cognition projection from that set. On the Connect responder path the serving host narrows the declared `Scope` to the authenticated peer's admitted scope before any port read, refusing an out-of-admission scope with `NOT_AUTHORIZED` ([`spoke-connect.md`](../connect/spoke-connect.md) §Op dispatch gate). (3) Apply exact-pair exclusion only to the packet's `entries`. (4) Truncate the surviving entries to `max_entries`. Excluded entries do not consume the packet budget. Exclusion never changes authorization, disclosure, scope or the cognition projection.
+
+**`max_entries` conformance scope.** `max_entries` stays an advisory wire hint: v0.1 conformance means a product can emit or consume a valid `AssemblePacket`, not that it truncates. The reference builder and the M3 responder guarantee steps (3)–(4) above, and the shared `ordering.max-entries-*` vectors bind that reference boundary only. When the reference boundary applies, exclusion precedes truncation.
+
+**Dispatch rule.** A shape-valid request whose `exclude_injected` is present and non-empty requires negotiated `spoke-assemble-exclusion`. Without it, Connect refuses with `capability_missing` before invoking the provider or raw-node handler and without side effects. An absent or empty list adds no payload-dependent dispatch requirement and preserves baseline dispatch. `assemble` keeps its static `spoke-baseline` requirement. When `spoke-assemble-exclusion` is negotiated, revision composition still applies to every returned `AssembleEntry` even for an absent or empty list.
+
+**Composition.** `revision` appears when either `spoke-assemble-exclusion` or `spoke-knowledge-view` is negotiated. The view members `summary`, `layers` and `outline` belong to the M4 view surface ([`spoke-data-model.md`](spoke-data-model.md) §Knowledge views); M3 does not accept `knowledge_view` and emits no view member. `snippet` stays baseline-owned. `AssemblePacket` gains no exclusion echo or count.
+
+**M4 view request and response (contract-only).** `knowledge_view?: { layers: KnowledgeViewLayer[] }` is a request member of the knowledge get/list carriers and of `AssembleRequest`. It is deliberately **not** on the shared `Scope`, because `check` also consumes `Scope` and a view set has no meaning for a checker. When an `assemble` request carries `knowledge_view`, it requires `spoke-knowledge-view` in addition to the static `spoke-baseline`; without it the responder answers `capability_missing` before the handler runs. When the view is requested and the capability is negotiated, every returned `AssembleEntry` additionally carries the L0/L1 view fields — `summary?`, `layers?`, `outline?` — with the meanings in §Knowledge views. `snippet` remains governed by baseline behavior and is never replaced by `summary`. L2 and `knowledge.hydrate` stay an M5 hydration surface; neither assemble nor get/list returns L2 text. M3 accepts no `knowledge_view` request and emits none of these members.
 
 ---
 
@@ -398,4 +431,5 @@ Commands: `pnpm run verify-codegen`; `.agents/specs/protocol/spoke-ops.md` and `
 - Optional family changed → update §Current state optional ops / optional family sections here and the capability tables in `spoke-protocol-layers.md`.
 - `Scope` field added or tightened → update §Current state shared `Scope` table here, `common.schema.json`, and the data-model vocabulary boundary entry.
 - Change to the `assemble` wire-only boundary or its exclusions → update §Current state `assemble` wire-only boundary here and the check/assemble boundary in `spoke-protocol-layers.md`.
+- `assemble` exclusion or revision member changed → update §Per-operation contract `assemble`, §Capability-gated exclusion and revision composition here, and §AssemblePacket / §Knowledge views in `spoke-data-model.md` together.
 - Error shape changed → update §Current state error envelope and attachment pattern here plus the helper mapping in `spoke-operations.md`.

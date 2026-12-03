@@ -3,11 +3,14 @@ import { describe, expect, it } from "vitest";
 import {
   CAPABILITY_KE_EXTRACTION,
   CAPABILITY_L2_COMPUTABLE,
+  CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION,
   CAPABILITY_SPOKE_BASELINE,
   CAPABILITY_SPOKE_HISTORY,
+  CAPABILITY_SPOKE_KNOWLEDGE_VIEW,
   CAPABILITY_SPOKE_MEMORY,
   CAPABILITY_SPOKE_MEMORY_REFLECTION,
   CAPABILITY_SPOKE_MEMORY_TRANSFER,
+  assembleExclusionRequirementPresent,
   cognitionRequirementField,
   dispatchAllowed,
   requiredCapability,
@@ -202,6 +205,80 @@ describe("history family", () => {
       ).toBe("scope.cognition");
       expect(cognitionRequirementField(op, { scope: { scope_id: "s" } })).toBeUndefined();
     }
+  });
+});
+
+describe("assemble exclusion family (M3)", () => {
+  it("has canonical family constants and no op-table row", () => {
+    expect(CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION).toBe("spoke-assemble-exclusion");
+    expect(CAPABILITY_SPOKE_KNOWLEDGE_VIEW).toBe("spoke-knowledge-view");
+    for (const op of ["assemble", "check", "upsert", "port.knowledge.get"]) {
+      expect(requiredCapability(op), `${op} must keep its own row`).not.toBe(
+        CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION,
+      );
+      expect(requiredCapability(op), `${op} must keep its own row`).not.toBe(
+        CAPABILITY_SPOKE_KNOWLEDGE_VIEW,
+      );
+    }
+    // The static row is unchanged: assemble stays a spoke-baseline op and
+    // the exclusion flag alone never authorizes it.
+    expect(requiredCapability("assemble")).toBe(CAPABILITY_SPOKE_BASELINE);
+    expect(
+      dispatchAllowed("assemble", [CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION]),
+    ).toBe(false);
+    expect(
+      dispatchAllowed("assemble", [
+        CAPABILITY_SPOKE_BASELINE,
+        CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION,
+      ]),
+    ).toBe(true);
+  });
+
+  it("declares the conjunct only for a present non-empty exclude_injected on assemble", () => {
+    expect(
+      assembleExclusionRequirementPresent("assemble", {
+        scope: { scope_id: "s" },
+        exclude_injected: [{ entry_id: "e", revision: 4 }],
+      }),
+    ).toBe(true);
+    expect(
+      assembleExclusionRequirementPresent("assemble", {
+        scope: { scope_id: "s" },
+      }),
+    ).toBe(false);
+    expect(
+      assembleExclusionRequirementPresent("assemble", {
+        scope: { scope_id: "s" },
+        exclude_injected: [],
+      }),
+    ).toBe(false);
+    // A malformed carrier declares nothing — the full-request shape
+    // validator answers INVALID_INPUT before this conjunct is evaluated.
+    expect(
+      assembleExclusionRequirementPresent("assemble", {
+        scope: { scope_id: "s" },
+        exclude_injected: null,
+      }),
+    ).toBe(false);
+    expect(
+      assembleExclusionRequirementPresent("assemble", {
+        scope: { scope_id: "s" },
+        exclude_injected: "e:4",
+      }),
+    ).toBe(false);
+    // Only assemble's declared carrier counts: the same member on any other
+    // op is ordinary payload data.
+    expect(
+      assembleExclusionRequirementPresent("check", {
+        scope: { scope_id: "s" },
+        exclude_injected: [{ entry_id: "e", revision: 4 }],
+      }),
+    ).toBe(false);
+    expect(
+      assembleExclusionRequirementPresent("tools.math.add", {
+        arguments: { exclude_injected: [{ entry_id: "e", revision: 4 }] },
+      }),
+    ).toBe(false);
   });
 });
 

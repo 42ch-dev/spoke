@@ -17,7 +17,7 @@ title: 编排操作（Orchestrate operations）
 | `orchestratePromote(ports, request)` | `PromoteRequest` | `PromoteResponse` | promote 验收门禁 → 合并目标 → OCC put |
 | `orchestrateRelate(ports, request)` | `RelateRequest` | `RelateResponse` | 校验 → 创建/更新 OCC put |
 | `orchestrateCheck(ports, request, runChecker)` | `CheckRequest` | `CheckResponse` | 解析规则 → 加载作用域 → 运行检查器 → 持久化 findings |
-| `orchestrateAssemble(ports, request)` | `AssembleRequest` | `AssembleResponse` | 加载作用域 → 过滤 → 构建 `AssemblePacket` |
+| `orchestrateAssemble(ports, request, capabilities, currentViewPolicy?)` | `AssembleRequest` | `AssembleResponse` | 校验 → 能力门禁 → 加载作用域 → 过滤 → 构建 `AssemblePacket` |
 | `orchestrateProject(ports, request)` —— `l2-computable` | `ProjectRequest` | `ProjectResponse` | 校验 → `ComputablePort.project` |
 | `orchestrateCompute(ports, request)` —— `l2-computable` | `ComputeRequest` | `ComputeResponse` | 校验 → `ComputablePort.compute` |
 | `orchestrateForkCheck` / `orchestrateForkAssemble` —— `l5-fork` | fork 作用域请求 | 同形状响应 | 要求 `scope.fork_id` → fork 时间轴读取 |
@@ -106,14 +106,19 @@ import { orchestrateAssemble } from "@42ch/spoke-operations";
 import type { AssembleRequest } from "@42ch/spoke-schemas";
 
 async function runAssemble() {
-  const result = await orchestrateAssemble(adapter, {
-    scope: { scope_id: "book-harbor", entry_types: ["character"] },
-    max_entries: 20, // 可选的条目数量提示
-  });
+  const result = await orchestrateAssemble(
+    adapter,
+    {
+      scope: { scope_id: "book-harbor", entry_types: ["character"] },
+      max_entries: 20, // 可选的条目数量提示
+    },
+    // 会话协商出的能力标志；库本身从不协商。
+    { excludeInjected: true, knowledgeView: false },
+  );
 }
 ```
 
-编排器加载作用域、应用作用域过滤，并构建仅线上（wire-only）的 `AssemblePacket`，带保序截断。组装本身 —— ranking、retrieval、token 预算 —— 由产品侧完成。
+编排器加载作用域、应用作用域过滤，并构建仅线上（wire-only）的 `AssemblePacket`，带保序截断。必需的 `capabilities` 参数携带协商出的能力标志：非空 `exclude_injected` 若没有 `excludeInjected: true`，会在任何 port 读取之前以 `INVALID_INPUT` 拒绝，而不是静默忽略该列表。组装本身 —— ranking、retrieval、token 预算 —— 由产品侧完成。
 
 ## Extract —— 提议 `provisional` 候选
 

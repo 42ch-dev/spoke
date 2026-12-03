@@ -17,7 +17,7 @@ The operations library exposes one **orchestrator per op family**. The persisten
 | `orchestratePromote(ports, request)` | `PromoteRequest` | `PromoteResponse` | promote acceptance gates → merge target → OCC put |
 | `orchestrateRelate(ports, request)` | `RelateRequest` | `RelateResponse` | validate → create/update OCC put |
 | `orchestrateCheck(ports, request, runChecker)` | `CheckRequest` | `CheckResponse` | resolve rules → load scope → run checker → persist findings |
-| `orchestrateAssemble(ports, request)` | `AssembleRequest` | `AssembleResponse` | load scope → filter → build `AssemblePacket` |
+| `orchestrateAssemble(ports, request, capabilities, currentViewPolicy?)` | `AssembleRequest` | `AssembleResponse` | validate → capability gates → load scope → filter → build `AssemblePacket` |
 | `orchestrateProject(ports, request)` — `l2-computable` | `ProjectRequest` | `ProjectResponse` | validate → `ComputablePort.project` |
 | `orchestrateCompute(ports, request)` — `l2-computable` | `ComputeRequest` | `ComputeResponse` | validate → `ComputablePort.compute` |
 | `orchestrateForkCheck` / `orchestrateForkAssemble` — `l5-fork` | fork-scoped requests | same response shapes | require `scope.fork_id` → fork timeline reads |
@@ -106,14 +106,19 @@ import { orchestrateAssemble } from "@42ch/spoke-operations";
 import type { AssembleRequest } from "@42ch/spoke-schemas";
 
 async function runAssemble() {
-  const result = await orchestrateAssemble(adapter, {
-    scope: { scope_id: "book-harbor", entry_types: ["character"] },
-    max_entries: 20, // optional entry limit hint
-  });
+  const result = await orchestrateAssemble(
+    adapter,
+    {
+      scope: { scope_id: "book-harbor", entry_types: ["character"] },
+      max_entries: 20, // optional entry limit hint
+    },
+    // The flags the session negotiated; the library never negotiates.
+    { excludeInjected: true, knowledgeView: false },
+  );
 }
 ```
 
-The orchestrator loads the scope, applies scope filters, and builds a wire-only `AssemblePacket` with order-preserving truncation. Assembly itself — ranking, retrieval, token budgets — is product-side.
+The orchestrator loads the scope, applies scope filters, and builds a wire-only `AssemblePacket` with order-preserving truncation. The required `capabilities` argument carries the negotiated flags: a non-empty `exclude_injected` without `excludeInjected: true` rejects `INVALID_INPUT` before any port read instead of silently ignoring the list. Assembly itself — ranking, retrieval, token budgets — is product-side.
 
 ## Extract — propose provisional candidates
 

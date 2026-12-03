@@ -177,9 +177,11 @@ RemoteAdapter（TypeScript `./remote` 子路径、Rust `remote-adapter` feature�
 | `listForkTimelineEvents`（以及 `port.fork.*`） | `l5-fork` |
 | 携带非空 `scope.viewpoint` 的 `port.scope.list_knowledge_entries`、`port.scope.list_timeline_events`、`port.fork.list_timeline_events` | 该行能力**外加** `ke-ownership` |
 | 声明 `scope` 的 `port.knowledge.get`、`port.knowledge.put` | 该行能力**外加** `spoke-knowledge-scoped` |
+| 携带非空 `exclude_injected` 的 `assemble` | 该行能力**外加** `spoke-assemble-exclusion` |
+| 携带其声明认知载体的 `assemble`（或任何已列出 op） | 该行能力**外加** `spoke-cognition` |
 | 产品自定义操作 | 产品文档化的能力 |
 
-`assemble` 被 capability gate 分类为 `spoke-baseline`，但响应方没有 `assemble` 服务分支。组装由本地 `orchestrateAssemble` 执行；基线分类用于能力检查，不代表远程 op 服务。
+`assemble` 保持其静态 `spoke-baseline` 行，响应方在 TypeScript 与 Rust 中经知识准入面提供该 op：先进行完整原始请求形状校验，然后是认知合取、排除合取、准入与准入作用域相等/收窄检查，最后才是编排。在这些准入前步骤上的形状或能力拒绝不产生任何提供者或原始处理器调用：形状合法的非空 `exclude_injected` 在未协商 `spoke-assemble-exclusion` 时以 `capability_missing` 拒绝；畸形请求以 `INVALID_INPUT` 拒绝。准入拒绝或声明作用域不等于准入作用域时，在准入面执行之后以 `NOT_AUTHORIZED` 拒绝，因此不产生任何端口读取（准入调用本身不是端口读取）；匹配的选择器在任何端口读取之前收窄到准入作用域。零服务预算在任何准入之前返回已签名的超时，因此不产生任何准入、提供者或原始处理器调用；正预算下准入与读取共享同一个 deadline。能力门控的候选缺少 `revision` 时失败发生得更晚，在候选读取之后：响应方回答签名的 `INVALID_PACKET_INPUT` ErrorEnvelope，携带 `details = { entry_id, field, capability }` 且不含包，adapter 将其映射回 `INVALID_PACKET_INPUT`。`RemoteAdapter.assemble(request)` 原样发送该 op 并校验签名成功：当任一组合能力（`spoke-assemble-exclusion` 或 `spoke-knowledge-view`）协商成功时，每个返回条目恰好携带一次 `revision`；能力门控的成功缺少 `revision` 时映射为 `INTERNAL_ERROR`，`details.kind = "transport"`。Rust 原始节点在其配置的处理器之前应用相同的 形状 → 认知 → 排除 顺序。
 
 能力令牌授权为其 `capabilities[]` 覆盖的 ops 授权会话成员资格，但并不取代 `negotiated_capabilities` —— 令牌门禁生效时，令牌授权与协商集都必须允许该 op。令牌匹配必须精确命名所需标志：覆盖三个知识操作的授权须包含 `spoke-knowledge`。会话分派与路由同样采用精确成员规则；`spoke-baseline` 只授权基线操作，绝不能替代 `spoke-knowledge`。提供知识服务的基线主机必须声明 `spoke-knowledge` 并挂载作用域知识面。
 

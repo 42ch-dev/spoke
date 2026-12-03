@@ -1,4 +1,6 @@
 import type {
+  AssembleRequest,
+  AssembleResponse,
   ComputeRequest,
   ConnectInvokeRequest,
   ConnectInvokeResponse,
@@ -17,6 +19,7 @@ import type {
 import {
   fromErrorEnvelope,
   assertAdoptionAnchorPreserved,
+  orchestrateAssemble,
   parseToolCapabilityId,
   SpokeRejectCode,
   spokeOk,
@@ -25,8 +28,10 @@ import {
   isValidSourceAnchor,
   validateCognitionFilter,
   validateCognitionSelection,
+  type AssembleCapabilities,
   type BaselinePorts,
   type ComputablePort,
+  type CurrentViewPolicy,
   type ForkTimelineQueryPort,
   type ScopedKnowledgePort,
   type SpokeReject,
@@ -49,9 +54,12 @@ import {
   verifyInvokeResponseAuth,
 } from "../core/envelope-auth.js";
 import {
+  CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION,
   CAPABILITY_SPOKE_COGNITION,
   CAPABILITY_SPOKE_KNOWLEDGE,
   CAPABILITY_SPOKE_KNOWLEDGE_SCOPED,
+  CAPABILITY_SPOKE_KNOWLEDGE_VIEW,
+  assembleExclusionRequirementPresent,
   capabilitySatisfies,
   cognitionRequirementField,
   cognitionRequirementPresent,
@@ -233,12 +241,16 @@ function optionalScopeOp(op: string): boolean {
  * declared viewpoint: the optional-scope knowledge ops still reach this
  * probe (their input failure is answered after the ports presence check), so
  * the read is structural, never a member access on a scalar/`null`.
+ *
+ * `assemble` declares a required `Scope` too, but it is not an optional-scope
+ * knowledge op, so it is named here rather than joining `SCOPE_BEARING_OPS`
+ * (which drives the `spoke-knowledge-scoped` marker).
  */
 export function scopeOpRequiresOwnershipCapability(
   op: string,
   payload: Record<string, unknown>,
 ): boolean {
-  if (!SCOPE_BEARING_OPS.has(op) || !isJsonObject(payload)) {
+  if (!(SCOPE_BEARING_OPS.has(op) || op === "assemble") || !isJsonObject(payload)) {
     return false;
   }
   const scope = payload.scope;
@@ -579,6 +591,123 @@ export function validateKnowledgeOpPayload(
         "expected_base_revision must be a non-negative integer within [0, 2^53] or null",
       );
     }
+  }
+  return null;
+}
+
+const ASSEMBLE_REQUEST_WIRE_KEYS = new Set([
+  "scope",
+  "max_entries",
+  "exclude_injected",
+  "extensions",
+]);
+
+const ASSEMBLE_EXCLUSION_PAIR_WIRE_KEYS = new Set(["entry_id", "revision"]);
+
+/**
+ * Payload pre-validation for `assemble` (M3 serving order, frozen in
+ * `spoke-connect.md` §Op dispatch gate): the FULL raw `AssembleRequest`
+ * shape is validated after the envelope/static-op/token checks and before
+ * every payload-dependent gate, so a malformed request — including a
+ * malformed `exclude_injected` pair — answers `INVALID_INPUT` with zero
+ * provider calls even when a payload-dependent capability is absent. Pair
+ * revisions obey the shared `[0, 2^53]` exact-integer domain.
+ */
+export function validateAssembleRequestPayload(
+  payload: unknown,
+): SpokeReject | null {
+  if (!isJsonObject(payload)) {
+    return scopePayloadReject("assemble", "payload must be an object");
+  }
+  for (const key of Object.keys(payload)) {
+    if (!ASSEMBLE_REQUEST_WIRE_KEYS.has(key)) {
+      return scopePayloadReject("assemble", `unknown property \`${key}\``);
+    }
+  }
+  const scope = payload.scope;
+  if (!isJsonObject(scope)) {
+    return scopePayloadReject("assemble", "scope must be an object");
+  }
+  if ("viewpoint" in scope) {
+    const viewpoint = scope.viewpoint;
+    if (!(typeof viewpoint === "string" && viewpoint.length > 0)) {
+      return scopePayloadReject(
+        "assemble",
+        "scope.viewpoint must be a non-empty string",
+      );
+    }
+  }
+  const scopeError = validateDeclaredScope(scope);
+  if (scopeError !== null) {
+    return scopePayloadReject("assemble", scopeError);
+  }
+  // The cognition member's closed grammar is part of the full request
+  // shape: a malformed selection (e.g. `cognition: null`) is `INVALID_INPUT`
+  // here, never a `capability_missing` from the later conjunct. A
+  // shape-valid selection still passes through the `spoke-cognition`
+  // capability and availability gates in `#cognitionGate`.
+  if ("cognition" in scope) {
+    const selection = validateCognitionSelection(scope.cognition);
+    if (!selection.ok) {
+      return scopePayloadReject("assemble", selection.message);
+    }
+  }
+  if ("max_entries" in payload && payload.max_entries !== undefined) {
+    const maxEntries = payload.max_entries;
+    if (
+      typeof maxEntries !== "number" ||
+      !Number.isSafeInteger(maxEntries) ||
+      maxEntries < 1
+    ) {
+      return scopePayloadReject(
+        "assemble",
+        "max_entries must be an integer >= 1",
+      );
+    }
+  }
+  if ("exclude_injected" in payload && payload.exclude_injected !== undefined) {
+    const list = payload.exclude_injected;
+    if (!Array.isArray(list)) {
+      return scopePayloadReject("assemble", "exclude_injected must be an array");
+    }
+    for (const pair of list) {
+      if (!isJsonObject(pair)) {
+        return scopePayloadReject(
+          "assemble",
+          "exclude_injected entries must be objects",
+        );
+      }
+      for (const key of Object.keys(pair)) {
+        if (!ASSEMBLE_EXCLUSION_PAIR_WIRE_KEYS.has(key)) {
+          return scopePayloadReject(
+            "assemble",
+            `unknown property \`${key}\` at exclude_injected entry`,
+          );
+        }
+      }
+      if (typeof pair.entry_id !== "string" || pair.entry_id.length === 0) {
+        return scopePayloadReject(
+          "assemble",
+          "exclude_injected entry_id must be a non-empty string",
+        );
+      }
+      if (!isRevisionInteger(pair.revision)) {
+        return scopePayloadReject(
+          "assemble",
+          "exclude_injected revision must be a non-negative integer within [0, 2^53]",
+        );
+      }
+    }
+  }
+  if (
+    "extensions" in payload &&
+    payload.extensions !== undefined &&
+    !isValidExtensionMap(payload.extensions)
+  ) {
+    return scopePayloadReject(
+      "assemble",
+      "extensions must be an ExtensionMap object",
+    );
   }
   return null;
 }
@@ -938,6 +1067,12 @@ export interface ConnectResponderOptions {
   allowlist: readonly string[];
   peerKeys: Readonly<Record<string, Uint8Array>>;
   ports?: RemoteServePorts & Partial<RemoteExtractService> & Partial<RemoteMemoryService>;
+  /**
+   * Host-local current-view policy for served `assemble` requests carrying
+   * a current cognition selection (M3): forwarded to `orchestrateAssemble`;
+   * never negotiated on the wire.
+   */
+  assembleViewPolicy?: CurrentViewPolicy;
   invokeTimeoutMs?: number;
 }
 
@@ -974,6 +1109,7 @@ export class ConnectResponder {
   readonly #ports:
     | (RemoteServePorts & Partial<RemoteExtractService> & Partial<RemoteMemoryService>)
     | undefined;
+  readonly #assembleViewPolicy: CurrentViewPolicy | undefined;
   readonly #invokeTimeoutMs: number;
   readonly #nonceStore = new NonceStore();
 
@@ -995,6 +1131,7 @@ export class ConnectResponder {
     this.#allowlist = options.allowlist;
     this.#peerKeys = options.peerKeys;
     this.#ports = options.ports;
+    this.#assembleViewPolicy = options.assembleViewPolicy;
     this.#invokeTimeoutMs = options.invokeTimeoutMs ?? DEFAULT_INVOKE_TIMEOUT_MS;
   }
 
@@ -1319,6 +1456,10 @@ export class ConnectResponder {
         await this.#dispatchAdoptionInvoke(doc);
         return;
       }
+      if (doc.op === "assemble") {
+        await this.#dispatchAssembleInvoke(doc);
+        return;
+      }
       await this.#dispatchPortInvoke(doc);
     } catch (error) {
       try {
@@ -1428,18 +1569,22 @@ export class ConnectResponder {
     }
   }
 
+  /** The one signed serve-timeout refusal every budgeted serve path shares. */
+  #serveTimeoutReject(): SpokeReject {
+    return spokeReject(
+      SpokeRejectCode.INTERNAL_ERROR,
+      `serve wait exceeded the local budget of ${this.#invokeTimeoutMs}ms`,
+      { kind: "timeout" },
+    );
+  }
+
   async #withServeBudget<T>(
     work: () => Promise<T>,
     expiryEnvelope?: SpokeReject,
     budgetMs: number = this.#invokeTimeoutMs,
+    onExpire?: () => void,
   ): Promise<T | SpokeReject> {
-    const expiryReject =
-      expiryEnvelope ??
-      spokeReject(
-        SpokeRejectCode.INTERNAL_ERROR,
-        `serve wait exceeded the local budget of ${this.#invokeTimeoutMs}ms`,
-        { kind: "timeout" },
-      );
+    const expiryReject = expiryEnvelope ?? this.#serveTimeoutReject();
     if (budgetMs === 0) {
       return expiryReject;
     }
@@ -1451,6 +1596,7 @@ export class ConnectResponder {
         rejectExpired = reject;
         const timer = setTimeout(() => {
           this.#serveDisarms.delete(cancel);
+          onExpire?.();
           reject(SERVE_BUDGET_EXPIRED);
           rejectExpired = undefined;
         }, budgetMs);
@@ -1460,6 +1606,7 @@ export class ConnectResponder {
         const cancel = (): void => {
           this.#serveDisarms.delete(cancel);
           disarmTimer();
+          onExpire?.();
           rejectExpired?.(SERVE_BUDGET_CLOSED);
           rejectExpired = undefined;
         };
@@ -1764,6 +1911,207 @@ export class ConnectResponder {
       await this.#sendReverseErrorEnvelope(
         doc,
         toErrorEnvelope(validateAdoptRejectReceipt(result)),
+      );
+      return;
+    }
+    await this.#sendOkResponse(doc, result.value);
+  }
+
+  /**
+   * The responder-served `assemble` arm (M3; frozen serving order in
+   * `spoke-connect.md` §Op dispatch gate — first refusal wins):
+   *
+   * 1. Full raw `AssembleRequest` shape validation → `INVALID_INPUT`.
+   * 2. The payload-dependent `ke-ownership` conjunct on a declared
+   *    `scope.viewpoint`: absent from the negotiated set, the request
+   *    answers `op_unsupported` before admission or any provider call.
+   * 3. The payload-dependent `spoke-cognition` conjunct on the shape-valid
+   *    request.
+   * 4. The payload-dependent `spoke-assemble-exclusion` conjunct: a
+   *    shape-valid non-empty `exclude_injected` without the negotiated
+   *    capability answers `capability_missing` before any provider side
+   *    effect.
+   * 5. Knowledge-face admission of the authenticated peer for the declared
+   *    `scope.scope_id`; an out-of-admission request — or an absent
+   *    admission face — answers `NOT_AUTHORIZED` with zero port reads.
+   * 6. Admitted-scope equality, then narrowing to the effective scope
+   *    through the same admission helpers the knowledge ops use (never the
+   *    baseline face).
+   * 7. `orchestrateAssemble` on the existing baseline face under the
+   *    effective scope with the `AssembleCapabilities` derived from the
+   *    signed negotiated set and the host-local `CurrentViewPolicy`.
+   * 8. Response validation before signing: a malformed packet is a
+   *    provider fault (`INTERNAL_ERROR`, transport kind), never a signed
+   *    success.
+   */
+  async #dispatchAssembleInvoke(doc: ConnectInvokeRequest): Promise<void> {
+    const session = this.#session;
+    if (session === null) {
+      return;
+    }
+    const negotiated = session.negotiated_capabilities;
+    const shapeReject = validateAssembleRequestPayload(doc.payload);
+    if (shapeReject !== null) {
+      await this.#sendReverseErrorEnvelope(doc, toErrorEnvelope(shapeReject));
+      return;
+    }
+    const payload = doc.payload as Record<string, unknown>;
+    // The frozen deny matrix fixes the ownership conjunct to
+    // `op_unsupported`, before admission or any provider call.
+    if (
+      scopeOpRequiresOwnershipCapability(doc.op, payload) &&
+      !negotiated.includes(CAPABILITY_KE_OWNERSHIP)
+    ) {
+      await this.#sendReverseErrorEnvelope(doc, {
+        code: "op_unsupported",
+        message: `op assemble requires capability ${CAPABILITY_KE_OWNERSHIP} for its declared viewpoint`,
+        extensions: {},
+      });
+      return;
+    }
+    if (!(await this.#cognitionGate(doc, payload, negotiated))) {
+      return;
+    }
+    if (
+      assembleExclusionRequirementPresent(doc.op, payload) &&
+      !negotiated.includes(CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION)
+    ) {
+      await this.#sendReverseErrorEnvelope(doc, {
+        code: "capability_missing",
+        message: `op assemble requires capability ${CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION} for its declared exclude_injected`,
+        extensions: {},
+      });
+      return;
+    }
+    const notAuthorized = (): ErrorEnvelope => ({
+      code: SpokeRejectCode.NOT_AUTHORIZED,
+      message: "knowledge scope not authorized",
+      extensions: {},
+    });
+    const face = this.#ports?.knowledge;
+    const peerId = this.remotePeerId;
+    if (face === undefined || peerId === "") {
+      await this.#sendReverseErrorEnvelope(doc, notAuthorized());
+      return;
+    }
+    // Zero budget answers the signed serve timeout before admission runs —
+    // admission is provider work, exactly like the knowledge ops.
+    if (this.#invokeTimeoutMs === 0) {
+      await this.#sendReverseErrorEnvelope(
+        doc,
+        toErrorEnvelope(this.#serveTimeoutReject()),
+      );
+      return;
+    }
+    // One deadline for the whole op: admission and the orchestration reads
+    // share the local budget, so a slow admission cannot buy a second full
+    // timeout (the same rule the knowledge face already follows).
+    const deadlineMs = Date.now() + this.#invokeTimeoutMs;
+    const requestedScope = payload.scope as Scope;
+    const admitted = face.admission(peerId, requestedScope.scope_id);
+    // An admission that consumed the budget answers the signed timeout, not
+    // an authorization verdict: the peer never sees NOT_AUTHORIZED because
+    // its admission merely outlived the local budget.
+    if (Date.now() >= deadlineMs) {
+      await this.#sendReverseErrorEnvelope(
+        doc,
+        toErrorEnvelope(this.#serveTimeoutReject()),
+      );
+      return;
+    }
+    if (!admitted.ok || !scopeMatchesAdmission(requestedScope, admitted.value)) {
+      await this.#sendReverseErrorEnvelope(doc, notAuthorized());
+      return;
+    }
+    const effective = effectiveScope(requestedScope, admitted.value);
+    if (effective === null) {
+      await this.#sendReverseErrorEnvelope(doc, notAuthorized());
+      return;
+    }
+    const baselinePorts = this.#ports?.baseline;
+    if (baselinePorts === undefined) {
+      await this.#sendReverseErrorEnvelope(doc, {
+        code: "op_unsupported",
+        message: "no baseline face configured for op assemble",
+        extensions: {},
+      });
+      return;
+    }
+    const capabilities: AssembleCapabilities = {
+      excludeInjected: negotiated.includes(CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION),
+      knowledgeView: negotiated.includes(CAPABILITY_SPOKE_KNOWLEDGE_VIEW),
+    };
+    const request: AssembleRequest = {
+      ...(payload as unknown as AssembleRequest),
+      scope: effective,
+    };
+    // A serve budget consumed by the knowledge read must not let a later
+    // continuation start the timeline read: the responder already answered
+    // the signed timeout, so the forwarded port refuses without a provider
+    // call. The ports are forwarded explicitly (not spread) so a class
+    // instance's prototype methods stay reachable with their receiver.
+    let cancelled = false;
+    const queryPorts = {
+      listKnowledgeEntries: (scope: Scope) =>
+        baselinePorts.listKnowledgeEntries(scope),
+      listTimelineEvents: (scope: Scope) => {
+        if (cancelled || Date.now() >= deadlineMs) {
+          return Promise.resolve(
+            spokeReject(
+              SpokeRejectCode.INTERNAL_ERROR,
+              "assemble serve wait exceeded the local budget",
+              { kind: "timeout" },
+            ),
+          );
+        }
+        return baselinePorts.listTimelineEvents(scope);
+      },
+    };
+    const remainingMs = Math.max(0, deadlineMs - Date.now());
+    let result: SpokeResult<AssembleResponse>;
+    try {
+      result = await this.#withServeBudget(
+        () =>
+          orchestrateAssemble(
+            queryPorts,
+            request,
+            capabilities,
+            this.#assembleViewPolicy,
+          ),
+        undefined,
+        remainingMs,
+        () => {
+          cancelled = true;
+        },
+      );
+    } catch (error) {
+      result = spokeReject(
+        SpokeRejectCode.INTERNAL_ERROR,
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    if (this.#stateInternal === "Closed") {
+      return;
+    }
+    if (!result.ok) {
+      await this.#sendReverseErrorEnvelope(doc, toErrorEnvelope(result));
+      return;
+    }
+    if (
+      !isValidSuccessPayload("assemble", result.value, {
+        kind: "assemble",
+        requireRevisions: capabilities.excludeInjected || capabilities.knowledgeView,
+      })
+    ) {
+      await this.#sendReverseErrorEnvelope(
+        doc,
+        toErrorEnvelope(
+          spokeReject(
+            SpokeRejectCode.INTERNAL_ERROR,
+            "assemble orchestration returned a malformed packet",
+            { kind: "transport" },
+          ),
+        ),
       );
       return;
     }

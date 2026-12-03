@@ -121,6 +121,8 @@ All published packages share one lockstep SemVer.
 | `ke-ownership` | owner and disclosure fields plus `Scope.viewpoint` |
 | `spoke-connect` | signed hello, session, invoke and auth envelopes |
 | `spoke-knowledge` | scoped KnowledgeEntry get/put/list serving on the connect face |
+| `spoke-assemble-exclusion` | exact `(entry_id, revision)` injected-entry exclusion on `assemble`, with capability-gated `revision` composition on returned entries |
+| `spoke-knowledge-view` | `revision` composition on `assemble` entries; knowledge-view delivery itself is a later milestone |
 | `spoke-memory` | 13 memory models and 34 `memory.*` ops, with reflection and transfer sub-flags |
 | `spoke-history` | `RevisionSnapshot` plus the `history.revisions.get` / `history.revisions.prune` ops |
 | `spoke-knowledge-adoption` | `AdoptionAnchor` plus `knowledge.adopt`; also requires `spoke-knowledge` |

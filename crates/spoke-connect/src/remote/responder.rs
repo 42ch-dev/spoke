@@ -8,9 +8,10 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use spoke_operations::{
-    assert_adoption_anchor_preserved, from_error_envelope, parse_tool_capability_id, spoke_ok,
-    spoke_reject, to_error_envelope, validate_source_anchor, BaselinePorts, ScopedKnowledgePort,
-    SpokeReject, SpokeRejectCode, SpokeResult,
+    assert_adoption_anchor_preserved, from_error_envelope, orchestrate_assemble,
+    parse_tool_capability_id, spoke_ok, spoke_reject, to_error_envelope, validate_source_anchor,
+    AssembleCapabilities, BaselinePorts, CurrentViewPolicy, ScopedKnowledgePort, SpokeReject,
+    SpokeRejectCode, SpokeResult,
 };
 use spoke_schemas::connect::connect_hello::HostCapabilityManifest as ConnectHostCapabilityManifest;
 use spoke_schemas::connect::connect_invoke_response::ConnectInvokeResponse;
@@ -29,7 +30,8 @@ use crate::core::{
     verify_invoke_request_auth, verify_invoke_response_auth_with_op, Correlation,
     EnvelopeAuthError, InboundSequence, InvokeRequestSignInput, InvokeResponseSignInput,
     NonceStore, OutboundSequence, SessionSignInput, CAPABILITY_KE_OWNERSHIP,
-    CAPABILITY_SPOKE_COGNITION, CAPABILITY_SPOKE_KNOWLEDGE_SCOPED,
+    CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION, CAPABILITY_SPOKE_COGNITION,
+    CAPABILITY_SPOKE_KNOWLEDGE_SCOPED, CAPABILITY_SPOKE_KNOWLEDGE_VIEW,
 };
 use crate::hello::generate_nonce;
 use crate::remote::remote_adapter::{
@@ -43,8 +45,8 @@ use crate::remote::serve_ports::{
 };
 use crate::remote::transport::Transport;
 use crate::remote::{
-    baseline_scope_shape, optional_scope_op, port_dispatch_allowed,
-    requires_ownership_capability, validate_scope_declaration,
+    assemble_response_revisions_valid, baseline_scope_shape, optional_scope_op,
+    port_dispatch_allowed, requires_ownership_capability, validate_scope_declaration,
 };
 use crate::runtime::generate_request_id;
 
@@ -1066,6 +1068,9 @@ pub struct ConnectResponder {
     /// D4 catalogue. Absent `ports` still answers `port.*` invokes with the
     /// dispatch-deny branch (documented behavior).
     ports: Option<Arc<dyn RemoteServePorts + Send + Sync>>,
+    /// Host-local current-view policy for a served current cognition
+    /// projection (M3 assemble).
+    assemble_view_policy: Option<Arc<dyn CurrentViewPolicy + Send + Sync>>,
     /// Bounded-wait deadline for each reverse-invoke waiter AND for every
     /// served provider call (`port.*` dispatch + the whole `extract`
     /// service), ms — the local serve-wait budget of D14 Serving.
@@ -1115,6 +1120,7 @@ impl ConnectResponder {
             allowlist: options.allowlist,
             peer_keys: options.peer_keys,
             ports: options.ports,
+            assemble_view_policy: options.assemble_view_policy,
             invoke_timeout: Duration::from_millis(
                 options
                     .invoke_timeout_ms
@@ -1735,6 +1741,18 @@ impl ConnectResponder {
         // (F1/F3) — it is not a `port.*` method and carries no port-map row.
         if op == "extract" {
             self.dispatch_extract_invoke(doc).await?;
+            return Ok(());
+        }
+        // `assemble` is a baseline op with M3 serving semantics: a dedicated
+        // arm validates the full request shape and the payload-dependent
+        // cognition/exclusion conjuncts before admission and orchestration.
+        if op == "assemble" {
+            let payload = doc
+                .get_mut("payload")
+                .map(Value::take)
+                .unwrap_or_else(|| json!({}));
+            self.dispatch_assemble_invoke(doc, payload, &negotiated)
+                .await?;
             return Ok(());
         }
         self.dispatch_port_invoke(doc, &negotiated).await?;
@@ -2725,6 +2743,307 @@ impl ConnectResponder {
         .await
     }
 
+    /// The responder-served `assemble` arm (M3; frozen serving order in
+    /// `spoke-connect.md` §Op dispatch gate — first refusal wins):
+    ///
+    /// 1. Full raw `AssembleRequest` shape validation → `INVALID_INPUT`.
+    /// 2. The payload-dependent `ke-ownership` conjunct on a declared
+    ///    `scope.viewpoint`: absent from the negotiated set, the request
+    ///    answers `op_unsupported` before admission or any provider call.
+    /// 3. The payload-dependent `spoke-cognition` conjunct on the shape-valid
+    ///    request.
+    /// 4. The payload-dependent `spoke-assemble-exclusion` conjunct: a
+    ///    shape-valid non-empty `exclude_injected` without the negotiated
+    ///    capability answers `capability_missing` before any provider side
+    ///    effect.
+    /// 5. Knowledge-face admission of the authenticated peer for the declared
+    ///    `scope.scope_id`; an out-of-admission request — or an absent
+    ///    admission face — answers `NOT_AUTHORIZED` with zero port reads.
+    /// 6. Admitted-scope equality, then narrowing to the effective scope
+    ///    through the same admission helpers the knowledge ops use (never the
+    ///    baseline face).
+    /// 7. `orchestrate_assemble` on the existing baseline face under the
+    ///    effective scope with the capabilities derived from the signed
+    ///    negotiated set and the host-local view policy.
+    /// 8. Revision-composition validation before signing: a packet that
+    ///    disagrees with the negotiated set is a provider fault
+    ///    (`INTERNAL_ERROR`, transport kind), never a signed success.
+    async fn dispatch_assemble_invoke(
+        &self,
+        doc: &Value,
+        payload: Value,
+        negotiated: &[String],
+    ) -> Result<(), ResponderError> {
+        let gate = crate::node::assemble_exclusion_gate("assemble", &payload, negotiated);
+        if let Some(reject) = &gate.reject {
+            self.send_reverse_error_envelope(
+                doc,
+                reject.code.as_str(),
+                &reject.message,
+                reject.details.as_ref(),
+            )
+            .await?;
+            return Ok(());
+        }
+        // The frozen deny matrix fixes the ownership conjunct to
+        // `op_unsupported` (spoke-connect §Op dispatch gate), before admission
+        // or any provider call.
+        if requires_ownership_capability("assemble", &payload)
+            && !negotiated.iter().any(|cap| cap == CAPABILITY_KE_OWNERSHIP)
+        {
+            self.send_reverse_error_envelope(
+                doc,
+                "op_unsupported",
+                &format!(
+                    "op assemble requires capability {CAPABILITY_KE_OWNERSHIP} for its declared viewpoint"
+                ),
+                None,
+            )
+            .await?;
+            return Ok(());
+        }
+        if !self
+            .serve_cognition_gate(doc, &payload, negotiated, "assemble")
+            .await?
+        {
+            return Ok(());
+        }
+        if gate.exclusion_capability_missing {
+            self.send_reverse_error_envelope(
+                doc,
+                "capability_missing",
+                &format!(
+                    "op assemble requires capability {CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION} for its declared exclude_injected"
+                ),
+                None,
+            )
+            .await?;
+            return Ok(());
+        }
+        let Some(mut request) = gate.request else {
+            return Ok(()); // unreachable: a shape-valid assemble always decodes
+        };
+        let requested_scope: Scope = match serde_json::from_value(
+            payload.get("scope").cloned().unwrap_or(Value::Null),
+        ) {
+            Ok(scope) => scope,
+            Err(error) => {
+                self.send_reverse_error_envelope(
+                    doc,
+                    SpokeRejectCode::InvalidInput.as_str(),
+                    &format!("invalid assemble payload: {error}"),
+                    None,
+                )
+                .await?;
+                return Ok(());
+            }
+        };
+        // One deadline for the whole op: admission and the orchestration reads
+        // share the local budget, so a slow admission cannot buy a second full
+        // timeout (the same rule the knowledge face already follows).
+        let deadline = std::time::Instant::now() + self.invoke_timeout;
+        let Some(admitted) = self
+            .admit_assemble_scope(doc, &requested_scope.scope_id, deadline)
+            .await?
+        else {
+            return Ok(());
+        };
+        if !scope_matches_admission(&requested_scope, &admitted) {
+            self.deny_knowledge_scope(doc).await?;
+            return Ok(());
+        }
+        let Some(effective) = effective_scope(&requested_scope, &admitted) else {
+            self.deny_knowledge_scope(doc).await?;
+            return Ok(());
+        };
+        request.scope = match serde_json::to_value(&effective)
+            .ok()
+            .and_then(|value| serde_json::from_value(value).ok())
+        {
+            Some(scope) => scope,
+            None => {
+                self.send_reverse_error_envelope(
+                    doc,
+                    SpokeRejectCode::InternalError.as_str(),
+                    "assemble effective scope could not be applied",
+                    None,
+                )
+                .await?;
+                return Ok(());
+            }
+        };
+        let Some(ports) = self.ports.as_ref().cloned() else {
+            self.send_reverse_error_envelope(
+                doc,
+                "op_unsupported",
+                "no baseline face configured for op assemble",
+                None,
+            )
+            .await?;
+            return Ok(());
+        };
+        let Some(baseline) = ports.as_baseline() else {
+            self.send_reverse_error_envelope(
+                doc,
+                "op_unsupported",
+                "no baseline face configured for op assemble",
+                None,
+            )
+            .await?;
+            return Ok(());
+        };
+        let capabilities = AssembleCapabilities {
+            exclude_injected: negotiated
+                .iter()
+                .any(|cap| cap == CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION),
+            knowledge_view: negotiated
+                .iter()
+                .any(|cap| cap == CAPABILITY_SPOKE_KNOWLEDGE_VIEW),
+        };
+        let policy: Option<&(dyn CurrentViewPolicy + Send + Sync)> =
+            self.assemble_view_policy.as_deref();
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        let result = if remaining.is_zero() {
+            SpokeResult::Reject(serve_timeout_reject(self.invoke_timeout))
+        } else {
+            match tokio::time::timeout(
+                remaining,
+                orchestrate_assemble(baseline, request, capabilities, policy),
+            )
+            .await
+            {
+                Ok(result) => result,
+                Err(_) => SpokeResult::Reject(serve_timeout_reject(self.invoke_timeout)),
+            }
+        };
+        // A close during the bounded wait released the session: this dispatch
+        // answers nothing afterwards.
+        if self.state() == ConnectResponderState::Closed {
+            return Ok(());
+        }
+        match result {
+            SpokeResult::Ok(response) => {
+                if !assemble_response_revisions_valid(
+                    &response,
+                    capabilities.exclude_injected || capabilities.knowledge_view,
+                ) {
+                    let mut details = Map::new();
+                    details.insert("kind".into(), Value::from("transport"));
+                    self.send_reverse_error_envelope(
+                        doc,
+                        SpokeRejectCode::InternalError.as_str(),
+                        "assemble orchestration returned a malformed packet",
+                        Some(&details),
+                    )
+                    .await?;
+                    return Ok(());
+                }
+                match serde_json::to_value(&response) {
+                    Ok(value) => self.send_ok_response(doc, value).await?,
+                    Err(error) => {
+                        self.send_reverse_error_envelope(
+                            doc,
+                            SpokeRejectCode::InternalError.as_str(),
+                            &format!("assemble response serialize failed: {error}"),
+                            None,
+                        )
+                        .await?;
+                    }
+                }
+            }
+            SpokeResult::Reject(reject) => {
+                self.send_reverse_error_envelope(
+                    doc,
+                    reject.code.as_str(),
+                    &reject.message,
+                    reject.details.as_ref(),
+                )
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Admit one serve-budget-bounded knowledge scope for a served
+    /// `assemble` request. The selector is what the request declared, never
+    /// an authorization grant; an absent admission face, an unbound peer, a
+    /// refusal, an expired budget, or a panicking admission all answer here
+    /// with zero port reads (`Ok(None)`). The caller's `deadline` is the one
+    /// serve budget for the whole op: admission consumes what remains of it,
+    /// so a slow admission cannot buy a second full timeout for the reads.
+    async fn admit_assemble_scope(
+        &self,
+        doc: &Value,
+        selector: &str,
+        deadline: std::time::Instant,
+    ) -> Result<Option<Scope>, ResponderError> {
+        let Some(ports) = self.ports.as_ref() else {
+            self.deny_knowledge_scope(doc).await?;
+            return Ok(None);
+        };
+        let face = match ports.as_scoped_knowledge() {
+            Some(scoped) => KnowledgeServingFace::Scoped(scoped),
+            None => match ports.as_knowledge() {
+                Some(peer_only) => KnowledgeServingFace::PeerOnly(peer_only),
+                None => {
+                    self.deny_knowledge_scope(doc).await?;
+                    return Ok(None);
+                }
+            },
+        };
+        let Some(peer_id) = self.remote_peer_id() else {
+            self.deny_knowledge_scope(doc).await?;
+            return Ok(None);
+        };
+        // Admission is provider work: a zero budget answers the signed serve
+        // timeout without admitting, exactly like the knowledge ops.
+        if self.invoke_timeout.is_zero() {
+            self.deny_knowledge_serve_timeout(doc).await?;
+            return Ok(None);
+        }
+        let admission_wait = deadline.saturating_duration_since(std::time::Instant::now());
+        let admission = match &face {
+            KnowledgeServingFace::Scoped(face) => {
+                let selector = Some(selector.to_owned());
+                let admission = Arc::clone(&face.admission);
+                tokio::time::timeout(
+                    admission_wait,
+                    tokio::task::spawn_blocking(move || admission(&peer_id, selector.as_deref())),
+                )
+                .await
+            }
+            KnowledgeServingFace::PeerOnly(face) => {
+                let admission = Arc::clone(&face.admission);
+                tokio::time::timeout(
+                    admission_wait,
+                    tokio::task::spawn_blocking(move || admission(&peer_id)),
+                )
+                .await
+            }
+        };
+        match admission {
+            Ok(Ok(SpokeResult::Ok(scope))) => Ok(Some(scope)),
+            Ok(Ok(SpokeResult::Reject(_))) => {
+                self.deny_knowledge_scope(doc).await?;
+                Ok(None)
+            }
+            Ok(Err(_join)) => {
+                self.send_reverse_error_envelope(
+                    doc,
+                    SpokeRejectCode::InternalError.as_str(),
+                    "knowledge admission failed",
+                    None,
+                )
+                .await?;
+                Ok(None)
+            }
+            Err(_) => {
+                self.deny_knowledge_serve_timeout(doc).await?;
+                Ok(None)
+            }
+        }
+    }
+
     /// Serve a `port.*` invoke through the D4 catalogue (or dispatch-deny).
     ///
     /// `negotiated` is the session's negotiated capability set (the caller
@@ -3474,6 +3793,10 @@ pub struct ConnectResponderOptions {
     /// dispatch-deny branch (documented behavior). Baseline-only providers
     /// migrate via `RemoteServePortsComposite::new(baseline, None, None)`.
     pub ports: Option<Arc<dyn RemoteServePorts + Send + Sync>>,
+    /// Host-local current-view policy for served `assemble` requests carrying
+    /// a current cognition selection (M3): forwarded to
+    /// [`orchestrate_assemble`]; never negotiated on the wire.
+    pub assemble_view_policy: Option<Arc<dyn CurrentViewPolicy + Send + Sync>>,
     /// Bounded-wait deadline for each reverse-invoke waiter AND the local
     /// serve-wait budget bounding every served `port.*` provider call and
     /// the whole `extract` service call, ms (default
@@ -4132,6 +4455,7 @@ mod tests {
             allowlist: Vec::new(),
             peer_keys: HashMap::new(),
             ports: None,
+            assemble_view_policy: None,
             invoke_timeout_ms: None,
         });
         let caps =
@@ -4180,6 +4504,7 @@ mod tests {
             allowlist: Vec::new(),
             peer_keys: HashMap::new(),
             ports: None,
+            assemble_view_policy: None,
             invoke_timeout_ms: None,
         }));
         let negotiated = vec![
@@ -4246,6 +4571,7 @@ mod tests {
             allowlist: Vec::new(),
             peer_keys: HashMap::new(),
             ports: None,
+            assemble_view_policy: None,
             invoke_timeout_ms: None,
         }));
         let doc = json!({
@@ -4293,6 +4619,7 @@ mod tests {
                 peer_keys: HashMap::new(),
                 ports: None,
                 invoke_timeout_ms: None,
+                assemble_view_policy: None,
             }));
             let negotiated = vec![
                 "spoke-history".to_owned(),

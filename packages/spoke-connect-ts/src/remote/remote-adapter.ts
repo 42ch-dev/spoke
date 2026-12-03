@@ -22,6 +22,8 @@
  */
 
 import type {
+  AssembleRequest,
+  AssembleResponse,
   ComputeRequest,
   ComputeResponse,
   ConnectInvokeRequest,
@@ -154,7 +156,9 @@ import {
   type InvokeRequestSignInput,
 } from "../core/envelope-auth.js";
 import {
+  CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION,
   CAPABILITY_SPOKE_KNOWLEDGE_SCOPED,
+  CAPABILITY_SPOKE_KNOWLEDGE_VIEW,
   WIRE_INVALID_INPUT,
 } from "../core/dispatch.js";
 import { CoreError } from "../core/error.js";
@@ -178,7 +182,7 @@ import {
   isValidAdoptSuccessPayload,
   isValidRevisionSnapshot,
   isValidSuccessPayload,
-  type HistorySuccessContext,
+  type SuccessContext,
 } from "./payload.js";
 import type { EnvelopeBytes, Transport } from "./transport.js";
 
@@ -638,6 +642,33 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
 
   async extract(request: ExtractRequest): Promise<SpokeResult<ExtractResponse>> {
     return this.#invokeExtractMapped(request);
+  }
+
+  /**
+   * Core `assemble` op (M3): context assembly served by the responder's
+   * baseline face. The request passes through verbatim — capability
+   * authority (the static `spoke-baseline` row, the payload-dependent
+   * ownership/cognition/exclusion conjuncts, and scope admission) lives on the
+   * responder, and its deny codes map through the D7 rows
+   * (`capability_missing` → `CAPABILITY_PORT_MISSING` with
+   * `details.wire_code` preserved). After decode, every served entry must
+   * carry its injected `revision` when either composing capability
+   * (`spoke-assemble-exclusion` / `spoke-knowledge-view`) was negotiated.
+   */
+  async assemble(
+    request: AssembleRequest,
+  ): Promise<SpokeResult<AssembleResponse>> {
+    const negotiated = this.#session?.negotiated_capabilities ?? [];
+    return this.#invokeMapped<AssembleResponse>(
+      "assemble",
+      { ...request },
+      {
+        kind: "assemble",
+        requireRevisions:
+          negotiated.includes(CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION) ||
+          negotiated.includes(CAPABILITY_SPOKE_KNOWLEDGE_VIEW),
+      },
+    );
   }
 
   async getHostCapabilityManifest(): Promise<SpokeResult<HostCapabilityManifest>> {
@@ -1608,7 +1639,7 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
   async #invokeMapped<T>(
     op: string,
     payload: Record<string, unknown>,
-    historyContext?: HistorySuccessContext,
+    successContext?: SuccessContext,
   ): Promise<SpokeResult<T>> {
     try {
       const response = await this.#invokeOp(op, payload);
@@ -1642,7 +1673,7 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
       // Success-payload shape gate (Rust parity, contract §8.2): a malformed
       // payload must reject with `INTERNAL_ERROR` `details.kind = "transport"`
       // instead of surfacing `spokeOk(garbage)`.
-      if (!isValidSuccessPayload(op, response.payload, historyContext)) {
+      if (!isValidSuccessPayload(op, response.payload, successContext)) {
         return internalError(
           "transport",
           `response payload decode failed: payload does not match the ${op} success shape`,

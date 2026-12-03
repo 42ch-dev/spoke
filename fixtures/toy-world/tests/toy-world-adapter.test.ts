@@ -197,7 +197,10 @@ describe("ToyWorldAdapter baseline orchestration", () => {
       },
     };
 
-    const result = await orchestrateAssemble(adapter, request);
+    const result = await orchestrateAssemble(adapter, request, {
+      excludeInjected: false,
+      knowledgeView: false,
+    });
 
     expect(result.ok).toBe(true);
     if (!result.ok) {

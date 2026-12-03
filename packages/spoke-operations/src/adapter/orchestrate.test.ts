@@ -36,12 +36,20 @@ import {
   orchestrateUpsert,
   spokeOk,
   spokeReject,
+  type AssembleCapabilities,
   type BaselinePorts,
   type CheckRunInput,
   type ComputablePorts,
   type ForkPorts,
   type SpokeResult,
 } from "../index.js";
+
+// Baseline negotiated set for pre-M3 callers: neither capability active, so
+// packets stay byte-identical to the pre-exclusion shape.
+const BASELINE_CAPABILITIES: AssembleCapabilities = {
+  excludeInjected: false,
+  knowledgeView: false,
+};
 
 function makeKnowledgeEntry(
   overrides: Partial<KnowledgeEntry> & Pick<KnowledgeEntry, "entry_id">,
@@ -891,7 +899,7 @@ describe("baseline orchestration", () => {
       max_entries: 10,
     };
 
-    const result = await orchestrateAssemble(ports, request);
+    const result = await orchestrateAssemble(ports, request, BASELINE_CAPABILITIES);
 
     expect(result.ok).toBe(true);
     if (!result.ok) {
@@ -1090,7 +1098,7 @@ describe("optional fork orchestration", () => {
       },
     };
 
-    const result = await orchestrateForkAssemble(ports, request);
+    const result = await orchestrateForkAssemble(ports, request, BASELINE_CAPABILITIES);
 
     expect(result.ok).toBe(true);
     if (!result.ok) {
@@ -1178,7 +1186,7 @@ describe("ownership viewpoint orchestration", () => {
       scope: { scope_id: "world_1", viewpoint: "kb_mira" },
     };
 
-    const result = await orchestrateAssemble(ports, request);
+    const result = await orchestrateAssemble(ports, request, BASELINE_CAPABILITIES);
 
     expect(result.ok).toBe(true);
     if (!result.ok) {
@@ -1196,7 +1204,7 @@ describe("ownership viewpoint orchestration", () => {
       scope: { scope_id: "world_1", viewpoint: "kb_rival" },
     };
 
-    const result = await orchestrateAssemble(ports, request);
+    const result = await orchestrateAssemble(ports, request, BASELINE_CAPABILITIES);
 
     expect(result.ok).toBe(true);
     if (!result.ok) {
@@ -1237,7 +1245,7 @@ describe("ownership viewpoint orchestration", () => {
       scope: { scope_id: "world_1", viewpoint: "kb_mira", fork_id: "fork_a" },
     };
 
-    const result = await orchestrateForkAssemble(ports, request);
+    const result = await orchestrateForkAssemble(ports, request, BASELINE_CAPABILITIES);
 
     expect(result.ok).toBe(true);
     if (!result.ok) {
@@ -1328,7 +1336,7 @@ describe("cognition assembly orchestration", () => {
       },
     };
 
-    const result = await orchestrateAssemble(ports, request, assemblyPolicy);
+    const result = await orchestrateAssemble(ports, request, BASELINE_CAPABILITIES, assemblyPolicy);
 
     expect(result.ok).toBe(true);
     expect(scopes).toHaveLength(1);
@@ -1346,7 +1354,7 @@ describe("cognition assembly orchestration", () => {
       },
     };
 
-    const result = await orchestrateAssemble(ports, request, assemblyPolicy);
+    const result = await orchestrateAssemble(ports, request, BASELINE_CAPABILITIES, assemblyPolicy);
 
     expect(result.ok).toBe(true);
     if (!result.ok) {
@@ -1369,7 +1377,7 @@ describe("cognition assembly orchestration", () => {
       },
     };
 
-    const result = await orchestrateAssemble(ports, request, assemblyPolicy);
+    const result = await orchestrateAssemble(ports, request, BASELINE_CAPABILITIES, assemblyPolicy);
 
     expect(result.ok).toBe(true);
     if (!result.ok) {
@@ -1412,7 +1420,7 @@ describe("cognition assembly orchestration", () => {
       },
     };
 
-    const result = await orchestrateAssemble(ports, request);
+    const result = await orchestrateAssemble(ports, request, BASELINE_CAPABILITIES);
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -1426,7 +1434,7 @@ describe("cognition assembly orchestration", () => {
       scope: { scope_id: "world_1", viewpoint: "kb_mira" },
     };
 
-    const result = await orchestrateAssemble(ports, request);
+    const result = await orchestrateAssemble(ports, request, BASELINE_CAPABILITIES);
 
     expect(result.ok).toBe(true);
     if (!result.ok) {
@@ -1447,7 +1455,7 @@ describe("cognition assembly orchestration", () => {
       },
     };
 
-    const result = await orchestrateForkAssemble(ports, request, assemblyPolicy);
+    const result = await orchestrateForkAssemble(ports, request, BASELINE_CAPABILITIES, assemblyPolicy);
 
     expect(result.ok).toBe(true);
     if (!result.ok) {
@@ -1683,6 +1691,7 @@ async function runAssemblyVector(vector: AssemblyVector): Promise<void> {
         ? {}
         : { max_entries: vector.max_entries }),
     },
+    BASELINE_CAPABILITIES,
     vectorPolicy(vector.policy_selects),
   );
 
@@ -1793,7 +1802,7 @@ describe("cognition scope rejection boundaries", () => {
       },
     } as unknown as AssembleRequest;
 
-    const result = await orchestrateAssemble(ports, request, assemblyPolicy);
+    const result = await orchestrateAssemble(ports, request, BASELINE_CAPABILITIES, assemblyPolicy);
 
     expectVectorReject(result, {
       code: SpokeRejectCode.INVALID_INPUT,
@@ -1912,7 +1921,7 @@ describe("cognition scope rejection boundaries", () => {
         viewpoint: "kb_mira",
         cognition: recordedAtSelection,
       },
-    });
+    }, BASELINE_CAPABILITIES);
 
     expectVectorReject(result, {
       code: SpokeRejectCode.INVALID_INPUT,
@@ -1921,5 +1930,248 @@ describe("cognition scope rejection boundaries", () => {
     });
     expect(scopes).toHaveLength(0);
     expect(ports.forkListCalls).toHaveLength(0);
+  });
+});
+
+// Frozen vectors: connect.exclusion.capability-missing / absent-baseline /
+// empty-baseline (local pre-I/O half), revision.absent.exclusion,
+// exclusion.exact; contract §Q4 and the absent-revision fail-closed mapping.
+describe("orchestrateAssemble exclusion capability gate", () => {
+  const EXCLUSION_CAPABILITIES: AssembleCapabilities = {
+    excludeInjected: true,
+    knowledgeView: false,
+  };
+
+  function recordingBaselinePorts(entries: KnowledgeEntry[]) {
+    const baseline = createMemoryBaselinePorts({ entries });
+    const calls = { listKnowledgeEntries: 0, listTimelineEvents: 0 };
+    const ports: BaselinePorts = {
+      ...baseline,
+      async listKnowledgeEntries(scope: Scope) {
+        calls.listKnowledgeEntries += 1;
+        return baseline.listKnowledgeEntries(scope);
+      },
+      async listTimelineEvents(scope: Scope) {
+        calls.listTimelineEvents += 1;
+        return baseline.listTimelineEvents(scope);
+      },
+    };
+    return { ports, calls };
+  }
+
+  it("rejects a non-empty exclude_injected without the capability before port I/O", async () => {
+    const { ports, calls } = recordingBaselinePorts([
+      makeKnowledgeEntry({ entry_id: "kb_a", revision: 4 }),
+    ]);
+    const request: AssembleRequest = {
+      scope: { scope_id: "world_1", entry_ids: ["kb_a"] },
+      exclude_injected: [{ entry_id: "kb_a", revision: 4 }],
+    };
+
+    const result = await orchestrateAssemble(ports, request, BASELINE_CAPABILITIES);
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe(SpokeRejectCode.INVALID_INPUT);
+      expect(result.details).toEqual({
+        field: "exclude_injected",
+        capability: "spoke-assemble-exclusion",
+      });
+    }
+    expect(calls).toEqual({ listKnowledgeEntries: 0, listTimelineEvents: 0 });
+  });
+
+  it("rejects the fork path before port I/O as well", async () => {
+    const baseline = createMemoryBaselinePorts({
+      entries: [makeKnowledgeEntry({ entry_id: "kb_a", revision: 4 })],
+    });
+    const ports = withForkPorts(baseline);
+    const request: AssembleRequest = {
+      scope: { scope_id: "world_1", fork_id: "fork_a" },
+      exclude_injected: [{ entry_id: "kb_a", revision: 4 }],
+    };
+
+    const result = await orchestrateForkAssemble(ports, request, BASELINE_CAPABILITIES);
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe(SpokeRejectCode.INVALID_INPUT);
+    }
+    expect(ports.forkListCalls).toHaveLength(0);
+  });
+
+  it("keeps absent and empty exclusion lists on the baseline path", async () => {
+    const { ports, calls } = recordingBaselinePorts([
+      makeKnowledgeEntry({ entry_id: "kb_a", revision: 4 }),
+    ]);
+
+    for (const exclude_injected of [undefined, []] as const) {
+      const request: AssembleRequest = {
+        scope: { scope_id: "world_1", entry_ids: ["kb_a"] },
+        ...(exclude_injected === undefined ? {} : { exclude_injected }),
+      };
+      const result = await orchestrateAssemble(ports, request, BASELINE_CAPABILITIES);
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.value.packet.entries.map((entry) => entry.entry_id)).toEqual([
+          "kb_a",
+        ]);
+        expect(result.value.packet.entries[0]).not.toHaveProperty("revision");
+      }
+    }
+    expect(calls).toEqual({ listKnowledgeEntries: 2, listTimelineEvents: 2 });
+  });
+
+  it("applies exact pairs end to end when the capability is active", async () => {
+    const { ports } = recordingBaselinePorts([
+      makeKnowledgeEntry({ entry_id: "kb_a", revision: 4 }),
+      makeKnowledgeEntry({ entry_id: "kb_b", revision: 5 }),
+    ]);
+    const request: AssembleRequest = {
+      scope: { scope_id: "world_1", entry_ids: ["kb_a", "kb_b"] },
+      exclude_injected: [{ entry_id: "kb_a", revision: 4 }],
+    };
+
+    const result = await orchestrateAssemble(ports, request, EXCLUSION_CAPABILITIES);
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.packet.entries).toEqual([
+        expect.objectContaining({ entry_id: "kb_b", revision: 5 }),
+      ]);
+    }
+  });
+
+  it("fails closed when an authorized candidate lacks a revision", async () => {
+    const { ports } = recordingBaselinePorts([
+      makeKnowledgeEntry({ entry_id: "kb_a", revision: 4 }),
+      makeKnowledgeEntry({ entry_id: "kb_no_rev" }),
+    ]);
+    const request: AssembleRequest = {
+      scope: { scope_id: "world_1", entry_ids: ["kb_a", "kb_no_rev"] },
+    };
+
+    const result = await orchestrateAssemble(ports, request, EXCLUSION_CAPABILITIES);
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe(SpokeRejectCode.INVALID_PACKET_INPUT);
+      expect(result.details).toEqual({
+        entry_id: "kb_no_rev",
+        field: "revision",
+        capability: "spoke-assemble-exclusion",
+      });
+    }
+  });
+
+  it("authorizes before the revision gate and exclusion (hidden candidate without revision)", async () => {
+    // Vector ordering.authorization-before-exclusion: a provider candidate the
+    // request scope cannot see is removed by authorization before the builder's
+    // full-set revision gate; a stale pair keeps the visible candidate.
+    const { ports } = recordingBaselinePorts([
+      makeKnowledgeEntry({ entry_id: "kb_a", revision: 4 }),
+      makeKnowledgeEntry({ entry_id: "kb_hidden" }),
+    ]);
+    const request: AssembleRequest = {
+      scope: { scope_id: "world_1", entry_ids: ["kb_a"] },
+      exclude_injected: [{ entry_id: "kb_a", revision: 3 }],
+    };
+
+    const result = await orchestrateAssemble(ports, request, EXCLUSION_CAPABILITIES);
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.packet.entries).toEqual([
+        expect.objectContaining({ entry_id: "kb_a", revision: 4 }),
+      ]);
+    }
+  });
+
+  it("keeps cognition on the authorized set when an exact pair names an unauthorized candidate", async () => {
+    // Vector ordering.authorization-before-exclusion: the exact pair is a no-op
+    // and the projection covers the authorized set, never the hidden candidate.
+    const { ports } = recordingBaselinePorts([
+      { ...cognitionEntryFor("kb_a", "rec_a"), revision: 4 },
+      { ...cognitionEntryFor("kb_private", "rec_private"), revision: 7 },
+    ]);
+    const request: AssembleRequest = {
+      scope: {
+        scope_id: "world_1",
+        entry_ids: ["kb_a"],
+        cognition: {
+          view: "current",
+          filter: {},
+          selection_policy: { policy_id: "pol_first", policy_version: "v1" },
+        },
+      },
+      exclude_injected: [{ entry_id: "kb_private", revision: 7 }],
+    };
+
+    const result = await orchestrateAssemble(
+      ports,
+      request,
+      EXCLUSION_CAPABILITIES,
+      assemblyPolicy,
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.packet.entries.map((entry) => entry.entry_id)).toEqual([
+        "kb_a",
+      ]);
+      expect(
+        result.value.packet.cognition?.items.map(
+          (item) => item.selection?.selected_record_id,
+        ),
+      ).toEqual(["rec_a"]);
+    }
+  });
+
+  it("applies disclosure before the revision gate and exclusion (owner-private candidate in scope)", async () => {
+    // Vector ordering.authorization-before-exclusion at the disclosure
+    // boundary: an owner-private candidate inside scope.entry_ids but
+    // invisible to the request viewpoint carries no revision — disclosure
+    // removes it before the builder's full-set revision gate and before
+    // exclusion, and cognition never sees it.
+    const { ports } = recordingBaselinePorts([
+      { ...cognitionEntryFor("kb_visible", "rec_visible"), revision: 4 },
+      {
+        ...cognitionEntryFor("kb_private", "rec_private"),
+        owner: "kb_other",
+        disclosure: "owner-private",
+      },
+    ]);
+    const request: AssembleRequest = {
+      scope: {
+        scope_id: "world_1",
+        viewpoint: "kb_viewer",
+        entry_ids: ["kb_visible", "kb_private"],
+        cognition: {
+          view: "current",
+          filter: {},
+          selection_policy: { policy_id: "pol_first", policy_version: "v1" },
+        },
+      },
+      exclude_injected: [{ entry_id: "kb_visible", revision: 3 }],
+    };
+
+    const result = await orchestrateAssemble(
+      ports,
+      request,
+      EXCLUSION_CAPABILITIES,
+      assemblyPolicy,
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.packet.entries).toEqual([
+        expect.objectContaining({ entry_id: "kb_visible", revision: 4 }),
+      ]);
+      expect(
+        result.value.packet.cognition?.items.map(
+          (item) => item.selection?.selected_record_id,
+        ),
+      ).toEqual(["rec_visible"]);
+    }
   });
 });

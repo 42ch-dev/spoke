@@ -1,6 +1,6 @@
 # ADR: Capability-gated exact `(entry_id, revision)` exclusion of injected entries in `AssembleRequest`
 
-Status: proposed — the exclusion list, its capability flag and the returned `revision` are designed; `AssembleRequest` today carries only `scope`, `max_entries` and `extensions`
+Status: implemented — `AssembleRequest.exclude_injected`, the `spoke-assemble-exclusion` capability flag, and the capability-gated `AssembleEntry.revision` are part of the wire and Connect serving surfaces
 Date: 2026-12-02
 
 ## Problem
@@ -15,9 +15,9 @@ Mindcore's public gap record at commit `6adc565a` plans re-presentation inputs s
 
 A third hazard appears once the member exists on a baseline request: a host that ignores it is indistinguishable from one that honoured it, because both return a valid packet. An optional member with a silent-ignore fallback makes "excluded" a hope.
 
-## Proposal
+## Decision
 
-**Capability.** A new optional flag `spoke-assemble-exclusion` (provisional name), declared in `HostCapabilityManifest.capabilities` and negotiated by exact membership like `spoke-history`. It does not raise baseline conformance: a host that never declares it is exactly as conformant as today.
+**Capability.** An optional flag `spoke-assemble-exclusion`, declared in `HostCapabilityManifest.capabilities` and negotiated by exact membership like `spoke-history`. It does not raise baseline conformance: a host that never declares it is exactly as conformant as today.
 
 **Request member.** Add one optional member to `AssembleRequest`:
 
@@ -63,7 +63,7 @@ A packet is byte-identical to today's only when neither capability is negotiated
 - **Put the list under `request.extensions.<namespace>`.** Rejected. Excluding already-held content is a cross-product need, and an extension member cannot be honoured by a host that does not know the product's namespace.
 - **Reuse an existing flag instead of a new one.** Rejected. `spoke-baseline` cannot carry it without raising baseline conformance, and `spoke-cognition` or `spoke-history` describe unrelated served surfaces.
 
-## Acceptance criteria
+## Verified behavior
 
 - A host without negotiated `spoke-assemble-exclusion` refuses a request carrying a non-empty `exclude_injected` with `capability_missing` before the handler runs and without side effects; the same request with the member absent or `[]` succeeds as today, and its `AssembleEntry` items carry no `revision` when `spoke-knowledge-view` is not negotiated either.
 - On a host with the flag, a request whose `exclude_injected` names the exact `(entry_id, revision)` of an in-scope authorized entry returns a packet whose `entries` omit it; the same request without the member returns it. A host with the flag that returns an exact pair is non-conformant.
@@ -77,9 +77,17 @@ A packet is byte-identical to today's only when neither capability is negotiated
 - A negative or non-integer `revision` returns `INVALID_INPUT`; a repeated `entry_id` at any revisions does not.
 - No schema member named `cache`, `cached`, `kv_*`, `snapshot_state`, `dirty_overlay` or `base_snapshot_ref` exists on any assemble request or packet.
 
+## Consequences
+
+- Baseline `assemble` requests and packets are unchanged. A request with a non-empty `exclude_injected` and no negotiated `spoke-assemble-exclusion` is refused before the handler, so no host silently ignores the list.
+- Callers that negotiate the capability receive one `revision` per returned entry and can build the next turn's exclusion list from the packet they already hold.
+- The request carries one pair per injected entry and revision; callers prune pairs for content they no longer hold. The host evaluates pairs independently and never depends on list length for correctness.
+- TypeScript and Rust Connect serve the same shape-first gate, admission/narrowing, exact-pair exclusion, revision composition and refusal codes; direct operations builders apply the same ordering and capability rules.
+- Exclusion affects packet `entries` only. Cognition projection and module placement remain current views, so an excluded entry can still contribute cognition.
+
 ## Risks
 
 - A caller that reports a revision it does not actually hold silently keeps an entry out of the packet. The returned `revision` removes the guessing but not the caller's duty to track what it holds; an accumulated list makes a wrong exclusion more likely, not less, so a caller should prune pairs for content it has dropped.
 - An accumulated list grows with every turn until the caller prunes it. The host evaluates each pair independently and never depends on list length for correctness, but the request carries the bytes.
 - Excluding an entry from `entries` does not remove it from the cognition projection or from `modules.placement`, so a caller that excludes an entry may still receive its current cognition. That is intended — the projection is a current view — but it means exclusion is not a byte-for-byte saving.
-- The flag name is provisional; a future record may rename it when implemented. The decision is the capability gate, the per-pair exact-match rule and the returned `revision`, not the name.
+- The capability name is `spoke-assemble-exclusion`; consumers negotiate exact membership. The decision is the capability gate, the per-pair exact-match rule and the returned `revision`.

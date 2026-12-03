@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import type { HostCapabilityManifest } from "@42ch/spoke-schemas";
 
-import { capabilitySatisfies, requiredCapability, reservedPrefixOp } from "../src/core/dispatch.js";
+import { capabilitySatisfies, requiredCapability, reservedPrefixOp, assembleExclusionRequirementPresent } from "../src/core/dispatch.js";
 import { selectPeerForOp, type SelectablePeer } from "../src/remote/multi-peer-router.js";
 import { PORT_OP_CAPABILITY_REQUIREMENTS, portDispatchAllowed } from "../src/remote/responder.js";
 
@@ -27,12 +27,33 @@ interface RequestScopeCase {
   expected: { allowed?: boolean; code?: string };
 }
 
+/**
+ * A payload-dependent `assemble` exclusion case (M3): the selection verdict
+ * for one candidate carrying exactly `negotiated`, plus the declared-carrier
+ * predicate verdict. `allowed` is the router's verdict after the static row
+ * filter AND the payload-dependent `spoke-assemble-exclusion` filter; the
+ * static `portDispatchAllowed` gate deliberately keeps answering for the op
+ * row only.
+ */
+interface AssembleExclusionCase {
+  name: string;
+  op: string;
+  payload: Record<string, unknown>;
+  negotiated: string[];
+  expected: {
+    allowed: boolean;
+    requirement_present: boolean;
+    required?: string;
+  };
+}
+
 const MATRIX = JSON.parse(
   readFileSync(fileURLToPath(new URL("./fixtures/capability-matrix.json", import.meta.url)), "utf8"),
 ) as {
   schema_version: number;
   cases: CapabilityCase[];
   request_scope_cases: RequestScopeCase[];
+  assemble_exclusion_cases: AssembleExclusionCase[];
 };
 
 const TS_FIXTURE_BYTES = readFileSync(
@@ -82,6 +103,47 @@ function candidate(negotiated: string[]): SelectablePeer {
 describe("shared capability matrix", () => {
   it("is byte-identical to the Rust fixture", () => {
     expect(TS_FIXTURE_BYTES.equals(RUST_FIXTURE_BYTES)).toBe(true);
+  });
+
+  it("executes the payload-dependent assemble exclusion cases", () => {
+    const cases = MATRIX.assemble_exclusion_cases;
+    expect(cases.length).toBeGreaterThan(0);
+    for (const row of cases) {
+      expect(
+        assembleExclusionRequirementPresent(row.op, row.payload),
+        `${row.name}: declared-carrier predicate`,
+      ).toBe(row.expected.requirement_present);
+
+      const selection = selectPeerForOp([candidate(row.negotiated)], row.op, row.payload);
+      expect(selection.ok, `${row.name}: router verdict`).toBe(row.expected.allowed);
+      if (!selection.ok) {
+        expect(selection.code, row.name).toBe("CAPABILITY_PORT_MISSING");
+        expect(selection.details?.wire_code, row.name).toBe("no_capable_peer");
+        if (row.expected.required !== undefined) {
+          expect(selection.message, row.name).toContain(row.expected.required);
+        }
+      }
+
+      // The static serve gate keeps answering for the op row only: a
+      // payload-dependent denial never moves into `portDispatchAllowed`.
+      expect(
+        portDispatchAllowed(row.op, row.negotiated),
+        `${row.name}: static gate stays op-only`,
+      ).toBe(capabilitySatisfies(row.negotiated, "spoke-baseline"));
+    }
+    // The section pins both conjunct states and both denial classes.
+    expect(cases.some((row) => row.expected.requirement_present)).toBe(true);
+    expect(cases.some((row) => !row.expected.requirement_present)).toBe(true);
+    expect(
+      cases.some(
+        (row) => row.expected.requirement_present && !row.expected.allowed,
+      ),
+    ).toBe(true);
+    expect(
+      cases.some(
+        (row) => row.expected.requirement_present && row.expected.allowed,
+      ),
+    ).toBe(true);
   });
 
   it("carries schema_version 1 rows", () => {

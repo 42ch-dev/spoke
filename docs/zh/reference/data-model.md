@@ -100,6 +100,8 @@ title: 数据模型参考
 | `modules` | ModuleMap，可选 | 能力标志 `narrative-modules`；携带包级配方（`modules.placement`、`modules.activation_trace`） |
 | `cognition` | CognitionProjection，可选 | 由 `Scope.cognition` 选出的派生投影（`spoke-cognition`） |
 
+每个精简条目携带 `entry_id`、`entry_type`、`canonical_name` 与可选的 `snippet`。在协商出 `spoke-assemble-exclusion` 或 `spoke-knowledge-view` 时，条目还恰好携带一次候选的当前 `revision` —— 能力门控、绝不合成，基线形状中缺省。
+
 ## HostCapabilityManifest
 
 进程内协作的主机自描述。必填：`schema_version`、`host_id`、`roles`、`capabilities`、`namespaces`、`extensions`。

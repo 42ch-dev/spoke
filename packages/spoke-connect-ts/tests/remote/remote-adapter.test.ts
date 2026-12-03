@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 import type {
   ExtractRequest,
@@ -2016,5 +2018,533 @@ describe("ke remote", () => {
       pair.client.close();
       pair.server.close();
     }
+  });
+});
+describe("assemble remote (M3)", () => {
+  const EXCLUSION = "spoke-assemble-exclusion";
+  const ASSEMBLE_SCOPE: Scope = { scope_id: "toy-scope-001" };
+
+  function assembleCapsManifest(
+    hostId: string,
+    capabilities: string[],
+  ): HostCapabilityManifest {
+    return {
+      ...schemaConformantManifest(),
+      host_id: hostId,
+      capabilities: capabilities as [string, ...string[]],
+    };
+  }
+
+  function versionedEntry(entryId: string, revision: number): KnowledgeEntry {
+    return {
+      schema_version: 1,
+      entry_id: entryId,
+      entry_type: "character",
+      canonical_name: `Entry ${entryId}`,
+      status: "confirmed",
+      body: { summary: `Summary of ${entryId}` },
+      extensions: {},
+      revision,
+    };
+  }
+
+  function assembleStubPorts(entries: KnowledgeEntry[]): BaselinePorts {
+    const unexpected = (method: string) => () => {
+      throw new Error(`assemble must not call ${method}`);
+    };
+    return {
+      getKnowledgeEntry: unexpected("getKnowledgeEntry"),
+      putKnowledgeEntry: unexpected("putKnowledgeEntry"),
+      listKnowledgeEntries: () => Promise.resolve(spokeOk(entries)),
+      getRelation: unexpected("getRelation"),
+      putRelation: unexpected("putRelation"),
+      listTimelineEvents: () => Promise.resolve(spokeOk([])),
+      putFindings: unexpected("putFindings"),
+      listRules: unexpected("listRules"),
+      getHostCapabilityManifest: unexpected("getHostCapabilityManifest"),
+      listPeerHostCapabilityManifests: unexpected(
+        "listPeerHostCapabilityManifests",
+      ),
+    };
+  }
+
+  async function dialAssembleResponder(options: {
+    entries: KnowledgeEntry[];
+    capabilities: string[];
+  }): Promise<{ client: RemoteAdapter; responder: { close(): void } }> {
+    const seedResponder = seed(0xa0);
+    const seedClient = seed(0x10);
+    const pubkeyResponder = getPublicKeyEd25519(seedResponder);
+    const pubkeyClient = getPublicKeyEd25519(seedClient);
+    const peerIdResponder = derivePeerIdFromEd25519Pubkey(pubkeyResponder);
+    const peerIdClient = derivePeerIdFromEd25519Pubkey(pubkeyClient);
+    const pair = loopbackTransportPair();
+    const responder = await connectResponder({
+      transport: pair.server,
+      identity: { seed: seedResponder },
+      manifest: assembleCapsManifest("assemble-responder", options.capabilities),
+      allowlist: [peerIdClient],
+      peerKeys: { [peerIdClient]: pubkeyClient },
+      ports: {
+        baseline: assembleStubPorts(options.entries),
+        knowledge: {
+          store: {
+            getScopedKnowledgeEntry: () => {
+              throw new Error("assemble must not read the knowledge store");
+            },
+            putScopedKnowledgeEntry: () => {
+              throw new Error("assemble must not write the knowledge store");
+            },
+            listScopedKnowledgeEntries: () => {
+              throw new Error("assemble must not list the knowledge store");
+            },
+          },
+          admission: () => spokeOk(ASSEMBLE_SCOPE),
+        },
+      },
+    });
+    const client = await connectRemoteAdapter({
+      transport: pair.client,
+      localIdentity: { seed: seedClient },
+      localManifest: assembleCapsManifest("assemble-client", options.capabilities),
+      remotePubkey: pubkeyResponder,
+      allowlist: [peerIdResponder],
+    });
+    return { client, responder };
+  }
+
+  it("passes the request through and returns the validated packet end to end", async () => {
+    const { client, responder } = await dialAssembleResponder({
+      entries: [versionedEntry("entry-a", 4), versionedEntry("entry-b", 2)],
+      capabilities: ["spoke-baseline", EXCLUSION],
+    });
+    try {
+      const result = await client.assemble({
+        scope: ASSEMBLE_SCOPE,
+        exclude_injected: [{ entry_id: "entry-a", revision: 4 }],
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const response = result.value;
+      if (!("packet" in response)) throw new Error("expected a packet success");
+      expect(response.packet.entries.map((entry) => entry.entry_id)).toEqual([
+        "entry-b",
+      ]);
+      expect(response.packet.entries[0]?.revision).toBe(2);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("maps the responder's capability_missing refusal through the D7 row", async () => {
+    const { client, responder } = await dialAssembleResponder({
+      entries: [versionedEntry("entry-a", 4)],
+      capabilities: ["spoke-baseline"],
+    });
+    try {
+      const result = await client.assemble({
+        scope: ASSEMBLE_SCOPE,
+        exclude_injected: [{ entry_id: "entry-a", revision: 4 }],
+      });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.CAPABILITY_PORT_MISSING);
+      expect(result.details?.wire_code).toBe("capability_missing");
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("accepts a baseline packet without revisions when neither composing capability is negotiated", async () => {
+    const hostAdapter = ToyWorldAdapter.withCommittedFixtures();
+    const { client, host } = await dial(hostAdapter, {
+      hostResponseOverride: (request) => ({
+        session_id: request.session_id,
+        sequence: request.sequence,
+        request_id: request.request_id,
+        payload: {
+          packet: {
+            schema_version: 1,
+            packet_id: "assemble:toy-scope-001",
+            entries: [
+              {
+                entry_id: "entry-a",
+                entry_type: "character",
+                canonical_name: "Entry entry-a",
+              },
+            ],
+            extensions: {},
+          },
+        },
+        extensions: {},
+      }),
+    });
+    try {
+      const result = await client.assemble({ scope: ASSEMBLE_SCOPE });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const response = result.value;
+      if (!("packet" in response)) throw new Error("expected a packet success");
+      expect(response.packet.entries[0]?.entry_id).toBe("entry-a");
+    } finally {
+      client.close();
+      host.close();
+    }
+  });
+
+  it("rejects a malformed assemble success with INTERNAL_ERROR transport kind", async () => {
+    const hostAdapter = ToyWorldAdapter.withCommittedFixtures();
+    const wellFormedEntry = {
+      entry_id: "entry-a",
+      entry_type: "character",
+      canonical_name: "Entry entry-a",
+    };
+    const wellFormedPacket = {
+      schema_version: 1,
+      packet_id: "assemble:toy-scope-001",
+      entries: [wellFormedEntry],
+      extensions: {},
+    };
+    const malformedPayloads: Record<string, unknown>[] = [
+      // Entry member of the wrong JSON kind.
+      { packet: { ...wellFormedPacket, entries: [{ entry_id: 42 }] } },
+      // Response-level extensions must be an ExtensionMap when present.
+      { packet: wellFormedPacket, extensions: null },
+      // Packet-level extensions must be an ExtensionMap.
+      { packet: { ...wellFormedPacket, extensions: null } },
+      // Packet modules must be a ModuleMap when present.
+      { packet: { ...wellFormedPacket, modules: { BAD: {} } } },
+      // A served cognition projection must carry its required members.
+      { packet: { ...wellFormedPacket, cognition: {} } },
+      // canonical_name is minLength 1 on the wire.
+      { packet: { ...wellFormedPacket, entries: [{ ...wellFormedEntry, canonical_name: "" }] } },
+      // Entries are closed: an unknown member is a provider fault.
+      { packet: { ...wellFormedPacket, entries: [{ ...wellFormedEntry, junk: true }] } },
+    ];
+    let next = 0;
+    const { client, host } = await dial(hostAdapter, {
+      hostResponseOverride: (request) => ({
+        session_id: request.session_id,
+        sequence: request.sequence,
+        request_id: request.request_id,
+        payload: malformedPayloads[next] ?? {},
+        extensions: {},
+      }),
+    });
+    try {
+      for (const [index, payload] of malformedPayloads.entries()) {
+        next = index;
+        const result = await client.assemble({ scope: ASSEMBLE_SCOPE });
+        expect(result.ok, JSON.stringify(payload)).toBe(false);
+        if (result.ok) continue;
+        expect(result.code, JSON.stringify(payload)).toBe(
+          SpokeRejectCode.INTERNAL_ERROR,
+        );
+        expect(result.details?.kind, JSON.stringify(payload)).toBe("transport");
+      }
+    } finally {
+      client.close();
+      host.close();
+    }
+  });
+
+  it("rejects a baseline-session packet whose entries carry revisions", async () => {
+    const hostAdapter = ToyWorldAdapter.withCommittedFixtures();
+    const { client, host } = await dial(hostAdapter, {
+      hostResponseOverride: (request) => ({
+        session_id: request.session_id,
+        sequence: request.sequence,
+        request_id: request.request_id,
+        payload: {
+          packet: {
+            schema_version: 1,
+            packet_id: "assemble:toy-scope-001",
+            entries: [
+              {
+                entry_id: "entry-a",
+                entry_type: "character",
+                canonical_name: "Entry entry-a",
+                revision: 4,
+              },
+            ],
+            extensions: {},
+          },
+        },
+        extensions: {},
+      }),
+    });
+    try {
+      // Neither composing capability negotiated: an injected revision on
+      // the wire is a provider fault, not a servable baseline packet.
+      const result = await client.assemble({ scope: ASSEMBLE_SCOPE });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
+      expect(result.details?.kind).toBe("transport");
+    } finally {
+      client.close();
+      host.close();
+    }
+  });
+
+  it("rejects a capability-gated packet whose entries lack revisions", async () => {
+    const hostAdapter = ToyWorldAdapter.withCommittedFixtures();
+    const manifest = assembleCapsManifest("assemble-host", [
+      "spoke-baseline",
+      EXCLUSION,
+    ]);
+    const { client, host } = await dial(hostAdapter, {
+      clientManifest: assembleCapsManifest("assemble-client", [
+        "spoke-baseline",
+        EXCLUSION,
+      ]),
+      hostManifest: manifest,
+      hostResponseOverride: (request) => ({
+        session_id: request.session_id,
+        sequence: request.sequence,
+        request_id: request.request_id,
+        payload: {
+          packet: {
+            schema_version: 1,
+            packet_id: "assemble:toy-scope-001",
+            entries: [
+              {
+                entry_id: "entry-a",
+                entry_type: "character",
+                canonical_name: "Entry entry-a",
+              },
+            ],
+            extensions: {},
+          },
+        },
+        extensions: {},
+      }),
+    });
+    try {
+      const result = await client.assemble({ scope: ASSEMBLE_SCOPE });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
+      expect(result.details?.kind).toBe("transport");
+    } finally {
+      client.close();
+      host.close();
+    }
+  });
+
+  it("revision.malformed-success.client: matches the shared vector outcome", async () => {
+    // Shared parity harness: the remote-adapter surface vector in
+    // fixtures/knowledge-ops/assemble-exclusion-vectors.json binds the
+    // client-side verdict for a signed success missing the negotiated
+    // revision; the Rust adapter asserts the same expected values.
+    const fixture = JSON.parse(
+      readFileSync(
+        fileURLToPath(
+          new URL(
+            "../../../../fixtures/knowledge-ops/assemble-exclusion-vectors.json",
+            import.meta.url,
+          ),
+        ),
+        "utf8",
+      ),
+    ) as {
+      vectors: {
+        id: string;
+        surface: string;
+        expected: {
+          success: boolean;
+          error?: { code: string; details?: Record<string, unknown> };
+          partial_result?: boolean;
+        };
+      }[];
+    };
+    const vector = fixture.vectors.find(
+      (row) => row.id === "revision.malformed-success.client",
+    );
+    if (vector === undefined) throw new Error("missing adapter vector");
+    expect(vector.surface).toBe("remote-adapter");
+    expect(vector.expected.partial_result).toBe(false);
+
+    const hostAdapter = ToyWorldAdapter.withCommittedFixtures();
+    const manifest = assembleCapsManifest("assemble-host", [
+      "spoke-baseline",
+      EXCLUSION,
+    ]);
+    const { client, host } = await dial(hostAdapter, {
+      clientManifest: assembleCapsManifest("assemble-client", [
+        "spoke-baseline",
+        EXCLUSION,
+      ]),
+      hostManifest: manifest,
+      hostResponseOverride: (request) => ({
+        session_id: request.session_id,
+        sequence: request.sequence,
+        request_id: request.request_id,
+        payload: {
+          packet: {
+            schema_version: 1,
+            packet_id: "assemble:toy-scope-001",
+            entries: [
+              {
+                entry_id: "entry-a",
+                entry_type: "character",
+                canonical_name: "Entry entry-a",
+              },
+            ],
+            extensions: {},
+          },
+        },
+        extensions: {},
+      }),
+    });
+    try {
+      const result = await client.assemble({ scope: ASSEMBLE_SCOPE });
+      expect(result.ok, vector.id).toBe(vector.expected.success);
+      if (result.ok) return;
+      expect(result.code, vector.id).toBe(vector.expected.error?.code);
+      expect(result.details, vector.id).toEqual(vector.expected.error?.details);
+    } finally {
+      client.close();
+      host.close();
+    }
+  });
+
+  it("validates the assemble success shape directly", () => {
+    const baseEntry = {
+      entry_id: "entry-a",
+      entry_type: "character",
+      canonical_name: "Entry entry-a",
+    };
+    const packet = {
+      schema_version: 1,
+      packet_id: "assemble:s",
+      entries: [baseEntry],
+      extensions: {},
+    };
+    const versionedPacket = {
+      ...packet,
+      entries: [{ ...baseEntry, revision: 4 }],
+    };
+    // Revision composition is negotiated: the versioned packet is valid
+    // only when a composing capability was negotiated, the unversioned one
+    // only under neither.
+    expect(isValidSuccessPayload("assemble", { packet })).toBe(true);
+    expect(isValidSuccessPayload("assemble", { packet, extensions: {} })).toBe(
+      true,
+    );
+    expect(isValidSuccessPayload("assemble", { packet: versionedPacket })).toBe(
+      false,
+    );
+    expect(
+      isValidSuccessPayload(
+        "assemble",
+        { packet: versionedPacket },
+        { kind: "assemble", requireRevisions: true },
+      ),
+    ).toBe(true);
+    expect(
+      isValidSuccessPayload(
+        "assemble",
+        { packet },
+        { kind: "assemble", requireRevisions: true },
+      ),
+    ).toBe(false);
+    expect(
+      isValidSuccessPayload(
+        "assemble",
+        { packet: versionedPacket },
+        { kind: "assemble", requireRevisions: false },
+      ),
+    ).toBe(false);
+    // Unknown top-level and packet members are refused (closed shapes).
+    expect(
+      isValidSuccessPayload("assemble", { packet, junk: true }),
+    ).toBe(false);
+    expect(
+      isValidSuccessPayload("assemble", {
+        packet: { ...packet, junk: true },
+      }),
+    ).toBe(false);
+    // Required packet members and entry members.
+    expect(
+      isValidSuccessPayload("assemble", {
+        packet: { schema_version: 1, packet_id: "p", extensions: {} },
+      }),
+    ).toBe(false);
+    expect(
+      isValidSuccessPayload("assemble", {
+        packet: {
+          ...packet,
+          entries: [{ entry_id: "entry-a", entry_type: "character" }],
+        },
+      }),
+    ).toBe(false);
+    // A present revision obeys the shared exact-integer domain.
+    expect(
+      isValidSuccessPayload(
+        "assemble",
+        {
+          packet: {
+            ...versionedPacket,
+            entries: [{ ...baseEntry, revision: 1.5 }],
+          },
+        },
+        { kind: "assemble", requireRevisions: true },
+      ),
+    ).toBe(false);
+    // Response and packet extensions must be ExtensionMaps when present.
+    expect(
+      isValidSuccessPayload("assemble", { packet, extensions: null }),
+    ).toBe(false);
+    expect(
+      isValidSuccessPayload("assemble", {
+        packet: { ...packet, extensions: null },
+      }),
+    ).toBe(false);
+    // Optional packet members keep their wire shapes.
+    expect(
+      isValidSuccessPayload("assemble", {
+        packet: { ...packet, modules: { BAD: {} } },
+      }),
+    ).toBe(false);
+    expect(
+      isValidSuccessPayload("assemble", {
+        packet: { ...packet, cognition: null },
+      }),
+    ).toBe(false);
+    // A served cognition projection must satisfy the full projection
+    // contract — required view/items/extensions — not merely be an object.
+    expect(
+      isValidSuccessPayload("assemble", {
+        packet: { ...packet, cognition: {} },
+      }),
+    ).toBe(false);
+    expect(
+      isValidSuccessPayload("assemble", {
+        packet: {
+          ...packet,
+          cognition: { view: "current", items: [], extensions: {} },
+        },
+      }),
+    ).toBe(true);
+    // canonical_name is minLength 1 and entries are closed.
+    expect(
+      isValidSuccessPayload("assemble", {
+        packet: {
+          ...packet,
+          entries: [{ ...baseEntry, canonical_name: "" }],
+        },
+      }),
+    ).toBe(false);
+    expect(
+      isValidSuccessPayload("assemble", {
+        packet: {
+          ...packet,
+          entries: [{ ...baseEntry, junk: true }],
+        },
+      }),
+    ).toBe(false);
   });
 });

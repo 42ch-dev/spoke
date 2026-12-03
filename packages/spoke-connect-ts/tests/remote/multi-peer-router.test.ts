@@ -1172,7 +1172,7 @@ function addHandler(calls: { args: Record<string, unknown> }[]): TestToolHandler
 }
 
 describe("ke remote", () => {
-  it("selectPeerForOp hard-filters ke-ownership for viewpoint-bearing scope ops", () => {
+  it("selectPeerForOp hard-filters ke-ownership for viewpoint-bearing ops", () => {
     const payload = {
       scope: {
         scope_id: "router-own",
@@ -1213,6 +1213,25 @@ describe("ke remote", () => {
     if (exhausted.ok) return;
     expect(exhausted.code).toBe(SpokeRejectCode.CAPABILITY_PORT_MISSING);
     expect(exhausted.details?.wire_code).toBe("no_capable_peer");
+
+    // `assemble` carries a required Scope, so the same predicate filters it.
+    const assembleSelected = selectPeerForOp(
+      [withoutOwnership, withOwnership],
+      "assemble",
+      payload,
+    );
+    expect(assembleSelected.ok).toBe(true);
+    if (assembleSelected.ok) {
+      expect(assembleSelected.value.peerId).toBe("peer-a");
+    }
+    const assembleExhausted = selectPeerForOp(
+      [withoutOwnership],
+      "assemble",
+      payload,
+    );
+    expect(assembleExhausted.ok).toBe(false);
+    if (assembleExhausted.ok) return;
+    expect(assembleExhausted.details?.wire_code).toBe("no_capable_peer");
   });
 
   it("hard-filters the cognition family from the op's declared carrier only", () => {

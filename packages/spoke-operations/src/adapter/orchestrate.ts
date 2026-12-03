@@ -25,7 +25,10 @@ import type {
 } from "@42ch/spoke-schemas";
 
 import { assertAdoptionAnchorPreserved } from "../adoption.js";
-import { buildAssemblePacket } from "../assemble/builder.js";
+import {
+  buildAssemblePacket,
+  type AssembleCapabilities,
+} from "../assemble/builder.js";
 import type { CurrentViewPolicy } from "../cognition/select.js";
 import {
   validateComputeRequest,
@@ -398,13 +401,39 @@ function baselineScope<T extends Scope>(scope: T): T {
 }
 
 /**
+ * Payload-dependent gate: a non-empty `exclude_injected` requires the
+ * caller-supplied exclusion capability; absent or empty lists are baseline.
+ */
+function assertAssembleExclusionCapability(
+  request: AssembleRequest,
+  capabilities: AssembleCapabilities,
+): SpokeResult<void> {
+  if (
+    !capabilities.excludeInjected &&
+    request.exclude_injected !== undefined &&
+    request.exclude_injected.length > 0
+  ) {
+    return spokeReject(
+      SpokeRejectCode.INVALID_INPUT,
+      "exclude_injected requires the negotiated spoke-assemble-exclusion capability",
+      { field: "exclude_injected", capability: "spoke-assemble-exclusion" },
+    );
+  }
+  return spokeOk();
+}
+
+/**
  * Query scoped KnowledgeEntries/events, apply scope helpers, build AssemblePacket.
  * A current cognition selection requires the injected product policy; it is
  * called only after authorization and its identity is traced in the packet.
+ * Capabilities are caller-supplied negotiated flags; the library never
+ * negotiates. A non-empty `exclude_injected` without the exclusion capability
+ * rejects before any port I/O.
  */
 export async function orchestrateAssemble(
-  ports: BaselinePorts,
+  ports: Pick<BaselinePorts, "listKnowledgeEntries" | "listTimelineEvents">,
   request: AssembleRequest,
+  capabilities: AssembleCapabilities,
   currentViewPolicy?: CurrentViewPolicy,
 ): Promise<SpokeResult<AssembleResponse>> {
   const cognition = assertSupportedCognitionSelection(
@@ -413,6 +442,14 @@ export async function orchestrateAssemble(
   );
   if (!cognition.ok) {
     return cognition;
+  }
+
+  const exclusionGate = assertAssembleExclusionCapability(
+    request,
+    capabilities,
+  );
+  if (!exclusionGate.ok) {
+    return exclusionGate;
   }
 
   const scope = baselineScope(request.scope);
@@ -440,6 +477,8 @@ export async function orchestrateAssemble(
     extensions: request.extensions,
     cognitionSelection: request.scope.cognition,
     currentViewPolicy,
+    excludeInjected: request.exclude_injected,
+    capabilities,
   });
   if (!packetResult.ok) {
     return packetResult;
@@ -596,10 +635,14 @@ export async function orchestrateForkCheck(
 
 /**
  * Fork-aware assemble: KE via ScopeQueryPort; timeline via ForkTimelineQueryPort.
+ * Capabilities are caller-supplied negotiated flags; the library never
+ * negotiates. A non-empty `exclude_injected` without the exclusion capability
+ * rejects before any port I/O.
  */
 export async function orchestrateForkAssemble(
   ports: ForkPorts,
   request: AssembleRequest,
+  capabilities: AssembleCapabilities,
   currentViewPolicy?: CurrentViewPolicy,
 ): Promise<SpokeResult<AssembleResponse>> {
   const capability = requirePortMethod(ports, "listForkTimelineEvents");
@@ -618,6 +661,14 @@ export async function orchestrateForkAssemble(
   );
   if (!cognition.ok) {
     return cognition;
+  }
+
+  const exclusionGate = assertAssembleExclusionCapability(
+    request,
+    capabilities,
+  );
+  if (!exclusionGate.ok) {
+    return exclusionGate;
   }
 
   const scope = baselineScope(request.scope);
@@ -647,6 +698,8 @@ export async function orchestrateForkAssemble(
     extensions: request.extensions,
     cognitionSelection: request.scope.cognition,
     currentViewPolicy,
+    excludeInjected: request.exclude_injected,
+    capabilities,
   });
   if (!packetResult.ok) {
     return packetResult;

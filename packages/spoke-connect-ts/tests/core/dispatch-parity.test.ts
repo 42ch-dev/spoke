@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import {
   CAPABILITY_L2_COMPUTABLE,
+  CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION,
   CAPABILITY_SPOKE_BASELINE,
   CAPABILITY_SPOKE_COGNITION,
+  CAPABILITY_SPOKE_KNOWLEDGE_VIEW,
   CAPABILITY_SPOKE_MEMORY,
   CAPABILITY_SPOKE_MEMORY_REFLECTION,
   CAPABILITY_SPOKE_MEMORY_TRANSFER,
+  assembleExclusionRequirementPresent,
   cognitionRequirementField,
   cognitionRequirementPresent,
   dispatchAllowed,
@@ -326,5 +329,71 @@ describe("spoke-cognition family (parity with dispatch.rs)", () => {
   it("never derives the family from the legacy flag", () => {
     expect(negotiatedCapabilities(["l5-mind"], ["spoke-cognition"])).toEqual([]);
     expect(negotiatedCapabilities(["spoke-cognition"], ["l5-mind"])).toEqual([]);
+  });
+});
+
+describe("spoke-assemble-exclusion family (parity with dispatch.rs)", () => {
+  it("is a payload-dependent conjunct, never an op-table row", () => {
+    expect(CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION).toBe("spoke-assemble-exclusion");
+    expect(CAPABILITY_SPOKE_KNOWLEDGE_VIEW).toBe("spoke-knowledge-view");
+    // `required_capability("assemble")` keeps its op-only signature: the
+    // static row stays `spoke-baseline` and a token grant of the exclusion
+    // flag alone never authorizes the op.
+    expect(requiredCapability("assemble")).toBe(CAPABILITY_SPOKE_BASELINE);
+    expect(
+      tokenAuthorizesOp(requiredCapability("assemble"), [
+        CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION,
+      ]),
+    ).toBe(false);
+    expect(
+      tokenAuthorizesOp(requiredCapability("assemble"), [
+        CAPABILITY_SPOKE_BASELINE,
+        CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION,
+      ]),
+    ).toBe(true);
+  });
+
+  it("reads only assemble's declared exclude_injected carrier", () => {
+    expect(
+      assembleExclusionRequirementPresent("assemble", {
+        scope: { scope_id: "s" },
+        exclude_injected: [{ entry_id: "e", revision: 0 }],
+      }),
+    ).toBe(true);
+    expect(
+      assembleExclusionRequirementPresent("assemble", {
+        scope: { scope_id: "s" },
+        exclude_injected: [],
+      }),
+    ).toBe(false);
+    expect(
+      assembleExclusionRequirementPresent("assemble", {
+        scope: { scope_id: "s" },
+      }),
+    ).toBe(false);
+    expect(
+      assembleExclusionRequirementPresent("port.scope.list_knowledge_entries", {
+        scope: { scope_id: "s" },
+        exclude_injected: [{ entry_id: "e", revision: 0 }],
+      }),
+    ).toBe(false);
+    expect(
+      assembleExclusionRequirementPresent("upsert", {
+        exclude_injected: [{ entry_id: "e", revision: 0 }],
+      }),
+    ).toBe(false);
+  });
+
+  it("keeps the conjunct out of the static dispatch gate", () => {
+    // The static gate answers for the op row only; the payload-dependent
+    // conjunct is evaluated at the remote dispatch boundary on the
+    // shape-valid request.
+    expect(dispatchAllowed("assemble", [CAPABILITY_SPOKE_BASELINE])).toBe(true);
+    expect(
+      dispatchAllowed("assemble", [
+        CAPABILITY_SPOKE_BASELINE,
+        CAPABILITY_SPOKE_KNOWLEDGE_VIEW,
+      ]),
+    ).toBe(true);
   });
 });

@@ -5,10 +5,11 @@ use spoke_fixture_toy_world::{
     as_baseline_only, toy_world_fixtures_root, MemoryStoreSeed, ToyWorldAdapter,
 };
 use spoke_operations::{
-    orchestrate_assemble, orchestrate_check, orchestrate_compute, orchestrate_fork_check,
-    orchestrate_project, orchestrate_promote, orchestrate_relate, orchestrate_upsert, spoke_ok,
-    AssembleCapabilities, CheckRunInput, ComputablePort, ForkTimelineQueryPort, FullAdapter,
-    HostManifestPort, KnowledgeEntryPort, RelationPort, SpokeRejectCode, SpokeResult,
+    orchestrate_assemble, orchestrate_assemble_with_view, orchestrate_check, orchestrate_compute,
+    orchestrate_fork_check, orchestrate_project, orchestrate_promote, orchestrate_relate,
+    orchestrate_upsert, spoke_ok, AssembleCapabilities, CheckRunInput, ComputablePort,
+    ForkTimelineQueryPort, FullAdapter, HostManifestPort, KnowledgeEntryPort, KnowledgeViewPort,
+    RelationPort, SpokeRejectCode, SpokeResult,
 };
 use spoke_schemas::{
     AssembleRequest, CheckRequest, ComputeRequest, ComputeResponse, Finding, HostCapabilityManifest,
@@ -214,6 +215,49 @@ fn orchestrate_assemble_builds_packet_from_scoped_knowledge_entries() {
         let mut ids: Vec<_> = packet.entries.iter().map(|e| e.entry_id.clone()).collect();
         ids.sort();
         assert_eq!(ids, vec!["kb_tw_harbor".to_string(), "kb_tw_mira".to_string()]);
+    } else {
+        panic!("expected assemble success");
+    }
+}
+
+#[test]
+fn orchestrate_assemble_with_view_composes_the_adapter_section_catalog() {
+    let adapter = ToyWorldAdapter::with_committed_fixtures();
+    let request: AssembleRequest = serde_json::from_value(json!({
+        "scope": {
+            "scope_id": "toy-scope-001",
+            "entry_ids": ["kb_tw_mira", "kb_tw_harbor"]
+        },
+        "knowledge_view": { "layers": ["l0", "l1"] }
+    }))
+    .expect("AssembleRequest");
+
+    let result = pollster::block_on(orchestrate_assemble_with_view(
+        &adapter,
+        &adapter,
+        request,
+        AssembleCapabilities {
+            exclude_injected: false,
+            knowledge_view: true,
+        },
+        None,
+    ));
+    assert!(result.is_ok(), "{result:?}");
+    if let SpokeResult::Ok(spoke_schemas::AssembleResponse::Variant0 { packet, .. }) = result {
+        let mira = packet
+            .entries
+            .iter()
+            .find(|entry| entry.entry_id == "kb_tw_mira")
+            .expect("mira entry");
+        assert_eq!(mira.revision, Some(1));
+        assert_eq!(
+            mira.summary.as_deref(),
+            Some("Reluctant cartographer who charts coastal towns.")
+        );
+        let wire = serde_json::to_value(mira).expect("mira wire");
+        assert_eq!(wire["layers"], json!(["l0", "l1"]));
+        assert_eq!(wire["outline"].as_array().expect("outline").len(), 1);
+        assert_eq!(wire["outline"][0]["section_id"], "summary");
     } else {
         panic!("expected assemble success");
     }
@@ -452,5 +496,98 @@ fn full_adapter_orchestrate_fork_check_uses_fork_timeline_stub() {
         assert_eq!(findings[0].finding_id, "fnd_tw_fork_check");
     } else {
         panic!("expected fork check success");
+    }
+}
+
+#[test]
+fn knowledge_view_catalog_refuses_a_stale_revision() {
+    let adapter = ToyWorldAdapter::with_committed_fixtures();
+    let result = pollster::block_on(adapter.get_knowledge_view_section_catalog("kb_tw_mira", 99));
+
+    let SpokeResult::Reject(reject) = result else {
+        panic!("stale catalog revision must reject");
+    };
+    assert_eq!(reject.code, SpokeRejectCode::NotFound);
+}
+
+#[test]
+fn knowledge_view_keeps_blank_summary_verbatim_with_an_empty_outline() {
+    let blank = provisional_mira(json!({
+        "entry_id": "kb_tw_blank",
+        "revision": 1,
+        "body": { "summary": "" }
+    }));
+    let adapter = ToyWorldAdapter::new(Some(MemoryStoreSeed {
+        entries: vec![blank],
+        ..Default::default()
+    }));
+    let request: AssembleRequest = serde_json::from_value(json!({
+        "scope": { "scope_id": "toy-scope-blank", "entry_ids": ["kb_tw_blank"] },
+        "knowledge_view": { "layers": ["l0", "l1"] }
+    }))
+    .expect("AssembleRequest");
+
+    let result = pollster::block_on(orchestrate_assemble_with_view(
+        &adapter,
+        &adapter,
+        request,
+        AssembleCapabilities {
+            exclude_injected: false,
+            knowledge_view: true,
+        },
+        None,
+    ));
+
+    let SpokeResult::Ok(spoke_schemas::AssembleResponse::Variant0 { packet, .. }) = result else {
+        panic!("blank-summary view must succeed: {result:?}");
+    };
+    let entry = &packet.entries[0];
+    let wire = serde_json::to_value(entry).expect("entry wire");
+    assert_eq!(wire["entry_id"], "kb_tw_blank");
+    assert_eq!(wire["revision"], 1);
+    assert_eq!(wire["summary"], "");
+    assert_eq!(wire["layers"], json!(["l0", "l1"]));
+    assert_eq!(wire["outline"], json!([]));
+    assert!(wire.get("snippet").is_none());
+}
+
+#[test]
+fn knowledge_view_treats_non_empty_unicode_summaries_as_sections() {
+    for (summary, byte_size) in [("\u{FEFF}", 3), ("\u{0085}", 2)] {
+        let entry = provisional_mira(json!({
+            "entry_id": "kb_tw_unicode",
+            "revision": 1,
+            "body": { "summary": summary }
+        }));
+        let adapter = ToyWorldAdapter::new(Some(MemoryStoreSeed {
+            entries: vec![entry],
+            ..Default::default()
+        }));
+        let request: AssembleRequest = serde_json::from_value(json!({
+            "scope": { "scope_id": "toy-scope-unicode", "entry_ids": ["kb_tw_unicode"] },
+            "knowledge_view": { "layers": ["l0", "l1"] }
+        }))
+        .expect("AssembleRequest");
+
+        let result = pollster::block_on(orchestrate_assemble_with_view(
+            &adapter,
+            &adapter,
+            request,
+            AssembleCapabilities {
+                exclude_injected: false,
+                knowledge_view: true,
+            },
+            None,
+        ));
+
+        let SpokeResult::Ok(spoke_schemas::AssembleResponse::Variant0 { packet, .. }) = result
+        else {
+            panic!("unicode-summary view must succeed: {result:?}");
+        };
+        let wire = serde_json::to_value(&packet.entries[0]).expect("entry wire");
+        assert_eq!(wire["summary"], summary);
+        assert_eq!(wire["outline"].as_array().expect("outline").len(), 1);
+        assert_eq!(wire["outline"][0]["section_id"], "summary");
+        assert_eq!(wire["outline"][0]["byte_size"], byte_size);
     }
 }

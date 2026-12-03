@@ -350,3 +350,35 @@ export function assembleExclusionRequirementPresent(
   const list = payload.exclude_injected;
   return Array.isArray(list) && list.length > 0;
 }
+
+/**
+ * Whether `op`'s payload declares a `spoke-knowledge-view` requirement: a
+ * present `knowledge_view` object on the two knowledge reads and `assemble`
+ * (spoke-knowledge-view contract). The dispatch boundary then requires
+ * `CAPABILITY_SPOKE_KNOWLEDGE_VIEW` in the negotiated set, in addition to the
+ * op's static row.
+ *
+ * Declared-location predicate on the RAW payload, mirroring
+ * `assembleExclusionRequirementPresent`: layer-set well-formedness is the
+ * full-request shape validator's job and runs first, so a malformed set
+ * answers `INVALID_INPUT` before this conjunct is evaluated. Only an object
+ * declares the requirement — an absent member, `null`, or an array declares
+ * nothing.
+ */
+export function knowledgeViewRequirementPresent(
+  op: string,
+  payload: Record<string, unknown>,
+): boolean {
+  if (
+    op !== "port.knowledge.get" &&
+    op !== "port.scope.list_knowledge_entries" &&
+    op !== "assemble"
+  ) {
+    return false;
+  }
+  if (typeof payload !== "object" || payload === null) {
+    return false;
+  }
+  const view = payload.knowledge_view;
+  return typeof view === "object" && view !== null && !Array.isArray(view);
+}

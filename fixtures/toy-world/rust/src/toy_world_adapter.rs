@@ -10,7 +10,8 @@ use serde_json::{json, Value};
 use spoke_operations::{
     find_tool, list_tools, parse_tool_capability_id, spoke_ok, spoke_reject,
     validate_tool_arguments, ComputablePort, ComputablePorts, FindingPort, ForkPorts,
-    ForkTimelineQueryPort, HostManifestPort, KnowledgeEntryPort, KnowledgeQueryPort, RelationPort,
+    ForkTimelineQueryPort, HostManifestPort, KnowledgeEntryPort, KnowledgeQueryPort,
+    KnowledgeViewPort, KnowledgeViewSection, KnowledgeViewSectionCatalog, RelationPort,
     RuleQueryPort, ScopeQueryPort, SpokeRejectCode, SpokeResult,
 };
 use spoke_schemas::host_capability_manifest::ToolDescriptor;
@@ -138,6 +139,46 @@ impl RelationPort for ToyWorldAdapter {
 impl KnowledgeQueryPort for ToyWorldAdapter {
     async fn list_knowledge_entries(&self, _scope: &Scope) -> SpokeResult<Vec<KnowledgeEntry>> {
         self.with_store(|store| store.list_knowledge_entries())
+    }
+}
+
+/// Provider section source: one summary section per fixture entry.
+#[async_trait]
+impl KnowledgeViewPort for ToyWorldAdapter {
+    async fn get_knowledge_view_section_catalog(
+        &self,
+        entry_id: &str,
+        revision: u64,
+    ) -> SpokeResult<KnowledgeViewSectionCatalog> {
+        let entry = match self.get_knowledge_entry(entry_id).await {
+            SpokeResult::Ok(entry) => entry,
+            SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
+        };
+        // Current-only provider: never label newer text as an older revision.
+        if entry.revision != Some(revision) {
+            return spoke_reject(
+                SpokeRejectCode::NotFound,
+                format!("Catalog revision {revision} is not current for {entry_id}"),
+                None,
+            );
+        }
+        let sections = match entry.body.summary {
+            // Blank means the empty string only; whitespace and Unicode spacing
+            // characters still name their own bytes deterministically in TS.
+            Some(summary) if !summary.is_empty() => vec![KnowledgeViewSection {
+                section_id: "summary".into(),
+                label: "Summary".into(),
+                text: summary,
+                byte_range: None,
+                digest: None,
+            }],
+            _ => Vec::new(),
+        };
+        spoke_ok(KnowledgeViewSectionCatalog {
+            entry_id: entry_id.into(),
+            revision,
+            sections,
+        })
     }
 }
 

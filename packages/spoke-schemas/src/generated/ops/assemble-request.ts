@@ -120,6 +120,69 @@ export type BeliefContextPredicate =
 export type BeliefContext = "Deceptive" | "Temporal" | "Counterfactual" | "Neutral";
 export type Absent6 = true;
 export type View1 = "recorded_at";
+/**
+ * View layer selector. l0 is a browsing card, l1 an outline of hydration handles, l2 a pinned span served only by knowledge.hydrate.
+ *
+ * This interface was referenced by `KnowledgeViewRequest`'s JSON-Schema
+ * via the `definition` "KnowledgeViewLayer".
+ * @generated
+ */
+export type KnowledgeViewLayer = "l0" | "l1" | "l2";
+/**
+ * Canonical layer list carried by a knowledge view response: ["l0"] or ["l0", "l1"].
+ *
+ * This interface was referenced by `KnowledgeViewRequest`'s JSON-Schema
+ * via the `definition` "KnowledgeViewEntryLayer".
+ * @generated
+ */
+export type KnowledgeViewEntryLayer = "l0" | "l1";
+/**
+ * L0 card (identity, revision and one-line summary) and optional L1 outline of pinned hydration handles. It never carries attribute maps, section text or descendant bodies.
+ *
+ * This interface was referenced by `KnowledgeViewRequest`'s JSON-Schema
+ * via the `definition` "KnowledgeViewEntry".
+ * @generated
+ */
+export type KnowledgeViewEntry = {
+  /**
+   * Referenced KnowledgeEntry id.
+   * @generated
+   */
+  entry_id: string;
+  /**
+   * Open string. Same core vocabulary as KnowledgeEntry.entry_type.
+   * @generated
+   */
+  entry_type: string;
+  /**
+   * Display name carried by the card.
+   * @generated
+   */
+  canonical_name: string;
+  /**
+   * Required concrete revision. An authorized capability-gated candidate without one rejects the whole operation with INVALID_PACKET_INPUT.
+   * @generated
+   */
+  revision: number;
+  /**
+   * Copies KnowledgeEntry.body.summary verbatim when that member is present; absent otherwise. Not trimmed, coerced or replaced by the assemble snippet.
+   * @generated
+   */
+  summary?: string;
+  /**
+   * Canonical layers this entry carries: exactly ["l0"] or ["l0", "l1"].
+   *
+   * @minItems 1
+   * @maxItems 2
+   * @generated
+   */
+  layers: ["l0"] | ["l0", "l1"];
+  /**
+   * One handle per section, present iff l1 is carried. An entry with no sections carries an explicitly present empty array; outline order is provider-defined and deterministic for a revision.
+   * @generated
+   */
+  outline?: HydrationHandle[];
+};
 
 /**
  * Selector hints for context assembly. Wire-only — no compute semantics.
@@ -137,6 +200,7 @@ export interface AssembleRequest {
    * @generated
    */
   exclude_injected?: AssembleExclusionPair[];
+  knowledge_view?: KnowledgeViewRequest;
   extensions?: ExtensionMap1;
 }
 /**
@@ -302,6 +366,85 @@ export interface AssembleExclusionPair {
    * @generated
    */
   revision: number;
+}
+/**
+ * Optional view layer set (spoke-knowledge-view). When present, each packet entry carries the view members; L2 is refused by assemble with details.reason = unsupported_view_layer.
+ * @generated
+ */
+export interface KnowledgeViewRequest {
+  /**
+   * Explicit requested layer set. L1 includes L0; single-layer requests are one-element sets. L2 is schema-valid only for knowledge.hydrate and is refused by get/list/assemble receivers.
+   *
+   * @minItems 1
+   * @generated
+   */
+  layers: [KnowledgeViewLayer, ...KnowledgeViewLayer[]];
+}
+/**
+ * Pinned section handle. A handle is data, not a credential: anyone may construct one and it grants nothing.
+ *
+ * This interface was referenced by `KnowledgeViewRequest`'s JSON-Schema
+ * via the `definition` "HydrationHandle".
+ * @generated
+ */
+export interface HydrationHandle {
+  /**
+   * KnowledgeEntry id the handle pins.
+   * @generated
+   */
+  entry_id: string;
+  /**
+   * Exact pinned revision; revision 0 is a real revision.
+   * @generated
+   */
+  revision: number;
+  /**
+   * Provider-defined, opaque and stable only within one (entry_id, revision).
+   * @generated
+   */
+  section_id: string;
+  /**
+   * Required navigation text carried by the outline.
+   * @generated
+   */
+  label: string;
+  /**
+   * Exact UTF-8 byte length of the pinned section text. Zero is valid.
+   * @generated
+   */
+  byte_size: number;
+  /**
+   * Optional half-open UTF-8 byte range [start, end) relative to the provider's canonical representation for the revision. Absent means no offset claim.
+   * @generated
+   */
+  byte_range?: {
+    /**
+     * Inclusive half-open range start.
+     * @generated
+     */
+    start: number;
+    /**
+     * Exclusive half-open range end; end - start must equal byte_size.
+     * @generated
+     */
+    end: number;
+  };
+  /**
+   * Optional algorithm-tagged digest of the pinned section bytes. It grants no access and authenticates no provider.
+   * @generated
+   */
+  digest?: {
+    /**
+     * Digest algorithm tag.
+     * @generated
+     */
+    algorithm: "sha256";
+    /**
+     * 64 lowercase hex characters over the exact UTF-8 section bytes.
+     * @generated
+     */
+    value: string;
+  };
 }
 /**
  * Optional transport metadata.

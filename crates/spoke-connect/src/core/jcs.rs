@@ -167,7 +167,30 @@ const REQUEST_REVISION_PATHS: &[(&str, &[RevisionPath])] = &[
 const RESPONSE_REVISION_PATHS: &[(&str, &[RevisionPath])] = &[
     (
         "assemble",
-        &[&["payload", "packet", "entries", "revision"]],
+        &[
+            &["payload", "packet", "entries", "revision"],
+            // A negotiated knowledge view injects one outline handle per
+            // section; its revision and byte-accounting members share the
+            // exact-integer `[0, 2^53]` domain.
+            &["payload", "packet", "entries", "outline", "revision"],
+            &["payload", "packet", "entries", "outline", "byte_size"],
+            &[
+                "payload",
+                "packet",
+                "entries",
+                "outline",
+                "byte_range",
+                "start",
+            ],
+            &[
+                "payload",
+                "packet",
+                "entries",
+                "outline",
+                "byte_range",
+                "end",
+            ],
+        ],
     ),
     (
         "extract",
@@ -332,6 +355,10 @@ const RESPONSE_REVISION_PATHS: &[(&str, &[RevisionPath])] = &[
         &[
             &["payload", "adoption_anchor", "source_revision"],
             &["payload", "revision"],
+            &["payload", "outline", "revision"],
+            &["payload", "outline", "byte_size"],
+            &["payload", "outline", "byte_range", "start"],
+            &["payload", "outline", "byte_range", "end"],
         ],
     ),
     (
@@ -348,6 +375,10 @@ const RESPONSE_REVISION_PATHS: &[(&str, &[RevisionPath])] = &[
         &[
             &["payload", "adoption_anchor", "source_revision"],
             &["payload", "revision"],
+            &["payload", "outline", "revision"],
+            &["payload", "outline", "byte_size"],
+            &["payload", "outline", "byte_range", "start"],
+            &["payload", "outline", "byte_range", "end"],
         ],
     ),
     (
@@ -1243,5 +1274,57 @@ mod tests {
         .is_err());
         // Another op never owns the assemble path.
         assert!(signed(&success, Some("check")).is_err());
+    }
+
+    #[test]
+    fn views_own_outline_revision_and_byte_accounting_paths() {
+        let handle = json!({
+            "revision": ENDPOINT,
+            "byte_size": ENDPOINT,
+            "byte_range": {"start": 0, "end": ENDPOINT},
+        });
+        // Zero-length range at the endpoint: only the `start` path admits it,
+        // so deleting that path would leave this case red.
+        let zero_length = json!({
+            "revision": ENDPOINT,
+            "byte_size": 0,
+            "byte_range": {"start": ENDPOINT, "end": ENDPOINT},
+        });
+        // Assemble composes one handle per section on each served entry.
+        assert!(signed(
+            &json!({
+                "payload": {"packet": {"entries": [
+                    {"revision": 1, "outline": [handle.clone(), zero_length.clone()]},
+                ]}},
+            }),
+            Some("assemble"),
+        )
+        .is_ok());
+        // Bare get/list views own the same members at the payload root; a
+        // list response is a bare array.
+        assert!(signed(
+            &json!({
+                "payload": [
+                    {"revision": 1, "outline": [handle.clone(), zero_length.clone()]},
+                ],
+            }),
+            Some("port.scope.list_knowledge_entries"),
+        )
+        .is_ok());
+        assert!(signed(
+            &json!({
+                "payload": {"revision": 1, "outline": [zero_length.clone()]},
+            }),
+            Some("port.knowledge.get"),
+        )
+        .is_ok());
+        // Outside the outline path the endpoint still refuses.
+        assert!(signed(
+            &json!({
+                "payload": {"packet": {"entries": [{"revision": 1, "note": ENDPOINT}]}},
+            }),
+            Some("assemble"),
+        )
+        .is_err());
     }
 }

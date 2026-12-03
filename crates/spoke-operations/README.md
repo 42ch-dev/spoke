@@ -1,6 +1,6 @@
 # spoke-operations
 
-Hand-written Rust lifecycle helpers for [SPOKE](https://github.com/42ch-dev/spoke): extension merge/preserve, Finding status transitions, promote acceptance gates, Scope/upsert/relate validators, `body.attributes` read helpers, timeline sequence helpers, `AssemblePacket` builders, **capability-sliced adapter port traits**, and **injection orchestration**.
+Hand-written Rust lifecycle helpers for [SPOKE](https://github.com/42ch-dev/spoke): extension merge/preserve, Finding status transitions, promote acceptance gates, Scope/upsert/relate validators, `body.attributes` read helpers, timeline sequence helpers, `AssemblePacket` builders, **knowledge-view projection** (`spoke-knowledge-view`), **capability-sliced adapter port traits**, and **injection orchestration**.
 
 Depends on [`spoke-schemas`](https://crates.io/crates/spoke-schemas) for wire types. Behavioral parity with [`@42ch/spoke-operations`](https://www.npmjs.com/package/@42ch/spoke-operations) (TypeScript).
 
@@ -64,6 +64,7 @@ Optional capabilities use `ComputablePorts` / `ForkPorts` with `orchestrate_proj
 - `is_valid_finding_status_transition`, `transition_finding_status`
 - `validate_promote_request`, `apply_promote_acceptance`, `validate_promote_request_wire`
 - `knowledge_entry_to_assemble_entry`, `build_assemble_packet`
+- `validate_knowledge_view_request`, `project_knowledge_view_entry`, `KNOWLEDGE_VIEW_CAPABILITY` — L0 cards and L1 hydration-handle outlines for scoped get/list and `assemble`; malformed layer sets and a negotiated L2 refuse `INVALID_INPUT`, an unnegotiated view refuses `capability_missing` before admission, and `orchestrate_assemble_with_view` composes view fields only under the negotiated capability
 - Scope matchers, OCC revision assert, KnowledgeEntry status/uniqueness, upsert/relate gates, computable validators, `validate_mind_state` (wire-shape gate for the optional `spoke-cognition` capability)
 - `list_body_attributes`, `filter_body_attributes_by_trait_type`, `find_body_attribute` — read/filter `body.attributes` by `trait_type`
 - `filter_timeline_events_by_moment_scale`, `order_timeline_events_by_ids`, `order_timeline_events_by_precedes` — filter and order moment-scale TimelineEvents from caller-supplied sets

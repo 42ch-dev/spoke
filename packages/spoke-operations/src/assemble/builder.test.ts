@@ -1,6 +1,11 @@
 import type { CognitionSelection, KnowledgeEntry } from "@42ch/spoke-schemas";
 import { describe, expect, it } from "vitest";
 
+import {
+  validateKnowledgeViewRequest,
+  type KnowledgeViewSection,
+  type KnowledgeViewSectionCatalog,
+} from "../knowledge-view.js";
 import { SpokeRejectCode } from "../result.js";
 import {
   buildAssemblePacket,
@@ -659,5 +664,282 @@ describe("buildAssemblePacket exclusion ordering (ordering vectors)", () => {
         "entry-c",
       ]);
     }
+  });
+});
+
+// Composition with `spoke-knowledge-view`: view fields appear only for a
+// requested view under the negotiated capability; `snippet` stays baseline.
+function validatedView(layers: ("l0" | "l1")[] = ["l0"]) {
+  const result = validateKnowledgeViewRequest({ layers } as never);
+  if (!result.ok) {
+    throw new Error("test view request must validate");
+  }
+  return result.value;
+}
+
+function catalogOf(
+  entryId: string,
+  revision: number,
+  sections: KnowledgeViewSection[] = [],
+): KnowledgeViewSectionCatalog {
+  return { entry_id: entryId, revision, sections };
+}
+
+/** Authorized catalogs keyed by `(entry_id, revision)`. */
+function catalogMap(
+  ...catalogs: KnowledgeViewSectionCatalog[]
+): Map<string, Map<number, KnowledgeViewSectionCatalog>> {
+  const byEntry = new Map<string, Map<number, KnowledgeViewSectionCatalog>>();
+  for (const catalog of catalogs) {
+    const byRevision = byEntry.get(catalog.entry_id) ?? new Map();
+    byRevision.set(catalog.revision, catalog);
+    byEntry.set(catalog.entry_id, byRevision);
+  }
+  return byEntry;
+}
+
+const VIEW_ENTRY = makeKnowledgeEntry({
+  entry_id: "entry-view",
+  canonical_name: "View",
+  revision: 4,
+  body: { summary: "  Hero  " },
+});
+
+describe("buildAssemblePacket knowledge view composition", () => {
+  it("composes L0 for a requested view without a caller catalog", () => {
+    const result = buildAssemblePacket({
+      packetId: "pkt_view_l0",
+      knowledgeEntries: [VIEW_ENTRY],
+      knowledgeView: validatedView(["l0"]),
+      capabilities: VIEW_CAPABILITIES,
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.entries[0]).toEqual({
+        entry_id: "entry-view",
+        entry_type: "character",
+        canonical_name: "View",
+        snippet: "Hero",
+        revision: 4,
+        summary: "  Hero  ",
+        layers: ["l0"],
+      });
+    }
+  });
+
+  it("composes provider-ordered L1 outline handles", () => {
+    const result = buildAssemblePacket({
+      packetId: "pkt_view_l1",
+      knowledgeEntries: [VIEW_ENTRY],
+      knowledgeView: validatedView(["l1"]),
+      sectionCatalogs: catalogMap(
+        catalogOf("entry-view", 4, [
+          { section_id: "first", label: "First", text: "Hello" },
+          { section_id: "second", label: "Second", text: "World!" },
+        ]),
+      ),
+      capabilities: VIEW_CAPABILITIES,
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.entries[0]?.layers).toEqual(["l0", "l1"]);
+      expect(result.value.entries[0]?.outline).toEqual([
+        {
+          entry_id: "entry-view",
+          revision: 4,
+          section_id: "first",
+          label: "First",
+          byte_size: 5,
+        },
+        {
+          entry_id: "entry-view",
+          revision: 4,
+          section_id: "second",
+          label: "Second",
+          byte_size: 6,
+        },
+      ]);
+    }
+  });
+
+  it("emits only revision when the view capability is negotiated without a request", () => {
+    const result = buildAssemblePacket({
+      packetId: "pkt_view_unrequested",
+      knowledgeEntries: [VIEW_ENTRY],
+      capabilities: VIEW_CAPABILITIES,
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.entries[0]).toEqual({
+        entry_id: "entry-view",
+        entry_type: "character",
+        canonical_name: "View",
+        snippet: "Hero",
+        revision: 4,
+      });
+    }
+  });
+
+  it("rejects a requested view without the negotiated capability", () => {
+    const result = buildAssemblePacket({
+      packetId: "pkt_view_unnegotiated",
+      knowledgeEntries: [VIEW_ENTRY],
+      knowledgeView: validatedView(["l0"]),
+      sectionCatalogs: catalogMap(catalogOf("entry-view", 4)),
+      capabilities: BASELINE_CAPABILITIES,
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe(SpokeRejectCode.INVALID_PACKET_INPUT);
+      expect(result.details).toEqual({
+        field: "knowledge_view",
+        capability: "spoke-knowledge-view",
+      });
+    }
+  });
+
+  it("rejects the whole packet when a requested L1 catalog is missing", () => {
+    const result = buildAssemblePacket({
+      packetId: "pkt_view_no_catalog",
+      knowledgeEntries: [VIEW_ENTRY],
+      knowledgeView: validatedView(["l1"]),
+      capabilities: VIEW_CAPABILITIES,
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe(SpokeRejectCode.INVALID_PACKET_INPUT);
+      expect(result.details).toMatchObject({
+        entry_id: "entry-view",
+        field: "sections",
+      });
+    }
+  });
+
+  it("does not project an excluded candidate that has no catalog", () => {
+    const result = buildAssemblePacket({
+      packetId: "pkt_view_excluded_catalog",
+      knowledgeEntries: [ENTRY_A, ENTRY_B],
+      knowledgeView: validatedView(["l1"]),
+      sectionCatalogs: catalogMap(catalogOf("entry-b", 5)),
+      excludeInjected: [{ entry_id: "entry-a", revision: 4 }],
+      capabilities: BOTH_CAPABILITIES,
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.entries.map((entry) => entry.entry_id)).toEqual([
+        "entry-b",
+      ]);
+    }
+  });
+
+  it("does not project a max_entries-dropped candidate that has no catalog", () => {
+    const result = buildAssemblePacket({
+      packetId: "pkt_view_truncated_catalog",
+      knowledgeEntries: [ENTRY_A, ENTRY_B],
+      maxEntries: 1,
+      knowledgeView: validatedView(["l1"]),
+      sectionCatalogs: catalogMap(catalogOf("entry-a", 4)),
+      capabilities: VIEW_CAPABILITIES,
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.entries.map((entry) => entry.entry_id)).toEqual([
+        "entry-a",
+      ]);
+    }
+  });
+
+  it("keeps exclusion attribution for an absent revision under a view request", () => {
+    const result = buildAssemblePacket({
+      packetId: "pkt_view_absent_revision",
+      knowledgeEntries: [VIEW_ENTRY, ENTRY_MISSING_REVISION],
+      knowledgeView: validatedView(["l0"]),
+      sectionCatalogs: catalogMap(catalogOf("entry-view", 4)),
+      capabilities: BOTH_CAPABILITIES,
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe(SpokeRejectCode.INVALID_PACKET_INPUT);
+      expect(result.details).toEqual({
+        entry_id: "entry-missing-revision",
+        field: "revision",
+        capability: "spoke-assemble-exclusion",
+      });
+    }
+  });
+
+  it("keeps neither-capability packets byte-identical", () => {
+    const result = buildAssemblePacket({
+      packetId: "pkt_view_neither",
+      knowledgeEntries: [ENTRY_A],
+      capabilities: BASELINE_CAPABILITIES,
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(JSON.stringify(result.value)).toBe(
+        JSON.stringify({
+          schema_version: 1,
+          packet_id: "pkt_view_neither",
+          entries: [
+            {
+              entry_id: "entry-a",
+              entry_type: "character",
+              canonical_name: "A",
+              snippet: "A summary",
+            },
+          ],
+          extensions: {},
+        }),
+      );
+    }
+  });
+});
+
+describe("buildAssemblePacket pinned catalog identity", () => {
+  it("keys catalogs by entry and revision so two pinned revisions compose independently", () => {
+    const rev4 = makeKnowledgeEntry({
+      entry_id: "entry-dup",
+      revision: 4,
+      body: { summary: "v4" },
+    });
+    const rev5 = makeKnowledgeEntry({
+      entry_id: "entry-dup",
+      revision: 5,
+      body: { summary: "v5" },
+    });
+
+    const result = buildAssemblePacket({
+      packetId: "pkt_view_pinned",
+      knowledgeEntries: [rev4, rev5],
+      knowledgeView: validatedView(["l1"]),
+      sectionCatalogs: catalogMap(
+        catalogOf("entry-dup", 4, [
+          { section_id: "four", label: "Four", text: "a" },
+        ]),
+        catalogOf("entry-dup", 5, [
+          { section_id: "five", label: "Five", text: "bb" },
+        ]),
+      ),
+      capabilities: VIEW_CAPABILITIES,
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+    expect(result.value.entries.map((entry) => entry.revision)).toEqual([4, 5]);
+    expect(result.value.entries.map((entry) => entry.outline?.[0]?.section_id)).toEqual([
+      "four",
+      "five",
+    ]);
   });
 });

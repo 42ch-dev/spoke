@@ -13,6 +13,11 @@ import {
 import { spokeOk, spokeReject, type SpokeResult } from "../result.js";
 import { SpokeRejectCode } from "../result.js";
 import {
+  projectKnowledgeViewEntry,
+  type KnowledgeViewSectionCatalog,
+  type ValidatedKnowledgeViewRequest,
+} from "../knowledge-view.js";
+import {
   assertSupportedCognitionSelection,
   cognitionRecordsOfAuthorizedEntries,
 } from "../scope/match.js";
@@ -104,10 +109,91 @@ export type AssembleCapabilities = {
   knowledgeView: boolean;
 };
 
+/**
+ * Fail closed on the full authorized set before cognition, exclusion and
+ * truncation: a capability-gated candidate must carry an exact integer
+ * revision in [0, 2^53] (never synthesized, never a wildcard, never silently
+ * omitted). Exclusion takes attribution precedence when it is active.
+ *
+ * Shared by the builder and by orchestration's pre-catalog-read gate so one
+ * rule governs both.
+ */
+export function validateAssembleCandidateRevisions(
+  knowledgeEntries: readonly KnowledgeEntry[],
+  capabilities: AssembleCapabilities,
+): SpokeResult<void> {
+  if (!capabilities.excludeInjected && !capabilities.knowledgeView) {
+    return spokeOk();
+  }
+  const capability = capabilities.excludeInjected
+    ? "spoke-assemble-exclusion"
+    : "spoke-knowledge-view";
+  for (const knowledgeEntry of knowledgeEntries) {
+    if (!isRevisionInteger(knowledgeEntry.revision)) {
+      return spokeReject(
+        SpokeRejectCode.INVALID_PACKET_INPUT,
+        "Capability-gated assemble candidate must carry an exact integer revision in [0, 2^53]",
+        {
+          entry_id: knowledgeEntry.entry_id,
+          field: "revision",
+          capability,
+        },
+      );
+    }
+  }
+  return spokeOk();
+}
+
 export type AssembleExclusionPair = {
   entry_id: string;
   revision: number;
 };
+
+export type AssembleSurvivorInput = {
+  excludeInjected?: AssembleExclusionPair[];
+  maxEntries?: number;
+  capabilities: AssembleCapabilities;
+};
+
+/**
+ * Select the candidates a packet may serve, in input order: exact-pair
+ * exclusion under the negotiated capability, then `max_entries`.
+ *
+ * Shared with orchestration so section catalogs are read only for survivors;
+ * an invalid `maxEntries` is not applied here and stays the builder's refusal.
+ */
+export function selectAssembleSurvivors(
+  knowledgeEntries: readonly KnowledgeEntry[],
+  input: AssembleSurvivorInput,
+): readonly KnowledgeEntry[] {
+  const pairs = input.capabilities.excludeInjected
+    ? (input.excludeInjected ?? [])
+    : [];
+  let survivors = knowledgeEntries;
+  if (pairs.length > 0) {
+    const pairIndex = new Map<string, Set<number>>();
+    for (const pair of pairs) {
+      const revisions = pairIndex.get(pair.entry_id) ?? new Set<number>();
+      revisions.add(pair.revision);
+      pairIndex.set(pair.entry_id, revisions);
+    }
+    survivors = knowledgeEntries.filter(
+      (entry) =>
+        entry.revision === undefined ||
+        !pairIndex.get(entry.entry_id)?.has(entry.revision),
+    );
+  }
+  const { maxEntries } = input;
+  if (
+    maxEntries !== undefined &&
+    Number.isSafeInteger(maxEntries) &&
+    maxEntries >= 1 &&
+    maxEntries < survivors.length
+  ) {
+    survivors = survivors.slice(0, maxEntries);
+  }
+  return survivors;
+}
 
 export type BuildAssemblePacketInput = {
   packetId: string;
@@ -117,6 +203,13 @@ export type BuildAssemblePacketInput = {
   cognitionSelection?: CognitionSelection;
   currentViewPolicy?: CurrentViewPolicy;
   excludeInjected?: AssembleExclusionPair[];
+  /** Validated view request; view fields appear only when present and capable. */
+  knowledgeView?: ValidatedKnowledgeViewRequest;
+  /** Authorized provider catalogs keyed by `(entry_id, revision)`. */
+  sectionCatalogs?: ReadonlyMap<
+    string,
+    ReadonlyMap<number, KnowledgeViewSectionCatalog>
+  >;
   capabilities: AssembleCapabilities;
 };
 
@@ -124,9 +217,11 @@ export type BuildAssemblePacketInput = {
  * Build a wire-valid AssemblePacket from KnowledgeEntries (order-preserving truncate only).
  *
  * Order: validate the full authorized set (including capability-gated
- * revisions) → compose entries with `revision` under either capability →
- * cognition projection from the original authorized set → exact-pair
- * exclusion → `maxEntries` truncation.
+ * revisions) → cognition projection from the original authorized set →
+ * exact-pair exclusion and `maxEntries` truncation → compose only the
+ * survivors with `revision` under either capability and the requested view
+ * fields (`summary`, `layers`, `outline`) under `spoke-knowledge-view`. An
+ * excluded or truncated candidate never reaches a catalog.
  */
 export function buildAssemblePacket(
   input: BuildAssemblePacketInput,
@@ -139,6 +234,8 @@ export function buildAssemblePacket(
     cognitionSelection,
     currentViewPolicy,
     excludeInjected,
+    knowledgeView,
+    sectionCatalogs,
     capabilities,
   } = input;
 
@@ -181,39 +278,75 @@ export function buildAssemblePacket(
     );
   }
 
-  const revisionCapability = capabilities.excludeInjected
-    ? "spoke-assemble-exclusion"
-    : "spoke-knowledge-view";
+  // A requested view without the negotiated capability is never silently
+  // served as a baseline entry (no requested layer is dropped).
+  if (knowledgeView !== undefined && !capabilities.knowledgeView) {
+    return spokeReject(
+      SpokeRejectCode.INVALID_PACKET_INPUT,
+      "knowledge_view requires the negotiated spoke-knowledge-view capability",
+      { field: "knowledge_view", capability: "spoke-knowledge-view" },
+    );
+  }
+
   const composeRevision =
     capabilities.excludeInjected || capabilities.knowledgeView;
 
-  // Fail closed on the full authorized set before cognition, exclusion and
-  // truncation: a capability-gated candidate must carry an exact integer
-  // revision in [0, 2^53] (never synthesized, never a wildcard, never
-  // silently omitted).
-  if (composeRevision) {
-    for (const knowledgeEntry of knowledgeEntries) {
-      if (!isRevisionInteger(knowledgeEntry.revision)) {
-        return spokeReject(
-          SpokeRejectCode.INVALID_PACKET_INPUT,
-          "Capability-gated assemble candidate must carry an exact integer revision in [0, 2^53]",
-          {
-            entry_id: knowledgeEntry.entry_id,
-            field: "revision",
-            capability: revisionCapability,
-          },
-        );
-      }
-    }
+  const revisionGate = validateAssembleCandidateRevisions(
+    knowledgeEntries,
+    capabilities,
+  );
+  if (!revisionGate.ok) {
+    return revisionGate;
   }
 
-  const entries = knowledgeEntries.map((knowledgeEntry) => {
+  // Survivors first: a dropped candidate must never need a catalog.
+  const survivors = selectAssembleSurvivors(knowledgeEntries, {
+    excludeInjected,
+    maxEntries,
+    capabilities,
+  });
+
+  const entries: AssembleEntry[] = [];
+  for (const knowledgeEntry of survivors) {
     const entry = knowledgeEntryToAssembleEntry(knowledgeEntry);
     if (composeRevision) {
       entry.revision = knowledgeEntry.revision;
     }
-    return entry;
-  });
+    if (knowledgeView !== undefined) {
+      // The revision gate above guarantees a concrete revision here; an
+      // unversioned candidate can never match an authorized catalog.
+      const revision = knowledgeEntry.revision ?? -1;
+      // L0 reads no sections, so an L0-only view ignores caller catalogs and
+      // uses the pinned empty one. L1 still requires the provider's catalog.
+      const catalog =
+        knowledgeView.layers.length === 1
+          ? { entry_id: knowledgeEntry.entry_id, revision, sections: [] }
+          : sectionCatalogs?.get(knowledgeEntry.entry_id)?.get(revision);
+      if (catalog === undefined) {
+        return spokeReject(
+          SpokeRejectCode.INVALID_PACKET_INPUT,
+          "provider section catalog missing for the pinned entry revision",
+          { entry_id: knowledgeEntry.entry_id, field: "sections" },
+        );
+      }
+      const projected = projectKnowledgeViewEntry(
+        knowledgeEntry,
+        knowledgeView,
+        catalog,
+      );
+      if (!projected.ok) {
+        return projected;
+      }
+      if (projected.value.summary !== undefined) {
+        entry.summary = projected.value.summary;
+      }
+      entry.layers = projected.value.layers;
+      if (projected.value.outline !== undefined) {
+        entry.outline = projected.value.outline;
+      }
+    }
+    entries.push(entry);
+  }
 
   let cognition: CognitionProjection | undefined;
   if (cognitionSelection !== undefined) {
@@ -241,33 +374,12 @@ export function buildAssemblePacket(
     cognition = projectionResult.value;
   }
 
-  // Exact-pair exclusion over the composed entries; stale, duplicate,
-  // unauthorized, nonexistent and out-of-scope pairs are no-ops.
-  const pairs = capabilities.excludeInjected ? (excludeInjected ?? []) : [];
-  const pairIndex = new Map<string, Set<number>>();
-  for (const pair of pairs) {
-    const revisions = pairIndex.get(pair.entry_id) ?? new Set<number>();
-    revisions.add(pair.revision);
-    pairIndex.set(pair.entry_id, revisions);
-  }
-  const survivingEntries =
-    pairIndex.size === 0
-      ? entries
-      : entries.filter(
-          (entry) =>
-            entry.revision === undefined ||
-            !pairIndex.get(entry.entry_id)?.has(entry.revision),
-        );
-  if (maxEntries !== undefined && maxEntries < survivingEntries.length) {
-    // Truncate in place: the survivor array is builder-owned, so applying the
-    // limit needs no copy.
-    survivingEntries.length = maxEntries;
-  }
-
+  // Exact-pair exclusion and `maxEntries` ran before composition; stale,
+  // duplicate, unauthorized, nonexistent and out-of-scope pairs were no-ops.
   return spokeOk({
     schema_version: DEFAULT_SCHEMA_VERSION,
     packet_id: packetId,
-    entries: survivingEntries,
+    entries,
     extensions: extensions ?? {},
     ...(cognition === undefined ? {} : { cognition }),
   });

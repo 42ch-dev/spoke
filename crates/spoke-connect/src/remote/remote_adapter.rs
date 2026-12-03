@@ -34,11 +34,11 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Map, Value};
 use spoke_operations::{
     decode_history_cursor, from_error_envelope, parse_tool_capability_id, spoke_ok, spoke_reject,
-    to_error_envelope, validate_source_anchor, AdoptionPort, ComputablePort, FindingPort,
-    ForkTimelineQueryPort, HistoryCursorBinding, HistoryPort, HistoryRevisionDiff,
-    HistoryRevisionEntry, HistoryRevisionList, HostManifestPort, JsonPatchOperation,
-    KnowledgeEntryPort, KnowledgeQueryPort, MemoryPort, RelationPort, RuleQueryPort,
-    ScopeQueryPort, SpokeReject, SpokeRejectCode, SpokeResult,
+    to_error_envelope, validate_knowledge_view_request, validate_source_anchor, AdoptionPort,
+    ComputablePort, FindingPort, ForkTimelineQueryPort, HistoryCursorBinding, HistoryPort,
+    HistoryRevisionDiff, HistoryRevisionEntry, HistoryRevisionList, HostManifestPort,
+    JsonPatchOperation, KnowledgeEntryPort, KnowledgeQueryPort, MemoryPort, RelationPort,
+    RuleQueryPort, ScopeQueryPort, SpokeReject, SpokeRejectCode, SpokeResult,
 };
 use spoke_schemas::connect::connect_hello::HostCapabilityManifest as ConnectHostCapabilityManifest;
 use spoke_schemas::connect::connect_invoke_request::ConnectInvokeRequest;
@@ -51,6 +51,7 @@ use spoke_schemas::{
     AssembleRequest, AssembleResponse, ComputeRequest, ComputeResponse, ExtractRequest,
     ExtractResponse, Finding,
     HostCapabilityManifest, KnowledgeAdoptRequest, KnowledgeAdoptResponse, KnowledgeEntry,
+    KnowledgeViewEntry, KnowledgeViewEntryLayer, KnowledgeViewRequest,
     MemoryCandidatesDismissRequest, MemoryCandidatesDismissResponse, MemoryCandidatesGetRequest,
     MemoryCandidatesGetResponse, MemoryCandidatesListRequest, MemoryCandidatesListResponse,
     MemoryCandidatesReviewRequest, MemoryCandidatesReviewResponse, MemoryCaptureRequest,
@@ -356,6 +357,16 @@ pub(crate) fn wire_response_correlation(doc: &Value) -> Option<Correlation> {
         sequence: doc.get("sequence")?.as_i64()?,
         request_id: doc.get("request_id")?.as_str()?.to_string(),
     })
+}
+
+/// Canonical requested layers for success validation; a malformed request
+/// yields an empty list, which no success can satisfy (the responder refuses
+/// it first on the wire).
+fn view_layers_or_empty(view: &KnowledgeViewRequest) -> Vec<KnowledgeViewEntryLayer> {
+    match validate_knowledge_view_request(view) {
+        SpokeResult::Ok(validated) => validated.layers,
+        SpokeResult::Reject(_) => Vec::new(),
+    }
 }
 
 /// Map an error-branch envelope to a `SpokeResult` reject (contract §8.2).
@@ -1482,9 +1493,39 @@ impl RemoteAdapter {
         // carriers erase a present JSON `null` into `None`, so the presence
         // check must run before the typed decode can discard it (TS parity —
         // `isValidAssembleSuccessPayload` rejects the same wire values).
+        let requested_view = request.knowledge_view.is_some();
+        let view_layers = request.knowledge_view.as_ref().and_then(|view| {
+            let data = serde_json::to_value(view)
+                .ok()
+                .and_then(|value| {
+                    serde_json::from_value::<spoke_schemas::KnowledgeViewRequest>(value).ok()
+                })?;
+            match validate_knowledge_view_request(&data) {
+                SpokeResult::Ok(validated) => Some(validated.layers),
+                SpokeResult::Reject(_) => None,
+            }
+        });
         let response: AssembleResponse = match self.invoke_op("assemble", json!(request)).await
         {
             Ok(ConnectInvokeResponse::Variant0 { payload, .. }) => {
+                // The request-side invariant runs before any success-member
+                // inspection: a present invalid/L2/unnegotiated view can
+                // never be satisfied, so no entry or packet shape (including
+                // an empty one) may turn it into a success.
+                if requested_view {
+                    if !self.negotiates(CAPABILITY_SPOKE_KNOWLEDGE_VIEW) {
+                        return internal_error(
+                            "transport",
+                            "assemble response cannot satisfy an unnegotiated knowledge view",
+                        );
+                    }
+                    if view_layers.is_none() {
+                        return internal_error(
+                            "transport",
+                            "assemble response cannot satisfy an invalid or unsupported knowledge view",
+                        );
+                    }
+                }
                 if !crate::remote::assemble_success_optional_members_valid(&payload) {
                     return internal_error(
                         "transport",
@@ -1506,10 +1547,14 @@ impl RemoteAdapter {
             }
             Err(error) => return internal_error(error.kind.as_str(), error.message),
         };
-        if !crate::remote::assemble_response_revisions_valid(&response, require_revisions) {
+        if !crate::remote::assemble_response_valid(
+            &response,
+            require_revisions,
+            view_layers.as_deref(),
+        ) {
             return internal_error(
                 "transport",
-                "assemble response revisions do not match the negotiated capabilities",
+                "assemble response revisions or view fields do not match the request",
             );
         }
         spoke_ok(response)
@@ -1557,6 +1602,128 @@ impl RemoteAdapter {
             SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
         };
         self.invoke_mapped("port.knowledge.put", payload).await
+    }
+
+    /// Remote `port.knowledge.get` under `spoke-knowledge-view`: returns the
+    /// bare [`KnowledgeViewEntry`] for the requested layers. `scope` follows
+    /// the same optional marker rule as
+    /// [`RemoteAdapter::get_knowledge_entry_in_scope`].
+    pub async fn get_knowledge_entry_view(
+        &self,
+        entry_id: &str,
+        knowledge_view: KnowledgeViewRequest,
+        scope: Option<&Scope>,
+    ) -> SpokeResult<KnowledgeViewEntry> {
+        let layers = view_layers_or_empty(&knowledge_view);
+        let payload = match self.scoped_knowledge_payload(
+            "port.knowledge.get",
+            json!({ "entry_id": entry_id, "knowledge_view": knowledge_view }),
+            scope,
+        ) {
+            SpokeResult::Ok(payload) => payload,
+            SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
+        };
+        self.invoke_view_entry("port.knowledge.get", payload, &layers, Some(entry_id))
+            .await
+    }
+
+    /// Remote `port.scope.list_knowledge_entries` under
+    /// `spoke-knowledge-view`: returns the bare view entries in served order.
+    pub async fn list_knowledge_entries_view(
+        &self,
+        scope: &Scope,
+        knowledge_view: KnowledgeViewRequest,
+    ) -> SpokeResult<Vec<KnowledgeViewEntry>> {
+        let layers = view_layers_or_empty(&knowledge_view);
+        self.invoke_view_list(
+            "port.scope.list_knowledge_entries",
+            json!({ "scope": scope, "knowledge_view": knowledge_view }),
+            &layers,
+        )
+        .await
+    }
+
+    /// Decode and bind one bare view success to the request's canonical
+    /// layers and entry selector. An unnegotiated view, an invalid/empty
+    /// layer set, a mismatched entry id, or a malformed outline is a
+    /// transport fault, never a success.
+    async fn invoke_view_entry(
+        &self,
+        op: &str,
+        payload: Value,
+        layers: &[KnowledgeViewEntryLayer],
+        entry_id: Option<&str>,
+    ) -> SpokeResult<KnowledgeViewEntry> {
+        let negotiated = self.negotiates(crate::core::CAPABILITY_SPOKE_KNOWLEDGE_VIEW);
+        match self.invoke_op(op, payload).await {
+            Ok(ConnectInvokeResponse::Variant0 { payload, .. }) => {
+                if !crate::remote::knowledge_view_entry_raw_valid(&payload) {
+                    return internal_error(
+                        "transport",
+                        "response payload carries a present null where the view schema forbids it",
+                    );
+                }
+                match serde_json::from_value::<KnowledgeViewEntry>(payload) {
+                    Ok(entry)
+                        if negotiated
+                            && crate::remote::knowledge_view_entry_valid(
+                                &entry, layers, entry_id,
+                            ) =>
+                    {
+                        spoke_ok(entry)
+                    }
+                    Ok(_) | Err(_) => internal_error(
+                        "transport",
+                        "response payload does not match the requested knowledge view",
+                    ),
+                }
+            }
+            Ok(ConnectInvokeResponse::Variant1 { error, .. }) => {
+                SpokeResult::Reject(map_error_envelope(&error))
+            }
+            Err(error) => internal_error(error.kind.as_str(), error.message),
+        }
+    }
+
+    /// List counterpart of [`RemoteAdapter::invoke_view_entry`]: every served
+    /// entry is bound to the requested layers; an invalid layer set or an
+    /// unnegotiated view can never be a servable success, even an empty list.
+    async fn invoke_view_list(
+        &self,
+        op: &str,
+        payload: Value,
+        layers: &[KnowledgeViewEntryLayer],
+    ) -> SpokeResult<Vec<KnowledgeViewEntry>> {
+        let negotiated = self.negotiates(crate::core::CAPABILITY_SPOKE_KNOWLEDGE_VIEW);
+        match self.invoke_op(op, payload).await {
+            Ok(ConnectInvokeResponse::Variant0 { payload, .. }) => {
+                if !crate::remote::knowledge_view_list_raw_valid(&payload) {
+                    return internal_error(
+                        "transport",
+                        "response payload carries a present null where the view schema forbids it",
+                    );
+                }
+                match serde_json::from_value::<Vec<KnowledgeViewEntry>>(payload) {
+                    Ok(entries)
+                        if negotiated
+                            && !layers.is_empty()
+                            && entries.iter().all(|entry| {
+                                crate::remote::knowledge_view_entry_valid(entry, layers, None)
+                            }) =>
+                    {
+                        spoke_ok(entries)
+                    }
+                    Ok(_) | Err(_) => internal_error(
+                        "transport",
+                        "response payload does not match the requested knowledge view",
+                    ),
+                }
+            }
+            Ok(ConnectInvokeResponse::Variant1 { error, .. }) => {
+                SpokeResult::Reject(map_error_envelope(&error))
+            }
+            Err(error) => internal_error(error.kind.as_str(), error.message),
+        }
     }
 
     /// Whether the established session negotiated `capability` (the

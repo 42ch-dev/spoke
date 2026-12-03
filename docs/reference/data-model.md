@@ -102,6 +102,29 @@ Wire-only context-assembly payload. Required: `schema_version`, `packet_id`, `en
 
 Each slim entry carries `entry_id`, `entry_type`, `canonical_name` and an optional `snippet`. Under a negotiated `spoke-assemble-exclusion` or `spoke-knowledge-view` the entry also carries the candidate's current `revision` exactly once — capability-gated, never synthesized, and absent from the baseline shape.
 
+### Knowledge views (`spoke-knowledge-view`)
+
+A negotiated `spoke-knowledge-view` plus a requested `knowledge_view: { layers }` replaces the full entry on the scoped get/list reads with a `KnowledgeViewEntry`, and decorates each `assemble` packet entry with the same view members; the packet keeps its `{ packet }` response and baseline `snippet`. `l0` is the browsing card, `l1` adds an outline of pinned hydration handles (L1 includes L0), and `l2` is schema-valid only for a separate hydration surface and is refused here. View fields appear only with the request; independently, under either composing capability (`spoke-assemble-exclusion` or `spoke-knowledge-view`) assemble entries carry `revision` even without a view request, and only with neither capability are baseline packet bytes unchanged.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `entry_id`, `entry_type`, `canonical_name` | string | Identity card |
+| `revision` | number | Required concrete revision; `0` is a real revision |
+| `summary` | string, optional | Copies `body.summary` verbatim when present; not trimmed and not the assemble `snippet` |
+| `layers` | `["l0"]` or `["l0", "l1"]` | Canonical layer order, independent of request order |
+| `outline` | HydrationHandle[], present iff L1 | `[]` for an entry with no sections |
+
+| HydrationHandle field | Type | Notes |
+|-----------------------|------|-------|
+| `entry_id`, `revision` | string, number | Pin the exact entry revision |
+| `section_id` | string | Provider-defined non-empty id; stable only within one `(entry_id, revision)` |
+| `label` | string | Required non-empty navigation text |
+| `byte_size` | number | Exact UTF-8 byte length of the section text; zero is valid |
+| `byte_range` | `{ start, end }`, optional | Half-open provider-relative UTF-8 range; its length (`end - start`) equals `byte_size` |
+| `digest` | `{ algorithm: "sha256", value }`, optional | 64 lowercase hex characters over the exact section bytes; authenticates no provider |
+
+A view never carries `body`, `status`, attribute maps, section text or descendant bodies. Handles are data, not credentials. Malformed layer sets are `invalid_input`, an unnegotiated view is `capability_missing` before admission, a negotiated L2 is `invalid_input` with `details.reason = "unsupported_view_layer"`, and an authorized candidate without a concrete revision fails the whole operation with `INVALID_PACKET_INPUT`, attributed exclusion-first (`spoke-assemble-exclusion` when exclusion is active, otherwise `spoke-knowledge-view`). See the [Ops wire reference](/reference/ops#knowledge-views-spoke-knowledge-view).
+
 ## HostCapabilityManifest
 
 Host self-description for in-process collaboration. Required: `schema_version`, `host_id`, `roles`, `capabilities`, `namespaces`, `extensions`.

@@ -11,6 +11,7 @@ mod error;
 mod finding;
 mod history;
 mod knowledge_entry;
+mod knowledge_view;
 mod judgment;
 mod memory;
 mod mind_state;
@@ -26,8 +27,8 @@ mod upsert;
 mod util;
 
 pub use assemble::{
-    build_assemble_packet, knowledge_entry_to_assemble_entry, AssembleCapabilities,
-    BuildAssemblePacketInput, KnowledgeEntryForAssemble,
+    build_assemble_packet, knowledge_entry_to_assemble_entry, select_assemble_survivors,
+    AssembleCapabilities, BuildAssemblePacketInput, KnowledgeEntryForAssemble,
 };
 pub use body::{
     filter_body_attributes_by_trait_type, find_body_attribute, list_body_attributes,
@@ -47,6 +48,12 @@ pub use knowledge_entry::{
     assert_unique_active_knowledge_entry, get_knowledge_entry_owner,
     is_valid_knowledge_entry_status_transition, knowledge_entry_visible_to_viewpoint,
     transition_knowledge_entry_status, AssertUniqueActiveKnowledgeEntryInput,
+};
+pub use knowledge_view::{
+    project_knowledge_view_entry, validate_knowledge_view_layers, validate_knowledge_view_request,
+    KnowledgeViewSection,
+    KnowledgeViewSectionByteRange, KnowledgeViewSectionCatalog, KnowledgeViewSectionDigest,
+    ValidatedKnowledgeViewRequest, KNOWLEDGE_VIEW_CAPABILITY,
 };
 pub use mind_state::validate_mind_state;
 pub use narrative::{
@@ -95,9 +102,10 @@ pub use result::{
     spoke_ok, spoke_ok_unit, spoke_reject, SpokeReject, SpokeRejectCode, SpokeResult,
 };
 pub use adapter::{
-    orchestrate_assemble, orchestrate_check, orchestrate_compute, orchestrate_fork_assemble,
-    orchestrate_fork_check, orchestrate_project, orchestrate_promote, orchestrate_relate,
-    orchestrate_upsert, BaselineAdapter, BaselinePorts, CheckRunInput, ComputableAdapter,
+    orchestrate_assemble, orchestrate_assemble_with_view, orchestrate_check, orchestrate_compute,
+    orchestrate_fork_assemble, orchestrate_fork_assemble_with_view, orchestrate_fork_check,
+    orchestrate_project, orchestrate_promote, orchestrate_relate, orchestrate_upsert,
+    BaselineAdapter, BaselinePorts, CheckRunInput, ComputableAdapter,
     ComputablePort, ComputablePorts, FindingPort, ForkAdapter, ForkPorts, ForkTimelineQueryPort,
     FullAdapter, FullPorts, HostManifestPort, KnowledgeEntryPort, KnowledgeQueryPort,
     RelationPort, RuleQueryPort, ScopeQueryPort, ScopedKnowledgePort,
@@ -116,6 +124,7 @@ pub use adapter::orchestrate::orchestrate_extract;
 pub use adapter::ports::{ExtractRunInput, ExtractionPort, ExtractionResult};
 pub use adapter::{AdoptionPort, AdoptionPorts};
 pub use adapter::{HistoryPort, HistoryPorts};
+pub use adapter::{KnowledgeViewPort, KnowledgeViewPorts};
 pub use adapter::{MemoryPort, MemoryPorts};
 pub use adoption::{
     assert_adoption_anchor_preserved, resolve_retirement_chain, RetirementChainEntry,

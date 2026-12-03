@@ -43,7 +43,7 @@ use crate::core::jcs::{
 use spoke_operations::{
     decode_history_cursor, jcs_sha256_hex, spoke_ok, spoke_reject, AdoptionPort, BaselinePorts,
     ComputablePort, ForkTimelineQueryPort, HistoryCursorBinding, HistoryPort, HistoryPruneResult,
-    HistoryRevisionDiff, JsonPatchOp, MemoryPort, ScopedKnowledgePort,
+    HistoryRevisionDiff, JsonPatchOp, KnowledgeViewPort, MemoryPort, ScopedKnowledgePort,
     SpokeReject, SpokeRejectCode, SpokeResult, HISTORY_LIST_DEFAULT_LIMIT,
     HISTORY_LIST_MAX_LIMIT,
 };
@@ -2571,6 +2571,13 @@ pub trait RemoteServePorts: Send + Sync {
         None
     }
 
+    /// Optional `spoke-knowledge-view` provider face: the section catalog
+    /// source backing projected views. Probed lazily only for a requested
+    /// negotiated view, never for a baseline request.
+    fn as_knowledge_view(&self) -> Option<&(dyn KnowledgeViewPort + Send + Sync)> {
+        None
+    }
+
     /// Optional request-scoped knowledge serving face, when provided. The
     /// responder probes it before [`RemoteServePorts::as_knowledge`], so a
     /// host that does not adopt it keeps the peer-only answer.
@@ -2665,6 +2672,7 @@ pub struct RemoteServePortsComposite {
     baseline: Option<Arc<dyn BaselinePorts + Send + Sync>>,
     knowledge: Option<Arc<RemoteKnowledgeFace>>,
     scoped_knowledge: Option<Arc<RemoteScopedKnowledgeFace>>,
+    knowledge_view: Option<Arc<dyn KnowledgeViewPort + Send + Sync>>,
     computable: Option<Arc<dyn ComputablePort + Send + Sync>>,
     fork: Option<Arc<dyn ForkTimelineQueryPort + Send + Sync>>,
     extract: Option<Arc<dyn RemoteExtractService>>,
@@ -2699,6 +2707,7 @@ impl RemoteServePortsComposite {
             baseline,
             knowledge: None,
             scoped_knowledge: None,
+            knowledge_view: None,
             computable,
             fork,
             extract: None,
@@ -2730,6 +2739,16 @@ impl RemoteServePortsComposite {
     #[must_use]
     pub fn with_scoped_knowledge(mut self, knowledge: Arc<RemoteScopedKnowledgeFace>) -> Self {
         self.scoped_knowledge = Some(knowledge);
+        self
+    }
+
+    /// Attach the optional `spoke-knowledge-view` provider face (consuming
+    /// builder): the section catalogs backing projected get/list/assemble
+    /// views. Absent means a negotiated view request answers the frozen
+    /// `getKnowledgeViewSectionCatalog` port-missing refusal.
+    #[must_use]
+    pub fn with_knowledge_view(mut self, view: Arc<dyn KnowledgeViewPort + Send + Sync>) -> Self {
+        self.knowledge_view = Some(view);
         self
     }
 
@@ -2777,6 +2796,12 @@ impl RemoteServePorts for RemoteServePortsComposite {
 
     fn as_scoped_knowledge(&self) -> Option<Arc<RemoteScopedKnowledgeFace>> {
         self.scoped_knowledge.clone()
+    }
+
+    fn as_knowledge_view(&self) -> Option<&(dyn KnowledgeViewPort + Send + Sync)> {
+        self.knowledge_view
+            .as_ref()
+            .map(|view| view.as_ref() as &(dyn KnowledgeViewPort + Send + Sync))
     }
 
     fn as_computable(&self) -> Option<&dyn ComputablePort> {

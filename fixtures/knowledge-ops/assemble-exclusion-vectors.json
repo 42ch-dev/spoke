@@ -11,8 +11,8 @@
           "sections": ["Decision", "Verified behavior"]
         },
         {
-          "path": ".agents/adr/proposed/architecture/2026-12-02-knowledge-view-levels-and-hydration.md",
-          "sections": ["Wire shape"]
+          "path": ".agents/adr/implemented/architecture/2026-12-02-knowledge-view-levels.md",
+          "sections": ["Decision"]
         }
       ],
       "issues": ["I-000211 (1)", "I-000212"]
@@ -21,8 +21,8 @@
       "compass": ["D11"],
       "adrs": [
         {
-          "path": ".agents/adr/proposed/architecture/2026-12-02-knowledge-view-levels-and-hydration.md",
-          "sections": ["Wire shape", "Handle identity", "Section-less entries"]
+          "path": ".agents/adr/implemented/architecture/2026-12-02-knowledge-view-levels.md",
+          "sections": ["Decision"]
         }
       ],
       "issues": ["I-000211 (2)"]
@@ -31,8 +31,8 @@
       "compass": ["D12"],
       "adrs": [
         {
-          "path": ".agents/adr/proposed/architecture/2026-12-02-knowledge-view-levels-and-hydration.md",
-          "sections": ["Wire shape", "Section-less entries", "Two refusals, two envelopes"]
+          "path": ".agents/adr/implemented/architecture/2026-12-02-knowledge-view-levels.md",
+          "sections": ["Decision"]
         }
       ],
       "issues": ["I-000211 (3)"]

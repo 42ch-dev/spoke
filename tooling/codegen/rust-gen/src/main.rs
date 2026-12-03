@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 use typify::{TypeSpace, TypeSpaceSettings};
 
-const EXPECTED_SCHEMA_COUNT: usize = 133;
+const EXPECTED_SCHEMA_COUNT: usize = 134;
 
 // typify breaks recursion cycles by boxing the child type id it finds in its
 // active set. When the cycle reaches a recursive struct through a *shared*
@@ -409,6 +409,7 @@ fn rewrite_strict_timestamps(rust: &str) -> Result<String, String> {
 const WIRE_NONZERO_U64: &str = ":: std :: num :: NonZeroU64";
 const WIRE_OPTION_NONZERO_U64: &str = ":: std :: option :: Option < :: std :: num :: NonZeroU64 >";
 const WIRE_U64: &str = "u64";
+const WIRE_I64: &str = "i64";
 const WIRE_OPTION_U64: &str = ":: std :: option :: Option < u64 >";
 const WIRE_DATETIME: &str = ":: chrono :: DateTime < :: chrono :: offset :: Utc >";
 const WIRE_OPTION_DATETIME: &str =
@@ -494,6 +495,15 @@ fn bounded_field_path(
         // optional shape used by other non-nullable members.
         ("module_packs", ":: std :: option :: Option < HostCapabilityManifestModulePacks >") => {
             Some("crate::presence::deserialize_present_option")
+        }
+        // Pinned section byte facts. typify emits a bare `i64` for the
+        // `[0, 2^53]` schema domain, so the generated handle would otherwise
+        // accept negative and above-ceiling byte values.
+        ("byte_size", WIRE_I64) if owner == "HydrationHandle" => {
+            Some("crate::integers::deserialize_byte_size")
+        }
+        ("start" | "end", WIRE_I64) if owner == "HydrationHandleByteRange" => {
+            Some("crate::integers::deserialize_byte_offset")
         }
         (_, WIRE_DATETIME) => Some("crate::timestamp::deserialize_strict"),
         (_, WIRE_OPTION_DATETIME) => Some("crate::timestamp::deserialize_optional_strict"),
@@ -1388,6 +1398,25 @@ fn normalize_module_packs_arrays(rust: &str) -> Result<String, String> {
         "module_packs presence",
         true,
         INTEGER_ARRAY_DECODER,
+        false,
+    )
+}
+
+/// L1 outline presence: an entry with no sections carries `outline: []`, which
+/// must survive typed round-trip instead of collapsing into absence. Keyed on
+/// the field and its handle element type so it applies wherever an outline is
+/// generated (`data/knowledge-view`, `data/assemble-packet` and its inlined
+/// `ops/assemble-response` copy) without touching unrelated optional arrays.
+fn is_view_outline_array(_owner: &str, name: &str, type_text: &str) -> bool {
+    name == "outline" && type_text.contains("HydrationHandle")
+}
+
+/// View outline presence rule (see [`is_view_outline_array`]).
+fn normalize_view_outline_arrays(rust: &str) -> Result<String, String> {
+    normalize_arrays_matching(
+        rust,
+        is_view_outline_array,
+        "view outline presence",
         false,
     )
 }
@@ -2397,6 +2426,15 @@ const CONTRACT_DEFINITION_EXPORTS: &[(&str, &[&str])] = &[
         "data/narrative-dyadic-pack.schema.json",
         &["DyadicSlotItem", "DyadicOpenLoop"],
     ),
+    (
+        "data/knowledge-view.schema.json",
+        &[
+            "KnowledgeViewLayer",
+            "KnowledgeViewEntryLayer",
+            "HydrationHandle",
+            "KnowledgeViewEntry",
+        ],
+    ),
 ];
 
 fn export_mode_for_schema(schema_path: &Path, rel_key: &str) -> (bool, Vec<String>) {
@@ -3117,7 +3155,7 @@ fn generate_schema_rust(
         )
     })?;
 
-    // Every derived Scope copy keeps optional-array presence distinct, whatever
+    // Every inlined Scope copy keeps optional-array presence distinct, whatever
     // module it was generated into.
     let rust = normalize_scope_arrays(&rust).map_err(|err| {
         format!(
@@ -3139,6 +3177,15 @@ fn generate_schema_rust(
     } else {
         rust
     };
+
+    // Every generated L1 outline keeps an explicitly present `[]` distinct from
+    // absence, including the packet copy inlined into the assemble response.
+    let rust = normalize_view_outline_arrays(&rust).map_err(|err| {
+        format!(
+            "view outline presence normalization failed for {}: {err}",
+            schema_path.display()
+        )
+    })?;
 
     let rust = rewrite_string_only_digest_algorithm(&rust).map_err(|err| {
         format!(

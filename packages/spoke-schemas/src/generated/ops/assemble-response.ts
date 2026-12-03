@@ -19,6 +19,56 @@ export type AssembleResponse =
       extensions?: ExtensionMap2;
     };
 /**
+ * This interface was referenced by `AssemblePacket`'s JSON-Schema
+ * via the `definition` "AssembleEntry".
+ * @generated
+ */
+export type AssembleEntry = {
+  /**
+   * Referenced KnowledgeEntry id.
+   * @generated
+   */
+  entry_id: string;
+  /**
+   * Open string. Same core vocabulary as KnowledgeEntry.entry_type.
+   * @generated
+   */
+  entry_type: string;
+  /**
+   * Display name for context window.
+   * @generated
+   */
+  canonical_name: string;
+  /**
+   * Optional trimmed text for context window.
+   * @generated
+   */
+  snippet?: string;
+  /**
+   * Exact candidate revision, injected when either spoke-assemble-exclusion or spoke-knowledge-view is negotiated. Absent under neither capability; revision 0 is a real revision.
+   * @generated
+   */
+  revision?: number;
+  /**
+   * L0 summary copied verbatim from KnowledgeEntry.body.summary when a knowledge_view was requested under spoke-knowledge-view. Independent of snippet.
+   * @generated
+   */
+  summary?: string;
+  /**
+   * Canonical view layers carried by this entry when a knowledge_view was requested; absent otherwise.
+   *
+   * @minItems 1
+   * @maxItems 2
+   * @generated
+   */
+  layers?: ["l0"] | ["l0", "l1"];
+  /**
+   * L1 outline of pinned hydration handles when a knowledge_view was requested. Present iff layers includes l1; an entry with no sections carries an explicitly present empty array.
+   * @generated
+   */
+  outline?: HydrationHandle[];
+};
+/**
  * view = "current" is valid only in holder-side current input/authority; view = "recorded_at" is required in Memory and valid for explicitly supplied historical input. A projection does not change either value into an authority grant.
  * @generated
  */
@@ -130,36 +180,67 @@ export interface AssemblePacket {
   cognition?: CognitionProjection;
 }
 /**
- * This interface was referenced by `AssemblePacket`'s JSON-Schema
- * via the `definition` "AssembleEntry".
+ * Pinned section handle. A handle is data, not a credential: anyone may construct one and it grants nothing.
  * @generated
  */
-export interface AssembleEntry {
+export interface HydrationHandle {
   /**
-   * Referenced KnowledgeEntry id.
+   * KnowledgeEntry id the handle pins.
    * @generated
    */
   entry_id: string;
   /**
-   * Open string. Same core vocabulary as KnowledgeEntry.entry_type.
+   * Exact pinned revision; revision 0 is a real revision.
    * @generated
    */
-  entry_type: string;
+  revision: number;
   /**
-   * Display name for context window.
+   * Provider-defined, opaque and stable only within one (entry_id, revision).
    * @generated
    */
-  canonical_name: string;
+  section_id: string;
   /**
-   * Optional trimmed text for context window.
+   * Required navigation text carried by the outline.
    * @generated
    */
-  snippet?: string;
+  label: string;
   /**
-   * Exact candidate revision, injected when either spoke-assemble-exclusion or spoke-knowledge-view is negotiated. Absent under neither capability; revision 0 is a real revision.
+   * Exact UTF-8 byte length of the pinned section text. Zero is valid.
    * @generated
    */
-  revision?: number;
+  byte_size: number;
+  /**
+   * Optional half-open UTF-8 byte range [start, end) relative to the provider's canonical representation for the revision. Absent means no offset claim.
+   * @generated
+   */
+  byte_range?: {
+    /**
+     * Inclusive half-open range start.
+     * @generated
+     */
+    start: number;
+    /**
+     * Exclusive half-open range end; end - start must equal byte_size.
+     * @generated
+     */
+    end: number;
+  };
+  /**
+   * Optional algorithm-tagged digest of the pinned section bytes. It grants no access and authenticates no provider.
+   * @generated
+   */
+  digest?: {
+    /**
+     * Digest algorithm tag.
+     * @generated
+     */
+    algorithm: "sha256";
+    /**
+     * 64 lowercase hex characters over the exact UTF-8 section bytes.
+     * @generated
+     */
+    value: string;
+  };
 }
 /**
  * Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip.

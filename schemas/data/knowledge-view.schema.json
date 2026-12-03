@@ -1,0 +1,236 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://spoke42.invalid/schemas/data/knowledge-view.schema.json",
+  "title": "KnowledgeViewRequest",
+  "description": "Capability-gated knowledge view request (spoke-knowledge-view). The layer set is non-empty and unique; input order carries no meaning and no requested layer is silently dropped or substituted.",
+  "type": "object",
+  "required": [
+    "layers"
+  ],
+  "properties": {
+    "layers": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/definitions/KnowledgeViewLayer"
+      },
+      "description": "Explicit requested layer set. L1 includes L0; single-layer requests are one-element sets. L2 is schema-valid only for knowledge.hydrate and is refused by get/list/assemble receivers."
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "KnowledgeViewLayer": {
+      "title": "KnowledgeViewLayer",
+      "type": "string",
+      "enum": [
+        "l0",
+        "l1",
+        "l2"
+      ],
+      "description": "View layer selector. l0 is a browsing card, l1 an outline of hydration handles, l2 a pinned span served only by knowledge.hydrate."
+    },
+    "KnowledgeViewEntryLayer": {
+      "title": "KnowledgeViewEntryLayer",
+      "type": "string",
+      "enum": [
+        "l0",
+        "l1"
+      ],
+      "description": "Canonical layer list carried by a knowledge view response: [\"l0\"] or [\"l0\", \"l1\"]."
+    },
+    "HydrationHandle": {
+      "title": "HydrationHandle",
+      "type": "object",
+      "required": [
+        "entry_id",
+        "revision",
+        "section_id",
+        "label",
+        "byte_size"
+      ],
+      "properties": {
+        "entry_id": {
+          "type": "string",
+          "description": "KnowledgeEntry id the handle pins."
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "maximum": 9007199254740992,
+          "description": "Exact pinned revision; revision 0 is a real revision."
+        },
+        "section_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Provider-defined, opaque and stable only within one (entry_id, revision)."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Required navigation text carried by the outline."
+        },
+        "byte_size": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740992,
+          "description": "Exact UTF-8 byte length of the pinned section text. Zero is valid."
+        },
+        "byte_range": {
+          "type": "object",
+          "required": [
+            "start",
+            "end"
+          ],
+          "properties": {
+            "start": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740992,
+              "description": "Inclusive half-open range start."
+            },
+            "end": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740992,
+              "description": "Exclusive half-open range end; end - start must equal byte_size."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Optional half-open UTF-8 byte range [start, end) relative to the provider's canonical representation for the revision. Absent means no offset claim."
+        },
+        "digest": {
+          "type": "object",
+          "required": [
+            "algorithm",
+            "value"
+          ],
+          "properties": {
+            "algorithm": {
+              "type": "string",
+              "enum": [
+                "sha256"
+              ],
+              "description": "Digest algorithm tag."
+            },
+            "value": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "64 lowercase hex characters over the exact UTF-8 section bytes."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Optional algorithm-tagged digest of the pinned section bytes. It grants no access and authenticates no provider."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Pinned section handle. A handle is data, not a credential: anyone may construct one and it grants nothing."
+    },
+    "KnowledgeViewEntry": {
+      "title": "KnowledgeViewEntry",
+      "type": "object",
+      "required": [
+        "entry_id",
+        "entry_type",
+        "canonical_name",
+        "revision",
+        "layers"
+      ],
+      "properties": {
+        "entry_id": {
+          "type": "string",
+          "description": "Referenced KnowledgeEntry id."
+        },
+        "entry_type": {
+          "type": "string",
+          "description": "Open string. Same core vocabulary as KnowledgeEntry.entry_type."
+        },
+        "canonical_name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Display name carried by the card."
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "maximum": 9007199254740992,
+          "description": "Required concrete revision. An authorized capability-gated candidate without one rejects the whole operation with INVALID_PACKET_INPUT."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Copies KnowledgeEntry.body.summary verbatim when that member is present; absent otherwise. Not trimmed, coerced or replaced by the assemble snippet."
+        },
+        "layers": {
+          "type": "array",
+          "items": [
+            {
+              "const": "l0"
+            },
+            {
+              "const": "l1"
+            }
+          ],
+          "minItems": 1,
+          "maxItems": 2,
+          "additionalItems": false,
+          "uniqueItems": true,
+          "description": "Canonical layers this entry carries: exactly [\"l0\"] or [\"l0\", \"l1\"]."
+        },
+        "outline": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HydrationHandle"
+          },
+          "description": "One handle per section, present iff l1 is carried. An entry with no sections carries an explicitly present empty array; outline order is provider-defined and deterministic for a revision."
+        }
+      },
+      "additionalProperties": false,
+      "description": "L0 card (identity, revision and one-line summary) and optional L1 outline of pinned hydration handles. It never carries attribute maps, section text or descendant bodies.",
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "layers"
+            ],
+            "properties": {
+              "layers": {
+                "const": [
+                  "l0",
+                  "l1"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "outline"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "layers"
+            ],
+            "properties": {
+              "layers": {
+                "const": [
+                  "l0"
+                ]
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "outline"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

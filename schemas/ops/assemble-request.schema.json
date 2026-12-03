@@ -23,6 +23,10 @@
       },
       "description": "Optional exact (entry_id, revision) exclusion pairs (spoke-assemble-exclusion); capability-gated. Absent or empty preserves baseline behavior; a non-empty list without the negotiated capability answers capability_missing. Duplicates and repeated entry ids are allowed; a stale revision matches nothing."
     },
+    "knowledge_view": {
+      "$ref": "https://spoke42.invalid/schemas/data/knowledge-view.schema.json",
+      "description": "Optional view layer set (spoke-knowledge-view). When present, each packet entry carries the view members; L2 is refused by assemble with details.reason = unsupported_view_layer."
+    },
     "extensions": {
       "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/ExtensionMap",
       "description": "Optional transport metadata."

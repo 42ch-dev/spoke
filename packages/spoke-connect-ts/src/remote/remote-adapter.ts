@@ -568,6 +568,15 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
     return spokeOk({ ...payload, scope });
   }
 
+  /** Whether the signed session negotiated the exact view capability. */
+  #knowledgeViewNegotiated(): boolean {
+    return (
+      this.#session?.negotiated_capabilities.includes(
+        CAPABILITY_SPOKE_KNOWLEDGE_VIEW,
+      ) ?? false
+    );
+  }
+
   async getRelation(relationId: string): Promise<SpokeResult<Relation>> {
     return this.#invokeMapped<Relation>(PORT_OPS.getRelation, {
       relation_id: relationId,
@@ -615,6 +624,7 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
       {
         kind: "knowledgeView",
         layers: validated.ok ? validated.value.layers : [],
+        negotiated: this.#knowledgeViewNegotiated(),
         entryId,
       },
     );
@@ -632,6 +642,7 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
       {
         kind: "knowledgeView",
         layers: validated.ok ? validated.value.layers : [],
+        negotiated: this.#knowledgeViewNegotiated(),
       },
     );
   }
@@ -720,11 +731,14 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
         requireRevisions:
           negotiated.includes(CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION) ||
           negotiated.includes(CAPABILITY_SPOKE_KNOWLEDGE_VIEW),
-        ...(view?.ok === true
-          ? { knowledgeView: { layers: view.value.layers } }
-          : view !== undefined
-            ? { knowledgeView: { layers: [] as ("l0" | "l1")[] } }
-            : {}),
+        ...(view === undefined
+          ? {}
+          : {
+              knowledgeView: {
+                layers: view.ok ? view.value.layers : [],
+                negotiated: this.#knowledgeViewNegotiated(),
+              },
+            }),
       },
     );
   }

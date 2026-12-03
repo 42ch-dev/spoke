@@ -2196,7 +2196,6 @@ export class ConnectResponder {
     // call. The ports are forwarded explicitly (not spread) so a class
     // instance's prototype methods stay reachable with their receiver.
     let cancelled = false;
-    const viewProvider = this.#ports?.asKnowledgeView?.();
     const queryPorts = {
       listKnowledgeEntries: (scope: Scope) =>
         baselinePorts.listKnowledgeEntries(scope),
@@ -2212,26 +2211,34 @@ export class ConnectResponder {
         }
         return baselinePorts.listTimelineEvents(scope);
       },
-      // The forwarded catalog port gets the same guard: a timeline read
-      // started before expiry must not begin a new catalog read after it.
-      asKnowledgeView: () =>
-        viewProvider === undefined
-          ? undefined
-          : {
-              getKnowledgeViewSectionCatalog: (entryId: string, revision: number) =>
-                cancelled || Date.now() >= deadlineMs
-                  ? Promise.resolve(
-                      spokeReject(
-                        SpokeRejectCode.INTERNAL_ERROR,
-                        "assemble serve wait exceeded the local budget",
-                        { kind: "timeout" },
-                      ),
-                    )
-                  : viewProvider.getKnowledgeViewSectionCatalog(
-                      entryId,
-                      revision,
-                    ),
-            },
+      // The optional accessor is touched only when a negotiated view actually
+      // reads: a baseline assemble never calls it. The forwarded port keeps
+      // the deadline guard so a timeline read started before expiry cannot
+      // begin a new catalog read after it.
+      asKnowledgeView: () => ({
+        getKnowledgeViewSectionCatalog: (entryId: string, revision: number) => {
+          if (cancelled || Date.now() >= deadlineMs) {
+            return Promise.resolve(
+              spokeReject(
+                SpokeRejectCode.INTERNAL_ERROR,
+                "assemble serve wait exceeded the local budget",
+                { kind: "timeout" },
+              ),
+            );
+          }
+          const provider = this.#ports?.asKnowledgeView?.();
+          if (provider === undefined) {
+            return Promise.resolve(
+              spokeReject(
+                SpokeRejectCode.CAPABILITY_PORT_MISSING,
+                "Optional port method missing: getKnowledgeViewSectionCatalog",
+                { method: "getKnowledgeViewSectionCatalog" },
+              ),
+            );
+          }
+          return provider.getKnowledgeViewSectionCatalog(entryId, revision);
+        },
+      }),
     };
     const remainingMs = Math.max(0, deadlineMs - Date.now());
     let result: SpokeResult<AssembleResponse>;
@@ -2268,9 +2275,14 @@ export class ConnectResponder {
         kind: "assemble",
         requireRevisions:
           capabilities.excludeInjected || capabilities.knowledgeView,
-        ...(knowledgeView.value !== undefined
-          ? { knowledgeView: knowledgeView.value }
-          : {}),
+        ...(knowledgeView.value === undefined
+          ? {}
+          : {
+              knowledgeView: {
+                layers: knowledgeView.value.layers,
+                negotiated: capabilities.knowledgeView,
+              },
+            }),
       })
     ) {
       await this.#sendReverseErrorEnvelope(

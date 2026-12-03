@@ -106,13 +106,18 @@ function toServePorts(
   admitted?: Scope,
   onAdmission?: () => void,
   knowledgeView?: KnowledgeViewPort,
+  knowledgeViewAccessor?: () => KnowledgeViewPort | undefined,
 ): RemoteServePorts & Partial<RemoteExtractService> & Partial<RemoteMemoryService> {
   return {
     baseline: ports,
     knowledge: knowledgeFaceAdmitting(ports, admitted ?? ADMITTED_SCOPE, onAdmission),
     extract: ports.extract,
     invoke: ports.invoke,
-    ...(knowledgeView !== undefined ? { asKnowledgeView: () => knowledgeView } : {}),
+    ...(knowledgeViewAccessor !== undefined
+      ? { asKnowledgeView: knowledgeViewAccessor }
+      : knowledgeView !== undefined
+        ? { asKnowledgeView: () => knowledgeView }
+        : {}),
   };
 }
 
@@ -181,6 +186,7 @@ interface DialResponderOptions {
   admittedScope?: Scope;
   onAdmission?: () => void;
   knowledgeView?: KnowledgeViewPort;
+  knowledgeViewAccessor?: () => KnowledgeViewPort | undefined;
   responderTimeoutMs?: number;
   clientTimeoutMs?: number;
   clientTransport?: (clientEnd: Transport) => Transport;
@@ -228,6 +234,7 @@ async function dialWithResponder(
         options.admittedScope,
         options.onAdmission,
         options.knowledgeView,
+        options.knowledgeViewAccessor,
       ),
     invokeTimeoutMs: options.responderTimeoutMs,
   });
@@ -4785,6 +4792,31 @@ describe("connectResponder knowledge view serving (M4)", () => {
       if (result.ok) return;
       expect(result.code).toBe(SpokeRejectCode.NOT_AUTHORIZED);
       expect(stub.reads).toEqual([]);
+      expect(stub.providerCalls).toEqual([]);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("never touches the view accessor for a baseline assemble", async () => {
+    const stub = viewStub([viewEntry("entry-a", 4)], {});
+    const { responder, client } = await dialWithResponder({
+      ports: {
+        ...stub.ports,
+        listTimelineEvents: () => Promise.resolve(spokeOk([])),
+      },
+      knowledgeViewAccessor: () => {
+        throw new Error("baseline assemble must not read the view accessor");
+      },
+      clientManifest: viewManifest("baseline-client", ["spoke-baseline"]),
+      responderManifest: viewManifest("baseline-responder", ["spoke-baseline"]),
+    });
+    try {
+      const result = await client.assemble({ scope: ADMITTED_SCOPE });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect("packet" in result.value).toBe(true);
       expect(stub.providerCalls).toEqual([]);
     } finally {
       client.close();

@@ -720,7 +720,14 @@ function isValidAssembleSuccessPayload(
   value: unknown,
   requireRevisions: boolean,
   viewLayers?: readonly ("l0" | "l1")[],
+  viewNegotiated = false,
 ): boolean {
+  // Fail closed at the response layer: a requested view that was not
+  // negotiated, or an invalid/L2 request (empty canonical layers), can
+  // never be a servable success — even an empty packet.
+  if (viewLayers !== undefined && (viewLayers.length === 0 || !viewNegotiated)) {
+    return false;
+  }
   if (!isRecord(value)) {
     return false;
   }
@@ -1266,7 +1273,10 @@ export type SuccessContext =
        * carries these canonical `layers`, `outline` exactly when L1 is
        * requested, and an optional verbatim `summary`.
        */
-      readonly knowledgeView?: { readonly layers: readonly ("l0" | "l1")[] };
+      readonly knowledgeView?: {
+        readonly layers: readonly ("l0" | "l1")[];
+        readonly negotiated: boolean;
+      };
     }
   | {
       /**
@@ -1277,6 +1287,7 @@ export type SuccessContext =
        */
       readonly kind: "knowledgeView";
       readonly layers: readonly ("l0" | "l1")[];
+      readonly negotiated: boolean;
       readonly entryId?: string;
     };
 
@@ -1791,9 +1802,13 @@ export function isValidSuccessPayload(
       value,
       context?.requireRevisions === true,
       context?.knowledgeView?.layers,
+      context?.knowledgeView?.negotiated === true,
     );
   }
   if (successContext?.kind === "knowledgeView") {
+    if (!successContext.negotiated || successContext.layers.length === 0) {
+      return false;
+    }
     if (op === "port.scope.list_knowledge_entries") {
       return (
         Array.isArray(value) &&

@@ -116,6 +116,7 @@ export { isValidSourceAnchor } from "./source-anchor/validate.js";
 export {
   KNOWLEDGE_VIEW_CAPABILITY,
   projectKnowledgeViewEntry,
+  validateKnowledgeViewLayers,
   validateKnowledgeViewRequest,
   type KnowledgeViewSection,
   type KnowledgeViewSectionByteRange,

@@ -165,14 +165,23 @@ export class ToyWorldAdapter implements FullAdapter {
         if (!entry.ok) {
           return entry;
         }
+        // Current-only provider: never label newer text as an older revision.
+        if (entry.value.revision !== revision) {
+          return spokeReject(
+            SpokeRejectCode.NOT_FOUND,
+            `Catalog revision ${revision} is not current for ${entryId}`,
+            { entry_id: entryId, revision },
+          );
+        }
         const summary = entry.value.body?.summary;
+        const hasSummary =
+          typeof summary === "string" && summary.trim().length > 0;
         return spokeOk({
           entry_id: entryId,
           revision,
-          sections:
-            typeof summary === "string"
-              ? [{ section_id: "summary", label: "Summary", text: summary }]
-              : [],
+          sections: hasSummary
+            ? [{ section_id: "summary", label: "Summary", text: summary }]
+            : [],
         });
       },
     };

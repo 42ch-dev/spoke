@@ -99,15 +99,13 @@ fn section_reject<T>(
     spoke_reject(SpokeRejectCode::InvalidPacketInput, message, Some(details))
 }
 
-/// Validate the requested layer set.
+/// Shape-only layer validation: non-empty, unique, known layer strings.
 ///
-/// Malformed sets (empty, duplicate, unknown value) are ordinary shape
-/// failures: `INVALID_INPUT` with no `details.reason`. `l2` is schema-valid
-/// but receiver-unsupported for get/list/assemble and is refused as
-/// `unsupported_view_layer` at this layer. No layer is silently dropped.
-pub fn validate_knowledge_view_request(
+/// `l2` is schema-valid here; whether the receiver can serve it is a separate
+/// decision made only after shape validity (ADR: shape first, then gate).
+pub fn validate_knowledge_view_layers(
     request: &KnowledgeViewRequest,
-) -> SpokeResult<ValidatedKnowledgeViewRequest> {
+) -> SpokeResult<Vec<KnowledgeViewLayer>> {
     let layers = &request.layers;
     if layers.is_empty() {
         return invalid_input(
@@ -116,7 +114,6 @@ pub fn validate_knowledge_view_request(
         );
     }
     let mut seen = [false; 3];
-    let mut carries_l1 = false;
     for layer in layers {
         let index = match layer {
             KnowledgeViewLayer::L0 => 0,
@@ -130,18 +127,31 @@ pub fn validate_knowledge_view_request(
             );
         }
         seen[index] = true;
-        if index == 1 {
-            carries_l1 = true;
-        }
     }
-    if seen[2] {
+    spoke_ok(layers.clone())
+}
+
+/// Validate the requested layer set.
+///
+/// Malformed sets (empty, duplicate, unknown value) are ordinary shape
+/// failures: `INVALID_INPUT` with no `details.reason`. `l2` is schema-valid
+/// but receiver-unsupported for get/list/assemble and is refused as
+/// `unsupported_view_layer` after shape validity. No layer is silently dropped.
+pub fn validate_knowledge_view_request(
+    request: &KnowledgeViewRequest,
+) -> SpokeResult<ValidatedKnowledgeViewRequest> {
+    let layers = match validate_knowledge_view_layers(request) {
+        SpokeResult::Ok(layers) => layers,
+        SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
+    };
+    if layers.contains(&KnowledgeViewLayer::L2) {
         return invalid_input(
             "l2 is served only by knowledge.hydrate",
             json!({ "reason": "unsupported_view_layer", "layer": "l2" }),
         );
     }
     spoke_ok(ValidatedKnowledgeViewRequest {
-        layers: if carries_l1 {
+        layers: if layers.contains(&KnowledgeViewLayer::L1) {
             vec![KnowledgeViewEntryLayer::L0, KnowledgeViewEntryLayer::L1]
         } else {
             vec![KnowledgeViewEntryLayer::L0]
@@ -343,12 +353,12 @@ pub fn project_knowledge_view_entry(
     }
 
     let mut outline = Vec::with_capacity(catalog.sections.len());
+    // Borrow the catalog's ids: the set outlives no handle and needs no clone.
     let mut seen_section_ids = std::collections::HashSet::with_capacity(catalog.sections.len());
     for section in &catalog.sections {
         match project_handle(&entry.entry_id, revision, section) {
             SpokeResult::Ok(handle) => {
-                let section_id = String::from(handle.section_id.clone());
-                if !seen_section_ids.insert(section_id) {
+                if !seen_section_ids.insert(section.section_id.as_str()) {
                     return section_reject(
                         &entry.entry_id,
                         "section_id",

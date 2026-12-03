@@ -2191,20 +2191,26 @@ describe("orchestrateAssemble knowledge view sourcing", () => {
 
   function createViewPorts(
     seed: Parameters<typeof createMemoryBaselinePorts>[0],
-    catalogs: Map<string, KnowledgeViewSectionCatalog>,
+    catalogs: KnowledgeViewSectionCatalog[],
   ) {
     const baseline = createMemoryBaselinePorts(seed);
     const reads: string[] = [];
+    const byPin = new Map(
+      catalogs.map((catalog) => [
+        `${catalog.entry_id}@${catalog.revision}`,
+        catalog,
+      ]),
+    );
     const ports = {
       ...baseline,
       asKnowledgeView: () => ({
         async getKnowledgeViewSectionCatalog(entryId: string, revision: number) {
           reads.push(`${entryId}@${revision}`);
-          const catalog = catalogs.get(entryId);
+          const catalog = byPin.get(`${entryId}@${revision}`);
           if (catalog === undefined) {
             return spokeReject(
               SpokeRejectCode.NOT_FOUND,
-              `no catalog: ${entryId}`,
+              `no catalog: ${entryId}@${revision}`,
               { entry_id: entryId },
             );
           }
@@ -2235,10 +2241,10 @@ describe("orchestrateAssemble knowledge view sourcing", () => {
           makeKnowledgeEntry({ entry_id: "kb_outside", revision: 2 }),
         ],
       },
-      new Map([
-        ["kb_a", catalog("kb_a", 4, "Protagonist")],
-        ["kb_outside", catalog("kb_outside", 2, "Outside")],
-      ]),
+      [
+        catalog("kb_a", 4, "Protagonist"),
+        catalog("kb_outside", 2, "Outside"),
+      ],
     );
     const request: AssembleRequest = {
       scope: { scope_id: "world_1", entry_ids: ["kb_a"] },
@@ -2264,7 +2270,7 @@ describe("orchestrateAssemble knowledge view sourcing", () => {
   it("rejects a view request without the capability before any provider read", async () => {
     const { ports, reads } = createViewPorts(
       { entries: [makeKnowledgeEntry({ entry_id: "kb_a", revision: 4 })] },
-      new Map([["kb_a", catalog("kb_a", 4, "Protagonist")]]),
+      [catalog("kb_a", 4, "Protagonist")],
     );
     const request: AssembleRequest = {
       scope: { scope_id: "world_1", entry_ids: ["kb_a"] },
@@ -2275,8 +2281,9 @@ describe("orchestrateAssemble knowledge view sourcing", () => {
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.code).toBe(SpokeRejectCode.INVALID_INPUT);
+      expect(result.code).toBe(SpokeRejectCode.CAPABILITY_MISSING);
       expect(result.details).toEqual({
+        reason: "capability_missing",
         field: "knowledge_view",
         capability: "spoke-knowledge-view",
       });
@@ -2284,10 +2291,50 @@ describe("orchestrateAssemble knowledge view sourcing", () => {
     expect(reads).toEqual([]);
   });
 
-  it("keeps the L2 named refusal before any provider read", async () => {
+  it("validates layer shape before the capability gate", async () => {
     const { ports, reads } = createViewPorts(
       { entries: [makeKnowledgeEntry({ entry_id: "kb_a", revision: 4 })] },
-      new Map([["kb_a", catalog("kb_a", 4, "Protagonist")]]),
+      [catalog("kb_a", 4, "Protagonist")],
+    );
+    const request: AssembleRequest = {
+      scope: { scope_id: "world_1", entry_ids: ["kb_a"] },
+      knowledge_view: { layers: [] },
+    };
+
+    const result = await orchestrateAssemble(ports, request, BASELINE_CAPABILITIES);
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe(SpokeRejectCode.INVALID_INPUT);
+      expect(result.details).toEqual({ field: "layers" });
+    }
+    expect(reads).toEqual([]);
+  });
+
+  it("keeps schema-valid L2 behind the capability gate", async () => {
+    const { ports, reads } = createViewPorts(
+      { entries: [makeKnowledgeEntry({ entry_id: "kb_a", revision: 4 })] },
+      [catalog("kb_a", 4, "Protagonist")],
+    );
+    const request: AssembleRequest = {
+      scope: { scope_id: "world_1", entry_ids: ["kb_a"] },
+      knowledge_view: { layers: ["l2"] },
+    };
+
+    const result = await orchestrateAssemble(ports, request, BASELINE_CAPABILITIES);
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe(SpokeRejectCode.CAPABILITY_MISSING);
+      expect(result.details).toMatchObject({ reason: "capability_missing" });
+    }
+    expect(reads).toEqual([]);
+  });
+
+  it("keeps the L2 named refusal after negotiation before any provider read", async () => {
+    const { ports, reads } = createViewPorts(
+      { entries: [makeKnowledgeEntry({ entry_id: "kb_a", revision: 4 })] },
+      [catalog("kb_a", 4, "Protagonist")],
     );
     const request: AssembleRequest = {
       scope: { scope_id: "world_1", entry_ids: ["kb_a"] },
@@ -2316,11 +2363,8 @@ describe("orchestrateAssemble knowledge view sourcing", () => {
     );
     const { ports } = createViewPorts(
       { entries },
-      new Map(
-        entries.map((entry) => [
-          entry.entry_id,
-          catalog(entry.entry_id, entry.revision!, entry.canonical_name),
-        ]),
+      entries.map((entry) =>
+        catalog(entry.entry_id, entry.revision!, entry.canonical_name),
       ),
     );
     const request: AssembleRequest = {
@@ -2343,7 +2387,7 @@ describe("orchestrateAssemble knowledge view sourcing", () => {
 
   it("leaves cognition unchanged when a view is requested", async () => {
     const entry = { ...makeCognitionEntry(), revision: 1 };
-    const catalogs = new Map([["kb_mira", catalog("kb_mira", 1, "Summary")]]);
+    const catalogs = [catalog("kb_mira", 1, "Summary")];
     const view = createViewPorts({ entries: [entry] }, catalogs);
     const plain = createViewPorts({ entries: [entry] }, catalogs);
     const request: AssembleRequest = {
@@ -2379,7 +2423,7 @@ describe("orchestrateAssemble knowledge view sourcing", () => {
   it("sources sections on the fork assemble path too", async () => {
     const { ports, reads } = createViewPorts(
       { entries: [makeKnowledgeEntry({ entry_id: "kb_a", revision: 4 })] },
-      new Map([["kb_a", catalog("kb_a", 4, "Protagonist")]]),
+      [catalog("kb_a", 4, "Protagonist")],
     );
     const forkPorts = withForkPorts(ports);
     const request: AssembleRequest = {
@@ -2395,5 +2439,34 @@ describe("orchestrateAssemble knowledge view sourcing", () => {
 
     expect(result.ok).toBe(true);
     expect(reads).toEqual(["kb_a@4"]);
+  });
+
+  it("prevalidates revisions before any catalog read so a provider error cannot mask it", async () => {
+    const { ports, reads } = createViewPorts(
+      {
+        entries: [
+          makeKnowledgeEntry({ entry_id: "kb_missing" }),
+          makeKnowledgeEntry({ entry_id: "kb_b", revision: 5 }),
+        ],
+      },
+      [], // kb_b would answer NOT_FOUND if the loader read it first
+    );
+    const request: AssembleRequest = {
+      scope: { scope_id: "world_1", entry_ids: ["kb_missing", "kb_b"] },
+      knowledge_view: { layers: ["l1"] },
+    };
+
+    const result = await orchestrateAssemble(ports, request, VIEW_CAPABILITIES);
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe(SpokeRejectCode.INVALID_PACKET_INPUT);
+      expect(result.details).toEqual({
+        entry_id: "kb_missing",
+        field: "revision",
+        capability: "spoke-knowledge-view",
+      });
+    }
+    expect(reads).toEqual([]);
   });
 });

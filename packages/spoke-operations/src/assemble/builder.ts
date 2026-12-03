@@ -109,6 +109,41 @@ export type AssembleCapabilities = {
   knowledgeView: boolean;
 };
 
+/**
+ * Fail closed on the full authorized set before cognition, exclusion and
+ * truncation: a capability-gated candidate must carry an exact integer
+ * revision in [0, 2^53] (never synthesized, never a wildcard, never silently
+ * omitted). Exclusion takes attribution precedence when it is active.
+ *
+ * Shared by the builder and by orchestration's pre-catalog-read gate so one
+ * rule governs both.
+ */
+export function validateAssembleCandidateRevisions(
+  knowledgeEntries: readonly KnowledgeEntry[],
+  capabilities: AssembleCapabilities,
+): SpokeResult<void> {
+  if (!capabilities.excludeInjected && !capabilities.knowledgeView) {
+    return spokeOk();
+  }
+  const capability = capabilities.excludeInjected
+    ? "spoke-assemble-exclusion"
+    : "spoke-knowledge-view";
+  for (const knowledgeEntry of knowledgeEntries) {
+    if (!isRevisionInteger(knowledgeEntry.revision)) {
+      return spokeReject(
+        SpokeRejectCode.INVALID_PACKET_INPUT,
+        "Capability-gated assemble candidate must carry an exact integer revision in [0, 2^53]",
+        {
+          entry_id: knowledgeEntry.entry_id,
+          field: "revision",
+          capability,
+        },
+      );
+    }
+  }
+  return spokeOk();
+}
+
 export type AssembleExclusionPair = {
   entry_id: string;
   revision: number;
@@ -124,8 +159,11 @@ export type BuildAssemblePacketInput = {
   excludeInjected?: AssembleExclusionPair[];
   /** Validated view request; view fields appear only when present and capable. */
   knowledgeView?: ValidatedKnowledgeViewRequest;
-  /** Provider section catalogs keyed by `entry_id`, already authorized. */
-  sectionCatalogs?: ReadonlyMap<string, KnowledgeViewSectionCatalog>;
+  /** Authorized provider catalogs keyed by `(entry_id, revision)`. */
+  sectionCatalogs?: ReadonlyMap<
+    string,
+    ReadonlyMap<number, KnowledgeViewSectionCatalog>
+  >;
   capabilities: AssembleCapabilities;
 };
 
@@ -203,30 +241,15 @@ export function buildAssemblePacket(
     );
   }
 
-  const revisionCapability = capabilities.excludeInjected
-    ? "spoke-assemble-exclusion"
-    : "spoke-knowledge-view";
   const composeRevision =
     capabilities.excludeInjected || capabilities.knowledgeView;
 
-  // Fail closed on the full authorized set before cognition, exclusion and
-  // truncation: a capability-gated candidate must carry an exact integer
-  // revision in [0, 2^53] (never synthesized, never a wildcard, never
-  // silently omitted).
-  if (composeRevision) {
-    for (const knowledgeEntry of knowledgeEntries) {
-      if (!isRevisionInteger(knowledgeEntry.revision)) {
-        return spokeReject(
-          SpokeRejectCode.INVALID_PACKET_INPUT,
-          "Capability-gated assemble candidate must carry an exact integer revision in [0, 2^53]",
-          {
-            entry_id: knowledgeEntry.entry_id,
-            field: "revision",
-            capability: revisionCapability,
-          },
-        );
-      }
-    }
+  const revisionGate = validateAssembleCandidateRevisions(
+    knowledgeEntries,
+    capabilities,
+  );
+  if (!revisionGate.ok) {
+    return revisionGate;
   }
 
   const entries: AssembleEntry[] = [];
@@ -236,7 +259,11 @@ export function buildAssemblePacket(
       entry.revision = knowledgeEntry.revision;
     }
     if (knowledgeView !== undefined) {
-      const catalog = sectionCatalogs?.get(knowledgeEntry.entry_id);
+      // The revision gate above guarantees a concrete revision here; an
+      // unversioned candidate can never match an authorized catalog.
+      const catalog = sectionCatalogs
+        ?.get(knowledgeEntry.entry_id)
+        ?.get(knowledgeEntry.revision ?? -1);
       if (catalog === undefined) {
         return spokeReject(
           SpokeRejectCode.INVALID_PACKET_INPUT,

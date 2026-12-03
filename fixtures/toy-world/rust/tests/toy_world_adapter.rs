@@ -8,8 +8,8 @@ use spoke_operations::{
     orchestrate_assemble, orchestrate_assemble_with_view, orchestrate_check, orchestrate_compute,
     orchestrate_fork_check, orchestrate_project, orchestrate_promote, orchestrate_relate,
     orchestrate_upsert, spoke_ok, AssembleCapabilities, CheckRunInput, ComputablePort,
-    ForkTimelineQueryPort, FullAdapter, HostManifestPort, KnowledgeEntryPort, RelationPort,
-    SpokeRejectCode, SpokeResult,
+    ForkTimelineQueryPort, FullAdapter, HostManifestPort, KnowledgeEntryPort, KnowledgeViewPort,
+    RelationPort, SpokeRejectCode, SpokeResult,
 };
 use spoke_schemas::{
     AssembleRequest, CheckRequest, ComputeRequest, ComputeResponse, Finding, HostCapabilityManifest,
@@ -497,4 +497,56 @@ fn full_adapter_orchestrate_fork_check_uses_fork_timeline_stub() {
     } else {
         panic!("expected fork check success");
     }
+}
+
+#[test]
+fn knowledge_view_catalog_refuses_a_stale_revision() {
+    let adapter = ToyWorldAdapter::with_committed_fixtures();
+    let result = pollster::block_on(adapter.get_knowledge_view_section_catalog("kb_tw_mira", 99));
+
+    let SpokeResult::Reject(reject) = result else {
+        panic!("stale catalog revision must reject");
+    };
+    assert_eq!(reject.code, SpokeRejectCode::NotFound);
+}
+
+#[test]
+fn knowledge_view_keeps_blank_summary_verbatim_with_an_empty_outline() {
+    let blank = provisional_mira(json!({
+        "entry_id": "kb_tw_blank",
+        "revision": 1,
+        "body": { "summary": "   " }
+    }));
+    let adapter = ToyWorldAdapter::new(Some(MemoryStoreSeed {
+        entries: vec![blank],
+        ..Default::default()
+    }));
+    let request: AssembleRequest = serde_json::from_value(json!({
+        "scope": { "scope_id": "toy-scope-blank", "entry_ids": ["kb_tw_blank"] },
+        "knowledge_view": { "layers": ["l0", "l1"] }
+    }))
+    .expect("AssembleRequest");
+
+    let result = pollster::block_on(orchestrate_assemble_with_view(
+        &adapter,
+        &adapter,
+        request,
+        AssembleCapabilities {
+            exclude_injected: false,
+            knowledge_view: true,
+        },
+        None,
+    ));
+
+    let SpokeResult::Ok(spoke_schemas::AssembleResponse::Variant0 { packet, .. }) = result else {
+        panic!("blank-summary view must succeed: {result:?}");
+    };
+    let entry = &packet.entries[0];
+    let wire = serde_json::to_value(entry).expect("entry wire");
+    assert_eq!(wire["entry_id"], "kb_tw_blank");
+    assert_eq!(wire["revision"], 1);
+    assert_eq!(wire["summary"], "   ");
+    assert_eq!(wire["layers"], json!(["l0", "l1"]));
+    assert_eq!(wire["outline"], json!([]));
+    assert!(wire.get("snippet").is_none());
 }

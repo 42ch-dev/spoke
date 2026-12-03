@@ -187,6 +187,48 @@ pub struct AssembleCapabilities {
     pub knowledge_view: bool,
 }
 
+/// Fail closed on the full authorized set before cognition, exclusion and
+/// truncation: a capability-gated candidate must carry an exact integer
+/// revision in [0, 2^53] (never synthesized, never a wildcard, never silently
+/// omitted). Exclusion takes attribution precedence when it is active.
+///
+/// Shared by the builder and by orchestration's pre-catalog-read gate so one
+/// rule governs both.
+pub fn validate_assemble_candidate_revisions(
+    knowledge_entries: &[KnowledgeEntryForAssemble],
+    capabilities: AssembleCapabilities,
+) -> SpokeResult<()> {
+    if !capabilities.exclude_injected && !capabilities.knowledge_view {
+        return spoke_ok_unit();
+    }
+    let capability = if capabilities.exclude_injected {
+        "spoke-assemble-exclusion"
+    } else {
+        "spoke-knowledge-view"
+    };
+    for knowledge_entry in knowledge_entries {
+        let revision_in_domain = knowledge_entry
+            .entry
+            .revision
+            .is_some_and(|revision| revision <= MAX_REVISION);
+        if !revision_in_domain {
+            let mut details = Map::new();
+            details.insert(
+                "entry_id".into(),
+                Value::String(knowledge_entry.entry.entry_id.clone()),
+            );
+            details.insert("field".into(), Value::String("revision".into()));
+            details.insert("capability".into(), Value::String(capability.into()));
+            return spoke_reject(
+                SpokeRejectCode::InvalidPacketInput,
+                "Capability-gated assemble candidate must carry an exact integer revision in [0, 2^53]",
+                Some(details),
+            );
+        }
+    }
+    spoke_ok_unit()
+}
+
 /// Input for `build_assemble_packet`.
 pub struct BuildAssemblePacketInput<'a> {
     pub packet_id: &'a str,
@@ -203,8 +245,9 @@ pub struct BuildAssemblePacketInput<'a> {
     pub exclude_injected: Option<&'a [AssembleExclusionPair]>,
     /// Validated view request; view fields appear only when present and capable.
     pub knowledge_view: Option<&'a ValidatedKnowledgeViewRequest>,
-    /// Provider section catalogs keyed by `entry_id`, already authorized.
-    pub section_catalogs: Option<&'a HashMap<String, KnowledgeViewSectionCatalog>>,
+    /// Authorized provider catalogs keyed by `(entry_id, revision)`.
+    pub section_catalogs:
+        Option<&'a HashMap<String, HashMap<u64, KnowledgeViewSectionCatalog>>>,
     /// Negotiated capabilities; revision composition and exclusion gate on these.
     pub capabilities: AssembleCapabilities,
 }
@@ -280,37 +323,12 @@ pub fn build_assemble_packet(
         );
     }
 
-    // Fail closed on the full authorized set before cognition, exclusion and
-    // truncation: a capability-gated candidate must carry an exact integer
-    // revision in [0, 2^53] (never synthesized, never a wildcard, never
-    // silently omitted).
     let compose_revision = input.capabilities.exclude_injected || input.capabilities.knowledge_view;
-    if compose_revision {
-        let capability = if input.capabilities.exclude_injected {
-            "spoke-assemble-exclusion"
-        } else {
-            "spoke-knowledge-view"
-        };
-        for knowledge_entry in input.knowledge_entries {
-            let revision_in_domain = knowledge_entry
-                .entry
-                .revision
-                .is_some_and(|revision| revision <= MAX_REVISION);
-            if !revision_in_domain {
-                let mut details = Map::new();
-                details.insert(
-                    "entry_id".into(),
-                    Value::String(knowledge_entry.entry.entry_id.clone()),
-                );
-                details.insert("field".into(), Value::String("revision".into()));
-                details.insert("capability".into(), Value::String(capability.into()));
-                return spoke_reject(
-                    SpokeRejectCode::InvalidPacketInput,
-                    "Capability-gated assemble candidate must carry an exact integer revision in [0, 2^53]",
-                    Some(details),
-                );
-            }
-        }
+    if let SpokeResult::Reject(reject) = validate_assemble_candidate_revisions(
+        input.knowledge_entries,
+        input.capabilities,
+    ) {
+        return SpokeResult::Reject(reject);
     }
 
     let mut entries = Vec::with_capacity(input.knowledge_entries.len());
@@ -321,9 +339,13 @@ pub fn build_assemble_packet(
                     entry.revision = knowledge_entry.entry.revision;
                 }
                 if let Some(view) = input.knowledge_view {
-                    let catalog = input
-                        .section_catalogs
-                        .and_then(|catalogs| catalogs.get(&knowledge_entry.entry.entry_id));
+                    // The revision gate above guarantees a concrete revision;
+                    // an unversioned candidate never matches an authorized
+                    // catalog.
+                    let catalog = input.section_catalogs.and_then(|catalogs| {
+                        let revision = knowledge_entry.entry.revision?;
+                        catalogs.get(&knowledge_entry.entry.entry_id)?.get(&revision)
+                    });
                     let Some(catalog) = catalog else {
                         let mut details = Map::new();
                         details.insert(
@@ -1468,6 +1490,20 @@ mod tests {
         }
     }
 
+    fn view_catalogs(
+        catalogs: Vec<KnowledgeViewSectionCatalog>,
+    ) -> HashMap<String, HashMap<u64, KnowledgeViewSectionCatalog>> {
+        let mut by_entry: HashMap<String, HashMap<u64, KnowledgeViewSectionCatalog>> =
+            HashMap::new();
+        for catalog in catalogs {
+            by_entry
+                .entry(catalog.entry_id.clone())
+                .or_default()
+                .insert(catalog.revision, catalog);
+        }
+        by_entry
+    }
+
     fn view_entry() -> KnowledgeEntryForAssemble {
         let mut entry = make_knowledge_entry(|entry| {
             entry.entry_id = "entry-view".into();
@@ -1489,10 +1525,7 @@ mod tests {
     fn view_l0_composes_verbatim_summary_with_baseline_snippet() {
         let entry = view_entry();
         let view = view_validated(vec![spoke_schemas::KnowledgeViewLayer::L0]);
-        let catalogs = HashMap::from([(
-            "entry-view".to_string(),
-            view_catalog("entry-view", 4, Vec::new()),
-        )]);
+        let catalogs = view_catalogs(vec![view_catalog("entry-view", 4, Vec::new())]);
         let result = build_assemble_packet(BuildAssemblePacketInput {
             packet_id: "pkt_view_l0",
             knowledge_entries: std::slice::from_ref(&entry),
@@ -1521,16 +1554,13 @@ mod tests {
     fn view_l1_composes_provider_ordered_outline_handles() {
         let entry = view_entry();
         let view = view_validated(vec![spoke_schemas::KnowledgeViewLayer::L1]);
-        let catalogs = HashMap::from([(
-            "entry-view".to_string(),
-            view_catalog(
-                "entry-view",
-                4,
-                vec![
-                    view_section("first", "First", "Hello"),
-                    view_section("second", "Second", "World!"),
-                ],
-            ),
+        let catalogs = view_catalogs(vec![view_catalog(
+            "entry-view",
+            4,
+            vec![
+                view_section("first", "First", "Hello"),
+                view_section("second", "Second", "World!"),
+            ],
         )]);
         let result = build_assemble_packet(BuildAssemblePacketInput {
             packet_id: "pkt_view_l1",
@@ -1588,10 +1618,7 @@ mod tests {
     fn requested_view_without_capability_rejects() {
         let entry = view_entry();
         let view = view_validated(vec![spoke_schemas::KnowledgeViewLayer::L0]);
-        let catalogs = HashMap::from([(
-            "entry-view".to_string(),
-            view_catalog("entry-view", 4, Vec::new()),
-        )]);
+        let catalogs = view_catalogs(vec![view_catalog("entry-view", 4, Vec::new())]);
         let result = build_assemble_packet(BuildAssemblePacketInput {
             packet_id: "pkt_view_unnegotiated",
             knowledge_entries: std::slice::from_ref(&entry),
@@ -1647,10 +1674,7 @@ mod tests {
             vector_entry("entry-missing-revision", "Missing revision", None),
         ];
         let view = view_validated(vec![spoke_schemas::KnowledgeViewLayer::L0]);
-        let catalogs = HashMap::from([(
-            "entry-a".to_string(),
-            view_catalog("entry-a", 4, Vec::new()),
-        )]);
+        let catalogs = view_catalogs(vec![view_catalog("entry-a", 4, Vec::new())]);
         let result = build_assemble_packet(BuildAssemblePacketInput {
             packet_id: "pkt_view_absent",
             knowledge_entries: &entries,
@@ -1674,5 +1698,64 @@ mod tests {
         assert_eq!(details["entry_id"], "entry-missing-revision");
         assert_eq!(details["field"], "revision");
         assert_eq!(details["capability"], "spoke-assemble-exclusion");
+    }
+
+    #[test]
+    fn catalog_identity_keeps_entry_and_revision() {
+        let make = |revision: u64, summary: &str| {
+            let mut entry = make_knowledge_entry(|entry| {
+                entry.entry_id = "entry-dup".into();
+                entry.canonical_name =
+                    KnowledgeEntryCanonicalName::try_from("Dup".to_owned()).unwrap();
+                entry.revision = Some(revision);
+            });
+            entry.body.summary = Some(summary.into());
+            KnowledgeEntryForAssemble::from_entry(entry)
+        };
+        let rev4 = make(4, "v4");
+        let rev5 = make(5, "v5");
+        let entries = [rev4, rev5];
+        let view = view_validated(vec![spoke_schemas::KnowledgeViewLayer::L1]);
+        let catalogs = view_catalogs(vec![
+            view_catalog(
+                "entry-dup",
+                4,
+                vec![view_section("four", "Four", "a")],
+            ),
+            view_catalog(
+                "entry-dup",
+                5,
+                vec![view_section("five", "Five", "bb")],
+            ),
+        ]);
+        let result = build_assemble_packet(BuildAssemblePacketInput {
+            packet_id: "pkt_view_pinned",
+            knowledge_entries: &entries,
+            extensions: None,
+            max_entries: None,
+            cognition_selection: None,
+            current_view_policy: None,
+            exclude_injected: None,
+            knowledge_view: Some(&view),
+            section_catalogs: Some(&catalogs),
+            capabilities: view_capabilities(),
+        });
+
+        let SpokeResult::Ok(packet) = result else {
+            panic!("pinned build must succeed: {result:?}");
+        };
+        let revisions: Vec<_> = packet.entries.iter().map(|entry| entry.revision).collect();
+        assert_eq!(revisions, vec![Some(4), Some(5)]);
+        let section_ids: Vec<_> = packet
+            .entries
+            .iter()
+            .map(|entry| {
+                serde_json::to_value(entry).expect("entry wire")["outline"][0]["section_id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(section_ids, vec!["four", "five"]);
     }
 }

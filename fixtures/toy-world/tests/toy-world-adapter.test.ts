@@ -245,6 +245,52 @@ describe("ToyWorldAdapter baseline orchestration", () => {
     expect(mira?.outline?.[0]?.section_id).toBe("summary");
   });
 
+  it("asKnowledgeView refuses a revision that is not the current entry revision", async () => {
+    const adapter = ToyWorldAdapter.withCommittedFixtures();
+    const view = adapter.asKnowledgeView();
+    const result = await view.getKnowledgeViewSectionCatalog("kb_tw_mira", 99);
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe(SpokeRejectCode.NOT_FOUND);
+    }
+  });
+
+  it("keeps a blank summary verbatim while publishing an empty L1 outline", async () => {
+    const adapter = new ToyWorldAdapter({
+      entries: [
+        provisionalMira({
+          entry_id: "kb_tw_blank",
+          revision: 1,
+          body: { summary: "   " },
+        }),
+      ],
+    });
+    const request: AssembleRequest = {
+      scope: { scope_id: "toy-scope-blank", entry_ids: ["kb_tw_blank"] },
+      knowledge_view: { layers: ["l0", "l1"] },
+    };
+
+    const result = await orchestrateAssemble(adapter, request, {
+      excludeInjected: false,
+      knowledgeView: true,
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+    const entry = result.value.packet.entries[0];
+    expect(entry).toMatchObject({
+      entry_id: "kb_tw_blank",
+      revision: 1,
+      summary: "   ",
+      layers: ["l0", "l1"],
+      outline: [],
+    });
+    expect(entry).not.toHaveProperty("snippet");
+  });
+
   it("putKnowledgeEntry rejects OCC mismatch (STORED_REVISION_STALE)", async () => {
     const stored = provisionalMira({
       entry_id: "kb_tw_occ",

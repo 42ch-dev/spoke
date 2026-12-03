@@ -685,6 +685,19 @@ function catalogOf(
   return { entry_id: entryId, revision, sections };
 }
 
+/** Authorized catalogs keyed by `(entry_id, revision)`. */
+function catalogMap(
+  ...catalogs: KnowledgeViewSectionCatalog[]
+): Map<string, Map<number, KnowledgeViewSectionCatalog>> {
+  const byEntry = new Map<string, Map<number, KnowledgeViewSectionCatalog>>();
+  for (const catalog of catalogs) {
+    const byRevision = byEntry.get(catalog.entry_id) ?? new Map();
+    byRevision.set(catalog.revision, catalog);
+    byEntry.set(catalog.entry_id, byRevision);
+  }
+  return byEntry;
+}
+
 const VIEW_ENTRY = makeKnowledgeEntry({
   entry_id: "entry-view",
   canonical_name: "View",
@@ -698,7 +711,7 @@ describe("buildAssemblePacket knowledge view composition", () => {
       packetId: "pkt_view_l0",
       knowledgeEntries: [VIEW_ENTRY],
       knowledgeView: validatedView(["l0"]),
-      sectionCatalogs: new Map([["entry-view", catalogOf("entry-view", 4)]]),
+      sectionCatalogs: catalogMap(catalogOf("entry-view", 4)),
       capabilities: VIEW_CAPABILITIES,
     });
 
@@ -721,15 +734,12 @@ describe("buildAssemblePacket knowledge view composition", () => {
       packetId: "pkt_view_l1",
       knowledgeEntries: [VIEW_ENTRY],
       knowledgeView: validatedView(["l1"]),
-      sectionCatalogs: new Map([
-        [
-          "entry-view",
-          catalogOf("entry-view", 4, [
-            { section_id: "first", label: "First", text: "Hello" },
-            { section_id: "second", label: "Second", text: "World!" },
-          ]),
-        ],
-      ]),
+      sectionCatalogs: catalogMap(
+        catalogOf("entry-view", 4, [
+          { section_id: "first", label: "First", text: "Hello" },
+          { section_id: "second", label: "Second", text: "World!" },
+        ]),
+      ),
       capabilities: VIEW_CAPABILITIES,
     });
 
@@ -779,7 +789,7 @@ describe("buildAssemblePacket knowledge view composition", () => {
       packetId: "pkt_view_unnegotiated",
       knowledgeEntries: [VIEW_ENTRY],
       knowledgeView: validatedView(["l0"]),
-      sectionCatalogs: new Map([["entry-view", catalogOf("entry-view", 4)]]),
+      sectionCatalogs: catalogMap(catalogOf("entry-view", 4)),
       capabilities: BASELINE_CAPABILITIES,
     });
 
@@ -816,7 +826,7 @@ describe("buildAssemblePacket knowledge view composition", () => {
       packetId: "pkt_view_absent_revision",
       knowledgeEntries: [VIEW_ENTRY, ENTRY_MISSING_REVISION],
       knowledgeView: validatedView(["l0"]),
-      sectionCatalogs: new Map([["entry-view", catalogOf("entry-view", 4)]]),
+      sectionCatalogs: catalogMap(catalogOf("entry-view", 4)),
       capabilities: BOTH_CAPABILITIES,
     });
 
@@ -856,5 +866,45 @@ describe("buildAssemblePacket knowledge view composition", () => {
         }),
       );
     }
+  });
+});
+
+describe("buildAssemblePacket pinned catalog identity", () => {
+  it("keys catalogs by entry and revision so two pinned revisions compose independently", () => {
+    const rev4 = makeKnowledgeEntry({
+      entry_id: "entry-dup",
+      revision: 4,
+      body: { summary: "v4" },
+    });
+    const rev5 = makeKnowledgeEntry({
+      entry_id: "entry-dup",
+      revision: 5,
+      body: { summary: "v5" },
+    });
+
+    const result = buildAssemblePacket({
+      packetId: "pkt_view_pinned",
+      knowledgeEntries: [rev4, rev5],
+      knowledgeView: validatedView(["l1"]),
+      sectionCatalogs: catalogMap(
+        catalogOf("entry-dup", 4, [
+          { section_id: "four", label: "Four", text: "a" },
+        ]),
+        catalogOf("entry-dup", 5, [
+          { section_id: "five", label: "Five", text: "bb" },
+        ]),
+      ),
+      capabilities: VIEW_CAPABILITIES,
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+    expect(result.value.entries.map((entry) => entry.revision)).toEqual([4, 5]);
+    expect(result.value.entries.map((entry) => entry.outline?.[0]?.section_id)).toEqual([
+      "four",
+      "five",
+    ]);
   });
 });

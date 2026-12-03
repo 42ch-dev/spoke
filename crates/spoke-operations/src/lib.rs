@@ -50,7 +50,8 @@ pub use knowledge_entry::{
     transition_knowledge_entry_status, AssertUniqueActiveKnowledgeEntryInput,
 };
 pub use knowledge_view::{
-    project_knowledge_view_entry, validate_knowledge_view_request, KnowledgeViewSection,
+    project_knowledge_view_entry, validate_knowledge_view_layers, validate_knowledge_view_request,
+    KnowledgeViewSection,
     KnowledgeViewSectionByteRange, KnowledgeViewSectionCatalog, KnowledgeViewSectionDigest,
     ValidatedKnowledgeViewRequest, KNOWLEDGE_VIEW_CAPABILITY,
 };

@@ -101,16 +101,14 @@ function sectionReject(
 }
 
 /**
- * Validate the requested layer set.
+ * Shape-only layer validation: non-empty, unique, known layer strings.
  *
- * Malformed sets (empty, duplicate, unknown value) are ordinary shape
- * failures: `INVALID_INPUT` with no `details.reason`. `l2` is schema-valid
- * but receiver-unsupported for get/list/assemble and is refused as
- * `unsupported_view_layer` at this layer. No layer is silently dropped.
+ * `l2` is schema-valid here; whether the receiver can serve it is a separate
+ * decision made only after shape validity (ADR: shape first, then gate).
  */
-export function validateKnowledgeViewRequest(
+export function validateKnowledgeViewLayers(
   request: KnowledgeViewRequest,
-): SpokeResult<ValidatedKnowledgeViewRequest> {
+): SpokeResult<Array<"l0" | "l1" | "l2">> {
   const layers = (request as { layers?: unknown } | null | undefined)?.layers;
   if (!Array.isArray(layers) || layers.length === 0) {
     return spokeReject(
@@ -120,7 +118,6 @@ export function validateKnowledgeViewRequest(
     );
   }
   const seen = new Set<string>();
-  let carriesL1 = false;
   for (const layer of layers as unknown[]) {
     if (layer !== "l0" && layer !== "l1" && layer !== "l2") {
       return spokeReject(
@@ -137,18 +134,35 @@ export function validateKnowledgeViewRequest(
       );
     }
     seen.add(layer);
-    if (layer === "l1") {
-      carriesL1 = true;
-    }
   }
-  if (seen.has("l2")) {
+  return spokeOk([...seen] as Array<"l0" | "l1" | "l2">);
+}
+
+/**
+ * Validate the requested layer set.
+ *
+ * Malformed sets (empty, duplicate, unknown value) are ordinary shape
+ * failures: `INVALID_INPUT` with no `details.reason`. `l2` is schema-valid
+ * but receiver-unsupported for get/list/assemble and is refused as
+ * `unsupported_view_layer` after shape validity. No layer is silently dropped.
+ */
+export function validateKnowledgeViewRequest(
+  request: KnowledgeViewRequest,
+): SpokeResult<ValidatedKnowledgeViewRequest> {
+  const shape = validateKnowledgeViewLayers(request);
+  if (!shape.ok) {
+    return shape;
+  }
+  if (shape.value.includes("l2")) {
     return spokeReject(
       SpokeRejectCode.INVALID_INPUT,
       "l2 is served only by knowledge.hydrate",
       { reason: "unsupported_view_layer", layer: "l2" },
     );
   }
-  return spokeOk({ layers: carriesL1 ? ["l0", "l1"] : ["l0"] });
+  return spokeOk({
+    layers: shape.value.includes("l1") ? ["l0", "l1"] : ["l0"],
+  });
 }
 
 function projectHandle(

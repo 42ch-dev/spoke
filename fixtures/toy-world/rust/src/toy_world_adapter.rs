@@ -154,6 +154,14 @@ impl KnowledgeViewPort for ToyWorldAdapter {
             SpokeResult::Ok(entry) => entry,
             SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
         };
+        // Current-only provider: never label newer text as an older revision.
+        if entry.revision != Some(revision) {
+            return spoke_reject(
+                SpokeRejectCode::NotFound,
+                format!("Catalog revision {revision} is not current for {entry_id}"),
+                None,
+            );
+        }
         let sections = match entry.body.summary {
             Some(summary) if !summary.trim().is_empty() => vec![KnowledgeViewSection {
                 section_id: "summary".into(),

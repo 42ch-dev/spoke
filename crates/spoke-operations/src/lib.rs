@@ -11,6 +11,7 @@ mod error;
 mod finding;
 mod history;
 mod knowledge_entry;
+mod knowledge_view;
 mod judgment;
 mod memory;
 mod mind_state;
@@ -47,6 +48,11 @@ pub use knowledge_entry::{
     assert_unique_active_knowledge_entry, get_knowledge_entry_owner,
     is_valid_knowledge_entry_status_transition, knowledge_entry_visible_to_viewpoint,
     transition_knowledge_entry_status, AssertUniqueActiveKnowledgeEntryInput,
+};
+pub use knowledge_view::{
+    project_knowledge_view_entry, validate_knowledge_view_request, KnowledgeViewSection,
+    KnowledgeViewSectionByteRange, KnowledgeViewSectionCatalog, KnowledgeViewSectionDigest,
+    ValidatedKnowledgeViewRequest, KNOWLEDGE_VIEW_CAPABILITY,
 };
 pub use mind_state::validate_mind_state;
 pub use narrative::{
@@ -114,6 +120,7 @@ pub use adapter::orchestrate::orchestrate_extract;
 pub use adapter::ports::{ExtractRunInput, ExtractionPort, ExtractionResult};
 pub use adapter::{AdoptionPort, AdoptionPorts};
 pub use adapter::{HistoryPort, HistoryPorts};
+pub use adapter::{KnowledgeViewPort, KnowledgeViewPorts};
 pub use adapter::{MemoryPort, MemoryPorts};
 pub use adoption::{
     assert_adoption_anchor_preserved, resolve_retirement_chain, RetirementChainEntry,

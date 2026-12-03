@@ -12,7 +12,8 @@ pub use ports::{
     AdoptionPort, AdoptionPorts, BaselineAdapter, BaselinePorts, ComputableAdapter, ComputablePort,
     ComputablePorts, FindingPort, ForkAdapter, ForkPorts, ForkTimelineQueryPort, FullAdapter,
     FullPorts, HistoryPort, HistoryPorts, HostManifestPort, KnowledgeEntryPort, KnowledgeQueryPort,
-    MemoryPort, MemoryPorts, RelationPort, RuleQueryPort, ScopeQueryPort, ScopedKnowledgePort,
+    KnowledgeViewPort, KnowledgeViewPorts, MemoryPort, MemoryPorts, RelationPort, RuleQueryPort,
+    ScopeQueryPort, ScopedKnowledgePort,
 };
 
 /// Parity export checklist — mirrors TS `adapter/ports.test.ts` "adapter port exports"

@@ -44,10 +44,14 @@ surviving entries. Composition `entry_members` includes the baseline `snippet`.
 - Connect vectors use valid scoped requests. `expected.paths` records provider
   calls for the responder path and raw-handler calls for the Rust raw-node
   path; a capability refusal records zero calls on both paths.
-- Shape validation of the full raw request precedes every payload-dependent gate
-  on both Connect paths: a malformed pair or field is `INVALID_INPUT` with zero
-  provider and raw-handler calls, even when an exclusion or cognition capability
-  is absent (`connect.exclusion.invalid-input-cognition`).
+- Shape validation of the full raw request precedes both payload-dependent
+  conjuncts on both Connect paths; cognition runs before exclusion and both run
+  before admission or handler activity. A malformed pair or field is
+  `INVALID_INPUT` with zero provider and raw-handler calls even when an exclusion
+  or cognition capability is absent (`connect.exclusion.invalid-input-cognition`);
+  a shape-valid cognition selection without `spoke-cognition` is
+  `capability_missing` with zero calls (`connect.cognition.capability-missing`).
+  Shape-first is an `assemble` rule; other ops keep their own serving order.
 - `details.capability` is `spoke-assemble-exclusion` whenever exclusion is
   active, otherwise `spoke-knowledge-view` when view is active. The attribution
   is fixed so both language stacks sign the same detail.
@@ -141,6 +145,7 @@ const requiredIds = [
   'connect.exclusion.absent-baseline',
   'connect.exclusion.empty-baseline',
   'connect.exclusion.capability-present',
+  'connect.cognition.capability-missing',
   'connect.scope.out-of-admission-baseline',
   'connect.scope.out-of-admission-exclusion',
   'connect.scope.matching-selector-narrowing',
@@ -325,6 +330,13 @@ assert.equal(mixedFault.expected.partial_result, false);
 for (const path of ['connect.responder', 'rust.raw-node']) {
   assert.deepEqual(mixedFault.expected.paths[path], { provider_calls: 0, raw_handler_calls: 0 }, path);
 }
+const cognitionGate = byId.get('connect.cognition.capability-missing');
+assert.equal(cognitionGate.input.request.scope.cognition.view, 'recorded_at');
+assert.deepEqual(cognitionGate.expected.error, { code: 'capability_missing' });
+assert.equal(cognitionGate.expected.partial_result, false);
+for (const path of ['connect.responder', 'rust.raw-node']) {
+  assert.deepEqual(cognitionGate.expected.paths[path], { provider_calls: 0, raw_handler_calls: 0 }, path);
+}
 const narrowing = byId.get('connect.scope.matching-selector-narrowing');
 assert.equal(narrowing.input.admission_scope.scope_id, narrowing.input.request.scope.scope_id);
 assert.deepEqual(narrowing.input.request.scope.entry_ids, ['entry-a', 'entry-b']);
@@ -345,5 +357,5 @@ NODE
 Expected output:
 
 ```text
-OK: 52 vectors across 9 groups; UTF-8 handles and scoped expectations verified
+OK: 53 vectors across 9 groups; UTF-8 handles and scoped expectations verified
 ```

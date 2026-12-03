@@ -79,7 +79,7 @@
     },
     "connect-capability-gate": {
       "decisions": ["Q4"],
-      "purpose": "Shape-invalid exclusion input is INVALID_INPUT and a valid non-empty exclusion without capability is capability_missing, both before provider or raw-handler side effects."
+      "purpose": "Shape-invalid exclusion input is INVALID_INPUT; a valid non-empty exclusion without capability and a shape-valid cognition selection without capability are capability_missing, all before admission or provider/raw-handler side effects."
     },
     "connect-scope-admission": {
       "decisions": ["Q4"],
@@ -1180,6 +1180,32 @@
           "connect.responder": { "provider_calls": 1, "raw_handler_calls": 0 },
           "rust.raw-node": { "provider_calls": 0, "raw_handler_calls": 1 }
         }
+      }
+    },
+    {
+      "id": "connect.cognition.capability-missing",
+      "group": "connect-capability-gate",
+      "surface": "connect",
+      "implementations": ["typescript", "rust"],
+      "input": {
+        "capabilities": ["spoke-baseline", "spoke-assemble-exclusion"],
+        "candidate_ids": ["entry-a"],
+        "request": {
+          "scope": {
+            "scope_id": "fixture-scope",
+            "entry_ids": ["entry-a"],
+            "cognition": { "view": "recorded_at", "filter": {} }
+          }
+        }
+      },
+      "expected": {
+        "success": false,
+        "error": { "code": "capability_missing" },
+        "paths": {
+          "connect.responder": { "provider_calls": 0, "raw_handler_calls": 0 },
+          "rust.raw-node": { "provider_calls": 0, "raw_handler_calls": 0 }
+        },
+        "partial_result": false
       }
     },
     {

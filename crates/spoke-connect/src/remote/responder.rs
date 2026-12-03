@@ -261,7 +261,7 @@ fn view_serve_timeout() -> SpokeReject {
 async fn project_entry_view(
     entry: KnowledgeEntry,
     request: &ValidatedKnowledgeViewRequest,
-    provider: &(dyn KnowledgeViewPort + Send + Sync),
+    provider: Option<&(dyn KnowledgeViewPort + Send + Sync)>,
     deadline: std::time::Instant,
 ) -> SpokeResult<spoke_schemas::KnowledgeViewEntry> {
     if std::time::Instant::now() >= deadline {
@@ -270,12 +270,29 @@ async fn project_entry_view(
     let Some(revision) = view_revision(&entry) else {
         return SpokeResult::Reject(invalid_view_revision_reject(&entry.entry_id));
     };
-    let catalog = match provider
-        .get_knowledge_view_section_catalog(&entry.entry_id, revision)
-        .await
+    // L0 projection returns before reading sections, so a pinned empty
+    // catalog serves it without a provider.
+    let catalog = if request
+        .layers
+        .iter()
+        .any(|layer| *layer == spoke_schemas::KnowledgeViewEntryLayer::L1)
     {
-        SpokeResult::Ok(catalog) => catalog,
-        SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
+        let Some(provider) = provider else {
+            return SpokeResult::Reject(view_port_missing_reject());
+        };
+        match provider
+            .get_knowledge_view_section_catalog(&entry.entry_id, revision)
+            .await
+        {
+            SpokeResult::Ok(catalog) => catalog,
+            SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
+        }
+    } else {
+        KnowledgeViewSectionCatalog {
+            entry_id: entry.entry_id.clone(),
+            revision,
+            sections: Vec::new(),
+        }
     };
     project_knowledge_view_entry(&entry, request, &catalog)
 }
@@ -813,14 +830,14 @@ async fn call_knowledge_op(
                 .get_scoped_knowledge_entry(served_scope, &entry_id)
                 .await;
             match read {
-                SpokeResult::Ok(entry) => match (view, provider) {
-                    (Some(request), Some(provider)) => {
+                SpokeResult::Ok(entry) => match view {
+                    Some(request) => {
                         match project_entry_view(entry, request, provider, deadline).await {
                             SpokeResult::Ok(view) => map_result(spoke_ok(view)),
                             SpokeResult::Reject(reject) => SpokeResult::Reject(reject),
                         }
                     }
-                    _ => map_result(spoke_ok(entry)),
+                    None => map_result(spoke_ok(entry)),
                 },
                 SpokeResult::Reject(reject) => SpokeResult::Reject(reject),
             }
@@ -911,8 +928,8 @@ async fn call_knowledge_op(
         }
         KnowledgeCall::ListKnowledgeEntries => {
             match store.list_scoped_knowledge_entries(served_scope).await {
-                SpokeResult::Ok(entries) => match (view, provider) {
-                    (Some(request), Some(provider)) => {
+                SpokeResult::Ok(entries) => match view {
+                    Some(request) => {
                         // Whole-list preflight: the frozen revision refusal
                         // wins over any earlier catalog error, so no catalog
                         // read starts before every candidate is pinned to an
@@ -935,7 +952,7 @@ async fn call_knowledge_op(
                         }
                         map_result(spoke_ok(views))
                     }
-                    _ => map_result(spoke_ok(entries)),
+                    None => map_result(spoke_ok(entries)),
                 },
                 SpokeResult::Reject(reject) => SpokeResult::Reject(reject),
             }
@@ -3021,7 +3038,13 @@ impl ConnectResponder {
                 self.invoke_timeout,
             ))));
         }
-        if view.is_some() && provider.is_none() {
+        // Only an L1 view needs the section provider.
+        let serves_l1 = view.is_some_and(|view| {
+            view.layers
+                .iter()
+                .any(|layer| *layer == spoke_schemas::KnowledgeViewEntryLayer::L1)
+        });
+        if serves_l1 && provider.is_none() {
             return Ok(Some(SpokeResult::Reject(view_port_missing_reject())));
         }
         let result = match tokio::time::timeout(

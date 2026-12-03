@@ -821,6 +821,42 @@ describe("buildAssemblePacket knowledge view composition", () => {
     }
   });
 
+  it("does not project an excluded candidate that has no catalog", () => {
+    const result = buildAssemblePacket({
+      packetId: "pkt_view_excluded_catalog",
+      knowledgeEntries: [ENTRY_A, ENTRY_B],
+      knowledgeView: validatedView(["l1"]),
+      sectionCatalogs: catalogMap(catalogOf("entry-b", 5)),
+      excludeInjected: [{ entry_id: "entry-a", revision: 4 }],
+      capabilities: BOTH_CAPABILITIES,
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.entries.map((entry) => entry.entry_id)).toEqual([
+        "entry-b",
+      ]);
+    }
+  });
+
+  it("does not project a max_entries-dropped candidate that has no catalog", () => {
+    const result = buildAssemblePacket({
+      packetId: "pkt_view_truncated_catalog",
+      knowledgeEntries: [ENTRY_A, ENTRY_B],
+      maxEntries: 1,
+      knowledgeView: validatedView(["l1"]),
+      sectionCatalogs: catalogMap(catalogOf("entry-a", 4)),
+      capabilities: VIEW_CAPABILITIES,
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.entries.map((entry) => entry.entry_id)).toEqual([
+        "entry-a",
+      ]);
+    }
+  });
+
   it("keeps exclusion attribution for an absent revision under a view request", () => {
     const result = buildAssemblePacket({
       packetId: "pkt_view_absent_revision",

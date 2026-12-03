@@ -1080,7 +1080,7 @@ function missingViewRevision(entry: KnowledgeEntry): SpokeReject | null {
 async function projectEntryView(
   entry: KnowledgeEntry,
   request: ValidatedKnowledgeViewRequest,
-  provider: KnowledgeViewPort,
+  provider: KnowledgeViewPort | undefined,
   deadlineMs: number,
 ): Promise<SpokeResult<KnowledgeViewEntry>> {
   if (Date.now() >= deadlineMs) {
@@ -1094,9 +1094,26 @@ async function projectEntryView(
   if (missing !== null) {
     return missing;
   }
+  const revision = entry.revision as number;
+  // L0 projection returns before reading sections, so a pinned empty catalog
+  // serves it without a provider.
+  if (request.layers.length === 1) {
+    return projectKnowledgeViewEntry(entry, request, {
+      entry_id: entry.entry_id,
+      revision,
+      sections: [],
+    });
+  }
+  if (provider === undefined) {
+    return spokeReject(
+      SpokeRejectCode.CAPABILITY_PORT_MISSING,
+      "Optional port method missing: getKnowledgeViewSectionCatalog",
+      { method: "getKnowledgeViewSectionCatalog" },
+    );
+  }
   const catalog = await provider.getKnowledgeViewSectionCatalog(
     entry.entry_id,
-    entry.revision as number,
+    revision,
   );
   if (!catalog.ok) {
     return catalog;
@@ -2524,7 +2541,8 @@ export class ConnectResponder {
           );
           return;
         }
-        if (viewProvider === undefined) {
+        // Only an L1 view needs the section provider.
+        if (viewRequest.layers.length === 2 && viewProvider === undefined) {
           await this.#sendReverseErrorEnvelope(doc, {
             code: SpokeRejectCode.CAPABILITY_PORT_MISSING,
             message: "Optional port method missing: getKnowledgeViewSectionCatalog",
@@ -2556,11 +2574,7 @@ export class ConnectResponder {
                     storeScope,
                     payload.entry_id as string,
                   );
-                  if (
-                    viewRequest === undefined ||
-                    viewProvider === undefined ||
-                    !read.ok
-                  ) {
+                  if (viewRequest === undefined || !read.ok) {
                     return read;
                   }
                   return projectEntryView(
@@ -2637,11 +2651,7 @@ export class ConnectResponder {
                   const listed = await face.store.listScopedKnowledgeEntries(
                     storeScope,
                   );
-                  if (
-                    viewRequest === undefined ||
-                    viewProvider === undefined ||
-                    !listed.ok
-                  ) {
+                  if (viewRequest === undefined || !listed.ok) {
                     return listed;
                   }
                   // Whole-list preflight: the frozen missing-revision refusal

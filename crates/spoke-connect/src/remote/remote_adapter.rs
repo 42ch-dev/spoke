@@ -359,12 +359,6 @@ pub(crate) fn wire_response_correlation(doc: &Value) -> Option<Correlation> {
     })
 }
 
-/// Map an error-branch envelope to a `SpokeResult` reject (contract §8.2).
-///
-/// The error branch carries the codegen-inline wire `ErrorEnvelope`, which is
-/// field-identical to `spoke_schemas::ErrorEnvelope`; the shared
-/// `from_error_envelope` mapping runs after a lossless value conversion.
-
 /// Canonical requested layers for success validation; a malformed request
 /// yields an empty list, which no success can satisfy (the responder refuses
 /// it first on the wire).

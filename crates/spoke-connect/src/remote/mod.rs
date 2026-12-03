@@ -378,7 +378,8 @@ pub(crate) fn assemble_success_optional_members_valid(payload: &Value) -> bool {
 /// exact-integer domain; under neither capability no entry may carry one. A
 /// request that declared a view additionally binds every entry to the
 /// requested canonical layers, the outline exactly when L1 is carried, and
-/// pinned hydration handles. A packet that disagrees with the session's
+/// distinct pinned hydration handles (one per section id). A packet that
+/// disagrees with the session's
 /// negotiated set or the requested view is a provider fault, never a
 /// servable success. Applied by the responder before signing and by the
 /// dialer after its typed decode.
@@ -413,13 +414,17 @@ pub(crate) fn assemble_response_valid(
                             return false;
                         }
                         match entry.outline.as_ref() {
-                            Some(outline) if layers.len() == 2 => outline.iter().all(|handle| {
-                                assemble_handle_valid(
-                                    handle,
-                                    &entry.entry_id,
-                                    entry.revision.unwrap_or(0),
-                                )
-                            }),
+                            Some(outline) if layers.len() == 2 => {
+                                let mut section_ids =
+                                    std::collections::HashSet::with_capacity(outline.len());
+                                outline.iter().all(|handle| {
+                                    assemble_handle_valid(
+                                        handle,
+                                        &entry.entry_id,
+                                        entry.revision.unwrap_or(0),
+                                    ) && section_ids.insert(handle.section_id.as_str())
+                                })
+                            }
                             None if layers.len() == 1 => true,
                             _ => false,
                         }
@@ -476,8 +481,9 @@ fn same_assemble_layers(
 /// One served bare `KnowledgeViewEntry`, bound to the request's canonical
 /// layers and, for a bare get, its entry selector: closed member set,
 /// non-empty name, canonical layers, and a pinned outline exactly when L1 is
-/// carried. Shared by the get/list client validation and (through the
-/// outline/handle rules) assemble entry validation.
+/// carried, with one handle per section id. Shared by the get/list client
+/// validation and (through the outline/handle rules) assemble entry
+/// validation.
 pub(crate) fn knowledge_view_entry_valid(
     entry: &spoke_schemas::KnowledgeViewEntry,
     layers: &[spoke_schemas::KnowledgeViewEntryLayer],
@@ -493,9 +499,13 @@ pub(crate) fn knowledge_view_entry_valid(
         return false;
     }
     match entry.outline.as_ref() {
-        Some(outline) if layers.len() == 2 => outline
-            .iter()
-            .all(|handle| hydration_handle_valid(handle, &entry.entry_id, entry.revision)),
+        Some(outline) if layers.len() == 2 => {
+            let mut section_ids = std::collections::HashSet::with_capacity(outline.len());
+            outline.iter().all(|handle| {
+                hydration_handle_valid(handle, &entry.entry_id, entry.revision)
+                    && section_ids.insert(handle.section_id.as_str())
+            })
+        }
         None if layers.len() == 1 => true,
         _ => false,
     }
@@ -1196,6 +1206,27 @@ mod knowledge_view_response {
         }));
         assert!(!knowledge_view_entry_valid(&bad_pin, &L01, None));
 
+        // Repeated section handles conflict; distinct sections remain valid.
+        let duplicate_handles = view_entry(json!({
+            "outline": [{
+                "entry_id": "ke-a", "revision": 4, "section_id": "intro",
+                "label": "Intro", "byte_size": 5,
+            }, {
+                "entry_id": "ke-a", "revision": 4, "section_id": "intro",
+                "label": "Intro", "byte_size": 5,
+            }],
+        }));
+        assert!(!knowledge_view_entry_valid(&duplicate_handles, &L01, None));
+        let distinct_handles = view_entry(json!({
+            "outline": [{
+                "entry_id": "ke-a", "revision": 4, "section_id": "intro",
+                "label": "Intro", "byte_size": 5,
+            }, {
+                "entry_id": "ke-a", "revision": 4, "section_id": "body",
+                "label": "Body", "byte_size": 5,
+            }],
+        }));
+        assert!(knowledge_view_entry_valid(&distinct_handles, &L01, None));
     }
 
     #[test]
@@ -1225,6 +1256,31 @@ mod knowledge_view_response {
         assert!(!assemble_response_valid(&response, true, Some(&[])));
         // A view request that was never negotiated can never be a success.
         assert!(!assemble_response_valid(&response, true, None));
+
+        let duplicated: spoke_schemas::AssembleResponse = serde_json::from_value(json!({
+            "packet": {
+                "schema_version": 1,
+                "packet_id": "assemble:scope-a",
+                "entries": [{
+                    "entry_id": "ke-a",
+                    "entry_type": "note",
+                    "canonical_name": "A",
+                    "revision": 4,
+                    "layers": ["l0", "l1"],
+                    "summary": "alpha",
+                    "outline": [{
+                        "entry_id": "ke-a", "revision": 4, "section_id": "intro",
+                        "label": "Intro", "byte_size": 0,
+                    }, {
+                        "entry_id": "ke-a", "revision": 4, "section_id": "intro",
+                        "label": "Intro", "byte_size": 0,
+                    }],
+                }],
+                "extensions": {},
+            },
+        }))
+        .expect("shaped assemble success decodes");
+        assert!(!assemble_response_valid(&duplicated, true, Some(&L01)));
     }
 }
 

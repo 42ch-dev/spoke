@@ -2547,6 +2547,52 @@ describe("assemble remote (M3)", () => {
         },
       }),
     ).toBe(false);
+    // A negotiated view binds every outline to one handle per section id.
+    const viewOutline = {
+      entry_id: "entry-a",
+      revision: 4,
+      section_id: "intro",
+      label: "Intro",
+      byte_size: 5,
+    };
+    const viewEntry = {
+      ...baseEntry,
+      revision: 4,
+      layers: ["l0", "l1"],
+      outline: [viewOutline],
+    };
+    const viewContext = {
+      kind: "assemble" as const,
+      requireRevisions: true,
+      knowledgeView: {
+        layers: ["l0", "l1"] as ("l0" | "l1")[],
+        negotiated: true,
+      },
+    };
+    expect(
+      isValidSuccessPayload(
+        "assemble",
+        { packet: { ...packet, entries: [viewEntry] } },
+        viewContext,
+      ),
+    ).toBe(true);
+    expect(
+      isValidSuccessPayload(
+        "assemble",
+        {
+          packet: {
+            ...packet,
+            entries: [
+              {
+                ...viewEntry,
+                outline: [viewOutline, { ...viewOutline, section_id: "intro" }],
+              },
+            ],
+          },
+        },
+        viewContext,
+      ),
+    ).toBe(false);
   });
 });
 
@@ -2617,6 +2663,34 @@ describe("knowledge view remote (M4)", () => {
       isValidSuccessPayload(
         "port.knowledge.get",
         { ...viewPayload(), outline: [digestHandle] },
+        viewContext,
+      ),
+    ).toBe(true);
+    // Two distinct sections are one valid outline; the same section twice
+    // is a conflicting section map.
+    const duplicateHandles = [
+      {
+        entry_id: "ke-view",
+        revision: 3,
+        section_id: "intro",
+        label: "Intro",
+        byte_size: 5,
+      },
+      {
+        entry_id: "ke-view",
+        revision: 3,
+        section_id: "intro",
+        label: "Intro",
+        byte_size: 5,
+      },
+    ];
+    expect(
+      isValidSuccessPayload(
+        "port.knowledge.get",
+        {
+          ...viewPayload(),
+          outline: [duplicateHandles[0], { ...duplicateHandles[1], section_id: "body" }],
+        },
         viewContext,
       ),
     ).toBe(true);
@@ -2706,11 +2780,20 @@ describe("knowledge view remote (M4)", () => {
           { ...digestHandle, digest: { ...digestHandle.digest, extra: "x" } },
         ],
       },
+      // repeated section handles conflict
+      { ...viewPayload(), outline: duplicateHandles },
     ]) {
       expect(
         isValidSuccessPayload("port.knowledge.get", malformed, viewContext),
       ).toBe(false);
     }
+    expect(
+      isValidSuccessPayload(
+        "port.scope.list_knowledge_entries",
+        [{ ...viewPayload(), outline: duplicateHandles }],
+        { kind: "knowledgeView", layers: ["l0", "l1"], negotiated: true },
+      ),
+    ).toBe(false);
     expect(
       isValidSuccessPayload(
         "port.scope.list_knowledge_entries",
@@ -2816,6 +2899,7 @@ describe("knowledge view remote (M4)", () => {
       [{ ...baseHandle, byte_range: { start: 4, end: 2 } }],
       [{ ...baseHandle, entry_id: "other-entry" }],
       [{ ...baseHandle, revision: 4 }],
+      [baseHandle, baseHandle],
       [
         {
           ...baseHandle,

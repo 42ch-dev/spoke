@@ -808,15 +808,10 @@ function isValidAssembleSuccessPayload(
       return false;
     }
     if (viewLayers.length === 2) {
-      return (
-        Array.isArray(entry.outline) &&
-        entry.outline.every((handle) =>
-          isValidHydrationHandle(
-            handle,
-            entry.entry_id as string,
-            entry.revision as number,
-          ),
-        )
+      return isValidPinnedOutline(
+        entry.outline,
+        entry.entry_id as string,
+        entry.revision as number,
       );
     }
     return !("outline" in entry);
@@ -1195,6 +1190,32 @@ function isValidHydrationHandle(
   return true;
 }
 
+/**
+ * A pinned L1 outline: one handle per `section_id` (a repeated handle is a
+ * conflicting section map), each valid for the containing entry/revision.
+ */
+function isValidPinnedOutline(
+  outline: unknown,
+  parentEntryId: string,
+  parentRevision: number,
+): boolean {
+  if (!Array.isArray(outline)) {
+    return false;
+  }
+  const sectionIds = new Set<string>();
+  return outline.every((handle) => {
+    if (!isValidHydrationHandle(handle, parentEntryId, parentRevision)) {
+      return false;
+    }
+    const { section_id: sectionId } = handle as { section_id: string };
+    if (sectionIds.has(sectionId)) {
+      return false;
+    }
+    sectionIds.add(sectionId);
+    return true;
+  });
+}
+
 function sameLayers(
   value: unknown,
   expected: readonly ("l0" | "l1")[],
@@ -1209,8 +1230,9 @@ function sameLayers(
 /**
  * Served bare `KnowledgeViewEntry` (knowledge-view schema; closed member
  * set), bound to the request's canonical layers and, for a bare get, its
- * entry selector. `outline` is present exactly when L1 is carried and each
- * handle must pin this entry/revision.
+ * entry selector. `outline` is present exactly when L1 is carried, each
+ * handle must pin this entry/revision, and no two handles may share a
+ * `section_id`.
  */
 export function isValidKnowledgeViewEntry(
   value: unknown,
@@ -1236,14 +1258,11 @@ export function isValidKnowledgeViewEntry(
     return false;
   }
   return layers.length === 2
-    ? Array.isArray(value.outline) &&
-        value.outline.every((handle) =>
-          isValidHydrationHandle(
-            handle,
-            value.entry_id as string,
-            value.revision as number,
-          ),
-        )
+    ? isValidPinnedOutline(
+        value.outline,
+        value.entry_id as string,
+        value.revision as number,
+      )
     : !("outline" in value);
 }
 

@@ -27,6 +27,7 @@ import type {
 import { assertAdoptionAnchorPreserved } from "../adoption.js";
 import {
   buildAssemblePacket,
+  selectAssembleSurvivors,
   validateAssembleCandidateRevisions,
   type AssembleCapabilities,
 } from "../assemble/builder.js";
@@ -446,6 +447,27 @@ function validateAssembleViewShape(request: AssembleRequest): SpokeResult<void> 
 }
 
 /**
+ * Parse the wire `max_entries` hint before any port read or catalog fetch; the
+ * builder keeps the same refusal for direct callers.
+ */
+function validateAssembleMaxEntries(
+  request: AssembleRequest,
+): SpokeResult<void> {
+  const maxEntries = request.max_entries;
+  if (maxEntries === undefined) {
+    return spokeOk();
+  }
+  if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) {
+    return spokeReject(
+      SpokeRejectCode.INVALID_PACKET_INPUT,
+      "maxEntries must be a safe integer >= 1",
+      { maxEntries },
+    );
+  }
+  return spokeOk();
+}
+
+/**
  * Payload-dependent gate: a requested `knowledge_view` requires the negotiated
  * view capability; its shape was already validated at entry.
  */
@@ -479,11 +501,11 @@ function resolveAssembleKnowledgeView(
 
 /**
  * Read provider section catalogs for the already authorized, revision-checked
- * candidates, keyed by `(entry_id, revision)`.
+ * survivors, keyed by `(entry_id, revision)`.
  */
 async function loadAssembleSectionCatalogs(
   provider: KnowledgeViewPort,
-  entries: KnowledgeEntry[],
+  entries: readonly KnowledgeEntry[],
 ): Promise<
   SpokeResult<Map<string, Map<number, KnowledgeViewSectionCatalog>>>
 > {
@@ -505,6 +527,30 @@ async function loadAssembleSectionCatalogs(
     catalogs.set(entry.entry_id, byRevision);
   }
   return spokeOk(catalogs);
+}
+
+/**
+ * L0 projection returns before reading sections, so a pinned empty catalog
+ * serves it without a provider.
+ */
+function emptyAssembleSectionCatalogs(
+  entries: readonly KnowledgeEntry[],
+): Map<string, Map<number, KnowledgeViewSectionCatalog>> {
+  const catalogs = new Map<string, Map<number, KnowledgeViewSectionCatalog>>();
+  for (const entry of entries) {
+    const revision = entry.revision;
+    if (revision === undefined) {
+      continue; // unreachable after validateAssembleCandidateRevisions
+    }
+    const byRevision = catalogs.get(entry.entry_id) ?? new Map();
+    byRevision.set(revision, {
+      entry_id: entry.entry_id,
+      revision,
+      sections: [],
+    });
+    catalogs.set(entry.entry_id, byRevision);
+  }
+  return catalogs;
 }
 
 /**
@@ -550,14 +596,23 @@ export async function orchestrateAssemble(
   if (!knowledgeView.ok) {
     return knowledgeView;
   }
-  const viewProvider =
-    knowledgeView.value === undefined ? undefined : ports.asKnowledgeView?.();
-  if (knowledgeView.value !== undefined && viewProvider === undefined) {
+  // Section catalogs are provider work only for L1; L0 is served without one.
+  const servesL1 =
+    knowledgeView.value !== undefined &&
+    knowledgeView.value.layers.length === 2;
+  const viewProvider = servesL1 ? ports.asKnowledgeView?.() : undefined;
+  if (servesL1 && viewProvider === undefined) {
     return spokeReject(
       SpokeRejectCode.CAPABILITY_PORT_MISSING,
       "Optional port method missing: getKnowledgeViewSectionCatalog",
       { method: "getKnowledgeViewSectionCatalog" },
     );
+  }
+
+  // Refuse an invalid hint before any port read or catalog fetch.
+  const maxEntriesGate = validateAssembleMaxEntries(request);
+  if (!maxEntriesGate.ok) {
+    return maxEntriesGate;
   }
 
   const scope = baselineScope(request.scope);
@@ -581,7 +636,7 @@ export async function orchestrateAssemble(
   let sectionCatalogs:
     | Map<string, Map<number, KnowledgeViewSectionCatalog>>
     | undefined;
-  if (viewProvider !== undefined) {
+  if (knowledgeView.value !== undefined) {
     // Validate every authorized candidate revision before any catalog read so
     // a provider error can never mask the frozen missing-revision refusal.
     const revisionGate = validateAssembleCandidateRevisions(
@@ -591,11 +646,25 @@ export async function orchestrateAssemble(
     if (!revisionGate.ok) {
       return revisionGate;
     }
-    const catalogs = await loadAssembleSectionCatalogs(viewProvider, entries);
-    if (!catalogs.ok) {
-      return catalogs;
+    // Exclusion first, then `max_entries`: a dropped candidate never needs a
+    // catalog and cannot fail the request through one.
+    const survivors = selectAssembleSurvivors(entries, {
+      excludeInjected: request.exclude_injected,
+      maxEntries: request.max_entries,
+      capabilities,
+    });
+    if (viewProvider === undefined) {
+      sectionCatalogs = emptyAssembleSectionCatalogs(survivors);
+    } else {
+      const catalogs = await loadAssembleSectionCatalogs(
+        viewProvider,
+        survivors,
+      );
+      if (!catalogs.ok) {
+        return catalogs;
+      }
+      sectionCatalogs = catalogs.value;
     }
-    sectionCatalogs = catalogs.value;
   }
 
   const packetResult = buildAssemblePacket({
@@ -812,14 +881,23 @@ export async function orchestrateForkAssemble(
   if (!knowledgeView.ok) {
     return knowledgeView;
   }
-  const viewProvider =
-    knowledgeView.value === undefined ? undefined : ports.asKnowledgeView?.();
-  if (knowledgeView.value !== undefined && viewProvider === undefined) {
+  // Section catalogs are provider work only for L1; L0 is served without one.
+  const servesL1 =
+    knowledgeView.value !== undefined &&
+    knowledgeView.value.layers.length === 2;
+  const viewProvider = servesL1 ? ports.asKnowledgeView?.() : undefined;
+  if (servesL1 && viewProvider === undefined) {
     return spokeReject(
       SpokeRejectCode.CAPABILITY_PORT_MISSING,
       "Optional port method missing: getKnowledgeViewSectionCatalog",
       { method: "getKnowledgeViewSectionCatalog" },
     );
+  }
+
+  // Refuse an invalid hint before any port read or catalog fetch.
+  const maxEntriesGate = validateAssembleMaxEntries(request);
+  if (!maxEntriesGate.ok) {
+    return maxEntriesGate;
   }
 
   const scope = baselineScope(request.scope);
@@ -845,7 +923,7 @@ export async function orchestrateForkAssemble(
   let sectionCatalogs:
     | Map<string, Map<number, KnowledgeViewSectionCatalog>>
     | undefined;
-  if (viewProvider !== undefined) {
+  if (knowledgeView.value !== undefined) {
     // Validate every authorized candidate revision before any catalog read so
     // a provider error can never mask the frozen missing-revision refusal.
     const revisionGate = validateAssembleCandidateRevisions(
@@ -855,11 +933,25 @@ export async function orchestrateForkAssemble(
     if (!revisionGate.ok) {
       return revisionGate;
     }
-    const catalogs = await loadAssembleSectionCatalogs(viewProvider, entries);
-    if (!catalogs.ok) {
-      return catalogs;
+    // Exclusion first, then `max_entries`: a dropped candidate never needs a
+    // catalog and cannot fail the request through one.
+    const survivors = selectAssembleSurvivors(entries, {
+      excludeInjected: request.exclude_injected,
+      maxEntries: request.max_entries,
+      capabilities,
+    });
+    if (viewProvider === undefined) {
+      sectionCatalogs = emptyAssembleSectionCatalogs(survivors);
+    } else {
+      const catalogs = await loadAssembleSectionCatalogs(
+        viewProvider,
+        survivors,
+      );
+      if (!catalogs.ok) {
+        return catalogs;
+      }
+      sectionCatalogs = catalogs.value;
     }
-    sectionCatalogs = catalogs.value;
   }
 
   const packetResult = buildAssemblePacket({

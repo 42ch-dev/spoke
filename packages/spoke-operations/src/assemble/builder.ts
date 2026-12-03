@@ -149,6 +149,52 @@ export type AssembleExclusionPair = {
   revision: number;
 };
 
+export type AssembleSurvivorInput = {
+  excludeInjected?: AssembleExclusionPair[];
+  maxEntries?: number;
+  capabilities: AssembleCapabilities;
+};
+
+/**
+ * Select the candidates a packet may serve, in input order: exact-pair
+ * exclusion under the negotiated capability, then `max_entries`.
+ *
+ * Shared with orchestration so section catalogs are read only for survivors;
+ * an invalid `maxEntries` is not applied here and stays the builder's refusal.
+ */
+export function selectAssembleSurvivors(
+  knowledgeEntries: readonly KnowledgeEntry[],
+  input: AssembleSurvivorInput,
+): readonly KnowledgeEntry[] {
+  const pairs = input.capabilities.excludeInjected
+    ? (input.excludeInjected ?? [])
+    : [];
+  let survivors = knowledgeEntries;
+  if (pairs.length > 0) {
+    const pairIndex = new Map<string, Set<number>>();
+    for (const pair of pairs) {
+      const revisions = pairIndex.get(pair.entry_id) ?? new Set<number>();
+      revisions.add(pair.revision);
+      pairIndex.set(pair.entry_id, revisions);
+    }
+    survivors = knowledgeEntries.filter(
+      (entry) =>
+        entry.revision === undefined ||
+        !pairIndex.get(entry.entry_id)?.has(entry.revision),
+    );
+  }
+  const { maxEntries } = input;
+  if (
+    maxEntries !== undefined &&
+    Number.isSafeInteger(maxEntries) &&
+    maxEntries >= 1 &&
+    maxEntries < survivors.length
+  ) {
+    survivors = survivors.slice(0, maxEntries);
+  }
+  return survivors;
+}
+
 export type BuildAssemblePacketInput = {
   packetId: string;
   knowledgeEntries: KnowledgeEntry[];
@@ -171,10 +217,11 @@ export type BuildAssemblePacketInput = {
  * Build a wire-valid AssemblePacket from KnowledgeEntries (order-preserving truncate only).
  *
  * Order: validate the full authorized set (including capability-gated
- * revisions) → compose entries with `revision` under either capability and
- * the requested view fields (`summary`, `layers`, `outline`) under
- * `spoke-knowledge-view` → cognition projection from the original authorized
- * set → exact-pair exclusion → `maxEntries` truncation.
+ * revisions) → cognition projection from the original authorized set →
+ * exact-pair exclusion and `maxEntries` truncation → compose only the
+ * survivors with `revision` under either capability and the requested view
+ * fields (`summary`, `layers`, `outline`) under `spoke-knowledge-view`. An
+ * excluded or truncated candidate never reaches a catalog.
  */
 export function buildAssemblePacket(
   input: BuildAssemblePacketInput,
@@ -252,8 +299,15 @@ export function buildAssemblePacket(
     return revisionGate;
   }
 
+  // Survivors first: a dropped candidate must never need a catalog.
+  const survivors = selectAssembleSurvivors(knowledgeEntries, {
+    excludeInjected,
+    maxEntries,
+    capabilities,
+  });
+
   const entries: AssembleEntry[] = [];
-  for (const knowledgeEntry of knowledgeEntries) {
+  for (const knowledgeEntry of survivors) {
     const entry = knowledgeEntryToAssembleEntry(knowledgeEntry);
     if (composeRevision) {
       entry.revision = knowledgeEntry.revision;
@@ -316,33 +370,12 @@ export function buildAssemblePacket(
     cognition = projectionResult.value;
   }
 
-  // Exact-pair exclusion over the composed entries; stale, duplicate,
-  // unauthorized, nonexistent and out-of-scope pairs are no-ops.
-  const pairs = capabilities.excludeInjected ? (excludeInjected ?? []) : [];
-  const pairIndex = new Map<string, Set<number>>();
-  for (const pair of pairs) {
-    const revisions = pairIndex.get(pair.entry_id) ?? new Set<number>();
-    revisions.add(pair.revision);
-    pairIndex.set(pair.entry_id, revisions);
-  }
-  const survivingEntries =
-    pairIndex.size === 0
-      ? entries
-      : entries.filter(
-          (entry) =>
-            entry.revision === undefined ||
-            !pairIndex.get(entry.entry_id)?.has(entry.revision),
-        );
-  if (maxEntries !== undefined && maxEntries < survivingEntries.length) {
-    // Truncate in place: the survivor array is builder-owned, so applying the
-    // limit needs no copy.
-    survivingEntries.length = maxEntries;
-  }
-
+  // Exact-pair exclusion and `maxEntries` ran before composition; stale,
+  // duplicate, unauthorized, nonexistent and out-of-scope pairs were no-ops.
   return spokeOk({
     schema_version: DEFAULT_SCHEMA_VERSION,
     packet_id: packetId,
-    entries: survivingEntries,
+    entries,
     extensions: extensions ?? {},
     ...(cognition === undefined ? {} : { cognition }),
   });

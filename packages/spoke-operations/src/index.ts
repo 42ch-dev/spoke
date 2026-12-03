@@ -25,6 +25,7 @@ export {
 export {
   buildAssemblePacket,
   knowledgeEntryToAssembleEntry,
+  selectAssembleSurvivors,
   type AssembleCapabilities,
   type AssembleExclusionPair,
   type BuildAssemblePacketInput,

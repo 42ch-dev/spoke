@@ -4103,29 +4103,45 @@ describe("connectResponder assemble serving (M3)", () => {
       };
     }
 
-    it("refuses a negotiated view with no provider before any baseline read", async () => {
-      for (const layers of [["l0"], ["l0", "l1"]] as const) {
-        const { responder, client, stub } = await dialAssemble({
-          entries: [],
-          capabilities: ["spoke-baseline", "spoke-knowledge", VIEW],
+    it("serves L0 without a provider but refuses L1 before any baseline read", async () => {
+      const l0 = await dialAssemble({
+        entries: [],
+        capabilities: ["spoke-baseline", "spoke-knowledge", VIEW],
+      });
+      try {
+        const result = await l0.client.assemble({
+          scope: ADMITTED_SCOPE,
+          knowledge_view: { layers: ["l0"] } as KnowledgeViewRequest,
         });
-        try {
-          const result = await client.assemble({
-            scope: ADMITTED_SCOPE,
-            knowledge_view: { layers: [...layers] } as KnowledgeViewRequest,
-          });
-          expect(result.ok).toBe(false);
-          if (result.ok) return;
-          expect(result.code).toBe(SpokeRejectCode.CAPABILITY_PORT_MISSING);
-          expect(result.details?.method).toBe(
-            "getKnowledgeViewSectionCatalog",
-          );
-          expect(stub.listedScopes).toEqual([]);
-          expect(stub.eventScopes).toEqual([]);
-        } finally {
-          client.close();
-          responder.close();
+        expect(result.ok).toBe(true);
+        if (result.ok && "packet" in result.value) {
+          expect(result.value.packet.entries).toEqual([]);
         }
+        expect(l0.stub.listedScopes).toHaveLength(1);
+        expect(l0.stub.eventScopes).toHaveLength(1);
+      } finally {
+        l0.client.close();
+        l0.responder.close();
+      }
+
+      const l1 = await dialAssemble({
+        entries: [],
+        capabilities: ["spoke-baseline", "spoke-knowledge", VIEW],
+      });
+      try {
+        const result = await l1.client.assemble({
+          scope: ADMITTED_SCOPE,
+          knowledge_view: { layers: ["l0", "l1"] } as KnowledgeViewRequest,
+        });
+        expect(result.ok).toBe(false);
+        if (result.ok) return;
+        expect(result.code).toBe(SpokeRejectCode.CAPABILITY_PORT_MISSING);
+        expect(result.details?.method).toBe("getKnowledgeViewSectionCatalog");
+        expect(l1.stub.listedScopes).toEqual([]);
+        expect(l1.stub.eventScopes).toEqual([]);
+      } finally {
+        l1.client.close();
+        l1.responder.close();
       }
     });
 
@@ -4228,6 +4244,60 @@ describe("connectResponder assemble serving (M3)", () => {
         expect(calls).toEqual([
           { entryId: "entry-a", revision: 4 },
           { entryId: "entry-b", revision: 2 },
+        ]);
+      } finally {
+        client.close();
+        responder.close();
+      }
+    });
+
+    it("reads no catalog for an excluded or max_entries-dropped candidate", async () => {
+      const calls: { entryId: string; revision: number }[] = [];
+      const provider: KnowledgeViewPort = {
+        getKnowledgeViewSectionCatalog: async (entryId, revision) => {
+          calls.push({ entryId, revision });
+          if (entryId === "entry-a" || entryId === "entry-d") {
+            return spokeReject(
+              SpokeRejectCode.NOT_FOUND,
+              `no catalog: ${entryId}`,
+              { entry_id: entryId },
+            );
+          }
+          return spokeOk(
+            sectionsCatalog(entryId, revision, [
+              { section_id: "body", label: "Body", text: "served" },
+            ]),
+          );
+        },
+      };
+      const { responder, client } = await dialAssemble({
+        entries: [
+          assembleEntry("entry-a", 4),
+          assembleEntry("entry-b", 5),
+          assembleEntry("entry-c", 6),
+          assembleEntry("entry-d", 7),
+        ],
+        capabilities: ["spoke-baseline", "spoke-knowledge", VIEW, EXCLUSION],
+        knowledgeView: provider,
+      });
+      try {
+        const result = await client.assemble({
+          scope: ADMITTED_SCOPE,
+          exclude_injected: [{ entry_id: "entry-a", revision: 4 }],
+          max_entries: 2,
+          knowledge_view: { layers: ["l0", "l1"] } as KnowledgeViewRequest,
+        });
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+        const response = result.value;
+        if (!("packet" in response)) throw new Error("expected a packet success");
+        expect(response.packet.entries.map((entry) => entry.entry_id)).toEqual([
+          "entry-b",
+          "entry-c",
+        ]);
+        expect(calls).toEqual([
+          { entryId: "entry-b", revision: 5 },
+          { entryId: "entry-c", revision: 6 },
         ]);
       } finally {
         client.close();
@@ -5070,7 +5140,7 @@ describe("connectResponder knowledge view serving (M4)", () => {
     try {
       const result = await client.getKnowledgeEntryView(
         "entry-a",
-        { layers: ["l0"] } as KnowledgeViewRequest,
+        { layers: ["l0", "l1"] } as KnowledgeViewRequest,
       );
       expect(result.ok).toBe(false);
       await delay(90);
@@ -5113,7 +5183,7 @@ describe("connectResponder knowledge view serving (M4)", () => {
     try {
       const result = await client.listKnowledgeEntriesView(
         ADMITTED_SCOPE,
-        { layers: ["l0"] } as KnowledgeViewRequest,
+        { layers: ["l0", "l1"] } as KnowledgeViewRequest,
       );
       expect(result.ok).toBe(false);
       await delay(90);
@@ -5172,7 +5242,7 @@ describe("connectResponder knowledge view serving (M4)", () => {
     }
   });
 
-  it("refuses a view request when the section provider face is absent", async () => {
+  it("refuses an L1 view request when the section provider face is absent", async () => {
     const { responder, client, stub } = await dialView({
       entries: [viewEntry("entry-a", 4)],
       capabilities: ["spoke-knowledge", VIEW],
@@ -5181,13 +5251,50 @@ describe("connectResponder knowledge view serving (M4)", () => {
     try {
       const result = await client.getKnowledgeEntryView(
         "entry-a",
-        { layers: ["l0"] } as KnowledgeViewRequest,
+        { layers: ["l0", "l1"] } as KnowledgeViewRequest,
       );
       expect(result.ok).toBe(false);
       if (result.ok) return;
       expect(result.code).toBe(SpokeRejectCode.CAPABILITY_PORT_MISSING);
       expect(result.message).toContain("getKnowledgeViewSectionCatalog");
       expect(stub.reads).toEqual([]);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("serves L0 get and list without a section provider", async () => {
+    const { responder, client, stub } = await dialView({
+      entries: [viewEntry("entry-a", 4)],
+      capabilities: ["spoke-knowledge", VIEW],
+      knowledgeView: false,
+    });
+    try {
+      const one = await client.getKnowledgeEntryView(
+        "entry-a",
+        { layers: ["l0"] } as KnowledgeViewRequest,
+      );
+      expect(one.ok).toBe(true);
+      if (one.ok) {
+        expect(one.value).toMatchObject({
+          entry_id: "entry-a",
+          revision: 4,
+          layers: ["l0"],
+        });
+        expect(one.value).not.toHaveProperty("outline");
+      }
+
+      const all = await client.listKnowledgeEntriesView(
+        ADMITTED_SCOPE,
+        { layers: ["l0"] } as KnowledgeViewRequest,
+      );
+      expect(all.ok).toBe(true);
+      if (all.ok) {
+        expect(all.value.map((view) => view.entry_id)).toEqual(["entry-a"]);
+        expect(all.value[0]?.layers).toEqual(["l0"]);
+      }
+      expect(stub.providerCalls).toEqual([]);
     } finally {
       client.close();
       responder.close();

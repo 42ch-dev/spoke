@@ -229,6 +229,43 @@ pub fn validate_assemble_candidate_revisions(
     spoke_ok_unit()
 }
 
+/// Select the candidates a packet may serve, in input order: exact-pair
+/// exclusion under the negotiated capability, then `max_entries`.
+///
+/// Shared with orchestration so section catalogs are read only for survivors;
+/// an invalid `max_entries` is not applied here and stays the builder's refusal.
+pub fn select_assemble_survivors<'a>(
+    knowledge_entries: &'a [KnowledgeEntryForAssemble],
+    exclude_injected: Option<&[AssembleExclusionPair]>,
+    max_entries: Option<usize>,
+    capabilities: AssembleCapabilities,
+) -> Vec<&'a KnowledgeEntryForAssemble> {
+    let pairs: &[AssembleExclusionPair] = if capabilities.exclude_injected {
+        exclude_injected.unwrap_or(&[])
+    } else {
+        &[]
+    };
+    let pair_index: std::collections::HashSet<(&str, u64)> = pairs
+        .iter()
+        .map(|pair| (pair.entry_id.as_str(), pair.revision))
+        .collect();
+    let mut survivors: Vec<&KnowledgeEntryForAssemble> = knowledge_entries
+        .iter()
+        .filter(|knowledge_entry| match knowledge_entry.entry.revision {
+            Some(revision) => {
+                !pair_index.contains(&(knowledge_entry.entry.entry_id.as_str(), revision))
+            }
+            None => true,
+        })
+        .collect();
+    if let Some(max) = max_entries {
+        if max >= 1 && max < survivors.len() {
+            survivors.truncate(max);
+        }
+    }
+    survivors
+}
+
 /// Input for `build_assemble_packet`.
 pub struct BuildAssemblePacketInput<'a> {
     pub packet_id: &'a str,
@@ -331,8 +368,16 @@ pub fn build_assemble_packet(
         return SpokeResult::Reject(reject);
     }
 
-    let mut entries = Vec::with_capacity(input.knowledge_entries.len());
-    for knowledge_entry in input.knowledge_entries {
+    // Survivors first: a dropped candidate must never need a catalog.
+    let survivors = select_assemble_survivors(
+        input.knowledge_entries,
+        input.exclude_injected,
+        input.max_entries,
+        input.capabilities,
+    );
+
+    let mut entries = Vec::with_capacity(survivors.len());
+    for knowledge_entry in survivors {
         match map_to_assemble_entry(&knowledge_entry.entry, &knowledge_entry.body_wire) {
             SpokeResult::Ok(mut entry) => {
                 if compose_revision {
@@ -428,34 +473,8 @@ pub fn build_assemble_packet(
         }
     };
 
-    // Exact-pair exclusion over the composed entries; stale, duplicate,
-    // unauthorized, nonexistent and out-of-scope pairs are no-ops.
-    let pairs: &[AssembleExclusionPair] = if input.capabilities.exclude_injected {
-        input.exclude_injected.unwrap_or(&[])
-    } else {
-        &[]
-    };
-    let pair_index: std::collections::HashSet<(&str, u64)> = pairs
-        .iter()
-        .map(|pair| (pair.entry_id.as_str(), pair.revision))
-        .collect();
-    let surviving_entries: Vec<AssembleEntry> = if pair_index.is_empty() {
-        entries
-    } else {
-        entries
-            .into_iter()
-            .filter(|entry| {
-                !entry.revision.is_some_and(|revision| {
-                    pair_index.contains(&(entry.entry_id.as_str(), revision))
-                })
-            })
-            .collect()
-    };
-    let truncated_entries = match input.max_entries {
-        Some(max) => surviving_entries.into_iter().take(max).collect(),
-        None => surviving_entries,
-    };
-
+    // Exact-pair exclusion and `max_entries` ran before composition; stale,
+    // duplicate, unauthorized, nonexistent and out-of-scope pairs were no-ops.
     let extensions = match extension_map_to_packet(input.extensions.unwrap_or(&HashMap::new())) {
         SpokeResult::Ok(extensions) => extensions,
         SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
@@ -463,7 +482,7 @@ pub fn build_assemble_packet(
 
     spoke_ok(AssemblePacket {
         cognition,
-        entries: truncated_entries,
+        entries,
         extensions,
         modules: HashMap::new(),
         packet_id: input.packet_id.into(),
@@ -1665,6 +1684,74 @@ mod tests {
         let details = reject.details.expect("details");
         assert_eq!(details["entry_id"], "entry-view");
         assert_eq!(details["field"], "sections");
+    }
+
+    #[test]
+    fn view_skips_the_catalog_of_an_excluded_candidate() {
+        let entries = [
+            vector_entry("entry-a", "A", Some(4)),
+            vector_entry("entry-b", "B", Some(5)),
+        ];
+        let view = view_validated(vec![spoke_schemas::KnowledgeViewLayer::L1]);
+        let catalogs = view_catalogs(vec![view_catalog(
+            "entry-b",
+            5,
+            vec![view_section("body", "Body", "b")],
+        )]);
+        let pairs = [pair("entry-a", 4)];
+        let result = build_assemble_packet(BuildAssemblePacketInput {
+            packet_id: "pkt_view_excluded_catalog",
+            knowledge_entries: &entries,
+            extensions: None,
+            max_entries: None,
+            cognition_selection: None,
+            current_view_policy: None,
+            exclude_injected: Some(&pairs),
+            knowledge_view: Some(&view),
+            section_catalogs: Some(&catalogs),
+            capabilities: AssembleCapabilities {
+                exclude_injected: true,
+                knowledge_view: true,
+            },
+        });
+
+        let SpokeResult::Ok(packet) = result else {
+            panic!("an excluded candidate must not fail through its catalog: {result:?}");
+        };
+        assert_eq!(packet.entries.len(), 1);
+        assert_eq!(packet.entries[0].entry_id, "entry-b");
+    }
+
+    #[test]
+    fn view_skips_the_catalog_of_a_max_entries_dropped_candidate() {
+        let entries = [
+            vector_entry("entry-a", "A", Some(4)),
+            vector_entry("entry-b", "B", Some(5)),
+        ];
+        let view = view_validated(vec![spoke_schemas::KnowledgeViewLayer::L1]);
+        let catalogs = view_catalogs(vec![view_catalog(
+            "entry-a",
+            4,
+            vec![view_section("body", "Body", "a")],
+        )]);
+        let result = build_assemble_packet(BuildAssemblePacketInput {
+            packet_id: "pkt_view_truncated_catalog",
+            knowledge_entries: &entries,
+            extensions: None,
+            max_entries: Some(1),
+            cognition_selection: None,
+            current_view_policy: None,
+            exclude_injected: None,
+            knowledge_view: Some(&view),
+            section_catalogs: Some(&catalogs),
+            capabilities: view_capabilities(),
+        });
+
+        let SpokeResult::Ok(packet) = result else {
+            panic!("a truncated candidate must not fail through its catalog: {result:?}");
+        };
+        assert_eq!(packet.entries.len(), 1);
+        assert_eq!(packet.entries[0].entry_id, "entry-a");
     }
 
     #[test]

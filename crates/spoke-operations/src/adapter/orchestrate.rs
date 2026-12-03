@@ -4780,9 +4780,11 @@ mod tests {
                     assert_eq!(actual, expected_ids, "{id}: disclosed entries");
                 }
                 if let Some(observations) = expected.get("authorization_observations") {
-                    // Observations cover every in-scope candidate before
-                    // exclusion, computed through the implementation's own
-                    // authorization predicate.
+                    // Predicate assertion: observations cover every in-scope
+                    // candidate before exclusion, computed through the
+                    // implementation's own authorization predicate. The
+                    // behavioral control test proves the same filtering end
+                    // to end.
                     let in_scope: Vec<&str> = input["scope_entry_ids"]
                         .as_array()
                         .expect("scope_entry_ids")
@@ -4845,6 +4847,82 @@ mod tests {
                 .get("ordering.cognition-with-exclusion")
                 .expect("exclusion cognition run");
             assert_eq!(excluded, baseline, "cognition invariance under exclusion");
+        }
+
+        /// Behavioral control for the exclusion.unauthorized-noop /
+        /// ordering.authorization-before-exclusion seeding: the same private
+        /// candidate carries a cognition record and no exact pair names it,
+        /// so its absence from the packet and from the projection is
+        /// observable authorization behavior, not a predicate re-read. The
+        /// frozen vector expectations stay untouched.
+        #[test]
+        fn authorization_control_unauthorized_cognition_candidate_is_neither_served_nor_projected()
+        {
+            let fixture = load_fixture();
+            let control: Value = json!({
+                "id": "control.authorization-observability",
+                "input": {
+                    "capabilities": ["spoke-assemble-exclusion"],
+                    "candidate_ids": ["entry-a", "entry-private"],
+                    "authorized_entry_ids": ["entry-a"],
+                    "scope_entry_ids": ["entry-a", "entry-private"],
+                    "cognition_projection": { "entry_ids": ["entry-a", "entry-private"] },
+                },
+            });
+            let input = &control["input"];
+            let entries: Vec<KnowledgeEntry> = input["candidate_ids"]
+                .as_array()
+                .expect("candidate_ids")
+                .iter()
+                .map(|candidate| {
+                    let entry_id = candidate.as_str().expect("candidate id");
+                    let seeded = seed_entry(&fixture, &control, entry_id);
+                    with_cognition_carrier(&seeded, &format!("rec-{entry_id}"))
+                })
+                .collect();
+            let request: AssembleRequest = serde_json::from_value(json!({
+                "scope": {
+                    "scope_id": "fixture-scope",
+                    "entry_ids": ["entry-a", "entry-private"],
+                    "cognition": {
+                        "view": "current",
+                        "filter": {},
+                        "selection_policy": { "policy_id": "pol_vector", "policy_version": "v1" },
+                    },
+                },
+            }))
+            .expect("valid AssembleRequest");
+            let policy = VectorPolicy {
+                selects_first: true,
+                fixed: None,
+            };
+            let ports = VectorAssemblePorts::new(entries);
+            let result = pollster::block_on(orchestrate_assemble(
+                &ports,
+                request,
+                AssembleCapabilities {
+                    exclude_injected: true,
+                    knowledge_view: false,
+                },
+                Some(&policy),
+            ));
+
+            let SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) = result else {
+                panic!("the control run must succeed: {result:?}");
+            };
+            assert_eq!(packet.entries.len(), 1);
+            assert_eq!(packet.entries[0].entry_id, "entry-a");
+            let projection = packet.cognition.expect("projection over the authorized set");
+            let selected: Vec<&str> = projection
+                .items
+                .iter()
+                .filter_map(|item| {
+                    item.selection
+                        .as_ref()
+                        .map(|selection| selection.selected_record_id.as_str())
+                })
+                .collect();
+            assert_eq!(selected, ["rec-entry-a"]);
         }
     }
 }

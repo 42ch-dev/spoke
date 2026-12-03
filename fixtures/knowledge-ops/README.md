@@ -94,9 +94,12 @@ canonical result per vector id:
 The 17 vectors whose surface is the M4 knowledge-view delivery
 (`knowledge.get` / `knowledge.list`, plus `view.l2.assemble` and
 `composition.both-view-request`) are frozen contract data: no M3
-implementation serves them, and the validator below pins their structure
-until the view plan lands. Each harness enumerates that frozen set so a
-silent drop or addition fails the coverage guard.
+implementation serves them. The validator below owns the required-ID and
+structure checks for the whole corpus; each harness only guards its own
+executable surface — the operations harnesses assert the
+executable/M4-frozen/Connect partition, and the Connect harnesses assert
+their per-surface vector counts — so a surface reassignment fails loudly
+without duplicating the validator's missing-ID check.
 
 ## Scoped validation
 

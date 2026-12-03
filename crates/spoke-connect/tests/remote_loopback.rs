@@ -10711,10 +10711,12 @@ fn load_assemble_exclusion_vectors() -> Value {
 
 /// Baseline provider serving the vector subjects in fixture order and
 /// recording the scopes it is asked to list, so the provider-call counts and
-/// the served (narrowed) scope stay observable.
+/// the served (narrowed) scope stay observable on both the knowledge and the
+/// timeline read.
 struct VectorAssemblePorts {
     entries: Vec<KnowledgeEntry>,
     scopes: Mutex<Vec<Value>>,
+    event_scopes: Mutex<Vec<Value>>,
 }
 
 impl VectorAssemblePorts {
@@ -10722,6 +10724,7 @@ impl VectorAssemblePorts {
         Self {
             entries,
             scopes: Mutex::new(Vec::new()),
+            event_scopes: Mutex::new(Vec::new()),
         }
     }
 
@@ -10731,6 +10734,14 @@ impl VectorAssemblePorts {
 
     fn listed_scopes(&self) -> Vec<Value> {
         self.scopes.lock().expect("scopes lock").clone()
+    }
+
+    fn timeline_calls(&self) -> usize {
+        self.event_scopes.lock().expect("event scopes lock").len()
+    }
+
+    fn listed_event_scopes(&self) -> Vec<Value> {
+        self.event_scopes.lock().expect("event scopes lock").clone()
     }
 }
 
@@ -10777,7 +10788,11 @@ impl KnowledgeQueryPort for VectorAssemblePorts {
 
 #[async_trait]
 impl ScopeQueryPort for VectorAssemblePorts {
-    async fn list_timeline_events(&self, _scope: &Scope) -> SpokeResult<Vec<TimelineEvent>> {
+    async fn list_timeline_events(&self, scope: &Scope) -> SpokeResult<Vec<TimelineEvent>> {
+        self.event_scopes
+            .lock()
+            .expect("event scopes lock")
+            .push(serde_json::to_value(scope).expect("scope serializes"));
         spoke_ok(Vec::new())
     }
 }
@@ -10875,6 +10890,68 @@ async fn assemble_exclusion_connect_vectors_match_shared_expectations() {
         let baseline = Arc::new(VectorAssemblePorts::new(entries));
         let ports: Arc<dyn RemoteServePorts + Send + Sync> =
             Arc::new(baseline_serve_ports(baseline.clone(), admitted));
+
+        // The missing-revision failure is a post-read signed rejection, not
+        // a pre-handler refusal: drive it through the validating
+        // RemoteAdapter against the real responder and compare the shared
+        // error details with the reject-only outcome.
+        if id == "revision.absent.connect" {
+            let pair = loopback_transport_pair();
+            let peer_id_client = derive_peer_id_from_ed25519_pubkey(&pubkey_client());
+            let peer_id_host = derive_peer_id_from_ed25519_pubkey(&pubkey_host());
+            let responder = connect_responder(ConnectResponderOptions {
+                transport: Arc::new(pair.server.clone()),
+                identity: RemoteIdentity { seed: seed_host() },
+                manifest: ke_remote_manifest("test-responder", &capabilities),
+                allowlist: vec![peer_id_client.clone()],
+                peer_keys: HashMap::from([(peer_id_client, pubkey_client())]),
+                ports: Some(ports),
+                assemble_view_policy: None,
+                invoke_timeout_ms: None,
+            })
+            .await;
+            let client = connect_remote_adapter(RemoteAdapterOptions {
+                transport: Arc::new(pair.client),
+                local_identity: RemoteIdentity {
+                    seed: seed_client(),
+                },
+                local_manifest: ke_remote_manifest("test-client", &capabilities),
+                remote_pubkey: pubkey_host(),
+                allowlist: vec![peer_id_host],
+                invoke_timeout_ms: Some(2000),
+                capability_token: None,
+            })
+            .await
+            .expect("dial");
+            let request: AssembleRequest =
+                serde_json::from_value(request).expect("valid AssembleRequest");
+            match client.assemble(request).await {
+                SpokeResult::Reject(reject) => {
+                    assert_eq!(
+                        reject.code.as_str(),
+                        expected["error"]["code"].as_str().expect("error code"),
+                        "{id}: {reject:?}"
+                    );
+                    assert_eq!(
+                        serde_json::to_value(reject.details.as_ref().expect("details"))
+                            .expect("details wire"),
+                        expected["error"]["details"],
+                        "{id}: shared error details"
+                    );
+                }
+                SpokeResult::Ok(other) => panic!(
+                    "{id}: the signed rejection is reject-only, never a success payload: {other:?}"
+                ),
+            }
+            // The candidate reads precede the builder's fail-closed verdict;
+            // this is not a zero-call pre-handler refusal.
+            assert_eq!(baseline.list_calls(), 1, "{id}: candidate read precedes the rejection");
+            assert_eq!(baseline.timeline_calls(), 1, "{id}: timeline read precedes the rejection");
+            client.close();
+            responder.close();
+            continue;
+        }
+
         let (responder, pair, seed) = start_raw_ke_responder(ports, &capabilities).await;
         let session =
             raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &capabilities))
@@ -10905,6 +10982,11 @@ async fn assemble_exclusion_connect_vectors_match_shared_expectations() {
                     baseline.list_calls(),
                     path["provider_calls"].as_u64().expect("provider_calls") as usize,
                     "{id}: provider calls"
+                );
+                assert_eq!(
+                    baseline.timeline_calls(),
+                    0,
+                    "{id}: a pre-handler refusal reads no timeline"
                 );
             }
         } else {
@@ -10941,6 +11023,11 @@ async fn assemble_exclusion_connect_vectors_match_shared_expectations() {
             }
             if let Some(served) = expected.get("served_scope") {
                 assert_eq!(&baseline.listed_scopes()[0], served, "{id}: served scope");
+                assert_eq!(
+                    &baseline.listed_event_scopes()[0],
+                    served,
+                    "{id}: the timeline read receives the same narrowed scope"
+                );
             }
         }
         responder.close();

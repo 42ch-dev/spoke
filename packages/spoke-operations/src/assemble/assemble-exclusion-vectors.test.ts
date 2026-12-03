@@ -361,8 +361,10 @@ describe("assemble-exclusion shared vectors (TypeScript parity)", () => {
         ).toEqual(expected.disclosed_entry_ids);
       }
       if (expected.authorization_observations !== undefined) {
-        // Observations cover every in-scope candidate before exclusion,
-        // computed through the implementation's own authorization predicate.
+        // Predicate assertion: observations cover every in-scope candidate
+        // before exclusion, computed through the implementation's own
+        // authorization predicate. The behavioral control below proves the
+        // same filtering end to end.
         const disclosed = new Set(packet.entries.map((entry) => entry.entry_id));
         const inScope = new Set(vector.input.scope_entry_ids ?? []);
         const observations = entries
@@ -392,5 +394,35 @@ describe("assemble-exclusion shared vectors (TypeScript parity)", () => {
     expect(baseline).toBeDefined();
     expect(excluded).toBeDefined();
     expect(excluded).toEqual(baseline);
+  });
+
+  it("authorization control: an unauthorized candidate with cognition is neither served nor projected", async () => {
+    // Behavioral control for the exclusion.unauthorized-noop /
+    // ordering.authorization-before-exclusion seeding: the same private
+    // candidate carries a cognition record and no exact pair names it, so
+    // its absence from the packet and from the projection is observable
+    // authorization behavior, not a predicate re-read. The frozen vector
+    // expectations stay untouched.
+    const control: AssembleVector = {
+      id: "control.authorization-observability",
+      group: "ordering",
+      surface: "assemble",
+      input: {
+        capabilities: ["spoke-assemble-exclusion"],
+        candidate_ids: ["entry-a", "entry-private"],
+        authorized_entry_ids: ["entry-a"],
+        scope_entry_ids: ["entry-a", "entry-private"],
+        cognition_projection: { entry_ids: ["entry-a", "entry-private"] },
+      },
+      expected: { success: true },
+    };
+    const { result } = await runVector(control);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const packet = result.value.packet;
+    expect(packet.entries.map((entry) => entry.entry_id)).toEqual(["entry-a"]);
+    expect(
+      packet.cognition?.items.map((item) => item.selection?.selected_record_id),
+    ).toEqual(["rec-entry-a"]);
   });
 });

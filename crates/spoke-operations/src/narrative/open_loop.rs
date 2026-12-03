@@ -263,9 +263,10 @@ fn check_closed_at(closed_at: &Timestamp) -> SpokeResult<()> {
 
 /// The one-way lifecycle table also binds direct `set_closed` callers, so a
 /// direct call can apply only an allowed `open -> terminal` status pair.
-/// This checks that pair and, via `check_closed_at`, the `closed_at`
-/// four-digit UTC-year range — not full-record validity: a caller-built
-/// record can still carry e.g. a `resolution` on a non-resolved status.
+/// This checks only that pair — the `closed_at` four-digit UTC-year range
+/// lives in `check_closed_at`, called separately from each `set_closed` — and
+/// not full-record validity either: a caller-built record can still carry
+/// e.g. a `resolution` on a non-resolved status.
 fn check_status_transition(from: OpenLoopStatus, to: OpenLoopStatus) -> SpokeResult<()> {
     if matches!(to, OpenLoopStatus::Open) {
         let mut details = Map::new();

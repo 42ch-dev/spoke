@@ -6,7 +6,7 @@
 //! too permissive: `DateTime::parse_from_rfc3339` admits a space in place of
 //! `T` (`chrono`'s parser accepts `full-date " " full-time` for readability).
 
-use chrono::{DateTime, Datelike, ParseError, Utc};
+use chrono::{DateTime, ParseError, Utc};
 use serde::de::{Deserializer, Error as DeError, Visitor};
 use std::fmt;
 
@@ -19,15 +19,7 @@ pub fn parse_strict(value: &str) -> Result<DateTime<Utc>, ParseError> {
         // observable.
         return Err(DateTime::parse_from_rfc3339("").unwrap_err());
     }
-    let parsed = DateTime::parse_from_rfc3339(value)?.with_timezone(&Utc);
-    // The grammar fixes a four-digit local year, but an offset can push the
-    // UTC instant outside 0000..=9999 (e.g. `9999-12-31T23:30:00-01:00`);
-    // the generated wire newtypes re-render with that same four-digit gate,
-    // so a typed Timestamp must never hold such an instant.
-    if !(0..=9999).contains(&parsed.year()) {
-        return Err(DateTime::parse_from_rfc3339("").unwrap_err());
-    }
-    Ok(parsed)
+    DateTime::parse_from_rfc3339(value).map(|parsed| parsed.with_timezone(&Utc))
 }
 
 struct StrictVisitor;
@@ -192,18 +184,14 @@ mod tests {
     }
 
     #[test]
-    fn refuses_utc_instants_outside_the_wire_year() {
-        for value in [
-            // Local year is four digits, but the offset normalizes the UTC
-            // instant to year 10000 / -0001, which the wire cannot render.
-            "9999-12-31T23:30:00-01:00",
-            "0000-01-01T00:30:00+01:00",
-        ] {
-            assert!(parse_strict(value).is_err(), "expected {value} to refuse");
+    fn accepts_offset_crossings_beyond_the_utc_wire_year() {
+        // The wire accept-set is shared with TypeScript: an offset may push
+        // the normalized UTC instant outside the four-digit year. The typed
+        // conversion boundary (`set_closed` in spoke-operations) refuses such
+        // instants; the parser must keep accepting the spelling.
+        for value in ["9999-12-31T23:30:00-01:00", "0000-01-01T00:30:00+01:00"] {
+            assert!(parse_strict(value).is_ok(), "expected {value} to parse");
         }
-        // The in-range edges still parse.
-        assert!(parse_strict("9999-12-31T23:59:59Z").is_ok());
-        assert!(parse_strict("0000-01-01T00:00:00Z").is_ok());
     }
 
     #[test]

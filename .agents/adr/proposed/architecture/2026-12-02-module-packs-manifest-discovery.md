@@ -59,7 +59,7 @@ The manifest schema is closed. A receiver that validates the hello against it re
 - **Keep negotiation permanently out of band.** Rejected. Two hosts exchanging containers need a wire statement, and router composition by dialect has no other input; out-of-band agreement also cannot be validated or replayed.
 - **Put Pack declarations under `extensions.<product>`.** Rejected. A shared functional name cannot own namespace exclusivity, and it would create a second discovery channel beside the manifest that every router would have to know.
 - **Declare versions only on the container and let the reader guess.** Rejected. A stored version says what a writer meant, not what a reader serves; guessing nearby versions is the silent fallback the Pack decision refuses.
-- **Unbounded integers.** Rejected. A stored `pack_version` is gated `[1, 2^53-1]`, so a negative or larger advertisement can never match a requirement, and the validator context types (`u64` / `number`) cannot hold a negative advertisement exactly.
+- **Unbounded integers.** Rejected. A stored `pack_version` is gated `[1, 2^53-1]`, so a negative or larger advertisement can never match a requirement; moreover the validator context types are unfit for it: Rust `u64` cannot represent a negative advertisement, while TypeScript `number` can represent `-1` but cannot guarantee exactness across an unbounded integer domain.
 
 **No-duplication enforcement.**
 

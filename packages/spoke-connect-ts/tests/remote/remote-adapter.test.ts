@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 import type {
   ExtractRequest,
@@ -2326,6 +2328,83 @@ describe("assemble remote (M3)", () => {
       if (result.ok) return;
       expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
       expect(result.details?.kind).toBe("transport");
+    } finally {
+      client.close();
+      host.close();
+    }
+  });
+
+  it("revision.malformed-success.client: matches the shared vector outcome", async () => {
+    // Shared parity harness: the remote-adapter surface vector in
+    // fixtures/knowledge-ops/assemble-exclusion-vectors.json binds the
+    // client-side verdict for a signed success missing the negotiated
+    // revision; the Rust adapter asserts the same expected values.
+    const fixture = JSON.parse(
+      readFileSync(
+        fileURLToPath(
+          new URL(
+            "../../../../fixtures/knowledge-ops/assemble-exclusion-vectors.json",
+            import.meta.url,
+          ),
+        ),
+        "utf8",
+      ),
+    ) as {
+      vectors: {
+        id: string;
+        surface: string;
+        expected: {
+          success: boolean;
+          error?: { code: string; details?: Record<string, unknown> };
+          partial_result?: boolean;
+        };
+      }[];
+    };
+    const vector = fixture.vectors.find(
+      (row) => row.id === "revision.malformed-success.client",
+    );
+    if (vector === undefined) throw new Error("missing adapter vector");
+    expect(vector.surface).toBe("remote-adapter");
+    expect(vector.expected.partial_result).toBe(false);
+
+    const hostAdapter = ToyWorldAdapter.withCommittedFixtures();
+    const manifest = assembleCapsManifest("assemble-host", [
+      "spoke-baseline",
+      EXCLUSION,
+    ]);
+    const { client, host } = await dial(hostAdapter, {
+      clientManifest: assembleCapsManifest("assemble-client", [
+        "spoke-baseline",
+        EXCLUSION,
+      ]),
+      hostManifest: manifest,
+      hostResponseOverride: (request) => ({
+        session_id: request.session_id,
+        sequence: request.sequence,
+        request_id: request.request_id,
+        payload: {
+          packet: {
+            schema_version: 1,
+            packet_id: "assemble:toy-scope-001",
+            entries: [
+              {
+                entry_id: "entry-a",
+                entry_type: "character",
+                canonical_name: "Entry entry-a",
+              },
+            ],
+            extensions: {},
+          },
+        },
+        extensions: {},
+      }),
+    });
+    try {
+      const result = await client.assemble({ scope: ASSEMBLE_SCOPE });
+      expect(result.ok, vector.id).toBe(vector.expected.success);
+      if (result.ok) return;
+      expect(result.code, vector.id).toBe(vector.expected.error?.code);
+      expect(result.details, vector.id).toEqual(vector.expected.error?.details);
     } finally {
       client.close();
       host.close();

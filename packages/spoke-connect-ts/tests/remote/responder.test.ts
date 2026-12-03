@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 import type {
   AssembleRequest,
@@ -3947,6 +3948,157 @@ describe("connectResponder assemble serving (M3)", () => {
         client.close();
         responder.close();
       }
+    }
+  });
+
+  // Shared parity harness: every Connect-surface vector in
+  // fixtures/knowledge-ops/assemble-exclusion-vectors.json runs through the
+  // responder and asserts the frozen expected outcome, so the TypeScript and
+  // Rust stacks sign the same canonical result per vector id.
+  describe("assemble-exclusion shared vectors (TypeScript responder parity)", () => {
+    const FIXTURE = JSON.parse(
+      readFileSync(
+        fileURLToPath(
+          new URL(
+            "../../../../fixtures/knowledge-ops/assemble-exclusion-vectors.json",
+            import.meta.url,
+          ),
+        ),
+        "utf8",
+      ),
+    ) as {
+      subjects: Record<string, { revision?: number }>;
+      vectors: ConnectVector[];
+    };
+
+    interface ConnectVector {
+      id: string;
+      surface: string;
+      input: {
+        capabilities: string[];
+        candidate_ids: string[];
+        scope_entry_ids?: string[];
+        admission_scope?: Scope;
+        request?: Record<string, unknown>;
+      };
+      expected: {
+        success: boolean;
+        entries?: { entry_id: string; revision?: number }[];
+        error?: { code: string; details?: Record<string, unknown> };
+        served_scope?: Scope;
+        paths?: Record<string, { provider_calls: number; raw_handler_calls: number }>;
+      };
+    }
+
+    const CONNECT_VECTORS = FIXTURE.vectors.filter(
+      (vector) => vector.surface === "connect" || vector.surface === "connect.responder",
+    );
+
+    function expectWireError(
+      vector: ConnectVector,
+      result: { ok: boolean; code?: unknown; details?: Record<string, unknown> },
+    ): void {
+      const expectedError = vector.expected.error;
+      if (expectedError === undefined) throw new Error(`${vector.id}: missing error`);
+      expect(result.ok, vector.id).toBe(false);
+      if (result.ok) return;
+      if (expectedError.code === "capability_missing") {
+        expect(result.code, vector.id).toBe(SpokeRejectCode.CAPABILITY_PORT_MISSING);
+        expect(result.details?.wire_code, vector.id).toBe("capability_missing");
+      } else {
+        expect(result.code, vector.id).toBe(expectedError.code);
+      }
+      if (expectedError.details !== undefined) {
+        expect(result.details, vector.id).toEqual(expectedError.details);
+      }
+    }
+
+    it("covers every Connect-surface vector", () => {
+      expect(CONNECT_VECTORS.map((vector) => vector.id).sort()).toEqual(
+        [
+          "connect.cognition.capability-missing",
+          "connect.exclusion.absent-baseline",
+          "connect.exclusion.capability-missing",
+          "connect.exclusion.capability-present",
+          "connect.exclusion.empty-baseline",
+          "connect.exclusion.invalid-input",
+          "connect.exclusion.invalid-input-cognition",
+          "connect.scope.matching-selector-narrowing",
+          "connect.scope.out-of-admission-baseline",
+          "connect.scope.out-of-admission-exclusion",
+          "revision.absent.connect",
+        ].sort(),
+      );
+    });
+
+    for (const vector of CONNECT_VECTORS) {
+      it(vector.id, async () => {
+        const entries = vector.input.candidate_ids.map((entryId) =>
+          assembleEntry(entryId, FIXTURE.subjects[entryId]?.revision),
+        );
+        // spoke-baseline is the universal op-row precondition; the vector's
+        // capability list names the flags under test.
+        const capabilities = [
+          ...new Set(["spoke-baseline", ...vector.input.capabilities]),
+        ];
+        // revision.absent.connect seeds scope_entry_ids instead of a wire
+        // request; the served request is the plain scoped assemble. The
+        // fixture is committed contract data, so its scope is a Scope carrier.
+        const requestScope = (vector.input.request?.["scope"] ?? {
+          scope_id: "fixture-scope",
+          entry_ids: vector.input.scope_entry_ids,
+        }) as Scope;
+        const request = (vector.input.request ?? {
+          scope: requestScope,
+        }) as unknown as AssembleRequest;
+        const admittedScope = vector.input.admission_scope ?? requestScope;
+        const { responder, client, stub } = await dialAssemble({
+          entries,
+          capabilities,
+          admittedScope,
+        });
+        try {
+          const result = await client.assemble(request);
+          const responderPath = vector.expected.paths?.["connect.responder"];
+          if (!vector.expected.success) {
+            expectWireError(vector, result);
+            if (responderPath !== undefined) {
+              expect(stub.listedScopes, vector.id).toHaveLength(responderPath.provider_calls);
+              expect(stub.eventScopes, vector.id).toHaveLength(0);
+            }
+            return;
+          }
+
+          expect(result.ok, vector.id).toBe(true);
+          if (!result.ok) return;
+          const response = result.value;
+          if (!("packet" in response)) throw new Error("expected a packet success");
+          const expectedEntries = vector.expected.entries ?? [];
+          expect(
+            response.packet.entries.map((entry) => entry.entry_id),
+            vector.id,
+          ).toEqual(expectedEntries.map((entry) => entry.entry_id));
+          for (const [index, expectedEntry] of expectedEntries.entries()) {
+            const actual = response.packet.entries[index]!;
+            if (Object.hasOwn(expectedEntry, "revision")) {
+              expect(actual.revision, vector.id).toBe(expectedEntry.revision);
+            } else {
+              expect(Object.hasOwn(actual, "revision"), vector.id).toBe(false);
+            }
+          }
+          // provider_calls binds the scoped knowledge read; the baseline
+          // timeline read is the responder's own invariant.
+          if (responderPath !== undefined) {
+            expect(stub.listedScopes, vector.id).toHaveLength(responderPath.provider_calls);
+          }
+          if (vector.expected.served_scope !== undefined) {
+            expect(stub.listedScopes[0], vector.id).toEqual(vector.expected.served_scope);
+          }
+        } finally {
+          client.close();
+          responder.close();
+        }
+      });
     }
   });
 });

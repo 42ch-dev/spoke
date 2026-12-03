@@ -121,6 +121,8 @@ if (result.ok) {
 | `ke-ownership` | owner 与 disclosure 字段，以及 `Scope.viewpoint` |
 | `spoke-connect` | 签名 hello、会话、invoke 与认证信封 |
 | `spoke-knowledge` | 在 connect 服务面上提供受作用域约束的 KnowledgeEntry get/put/list |
+| `spoke-assemble-exclusion` | `assemble` 上的精确 `(entry_id, revision)` 注入条目排除，返回条目上能力门控的 `revision` 组合 |
+| `spoke-knowledge-view` | `assemble` 条目上的 `revision` 组合；知识视图交付本身是后续里程碑 |
 | `spoke-memory` | 13 个记忆模型与 34 个 `memory.*` ops，含 reflection 与 transfer 子标志 |
 | `spoke-history` | `RevisionSnapshot` 以及 `history.revisions.get` / `history.revisions.prune` ops |
 | `spoke-knowledge-adoption` | `AdoptionAnchor` 以及 `knowledge.adopt`；同时要求声明 `spoke-knowledge` |

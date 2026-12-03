@@ -4364,4 +4364,487 @@ mod tests {
             Some("rec_visible")
         );
     }
+
+    /// Shared parity harness: every executable `assemble`-surface vector in
+    /// fixtures/knowledge-ops/assemble-exclusion-vectors.json runs through
+    /// `orchestrate_assemble` and asserts the frozen expected outcome, so the
+    /// Rust and TypeScript stacks sign the same canonical result per vector id.
+    mod assemble_exclusion_vectors {
+        use super::*;
+        use crate::scope::knowledge_entry_passes_scope_authorization;
+        use std::path::Path;
+
+        /// Frozen rows whose surface is the M4 knowledge-view delivery
+        /// (`knowledge.get` / `knowledge.list`, plus the two assemble-surface
+        /// view rows). No M3 implementation serves them; the fixture README
+        /// validator pins their structure until the view plan lands.
+        const M4_FROZEN_IDS: &[&str] = &[
+            "revision.present.view",
+            "revision.absent.view",
+            "view.get.l0",
+            "view.get.l1",
+            "view.get.singleton-l1",
+            "view.list.l1",
+            "view.sectionless.l1",
+            "view.l2.get",
+            "view.l2.list",
+            "view.l2.assemble",
+            "view.invalid.empty",
+            "view.invalid.duplicate",
+            "view.invalid.unknown",
+            "sections.utf8.consistency",
+            "sections.utf8.zero-length",
+            "sections.rangeless",
+            "composition.both-view-request",
+        ];
+
+        const CONNECT_SURFACES: &[&str] = &["connect", "connect.responder", "remote-adapter"];
+
+        fn load_fixture() -> Value {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/knowledge-ops/assemble-exclusion-vectors.json");
+            let raw = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
+            serde_json::from_str(&raw)
+                .unwrap_or_else(|error| panic!("failed to parse {}: {error}", path.display()))
+        }
+
+        /// Baseline ports serving the vector candidates in fixture order.
+        struct VectorAssemblePorts {
+            entries: Vec<KnowledgeEntry>,
+        }
+
+        impl VectorAssemblePorts {
+            fn new(entries: Vec<KnowledgeEntry>) -> Self {
+                Self { entries }
+            }
+        }
+
+        #[async_trait]
+        impl KnowledgeEntryPort for VectorAssemblePorts {
+            async fn get_knowledge_entry(&self, _entry_id: &str) -> SpokeResult<KnowledgeEntry> {
+                panic!("assemble vector must not call get_knowledge_entry");
+            }
+
+            async fn put_knowledge_entry(
+                &self,
+                _entry: KnowledgeEntry,
+                _expected_base_revision: Option<u64>,
+            ) -> SpokeResult<KnowledgeEntry> {
+                panic!("assemble vector must not call put_knowledge_entry");
+            }
+        }
+
+        #[async_trait]
+        impl KnowledgeQueryPort for VectorAssemblePorts {
+            async fn list_knowledge_entries(&self, _scope: &Scope) -> SpokeResult<Vec<KnowledgeEntry>> {
+                spoke_ok(self.entries.clone())
+            }
+        }
+
+        #[async_trait]
+        impl RelationPort for VectorAssemblePorts {
+            async fn get_relation(&self, _relation_id: &str) -> SpokeResult<Relation> {
+                panic!("assemble vector must not call get_relation");
+            }
+
+            async fn put_relation(
+                &self,
+                _relation: Relation,
+                _expected_base_revision: Option<u64>,
+            ) -> SpokeResult<Relation> {
+                panic!("assemble vector must not call put_relation");
+            }
+        }
+
+        #[async_trait]
+        impl ScopeQueryPort for VectorAssemblePorts {
+            async fn list_timeline_events(&self, _scope: &Scope) -> SpokeResult<Vec<TimelineEvent>> {
+                spoke_ok(Vec::new())
+            }
+        }
+
+        #[async_trait]
+        impl FindingPort for VectorAssemblePorts {
+            async fn put_findings(&self, _findings: Vec<Finding>) -> SpokeResult<Vec<Finding>> {
+                panic!("assemble vector must not call put_findings");
+            }
+        }
+
+        #[async_trait]
+        impl RuleQueryPort for VectorAssemblePorts {
+            async fn list_rules(&self, _rule_refs: &[String]) -> SpokeResult<Vec<Rule>> {
+                panic!("assemble vector must not call list_rules");
+            }
+        }
+
+        #[async_trait]
+        impl HostManifestPort for VectorAssemblePorts {
+            async fn get_host_capability_manifest(&self) -> SpokeResult<spoke_schemas::HostCapabilityManifest> {
+                panic!("assemble vector must not call get_host_capability_manifest");
+            }
+
+            async fn list_peer_host_capability_manifests(
+                &self,
+            ) -> SpokeResult<Vec<spoke_schemas::HostCapabilityManifest>> {
+                panic!("assemble vector must not call list_peer_host_capability_manifests");
+            }
+        }
+
+        fn seed_entry(fixture: &Value, vector: &Value, entry_id: &str) -> KnowledgeEntry {
+            let subject = &fixture["subjects"][entry_id];
+            assert!(!subject.is_null(), "{}: unknown subject {entry_id}", vector["id"]);
+            // Authorization seeding: a candidate outside authorized_entry_ids
+            // is owner-private to a foreign holder, so the scope disclosure
+            // predicate refuses it while the request carries no viewpoint.
+            let authorized = vector["input"]["authorized_entry_ids"]
+                .as_array()
+                .map(|ids| ids.iter().any(|id| id.as_str() == Some(entry_id)))
+                .unwrap_or(true);
+            let mut wire = json!({
+                "schema_version": 1,
+                "entry_id": subject["entry_id"],
+                "entry_type": subject["entry_type"],
+                "canonical_name": subject["canonical_name"],
+                "status": "confirmed",
+                "body": subject["body"],
+                "extensions": {},
+            });
+            if let Some(revision) = subject.get("revision") {
+                wire["revision"] = revision.clone();
+            }
+            if !authorized {
+                wire["owner"] = json!("fixture-foreign-owner");
+                wire["disclosure"] = json!("owner-private");
+            }
+            ke(wire)
+        }
+
+        fn with_cognition_carrier(entry: &KnowledgeEntry, record_id: &str) -> KnowledgeEntry {
+            let mut wire = serde_json::to_value(entry).expect("entry wire");
+            wire["modules"] = json!({
+                "cognition": {
+                    "records": [{
+                        "kind": "belief",
+                        "record_id": record_id,
+                        "holder": { "kind": "knowledge_entry", "namespace": "world_a", "id": entry.entry_id },
+                        "target": {
+                            "carrier": { "kind": "knowledge_entry", "namespace": "world_a", "id": "kb_box" },
+                            "target_id": "t_marble",
+                            "kind": "proposition",
+                            "text": "Mira hides the marble"
+                        },
+                        "assessor": { "kind": "principal", "namespace": "world_a", "id": "assessor_self" },
+                        "assessor_role": "holder_self_report",
+                        "basis": {
+                            "kind": "evidence",
+                            "evidence": [{ "kind": "knowledge_entry", "namespace": "world_a", "id": "kb_box" }]
+                        },
+                        "assessment_context": { "context_id": "ctx_main", "fork_id": "fork_alpha" },
+                        "effective_at": "2026-07-23T09:00:00Z",
+                        "assessed_at": "2026-07-23T09:05:00Z",
+                        "view": "current",
+                        "order": 1,
+                        "q": {
+                            "value": 0.9,
+                            "assertion": "belief_attribution",
+                            "method": "direct_report",
+                            "calibration": "uncalibrated"
+                        },
+                        "extensions": {}
+                    }],
+                    "world_facts": [],
+                    "extensions": {}
+                }
+            });
+            ke(wire)
+        }
+
+        fn executable_vectors(fixture: &Value) -> Vec<Value> {
+            fixture["vectors"]
+                .as_array()
+                .expect("vectors array")
+                .iter()
+                .filter(|vector| {
+                    vector["surface"].as_str() == Some("assemble")
+                        && !M4_FROZEN_IDS.contains(&vector["id"].as_str().unwrap_or_default())
+                })
+                .cloned()
+                .collect()
+        }
+
+        #[test]
+        fn accounts_for_every_fixture_vector_exactly_once() {
+            let fixture = load_fixture();
+            let vectors = fixture["vectors"].as_array().expect("vectors array");
+            let executable = executable_vectors(&fixture);
+            let accounted = vectors
+                .iter()
+                .filter(|vector| {
+                    let id = vector["id"].as_str().unwrap_or_default();
+                    let surface = vector["surface"].as_str().unwrap_or_default();
+                    executable.iter().any(|row| row["id"] == id)
+                        || M4_FROZEN_IDS.contains(&id)
+                        || CONNECT_SURFACES.contains(&surface)
+                })
+                .count();
+            assert_eq!(accounted, vectors.len(), "every vector has an owning harness");
+            assert_eq!(executable.len(), 24, "M3 executable assemble-surface vectors");
+        }
+
+        #[test]
+        fn assemble_exclusion_vectors_match_shared_expectations() {
+            let fixture = load_fixture();
+            let mut cognition_projections: HashMap<String, Value> = HashMap::new();
+
+            for vector in executable_vectors(&fixture) {
+                let id = vector["id"].as_str().expect("vector id").to_owned();
+                let input = &vector["input"];
+                let expected = &vector["expected"];
+                let cognition_ids: Vec<&str> = input["cognition_projection"]["entry_ids"]
+                    .as_array()
+                    .map(|ids| ids.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+
+                let entries: Vec<KnowledgeEntry> = input["candidate_ids"]
+                    .as_array()
+                    .expect("candidate_ids")
+                    .iter()
+                    .map(|candidate| {
+                        let entry_id = candidate.as_str().expect("candidate id");
+                        let seeded = seed_entry(&fixture, &vector, entry_id);
+                        if cognition_ids.contains(&entry_id) {
+                            with_cognition_carrier(&seeded, &format!("rec-{entry_id}"))
+                        } else {
+                            seeded
+                        }
+                    })
+                    .collect();
+
+                let mut scope = json!({ "scope_id": "fixture-scope" });
+                if let Some(entry_ids) = input.get("scope_entry_ids") {
+                    scope["entry_ids"] = entry_ids.clone();
+                }
+                if input.get("cognition_projection").is_some() {
+                    scope["cognition"] = json!({
+                        "view": "current",
+                        "filter": {},
+                        "selection_policy": { "policy_id": "pol_vector", "policy_version": "v1" },
+                    });
+                }
+                let scope: Scope =
+                    serde_json::from_value(scope.clone()).expect("valid Scope");
+                let mut request = json!({ "scope": scope });
+                if let Some(pairs) = input.get("exclude_injected") {
+                    request["exclude_injected"] = pairs.clone();
+                }
+                if let Some(max_entries) = input.get("max_entries") {
+                    request["max_entries"] = max_entries.clone();
+                }
+                let request: AssembleRequest =
+                    serde_json::from_value(request).expect("valid AssembleRequest");
+
+                let negotiated: Vec<&str> = input["capabilities"]
+                    .as_array()
+                    .expect("capabilities")
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect();
+                let capabilities = AssembleCapabilities {
+                    exclude_injected: negotiated.contains(&"spoke-assemble-exclusion"),
+                    knowledge_view: negotiated.contains(&"spoke-knowledge-view"),
+                };
+                let policy = VectorPolicy {
+                    selects_first: true,
+                    fixed: None,
+                };
+                let ports = VectorAssemblePorts::new(entries.clone());
+                let result = pollster::block_on(orchestrate_assemble(
+                    &ports,
+                    request,
+                    capabilities,
+                    input
+                        .get("cognition_projection")
+                        .map(|_| &policy as &(dyn CurrentViewPolicy + Send + Sync)),
+                ));
+
+                if !expected["success"].as_bool().expect("success flag") {
+                    let SpokeResult::Reject(reject) = result else {
+                        panic!("{id}: expected a reject, got {result:?}");
+                    };
+                    assert_eq!(
+                        reject.code.as_str(),
+                        expected["error"]["code"].as_str().expect("error code"),
+                        "{id}: {}",
+                        reject.message
+                    );
+                    if let Some(details) = expected["error"].get("details") {
+                        assert_eq!(
+                            serde_json::to_value(reject.details.as_ref().expect("details"))
+                                .expect("details wire"),
+                            *details,
+                            "{id}: error details"
+                        );
+                    }
+                    continue;
+                }
+
+                let SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) = result else {
+                    panic!("{id}: expected a packet success, got {result:?}");
+                };
+
+                if let Some(expected_entries) = expected.get("entries") {
+                    let expected_entries = expected_entries.as_array().expect("entries");
+                    assert_eq!(
+                        packet.entries.len(),
+                        expected_entries.len(),
+                        "{id}: entry count"
+                    );
+                    for (actual, expected_entry) in packet.entries.iter().zip(expected_entries) {
+                        assert_eq!(
+                            actual.entry_id,
+                            expected_entry["entry_id"].as_str().expect("entry_id"),
+                            "{id}: entry order"
+                        );
+                        match expected_entry.get("revision") {
+                            Some(revision) => assert_eq!(
+                                actual.revision,
+                                revision.as_u64(),
+                                "{id}: {} revision",
+                                actual.entry_id
+                            ),
+                            None => assert_eq!(
+                                actual.revision, None,
+                                "{id}: {} must not carry revision",
+                                actual.entry_id
+                            ),
+                        }
+                    }
+                }
+                if let Some(snippet) = expected.get("snippet") {
+                    assert_eq!(
+                        packet.entries[0].snippet.as_deref(),
+                        snippet.as_str(),
+                        "{id}: snippet"
+                    );
+                }
+                if let Some(revision_count) = expected.get("revision_count") {
+                    assert_eq!(
+                        packet
+                            .entries
+                            .iter()
+                            .filter(|entry| entry.revision.is_some())
+                            .count(),
+                        revision_count.as_u64().expect("revision_count") as usize,
+                        "{id}: revision_count"
+                    );
+                }
+                if expected.get("view_fields_present") == Some(&Value::Bool(false)) {
+                    for entry in &packet.entries {
+                        let wire = serde_json::to_value(entry).expect("entry wire");
+                        for member in ["summary", "layers", "outline"] {
+                            assert!(
+                                wire.get(member).is_none(),
+                                "{id}: baseline entry must not carry {member}"
+                            );
+                        }
+                    }
+                }
+                if let Some(entry_members) = expected.get("entry_members") {
+                    let wire = serde_json::to_value(&packet.entries[0]).expect("entry wire");
+                    let mut keys: Vec<&str> = wire
+                        .as_object()
+                        .expect("entry object")
+                        .keys()
+                        .map(String::as_str)
+                        .collect();
+                    keys.sort_unstable();
+                    let mut expected_keys: Vec<&str> = entry_members
+                        .as_array()
+                        .expect("entry_members")
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect();
+                    expected_keys.sort_unstable();
+                    assert_eq!(keys, expected_keys, "{id}: entry members");
+                }
+                if let Some(disclosed) = expected.get("disclosed_entry_ids") {
+                    let actual: Vec<&str> =
+                        packet.entries.iter().map(|entry| entry.entry_id.as_str()).collect();
+                    let expected_ids: Vec<&str> = disclosed
+                        .as_array()
+                        .expect("disclosed_entry_ids")
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect();
+                    assert_eq!(actual, expected_ids, "{id}: disclosed entries");
+                }
+                if let Some(observations) = expected.get("authorization_observations") {
+                    // Observations cover every in-scope candidate before
+                    // exclusion, computed through the implementation's own
+                    // authorization predicate.
+                    let in_scope: Vec<&str> = input["scope_entry_ids"]
+                        .as_array()
+                        .expect("scope_entry_ids")
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect();
+                    let disclosed: Vec<&str> = packet
+                        .entries
+                        .iter()
+                        .map(|entry| entry.entry_id.as_str())
+                        .collect();
+                    let actual: Vec<Value> = entries
+                        .iter()
+                        .filter(|entry| in_scope.contains(&entry.entry_id.as_str()))
+                        .map(|entry| {
+                            json!({
+                                "entry_id": entry.entry_id,
+                                "authorized": knowledge_entry_passes_scope_authorization(entry, &scope),
+                                "disclosed": disclosed.contains(&entry.entry_id.as_str()),
+                            })
+                        })
+                        .collect();
+                    assert_eq!(&Value::Array(actual), observations, "{id}: observations");
+                }
+                if let Some(projection) = expected.get("cognition_projection") {
+                    let selected: Vec<&str> = packet
+                        .cognition
+                        .as_ref()
+                        .expect("cognition projection")
+                        .items
+                        .iter()
+                        .filter_map(|item| {
+                            item.selection
+                                .as_ref()
+                                .map(|selection| selection.selected_record_id.as_str())
+                        })
+                        .collect();
+                    let expected_selected: Vec<String> = projection["entry_ids"]
+                        .as_array()
+                        .expect("cognition entry_ids")
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(|entry_id| format!("rec-{entry_id}"))
+                        .collect();
+                    assert_eq!(selected, expected_selected, "{id}: cognition projection");
+                    cognition_projections.insert(
+                        id.clone(),
+                        serde_json::to_value(packet.cognition.as_ref().expect("projection"))
+                            .expect("projection wire"),
+                    );
+                }
+            }
+
+            // ordering.cognition-with-exclusion: cognition is invariant under
+            // exclusion; both runs share the frozen expected projection.
+            let baseline = cognition_projections
+                .get("ordering.cognition-baseline")
+                .expect("baseline cognition run");
+            let excluded = cognition_projections
+                .get("ordering.cognition-with-exclusion")
+                .expect("exclusion cognition run");
+            assert_eq!(excluded, baseline, "cognition invariance under exclusion");
+        }
+    }
 }

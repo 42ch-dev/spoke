@@ -100,6 +100,8 @@ Wire-only context-assembly payload. Required: `schema_version`, `packet_id`, `en
 | `modules` | ModuleMap, optional | Capability-flagged `narrative-modules`; carries packet-level recipes (`modules.placement`, `modules.activation_trace`) |
 | `cognition` | CognitionProjection, optional | Derivative projection selected by `Scope.cognition` (`spoke-cognition`) |
 
+Each slim entry carries `entry_id`, `entry_type`, `canonical_name` and the baseline `snippet`. Under a negotiated `spoke-assemble-exclusion` or `spoke-knowledge-view` the entry also carries the candidate's current `revision` exactly once — capability-gated, never synthesized, and absent from the baseline shape.
+
 ## HostCapabilityManifest
 
 Host self-description for in-process collaboration. Required: `schema_version`, `host_id`, `roles`, `capabilities`, `namespaces`, `extensions`.

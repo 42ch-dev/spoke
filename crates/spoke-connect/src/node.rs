@@ -3191,4 +3191,69 @@ mod tests {
         assert_eq!(error.code, "invalid_input", "{error:?}");
         assert_eq!(calls, 0);
     }
+
+    /// Shared parity harness: every `connect`-surface vector in
+    /// fixtures/knowledge-ops/assemble-exclusion-vectors.json runs through
+    /// the raw node dispatch and asserts the frozen `rust.raw-node` verdict
+    /// (wire code + handler call count), so the Rust raw node and the
+    /// TypeScript responder sign the same canonical result per vector id.
+    #[test]
+    fn assemble_exclusion_connect_vectors_match_the_raw_node_gate() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/knowledge-ops/assemble-exclusion-vectors.json"
+        )))
+        .expect("parse assemble-exclusion vectors");
+        let mut ran = 0usize;
+
+        for vector in fixture["vectors"].as_array().expect("vectors array") {
+            if vector["surface"].as_str() != Some("connect") {
+                continue;
+            }
+            ran += 1;
+            let id = vector["id"].as_str().expect("vector id");
+            let negotiated: Vec<String> = vector["input"]["capabilities"]
+                .as_array()
+                .expect("capabilities")
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .collect();
+            let (response, calls) = dispatch_cognition_op_request(
+                negotiated,
+                "assemble",
+                vector["input"]["request"].clone(),
+            );
+            let expected = &vector["expected"];
+            let raw_path = &expected["paths"]["rust.raw-node"];
+            assert_eq!(
+                calls,
+                raw_path["raw_handler_calls"]
+                    .as_u64()
+                    .expect("raw_handler_calls") as usize,
+                "{id}: raw handler calls"
+            );
+            assert_eq!(
+                raw_path["provider_calls"].as_u64(),
+                Some(0),
+                "{id}: the raw-node path has no provider face"
+            );
+            if expected["success"].as_bool().expect("success flag") {
+                assert!(
+                    matches!(response, ConnectInvokeResponse::Variant0 { .. }),
+                    "{id}: the negotiated gate must dispatch to the handler"
+                );
+            } else {
+                let ConnectInvokeResponse::Variant1 { error, .. } = response else {
+                    panic!("{id}: expected a refusal, got success");
+                };
+                assert_eq!(
+                    error.code,
+                    expected["error"]["code"].as_str().expect("error code"),
+                    "{id}: {error:?}"
+                );
+            }
+        }
+        assert_eq!(ran, 7, "every connect-surface vector ran");
+    }
 }

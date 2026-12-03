@@ -74,6 +74,7 @@ connect 家族的会话生命周期、信封认证与能力路由在 [Connect �
 ## 选择器与扩展点
 
 - **Scope** —— `check` / `assemble` 的共享 ops 选择器：必填不透明 `scope_id` 加可选细化（`entry_ids`、`entry_types`、`timeline_scale`、`fork_id`、`viewpoint`、`cognition` 等）；`viewpoint` 是 `ke-ownership` 读取方选择器，`cognition` 是 `spoke-cognition` 的选择/投影载体。
+- **注入条目排除** —— `assemble` 的 `exclude_injected`（`spoke-assemble-exclusion`）让调用方按精确 `(entry_id, revision)` 对丢弃已注入的条目：精确对排除，过期对不匹配任何内容，重复对等同于单一对。排除在授权与认知投影之后、`max_entries` 之前运行，因此包预算只覆盖幸存条目。在任一组合能力（`spoke-assemble-exclusion` 或 `spoke-knowledge-view`）下，每个返回条目恰好携带一次当前 `revision`，调用方无需猜测；能力门控的候选缺少 `revision` 时整个操作失败关闭。
 - **Extensions** —— 每个持久对象上的 `extensions.<namespace>` 产品字段袋；adapter 原样往返未知 namespace。
 - **Modules** —— KnowledgeEntry、AssemblePacket 与 TimelineEvent 上的可选 `modules.*` 字段袋（能力标志 `narrative-modules`），用于跨产品功能方言。
 

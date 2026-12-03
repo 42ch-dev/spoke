@@ -10691,3 +10691,339 @@ async fn remote_adapter_rejects_a_signed_assemble_success_missing_the_negotiated
     client.close();
     host.close();
 }
+
+// ── assemble-exclusion shared vectors (M3 parity) ─────────────────────────
+//
+// Every Connect-surface vector in
+// fixtures/knowledge-ops/assemble-exclusion-vectors.json runs through the
+// responder (and the adapter for the remote-adapter surface) and asserts the
+// frozen expected outcome, so the Rust and TypeScript stacks sign the same
+// canonical result per vector id.
+
+fn load_assemble_exclusion_vectors() -> Value {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/knowledge-ops/assemble-exclusion-vectors.json"
+    );
+    let raw = std::fs::read_to_string(path).expect("read assemble-exclusion vectors");
+    serde_json::from_str(&raw).expect("parse assemble-exclusion vectors")
+}
+
+/// Baseline provider serving the vector subjects in fixture order and
+/// recording the scopes it is asked to list, so the provider-call counts and
+/// the served (narrowed) scope stay observable.
+struct VectorAssemblePorts {
+    entries: Vec<KnowledgeEntry>,
+    scopes: Mutex<Vec<Value>>,
+}
+
+impl VectorAssemblePorts {
+    fn new(entries: Vec<KnowledgeEntry>) -> Self {
+        Self {
+            entries,
+            scopes: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn list_calls(&self) -> usize {
+        self.scopes.lock().expect("scopes lock").len()
+    }
+
+    fn listed_scopes(&self) -> Vec<Value> {
+        self.scopes.lock().expect("scopes lock").clone()
+    }
+}
+
+#[async_trait]
+impl KnowledgeEntryPort for VectorAssemblePorts {
+    async fn get_knowledge_entry(&self, _entry_id: &str) -> SpokeResult<KnowledgeEntry> {
+        panic!("assemble vector must not call get_knowledge_entry");
+    }
+
+    async fn put_knowledge_entry(
+        &self,
+        _entry: KnowledgeEntry,
+        _expected_base_revision: Option<u64>,
+    ) -> SpokeResult<KnowledgeEntry> {
+        panic!("assemble vector must not call put_knowledge_entry");
+    }
+}
+
+#[async_trait]
+impl RelationPort for VectorAssemblePorts {
+    async fn get_relation(&self, _relation_id: &str) -> SpokeResult<Relation> {
+        panic!("assemble vector must not call get_relation");
+    }
+
+    async fn put_relation(
+        &self,
+        _relation: Relation,
+        _expected_base_revision: Option<u64>,
+    ) -> SpokeResult<Relation> {
+        panic!("assemble vector must not call put_relation");
+    }
+}
+
+#[async_trait]
+impl KnowledgeQueryPort for VectorAssemblePorts {
+    async fn list_knowledge_entries(&self, scope: &Scope) -> SpokeResult<Vec<KnowledgeEntry>> {
+        self.scopes
+            .lock()
+            .expect("scopes lock")
+            .push(serde_json::to_value(scope).expect("scope serializes"));
+        spoke_ok(self.entries.clone())
+    }
+}
+
+#[async_trait]
+impl ScopeQueryPort for VectorAssemblePorts {
+    async fn list_timeline_events(&self, _scope: &Scope) -> SpokeResult<Vec<TimelineEvent>> {
+        spoke_ok(Vec::new())
+    }
+}
+
+#[async_trait]
+impl FindingPort for VectorAssemblePorts {
+    async fn put_findings(&self, _findings: Vec<Finding>) -> SpokeResult<Vec<Finding>> {
+        panic!("assemble vector must not call put_findings");
+    }
+}
+
+#[async_trait]
+impl RuleQueryPort for VectorAssemblePorts {
+    async fn list_rules(&self, _rule_refs: &[String]) -> SpokeResult<Vec<Rule>> {
+        panic!("assemble vector must not call list_rules");
+    }
+}
+
+#[async_trait]
+impl HostManifestPort for VectorAssemblePorts {
+    async fn get_host_capability_manifest(&self) -> SpokeResult<HostCapabilityManifest> {
+        panic!("assemble vector must not call get_host_capability_manifest");
+    }
+
+    async fn list_peer_host_capability_manifests(
+        &self,
+    ) -> SpokeResult<Vec<HostCapabilityManifest>> {
+        panic!("assemble vector must not call list_peer_host_capability_manifests");
+    }
+}
+
+#[tokio::test]
+async fn assemble_exclusion_connect_vectors_match_shared_expectations() {
+    let fixture = load_assemble_exclusion_vectors();
+    let subjects = &fixture["subjects"];
+    let mut ran = 0usize;
+
+    for vector in fixture["vectors"].as_array().expect("vectors array") {
+        let surface = vector["surface"].as_str().unwrap_or_default();
+        if surface != "connect" && surface != "connect.responder" {
+            continue;
+        }
+        ran += 1;
+        let id = vector["id"].as_str().expect("vector id");
+        let input = &vector["input"];
+        let expected = &vector["expected"];
+
+        let entries: Vec<KnowledgeEntry> = input["candidate_ids"]
+            .as_array()
+            .expect("candidate_ids")
+            .iter()
+            .map(|candidate| {
+                let subject = &subjects[candidate.as_str().expect("candidate id")];
+                assert!(!subject.is_null(), "{id}: unknown subject {candidate}");
+                let mut wire = json!({
+                    "schema_version": 1,
+                    "entry_id": subject["entry_id"],
+                    "entry_type": subject["entry_type"],
+                    "canonical_name": subject["canonical_name"],
+                    "status": "confirmed",
+                    "body": subject["body"],
+                    "extensions": {},
+                });
+                if let Some(revision) = subject.get("revision") {
+                    wire["revision"] = revision.clone();
+                }
+                serde_json::from_value(wire).expect("valid KnowledgeEntry")
+            })
+            .collect();
+
+        let capabilities: Vec<&str> = input["capabilities"]
+            .as_array()
+            .expect("capabilities")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        // revision.absent.connect seeds scope_entry_ids instead of a wire
+        // request; the served request is the plain scoped assemble.
+        let request = input.get("request").cloned().unwrap_or_else(|| {
+            json!({
+                "scope": {
+                    "scope_id": "fixture-scope",
+                    "entry_ids": input["scope_entry_ids"],
+                },
+            })
+        });
+        let admitted: Scope = serde_json::from_value(
+            input
+                .get("admission_scope")
+                .cloned()
+                .unwrap_or_else(|| request["scope"].clone()),
+        )
+        .expect("valid admission Scope");
+
+        let baseline = Arc::new(VectorAssemblePorts::new(entries));
+        let ports: Arc<dyn RemoteServePorts + Send + Sync> =
+            Arc::new(baseline_serve_ports(baseline.clone(), admitted));
+        let (responder, pair, seed) = start_raw_ke_responder(ports, &capabilities).await;
+        let session =
+            raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &capabilities))
+                .await;
+        let response = raw_invoke(
+            &pair.client,
+            seed,
+            &session,
+            0,
+            &format!("vector-{id}"),
+            "assemble",
+            request,
+        )
+        .await;
+
+        let responder_path = expected.get("paths").map(|paths| &paths["connect.responder"]);
+        if !expected["success"].as_bool().expect("success flag") {
+            assert_eq!(
+                response["error"]["code"].as_str(),
+                expected["error"]["code"].as_str(),
+                "{id}: {response}"
+            );
+            if let Some(details) = expected["error"].get("details") {
+                assert_eq!(&response["error"]["details"], details, "{id}: error details");
+            }
+            if let Some(path) = responder_path {
+                assert_eq!(
+                    baseline.list_calls(),
+                    path["provider_calls"].as_u64().expect("provider_calls") as usize,
+                    "{id}: provider calls"
+                );
+            }
+        } else {
+            assert!(response.get("error").is_none(), "{id}: {response}");
+            let actual = response["payload"]["packet"]["entries"]
+                .as_array()
+                .expect("packet entries");
+            let expected_entries = expected["entries"].as_array().expect("expected entries");
+            assert_eq!(actual.len(), expected_entries.len(), "{id}: entry count");
+            for (actual_entry, expected_entry) in actual.iter().zip(expected_entries) {
+                assert_eq!(
+                    actual_entry["entry_id"].as_str(),
+                    expected_entry["entry_id"].as_str(),
+                    "{id}: entry order"
+                );
+                match expected_entry.get("revision") {
+                    Some(revision) => assert_eq!(
+                        actual_entry["revision"].as_u64(),
+                        revision.as_u64(),
+                        "{id}: revision"
+                    ),
+                    None => assert!(
+                        actual_entry.get("revision").is_none(),
+                        "{id}: baseline entry must not carry revision"
+                    ),
+                }
+            }
+            if let Some(path) = responder_path {
+                assert_eq!(
+                    baseline.list_calls(),
+                    path["provider_calls"].as_u64().expect("provider_calls") as usize,
+                    "{id}: provider calls"
+                );
+            }
+            if let Some(served) = expected.get("served_scope") {
+                assert_eq!(&baseline.listed_scopes()[0], served, "{id}: served scope");
+            }
+        }
+        responder.close();
+    }
+    assert_eq!(ran, 11, "every Connect-surface vector ran");
+}
+
+#[tokio::test]
+async fn revision_malformed_success_client_matches_the_shared_vector() {
+    let fixture = load_assemble_exclusion_vectors();
+    let vector = fixture["vectors"]
+        .as_array()
+        .expect("vectors array")
+        .iter()
+        .find(|vector| vector["id"].as_str() == Some("revision.malformed-success.client"))
+        .expect("adapter vector")
+        .clone();
+    assert_eq!(vector["surface"].as_str(), Some("remote-adapter"));
+    let expected = &vector["expected"];
+    assert_eq!(expected["partial_result"], json!(false));
+
+    let capabilities = [
+        "spoke-baseline",
+        "spoke-knowledge",
+        "spoke-assemble-exclusion",
+    ];
+    let (client, host) = dial(
+        ToyWorldAdapter::with_committed_fixtures(),
+        DialOptions {
+            host_manifest: Some(manifest("test-host", &capabilities)),
+            client_manifest: Some(manifest("test-client", &capabilities)),
+            // The host signs an otherwise-valid assemble success whose entry
+            // lacks the revision the negotiated exclusion flag requires.
+            host_response_override: Some(Box::new(|request| {
+                (request.op.as_str() == "assemble").then(|| {
+                    json!({
+                        "session_id": request.session_id,
+                        "sequence": request.sequence,
+                        "request_id": request.request_id,
+                        "payload": {
+                            "packet": {
+                                "schema_version": 1,
+                                "packet_id": "assemble:test",
+                                "entries": [{
+                                    "entry_id": "kb_tw_mira",
+                                    "entry_type": "character",
+                                    "canonical_name": "Mira Vale",
+                                }],
+                                "extensions": {},
+                            },
+                        },
+                        "extensions": {},
+                    })
+                })
+            })),
+            ..DialOptions::default()
+        },
+    )
+    .await;
+
+    let request: AssembleRequest = serde_json::from_value(json!({
+        "scope": { "scope_id": "toy-scope-001", "entry_ids": ["kb_tw_mira"] },
+    }))
+    .expect("valid assemble request");
+    match client.assemble(request).await {
+        SpokeResult::Reject(reject) => {
+            assert_eq!(
+                reject.code.as_str(),
+                expected["error"]["code"].as_str().expect("error code"),
+                "shared vector error code: {reject:?}"
+            );
+            assert_eq!(
+                serde_json::to_value(reject.details.as_ref().expect("details"))
+                    .expect("details wire"),
+                expected["error"]["details"],
+                "shared vector error details: {reject:?}"
+            );
+        }
+        SpokeResult::Ok(other) => panic!(
+            "a capability-gated packet without revisions is a transport fault, not a success: {other:?}"
+        ),
+    }
+
+    client.close();
+    host.close();
+}

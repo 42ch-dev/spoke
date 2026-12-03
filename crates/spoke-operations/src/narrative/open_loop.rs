@@ -229,10 +229,10 @@ pub trait OpenLoopRecord: Clone {
     fn status(&self) -> OpenLoopStatus;
 
     /// Overwrites `status` and `closed_at`; every other member is untouched.
-    /// Applies only an allowed `open -> terminal` transition — an `Open`
-    /// target rejects with `InvalidStatus`, a terminal source with
-    /// `InvalidStatusTransition` — and rejects a `closed_at` whose UTC year
-    /// the four-digit wire grammar cannot render.
+    /// Applies only an allowed `open -> terminal` transition — every
+    /// disallowed pair (including `open -> open` and `terminal -> open`)
+    /// rejects with `InvalidStatusTransition` — and rejects a `closed_at`
+    /// whose UTC year the four-digit wire grammar cannot render.
     /// `transition_open_loop_status` is the primary mutation path.
     fn set_closed(&mut self, status: OpenLoopStatus, closed_at: &Timestamp) -> SpokeResult<()>;
 }
@@ -262,32 +262,24 @@ fn check_closed_at(closed_at: &Timestamp) -> SpokeResult<()> {
 }
 
 /// The one-way lifecycle table also binds direct `set_closed` callers, so a
-/// direct call can apply only an allowed `open -> terminal` status pair.
+/// direct call can apply only an allowed `open -> terminal` status pair and
+/// refuses every disallowed pair with `InvalidStatusTransition` (`{ from, to }`).
 /// This checks only that pair — the `closed_at` four-digit UTC-year range
 /// lives in `check_closed_at`, called separately from each `set_closed` — and
 /// not full-record validity either: a caller-built record can still carry
 /// e.g. a `resolution` on a non-resolved status.
 fn check_status_transition(from: OpenLoopStatus, to: OpenLoopStatus) -> SpokeResult<()> {
-    if matches!(to, OpenLoopStatus::Open) {
-        let mut details = Map::new();
-        details.insert("status".into(), json!("open"));
-        return spoke_reject(
-            SpokeRejectCode::InvalidStatus,
-            "Invalid open loop status: open",
-            Some(details),
-        );
+    if is_open_loop_status_transition(&from.to_string(), &to.to_string()) {
+        return spoke_ok_unit();
     }
-    if !is_open_loop_status_transition(&from.to_string(), &to.to_string()) {
-        let mut details = Map::new();
-        details.insert("from".into(), Value::String(from.to_string()));
-        details.insert("to".into(), Value::String(to.to_string()));
-        return spoke_reject(
-            SpokeRejectCode::InvalidStatusTransition,
-            format!("Disallowed open loop status transition: {from} -> {to}"),
-            Some(details),
-        );
-    }
-    spoke_ok_unit()
+    let mut details = Map::new();
+    details.insert("from".into(), Value::String(from.to_string()));
+    details.insert("to".into(), Value::String(to.to_string()));
+    spoke_reject(
+        SpokeRejectCode::InvalidStatusTransition,
+        format!("Disallowed open loop status transition: {from} -> {to}"),
+        Some(details),
+    )
 }
 
 impl OpenLoopRecord for OpenLoop {
@@ -769,61 +761,43 @@ mod tests {
     {
         let closed_at = transition_timestamp("2026-12-03T00:00:00Z");
 
-        // An `Open` target would leave `closed_at` set on an open record — a
-        // state the crate validator refuses.
-        let mut record = make("open");
-        let before = serde_json::to_value(&record).expect("serialize input");
-        let SpokeResult::Reject(reject) = record.set_closed(OpenLoopStatus::Open, &closed_at)
-        else {
-            panic!("{variant} direct Open target must refuse");
-        };
-        assert_eq!(
-            reject.code,
-            SpokeRejectCode::InvalidStatus,
-            "{variant} direct Open target"
-        );
-        assert_eq!(
-            reject.details,
-            Some(Map::from_iter([("status".to_owned(), json!("open"))])),
-            "{variant} direct Open target details"
-        );
-        assert_eq!(
-            serde_json::to_value(&record).expect("serialize input"),
-            before,
-            "{variant} direct Open target input unchanged"
-        );
-
-        // A terminal status must not be overwritten by another terminal
-        // status: the one-way table binds direct callers too.
-        let mut record = make("resolved");
-        let before = serde_json::to_value(&record).expect("serialize input");
-        let SpokeResult::Reject(reject) =
-            record.set_closed(OpenLoopStatus::Cancelled, &closed_at)
-        else {
-            panic!("{variant} terminal-to-terminal must refuse");
-        };
-        assert_eq!(
-            reject.code,
-            SpokeRejectCode::InvalidStatusTransition,
-            "{variant} terminal-to-terminal"
-        );
-        assert_eq!(
-            reject.details,
-            Some(Map::from_iter([
-                ("from".to_owned(), json!("resolved")),
-                ("to".to_owned(), json!("cancelled")),
-            ])),
-            "{variant} terminal-to-terminal details"
-        );
-        assert_eq!(
-            serde_json::to_value(&record).expect("serialize input"),
-            before,
-            "{variant} terminal-to-terminal input unchanged"
-        );
+        // Every disallowed pair refuses with the same structured transition
+        // error and leaves the record untouched — including `open -> open`
+        // (which would set `closed_at` on an open record) and
+        // `terminal -> open` (a reopen).
+        for (from, to) in [
+            ("open", OpenLoopStatus::Open),
+            ("resolved", OpenLoopStatus::Open),
+            ("resolved", OpenLoopStatus::Cancelled),
+        ] {
+            let mut record = make(from);
+            let before = serde_json::to_value(&record).expect("serialize input");
+            let SpokeResult::Reject(reject) = record.set_closed(to, &closed_at) else {
+                panic!("{variant} {from} -> {to} must refuse");
+            };
+            assert_eq!(
+                reject.code,
+                SpokeRejectCode::InvalidStatusTransition,
+                "{variant} {from} -> {to}"
+            );
+            assert_eq!(
+                reject.details,
+                Some(Map::from_iter([
+                    ("from".to_owned(), json!(from)),
+                    ("to".to_owned(), json!(to.to_string())),
+                ])),
+                "{variant} {from} -> {to} details"
+            );
+            assert_eq!(
+                serde_json::to_value(&record).expect("serialize input"),
+                before,
+                "{variant} {from} -> {to} input unchanged"
+            );
+        }
     }
 
     #[test]
-    fn set_closed_refuses_an_open_target_and_a_terminal_to_terminal_call() {
+    fn set_closed_refuses_every_disallowed_status_pair() {
         assert_direct_set_closed_refusal(open_loop_record, "OpenLoop");
         assert_direct_set_closed_refusal(dyadic_open_loop_record, "DyadicOpenLoop");
     }

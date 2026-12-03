@@ -4181,8 +4181,13 @@ mod tests {
         assert_eq!(packet.entries[0].revision, Some(4));
     }
 
-    fn scoped_cognition_entry(entry_id: &str, record_id: &str, revision: u64) -> KnowledgeEntry {
-        ke(json!({
+    fn scoped_cognition_entry(
+        entry_id: &str,
+        record_id: &str,
+        revision: Option<u64>,
+        owner: Option<&str>,
+    ) -> KnowledgeEntry {
+        let mut wire = json!({
             "schema_version": 1,
             "entry_id": entry_id,
             "entry_type": "character",
@@ -4190,7 +4195,6 @@ mod tests {
             "status": "confirmed",
             "body": {},
             "extensions": {},
-            "revision": revision,
             "modules": {
                 "cognition": {
                     "records": [{
@@ -4245,7 +4249,15 @@ mod tests {
                     "extensions": {}
                 }
             }
-        }))
+        });
+        if let Some(revision) = revision {
+            wire["revision"] = json!(revision);
+        }
+        if let Some(owner) = owner {
+            wire["owner"] = json!(owner);
+            wire["disclosure"] = json!("owner-private");
+        }
+        ke(wire)
     }
 
     #[test]
@@ -4254,8 +4266,8 @@ mod tests {
         // no-op and the projection covers the authorized set, never the hidden
         // candidate.
         let ports = MemoryBaselinePorts::with_entries(vec![
-            scoped_cognition_entry("kb_a", "rec_a", 4),
-            scoped_cognition_entry("kb_private", "rec_private", 7),
+            scoped_cognition_entry("kb_a", "rec_a", Some(4), None),
+            scoped_cognition_entry("kb_private", "rec_private", Some(7), None),
         ]);
         let request = assemble_request(json!({
             "scope": {
@@ -4292,6 +4304,57 @@ mod tests {
                 .as_ref()
                 .map(|selection| selection.selected_record_id.as_str()),
             Some("rec_a")
+        );
+    }
+
+    #[test]
+    fn assemble_applies_disclosure_before_the_revision_gate_and_exclusion() {
+        // Vector ordering.authorization-before-exclusion at the disclosure
+        // boundary: an owner-private candidate inside `scope.entry_ids` but
+        // invisible to the request viewpoint carries no revision — disclosure
+        // removes it before the builder's full-set revision gate and before
+        // exclusion, and cognition never sees it.
+        let ports = MemoryBaselinePorts::with_entries(vec![
+            scoped_cognition_entry("kb_visible", "rec_visible", Some(4), None),
+            scoped_cognition_entry("kb_private", "rec_private", None, Some("kb_other")),
+        ]);
+        let request = assemble_request(json!({
+            "scope": {
+                "scope_id": "world_1",
+                "viewpoint": "kb_viewer",
+                "entry_ids": ["kb_visible", "kb_private"],
+                "cognition": {
+                    "view": "current",
+                    "filter": {},
+                    "selection_policy": { "policy_id": "pol_first", "policy_version": "v1" }
+                }
+            },
+            "exclude_injected": [{ "entry_id": "kb_visible", "revision": 3 }]
+        }));
+
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            exclusion_capabilities(),
+            Some(&FirstInputPolicy),
+        ));
+
+        let SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) = result else {
+            panic!("disclosure must precede the revision gate: {result:?}");
+        };
+        assert_eq!(packet.entries.len(), 1);
+        assert_eq!(packet.entries[0].entry_id, "kb_visible");
+        assert_eq!(packet.entries[0].revision, Some(4));
+        let projection = packet
+            .cognition
+            .expect("projection over the authorized set");
+        assert_eq!(projection.items.len(), 1);
+        assert_eq!(
+            projection.items[0]
+                .selection
+                .as_ref()
+                .map(|selection| selection.selected_record_id.as_str()),
+            Some("rec_visible")
         );
     }
 }

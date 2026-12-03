@@ -2126,4 +2126,52 @@ describe("orchestrateAssemble exclusion capability gate", () => {
       ).toEqual(["rec_a"]);
     }
   });
+
+  it("applies disclosure before the revision gate and exclusion (owner-private candidate in scope)", async () => {
+    // Vector ordering.authorization-before-exclusion at the disclosure
+    // boundary: an owner-private candidate inside scope.entry_ids but
+    // invisible to the request viewpoint carries no revision — disclosure
+    // removes it before the builder's full-set revision gate and before
+    // exclusion, and cognition never sees it.
+    const { ports } = recordingBaselinePorts([
+      { ...cognitionEntryFor("kb_visible", "rec_visible"), revision: 4 },
+      {
+        ...cognitionEntryFor("kb_private", "rec_private"),
+        owner: "kb_other",
+        disclosure: "owner-private",
+      },
+    ]);
+    const request: AssembleRequest = {
+      scope: {
+        scope_id: "world_1",
+        viewpoint: "kb_viewer",
+        entry_ids: ["kb_visible", "kb_private"],
+        cognition: {
+          view: "current",
+          filter: {},
+          selection_policy: { policy_id: "pol_first", policy_version: "v1" },
+        },
+      },
+      exclude_injected: [{ entry_id: "kb_visible", revision: 3 }],
+    };
+
+    const result = await orchestrateAssemble(
+      ports,
+      request,
+      EXCLUSION_CAPABILITIES,
+      assemblyPolicy,
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.packet.entries).toEqual([
+        expect.objectContaining({ entry_id: "kb_visible", revision: 4 }),
+      ]);
+      expect(
+        result.value.packet.cognition?.items.map(
+          (item) => item.selection?.selected_record_id,
+        ),
+      ).toEqual(["rec_visible"]);
+    }
+  });
 });

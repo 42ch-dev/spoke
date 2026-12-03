@@ -396,3 +396,69 @@ function rejectLineage(itemPath: string, itemKey: string): SpokeReject {
     },
   );
 }
+
+/** Ordered `[pack, version]` pairs a KnowledgeEntry's containers require. */
+export type NarrativePackRequirement = readonly (readonly [
+  pack: NarrativePackId,
+  version: number,
+])[];
+
+/**
+ * Derives the requirement a selection payload's `entry` imposes: one
+ * `[pack, version]` pair per recognized container whose stored `pack_version`
+ * passes the schema-version gate, deduplicated in frozen Pack order with
+ * versions ascending. Total: a non-object `entry` or one carrying no
+ * recognized container yields an empty requirement.
+ */
+export function narrativePackRequirement(
+  entry: unknown,
+): NarrativePackRequirement {
+  const modules = isPlainObject(entry) ? entry.modules : undefined;
+  if (!isPlainObject(modules)) {
+    return [];
+  }
+
+  const collected: Record<NarrativePackId, Set<number>> = {
+    participant: new Set(),
+    dyadic: new Set(),
+    shared: new Set(),
+  };
+  const contribute = (
+    container: Record<string, unknown>,
+    known: readonly string[],
+    pack: NarrativePackId,
+  ): void => {
+    const version = container.pack_version;
+    if (
+      Object.keys(container).some((key) => known.includes(key)) &&
+      isSchemaVersion(version)
+    ) {
+      collected[pack].add(version);
+    }
+  };
+
+  const mental = modules.mental;
+  if (isPlainObject(mental)) {
+    for (const field of MENTAL_FIELDS) {
+      const container = mental[field];
+      if (isPlainObject(container)) {
+        contribute(container, NARRATIVE_PACK_INVENTORY.mental[field], "participant");
+      }
+    }
+  }
+  for (const module of ["relational", "shared"] as const) {
+    const container = modules[module];
+    if (isPlainObject(container)) {
+      const pack = MODULE_PACKS[module];
+      contribute(container, NARRATIVE_PACK_INVENTORY[pack], pack);
+    }
+  }
+
+  const requirement: Array<readonly [NarrativePackId, number]> = [];
+  for (const pack of DECLARED_PACK_KEYS) {
+    for (const version of [...collected[pack]].sort((a, b) => a - b)) {
+      requirement.push([pack, version]);
+    }
+  }
+  return requirement;
+}

@@ -9,8 +9,8 @@
 
 use crate::narrative::open_loop::{validate_open_loop, validate_open_loop_items};
 use crate::narrative::packs::{
-    DYADIC_RESERVED_METADATA, NARRATIVE_PACK_INVENTORY, PARTICIPANT_RESERVED_METADATA,
-    SHARED_RESERVED_METADATA,
+    DYADIC_RESERVED_METADATA, NARRATIVE_PACK_IDS, NARRATIVE_PACK_INVENTORY,
+    PARTICIPANT_RESERVED_METADATA, SHARED_RESERVED_METADATA,
 };
 use crate::narrative::slot_item::{
     join_member, render_member, validate_slot_item, validate_slot_items, NarrativeModule,
@@ -19,7 +19,7 @@ use crate::narrative::slot_item::{
 use crate::result::{spoke_ok, spoke_reject, SpokeReject, SpokeRejectCode, SpokeResult};
 use serde_json::{json, Map, Value};
 use spoke_schemas::integers::SCHEMA_VERSION_MAX;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Every Pack the host serves, keyed by the contract's three Pack ids. A host
 /// must state each one and nothing else, matching the TypeScript `Record`; an
@@ -438,14 +438,71 @@ fn reject_lineage(item_path: &str, item_key: &str) -> SpokeReject {
     }
 }
 
+/// Ordered `(pack, version)` pairs a KnowledgeEntry's containers require.
+pub type NarrativePackRequirement = Vec<(NarrativePackId, u64)>;
+
+/// Mirrors `validate_container`'s recognition: at least one known slot key.
+fn is_recognized_container(container: &Map<String, Value>, known: &[String]) -> bool {
+    container.keys().any(|key| known.iter().any(|slot| slot == key))
+}
+
+/// Derives the requirement a selection payload's `entry` imposes: one pair per
+/// recognized container whose stored `pack_version` passes the schema-version
+/// gate, deduplicated in frozen Pack order with versions ascending. A
+/// non-object `entry` or one carrying no recognized container yields no pairs.
+pub fn narrative_pack_requirement(entry: &Value) -> NarrativePackRequirement {
+    let Some(modules) = entry.get("modules").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut collected: [BTreeSet<u64>; 3] = Default::default();
+    let mut contribute = |container: &Map<String, Value>, known: &[String], index: usize| {
+        if is_recognized_container(container, known) {
+            if let Some(version) = container.get("pack_version").and_then(schema_version) {
+                collected[index].insert(version);
+            }
+        }
+    };
+
+    if let Some(mental) = modules.get("mental").and_then(Value::as_object) {
+        for field in MENTAL_FIELDS {
+            let Some(container) = mental.get(field).and_then(Value::as_object) else {
+                continue;
+            };
+            let known = NARRATIVE_PACK_INVENTORY
+                .mental
+                .slots(field)
+                .expect("mental field inventory");
+            contribute(container, known, 0);
+        }
+    }
+    for (member, index) in [("relational", 1), ("shared", 2)] {
+        let Some(container) = modules.get(member).and_then(Value::as_object) else {
+            continue;
+        };
+        let known = if index == 1 {
+            &NARRATIVE_PACK_INVENTORY.dyadic
+        } else {
+            &NARRATIVE_PACK_INVENTORY.shared
+        };
+        contribute(container, known, index);
+    }
+
+    let mut requirement = Vec::new();
+    for (pack, versions) in NARRATIVE_PACK_IDS.into_iter().zip(collected) {
+        requirement.extend(versions.into_iter().map(|version| (pack, version)));
+    }
+    requirement
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::Path;
 
-    fn load_vectors() -> Value {
+    fn load_vectors(file: &str) -> Value {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../fixtures/narrative/pack-validation-vectors.json");
+            .join("../../fixtures/narrative")
+            .join(file);
         let raw = std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
         serde_json::from_str(&raw)
@@ -493,7 +550,7 @@ mod tests {
 
     #[test]
     fn pack_validation_vectors_match_decisions_and_partitions() {
-        let fixture = load_vectors();
+        let fixture = load_vectors("pack-validation-vectors.json");
         let vectors = fixture["vectors"].as_array().expect("vectors");
         for vector in vectors {
             let id = vector["id"].as_str().expect("vector id");
@@ -548,5 +605,28 @@ mod tests {
                 "vector {id} reject details"
             );
         }
+    }
+
+    #[test]
+    fn requirement_matches_every_routing_vector() {
+        let fixture = load_vectors("module-packs-decision-vectors.json");
+        let mut seen = 0;
+        for vector in fixture["vectors"].as_array().expect("vectors") {
+            if vector["family"] != "routing" {
+                continue;
+            }
+            seen += 1;
+            let id = vector["id"].as_str().expect("vector id");
+            let actual: Vec<Value> = narrative_pack_requirement(&vector["payload"]["entry"])
+                .into_iter()
+                .map(|(pack, version)| json!([pack, version]))
+                .collect();
+            assert_eq!(
+                json!(actual),
+                vector["expect"]["requirement"],
+                "vector {id} requirement"
+            );
+        }
+        assert!(seen > 0, "routing vectors present");
     }
 }

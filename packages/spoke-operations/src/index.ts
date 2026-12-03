@@ -89,11 +89,14 @@ export {
   type SlotItemScope,
 } from "./narrative/slot-item.js";
 export {
+  narrativePackRequirement,
   validateNarrativeModule,
   type NarrativeContainerPartition,
   type NarrativeModulePartition,
+  type NarrativePackRequirement,
   type NarrativeValidationContext,
 } from "./narrative/validate.js";
+export { narrativePacksFromManifest } from "./narrative/manifest-packs.js";
 export {
   isOpenLoopStatusTransition,
   transitionOpenLoopStatus,

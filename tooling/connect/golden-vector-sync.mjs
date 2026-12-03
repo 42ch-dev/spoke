@@ -60,11 +60,14 @@
  * CI runs verify; `--write` is a maintainer refresh only.
  */
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+/** The only keys the generated Rust Pack type accepts. */
+const MODULE_PACK_KEYS = ["participant", "dyadic", "shared"];
 
 const writeMode = process.argv.includes("--write");
 
@@ -85,7 +88,7 @@ const AUTH_KINDS = new Set([
  * generated `HostCapabilityManifest` (alphabetical: capabilities,
  * extensions, host_id, namespaces, roles, schema_version).
  */
-function canonicalManifestJson(manifest) {
+export function canonicalManifestJson(manifest) {
   return JSON.stringify({
     capabilities: manifest.capabilities,
     extensions: manifest.extensions,
@@ -136,8 +139,53 @@ function deepEqual(a, b) {
   return false;
 }
 
+/**
+ * Structural check on a `module_packs` member; appends problems and returns
+ * whether the shape is usable for canonical derivation.
+ *
+ * The generated Rust type denies unknown fields, so an extra key must fail
+ * here instead of being dropped by `canonicalModulePacksJson` (which would
+ * let `--write` propagate a manifest the consumer rejects). Non-empty arrays
+ * are a FIXTURE constraint, not a narrowing of the wire schema's empty-array
+ * opt-out: serde skips empty Vecs, so an empty Pack array cannot be pinned
+ * byte-identically in both languages.
+ */
+function checkModulePacksShape(modulePacks, label, problems) {
+  if (
+    typeof modulePacks !== "object" ||
+    modulePacks === null ||
+    Array.isArray(modulePacks)
+  ) {
+    problems.push(`${label}: expected an object`);
+    return false;
+  }
+  let ok = true;
+  for (const key of Object.keys(modulePacks)) {
+    if (!MODULE_PACK_KEYS.includes(key)) {
+      problems.push(
+        `${label}.${key}: unknown Pack key (only participant, dyadic, shared are allowed)`,
+      );
+      ok = false;
+    }
+  }
+  for (const pack of MODULE_PACK_KEYS) {
+    const versions = modulePacks[pack];
+    if (versions === undefined) {
+      continue;
+    }
+    if (!Array.isArray(versions) || versions.length < 1) {
+      problems.push(`${label}.${pack}: expected a non-empty array`);
+      ok = false;
+    } else if (!versions.every(isU64)) {
+      problems.push(`${label}.${pack}: expected integers in [0, 2^53-1]`);
+      ok = false;
+    }
+  }
+  return ok;
+}
+
 /** Structural checks on the hello SSOT; appends problems (empty = ok). */
-function checkHelloSsot(ssot, problems) {
+export function checkHelloSsot(ssot, problems, refreshable) {
   if (ssot.version !== 1) {
     problems.push(`version: expected 1, got ${JSON.stringify(ssot.version)}`);
   }
@@ -189,23 +237,37 @@ function checkHelloSsot(ssot, problems) {
 
   // manifest_json must be the canonical serde serialization of manifest —
   // FFI smokes pass it verbatim to sign_hello_ed25519, so byte parity with
-  // the pinned JCS/signature requires the exact field order.
+  // the pinned JCS/signature requires the exact field order. It is DERIVED,
+  // so a stale/missing value is a check error but a refreshable write action.
+  const manifestPacksOk =
+    !Object.hasOwn(manifest, "module_packs") ||
+    checkModulePacksShape(
+      manifest.module_packs,
+      "manifest.module_packs",
+      problems,
+    );
   if (typeof ssot.manifest_json !== "string") {
-    problems.push("manifest_json: expected a string");
-    return;
-  }
-  let roundTrip;
-  try {
-    roundTrip = JSON.parse(ssot.manifest_json);
-  } catch {
-    problems.push("manifest_json: not valid JSON");
-    return;
-  }
-  if (!deepEqual(roundTrip, manifest)) {
-    problems.push("manifest_json: does not round-trip to manifest");
-  }
-  if (ssot.manifest_json !== canonicalManifestJson(manifest)) {
-    problems.push("manifest_json: not the canonical serde serialization of manifest");
+    refreshable.push("manifest_json: expected a string");
+  } else {
+    let roundTrip;
+    try {
+      roundTrip = JSON.parse(ssot.manifest_json);
+    } catch {
+      refreshable.push("manifest_json: not valid JSON");
+    }
+    if (roundTrip !== undefined) {
+      if (!deepEqual(roundTrip, manifest)) {
+        refreshable.push("manifest_json: does not round-trip to manifest");
+      }
+      if (
+        manifestPacksOk &&
+        ssot.manifest_json !== canonicalManifestJson(manifest)
+      ) {
+        refreshable.push(
+          "manifest_json: not the canonical serde serialization of manifest",
+        );
+      }
+    }
   }
 
   // with_module_packs: the same key pair / nonce / host manifest with the
@@ -230,30 +292,11 @@ function checkHelloSsot(ssot, problems) {
     problems.push("with_module_packs.manifest: expected an object");
     return;
   }
-  const modulePacks = memberManifest.module_packs;
-  if (
-    typeof modulePacks !== "object" ||
-    modulePacks === null ||
-    Array.isArray(modulePacks)
-  ) {
-    problems.push("with_module_packs.manifest.module_packs: expected an object");
-  } else {
-    for (const pack of ["participant", "dyadic", "shared"]) {
-      const versions = modulePacks[pack];
-      // Non-empty only: the generated Rust type skips empty Vecs, so an empty
-      // Pack array would serialize as an omitted key and could not be pinned
-      // byte-identically in both languages.
-      if (!Array.isArray(versions) || versions.length < 1) {
-        problems.push(
-          `with_module_packs.manifest.module_packs.${pack}: expected a non-empty array`,
-        );
-      } else if (!versions.every(isU64)) {
-        problems.push(
-          `with_module_packs.manifest.module_packs.${pack}: expected integers in [0, 2^53-1]`,
-        );
-      }
-    }
-  }
+  const memberPacksOk = checkModulePacksShape(
+    memberManifest.module_packs,
+    "with_module_packs.manifest.module_packs",
+    problems,
+  );
   const { module_packs: _member, ...baseManifest } = memberManifest;
   if (!deepEqual(baseManifest, manifest)) {
     problems.push(
@@ -261,11 +304,12 @@ function checkHelloSsot(ssot, problems) {
     );
   }
   if (typeof withModulePacks.manifest_json !== "string") {
-    problems.push("with_module_packs.manifest_json: expected a string");
+    refreshable.push("with_module_packs.manifest_json: expected a string");
   } else if (
+    memberPacksOk &&
     withModulePacks.manifest_json !== canonicalManifestJson(memberManifest)
   ) {
-    problems.push(
+    refreshable.push(
       "with_module_packs.manifest_json: not the canonical serde serialization of the manifest",
     );
   }
@@ -577,6 +621,20 @@ function checkCapabilityMatrixSsot(ssot, problems) {
   }
 }
 
+/**
+ * Refresh the hello SSOT's DERIVED fields only: `manifest_json` and
+ * `with_module_packs.manifest_json`. The cryptographic pins (`jcs_hex`,
+ * `signature_b64u`) are never regenerated.
+ */
+function refreshHelloSsot(ssot) {
+  const canonical = JSON.parse(JSON.stringify(ssot));
+  canonical.manifest_json = canonicalManifestJson(canonical.manifest);
+  canonical.with_module_packs.manifest_json = canonicalManifestJson(
+    canonical.with_module_packs.manifest,
+  );
+  return JSON.stringify(canonical, null, 2) + "\n";
+}
+
 /** One registered golden vector: SSOT path, copies, checker, optional refresh. */
 const VECTORS = [
   {
@@ -590,16 +648,9 @@ const VECTORS = [
       "crates/spoke-connect/bindings/swift/IosSmoke/Tests/IosSmokeTests/fixtures/golden-hello.json",
     ].map((p) => join(REPO_ROOT, p)),
     check: checkHelloSsot,
-    // --write refresh: rewrite manifest_json from `manifest` with the
-    // canonical serde field order (the only derived field in the SSOT).
-    refreshSsot: (ssot) => {
-      const canonical = JSON.parse(JSON.stringify(ssot));
-      canonical.manifest_json = canonicalManifestJson(canonical.manifest);
-      canonical.with_module_packs.manifest_json = canonicalManifestJson(
-        canonical.with_module_packs.manifest,
-      );
-      return JSON.stringify(canonical, null, 2) + "\n";
-    },
+    // --write refresh: rewrite the DERIVED `manifest_json` fields from their
+    // raw manifests; `jcs_hex`/`signature_b64u` pins are never regenerated.
+    refreshSsot: refreshHelloSsot,
   },
   {
     name: "hello-version-mismatch",
@@ -655,6 +706,7 @@ const VECTORS = [
 
 function verify() {
   const problems = [];
+  const refreshable = [];
   const vectors = [];
   for (const vector of VECTORS) {
     let ssotText;
@@ -673,11 +725,17 @@ function verify() {
     }
     // Structural problems are prefixed with the vector name so --write can
     // attribute them; copy-drift problems are pushed below without the
-    // prefix (they are exactly what --write refreshes).
+    // prefix (they are exactly what --write refreshes). Derived-field
+    // staleness goes to `refreshable`: it fails check mode but --write
+    // refreshes it instead of aborting.
     const before = problems.length;
-    vector.check(ssot, problems);
+    const beforeRefresh = refreshable.length;
+    vector.check(ssot, problems, refreshable);
     for (let i = before; i < problems.length; i++) {
       problems[i] = `${vector.name}: ${problems[i]}`;
+    }
+    for (let i = beforeRefresh; i < refreshable.length; i++) {
+      refreshable[i] = `${vector.name}: ${refreshable[i]}`;
     }
 
     for (const copy of vector.copies) {
@@ -694,7 +752,7 @@ function verify() {
     }
     vectors.push({ ...vector, ssot, ssotText });
   }
-  return { problems, vectors };
+  return { problems, refreshable, vectors };
 }
 
 /** Problems that --write must NOT paper over (SSOT structural issues). */
@@ -714,12 +772,13 @@ function writeCopies(vectors) {
 }
 
 function main() {
-  const { problems, vectors } = verify();
+  const { problems, refreshable, vectors } = verify();
 
   if (writeMode) {
     for (const vector of vectors) {
       // Structural problems in a SSOT itself block --write for that vector;
-      // copy drift problems are exactly what --write refreshes.
+      // derived-field staleness and copy drift are exactly what --write
+      // refreshes.
       const structural = structuralProblems(problems, vector.name);
       if (structural.length > 0) {
         for (const p of structural) console.error(`FAIL  ${p}`);
@@ -740,8 +799,9 @@ function main() {
     writeCopies(vectors);
     // Re-verify after refresh.
     const after = verify();
-    for (const p of after.problems) console.error(`FAIL  ${p}`);
-    if (after.problems.length > 0) {
+    const leftovers = [...after.problems, ...after.refreshable];
+    for (const p of leftovers) console.error(`FAIL  ${p}`);
+    if (leftovers.length > 0) {
       console.error("golden-vector-sync: --write left drift behind");
       process.exit(1);
     }
@@ -749,10 +809,11 @@ function main() {
     process.exit(0);
   }
 
-  for (const p of problems) console.error(`FAIL  ${p}`);
-  if (problems.length > 0) {
+  const all = [...problems, ...refreshable];
+  for (const p of all) console.error(`FAIL  ${p}`);
+  if (all.length > 0) {
     console.error(
-      `golden-vector-sync: ${problems.length} problem(s) — refresh with --write or fix the SSOT`,
+      `golden-vector-sync: ${all.length} problem(s) — refresh with --write or fix the SSOT`,
     );
     process.exit(1);
   }
@@ -761,4 +822,6 @@ function main() {
   process.exit(0);
 }
 
-main();
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  main();
+}

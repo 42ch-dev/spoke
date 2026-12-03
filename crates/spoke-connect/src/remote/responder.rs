@@ -341,19 +341,6 @@ const KNOWLEDGE_SCOPE_NOT_AUTHORIZED: &str = "knowledge scope not authorized";
 /// The boundary is a bounded wait only: it neither terminates host work nor
 /// touches the session (no counter rollback, no capability mutation, no
 /// forced close), so the caller can keep using the session.
-/// The serve-deadline clock: real `Instant` in production; the test-only
-/// adjustable clock under `test-clock` (zero offset by default, identical to
-/// `Instant::now`).
-#[cfg(feature = "test-clock")]
-fn serve_now() -> std::time::Instant {
-    crate::remote::test_clock::now()
-}
-
-#[cfg(not(feature = "test-clock"))]
-fn serve_now() -> std::time::Instant {
-    std::time::Instant::now()
-}
-
 fn serve_timeout_reject(budget: Duration) -> SpokeReject {
     let mut details = Map::new();
     details.insert("kind".into(), Value::String("timeout".into()));
@@ -1356,6 +1343,11 @@ pub struct ConnectResponder {
     /// while a send is queued behind the tail is observable as a settled
     /// waiter (the deferred-send poison-close mirror, frozen §6).
     send_tail: tokio::sync::Mutex<()>,
+    /// Per-responder serve-deadline clock seam. Defaults to `Instant::now`;
+    /// only the `test-clock` feature exposes an installation method, so two
+    /// responders can never share a mutable offset.
+    #[cfg(feature = "test-clock")]
+    serve_clock: Mutex<Arc<dyn Fn() -> std::time::Instant + Send + Sync>>,
 }
 
 impl ConnectResponder {
@@ -1382,7 +1374,32 @@ impl ConnectResponder {
             serve_loop_running: AtomicBool::new(false),
             serve_tasks: Mutex::new(Vec::new()),
             send_tail: tokio::sync::Mutex::new(()),
+            #[cfg(feature = "test-clock")]
+            serve_clock: Mutex::new(Arc::new(std::time::Instant::now)),
         }
+    }
+
+    /// Install this responder's scripted serve clock (test-clock feature).
+    ///
+    /// The clock is per responder, so parallel responders never share a
+    /// mutable offset. Default production behavior remains `Instant::now`.
+    #[cfg(feature = "test-clock")]
+    pub fn set_serve_clock(
+        &self,
+        clock: Arc<dyn Fn() -> std::time::Instant + Send + Sync>,
+    ) {
+        *self.serve_clock.lock().expect("serve clock lock") = clock;
+    }
+
+    /// The serve-deadline clock for this responder.
+    #[cfg(feature = "test-clock")]
+    fn serve_now(&self) -> std::time::Instant {
+        (self.serve_clock.lock().expect("serve clock lock"))()
+    }
+
+    #[cfg(not(feature = "test-clock"))]
+    fn serve_now(&self) -> std::time::Instant {
+        std::time::Instant::now()
     }
 
     /// Read-only session state (frozen contract §6 labels).
@@ -2866,8 +2883,8 @@ impl ConnectResponder {
         }
         // One deadline for the whole op: admission and the store call share the
         // local budget, so a slow admission cannot buy a second full timeout.
-        let deadline = serve_now() + self.invoke_timeout;
-        let wait = deadline.saturating_duration_since(serve_now());
+        let deadline = self.serve_now() + self.invoke_timeout;
+        let wait = deadline.saturating_duration_since(self.serve_now());
         let admission = match &face {
             KnowledgeServingFace::Scoped(face) => {
                 // The selector the request declares: the list op names one
@@ -2953,7 +2970,7 @@ impl ConnectResponder {
             // A budget already exhausted at this boundary answers the signed
             // timeout before the host accessor runs, so no accessor, store or
             // catalog call starts after the advertised deadline.
-            if serve_now() >= deadline {
+            if self.serve_now() >= deadline {
                 return Ok(Some(SpokeResult::Reject(serve_timeout_reject(
                     self.invoke_timeout,
                 ))));
@@ -2967,7 +2984,7 @@ impl ConnectResponder {
         // budget already spent on admission or the accessor answers the
         // signed timeout without reaching the store, so a caller that timed
         // out cannot still mutate.
-        let remaining = deadline.saturating_duration_since(serve_now());
+        let remaining = deadline.saturating_duration_since(self.serve_now());
         if remaining.is_zero() {
             return Ok(Some(SpokeResult::Reject(serve_timeout_reject(
                 self.invoke_timeout,

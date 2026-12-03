@@ -12335,21 +12335,44 @@ async fn assemble_client_checks_impossible_view_before_entry_members() {
 }
 
 #[cfg(feature = "test-clock")]
+struct ScriptedServeClock {
+    base: Instant,
+    reads: AtomicUsize,
+    boundary_reads: AtomicUsize,
+}
+
+#[cfg(feature = "test-clock")]
+impl ScriptedServeClock {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            base: Instant::now(),
+            reads: AtomicUsize::new(0),
+            boundary_reads: AtomicUsize::new(0),
+        })
+    }
+
+    /// The first two reads (deadline creation and admission wait) are `t0`,
+    /// so admission gets the full budget; every later read is `t0 + 1h`, so
+    /// the pre-accessor guard deterministically sees an expired deadline.
+    fn now(&self) -> Instant {
+        let read = self.reads.fetch_add(1, Ordering::SeqCst);
+        if read < 2 {
+            self.base
+        } else {
+            self.boundary_reads.fetch_add(1, Ordering::SeqCst);
+            self.base + Duration::from_secs(3600)
+        }
+    }
+}
+
+#[cfg(feature = "test-clock")]
 #[tokio::test]
 async fn view_deadline_spent_before_the_accessor_makes_zero_view_calls() {
-    use spoke_connect::remote::test_clock;
-
     let store = Arc::new(ScopedKnowledgeStore::default());
     let scope = scope_of("toy-scope-001");
     store.seed(&scope, versioned_entry("entry-a", "Alpha", 4));
-    // Admission succeeds immediately but advances the controllable clock
-    // past the absolute deadline, so the accessor boundary is deterministically
-    // expired without sleeping or racing the tokio timeout.
     let admitted = scope.clone();
-    let face = knowledge_face(Arc::clone(&store), move |_| {
-        test_clock::advance(Duration::from_secs(3600));
-        spoke_ok(admitted.clone())
-    });
+    let face = knowledge_face(Arc::clone(&store), move |_| spoke_ok(admitted.clone()));
     let calls = Arc::new(AtomicUsize::new(0));
     let ports: Arc<dyn RemoteServePorts + Send + Sync> = Arc::new(AccessorViewPorts {
         face,
@@ -12359,9 +12382,11 @@ async fn view_deadline_spent_before_the_accessor_makes_zero_view_calls() {
         calls: Arc::clone(&calls),
     });
     let capabilities = ["spoke-knowledge", "spoke-knowledge-view"];
-    test_clock::reset();
     let (responder, pair, seed) =
         start_raw_ke_responder_with_budget(ports, &capabilities, Some(5_000)).await;
+    let clock = ScriptedServeClock::new();
+    let clock_for_responder = Arc::clone(&clock);
+    responder.set_serve_clock(Arc::new(move || clock_for_responder.now()));
     let session =
         raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &capabilities)).await;
 
@@ -12378,10 +12403,16 @@ async fn view_deadline_spent_before_the_accessor_makes_zero_view_calls() {
         }),
     )
     .await;
-    test_clock::reset();
 
     assert_eq!(response["error"]["code"], "INTERNAL_ERROR", "{response}");
     assert_eq!(response["error"]["details"]["kind"], "timeout", "{response}");
+    // Per-run witness: the pre-accessor guard read really happened. An
+    // admission timeout that never reaches the boundary leaves this zero and
+    // fails the test instead of passing incidentally.
+    assert!(
+        clock.boundary_reads.load(Ordering::SeqCst) >= 1,
+        "the flow must reach the pre-accessor guard read: {response}"
+    );
     assert_eq!(
         calls.load(Ordering::SeqCst),
         0,
@@ -12393,4 +12424,101 @@ async fn view_deadline_spent_before_the_accessor_makes_zero_view_calls() {
     );
 
     responder.close();
+}
+
+#[cfg(feature = "test-clock")]
+#[tokio::test]
+async fn view_clock_is_per_responder_under_parallel_invokes() {
+    // Responder A: deterministic expired boundary.
+    let store_a = Arc::new(ScopedKnowledgeStore::default());
+    let scope_a = scope_of("toy-scope-001");
+    store_a.seed(&scope_a, versioned_entry("entry-a", "Alpha", 4));
+    let admitted_a = scope_a.clone();
+    let face_a = knowledge_face(Arc::clone(&store_a), move |_| spoke_ok(admitted_a.clone()));
+    let calls_a = Arc::new(AtomicUsize::new(0));
+    let ports_a: Arc<dyn RemoteServePorts + Send + Sync> = Arc::new(AccessorViewPorts {
+        face: face_a,
+        provider: Arc::new(RecordingViewProvider::default()),
+        stall: Duration::ZERO,
+        panic: false,
+        calls: Arc::clone(&calls_a),
+    });
+    let capabilities = ["spoke-knowledge", "spoke-knowledge-view"];
+    let (responder_a, pair_a, seed_a) =
+        start_raw_ke_responder_with_budget(ports_a, &capabilities, Some(5_000)).await;
+    let clock_a = ScriptedServeClock::new();
+    let clock_a_for_responder = Arc::clone(&clock_a);
+    responder_a.set_serve_clock(Arc::new(move || clock_a_for_responder.now()));
+    let session_a = raw_handshake(
+        &pair_a.client,
+        seed_a,
+        &ke_remote_manifest("test-client", &capabilities),
+    )
+    .await;
+
+    // Responder B: its own clock, always `t0` — never influenced by A.
+    let store_b = Arc::new(ScopedKnowledgeStore::default());
+    let scope_b = scope_of("toy-scope-001");
+    store_b.seed(&scope_b, versioned_entry("entry-b", "Beta", 2));
+    let admitted_b = scope_b.clone();
+    let face_b = knowledge_face(Arc::clone(&store_b), move |_| spoke_ok(admitted_b.clone()));
+    let calls_b = Arc::new(AtomicUsize::new(0));
+    let ports_b: Arc<dyn RemoteServePorts + Send + Sync> = Arc::new(AccessorViewPorts {
+        face: face_b,
+        provider: Arc::new(RecordingViewProvider::default()),
+        stall: Duration::ZERO,
+        panic: false,
+        calls: Arc::clone(&calls_b),
+    });
+    let (responder_b, pair_b, seed_b) =
+        start_raw_ke_responder_with_budget(ports_b, &capabilities, Some(5_000)).await;
+    let base_b = Instant::now();
+    responder_b.set_serve_clock(Arc::new(move || base_b));
+    let session_b = raw_handshake(
+        &pair_b.client,
+        seed_b,
+        &ke_remote_manifest("test-client", &capabilities),
+    )
+    .await;
+
+    let (response_a, response_b) = tokio::join!(
+        raw_invoke(
+            &pair_a.client,
+            seed_a,
+            &session_a,
+            0,
+            "view-clock-a",
+            "port.knowledge.get",
+            json!({
+                "entry_id": "entry-a",
+                "knowledge_view": { "layers": ["l0"] },
+            }),
+        ),
+        raw_invoke(
+            &pair_b.client,
+            seed_b,
+            &session_b,
+            0,
+            "view-clock-b",
+            "port.knowledge.get",
+            json!({
+                "entry_id": "entry-b",
+                "knowledge_view": { "layers": ["l0"] },
+            }),
+        ),
+    );
+
+    assert_eq!(response_a["error"]["code"], "INTERNAL_ERROR", "{response_a}");
+    assert_eq!(response_a["error"]["details"]["kind"], "timeout", "{response_a}");
+    assert_eq!(calls_a.load(Ordering::SeqCst), 0);
+    assert!(store_a.calls().is_empty());
+    assert!(clock_a.boundary_reads.load(Ordering::SeqCst) >= 1);
+
+    assert!(response_b.get("error").is_none(), "{response_b}");
+    assert_eq!(response_b["payload"]["entry_id"], "entry-b");
+    assert_eq!(calls_b.load(Ordering::SeqCst), 1);
+    assert_eq!(store_b.calls(), vec!["get"]);
+
+    responder_a.close();
+    responder_b.close();
 }

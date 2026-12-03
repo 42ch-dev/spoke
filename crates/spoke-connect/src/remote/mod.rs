@@ -37,8 +37,6 @@ mod multi_peer_router;
 mod remote_adapter;
 mod responder;
 mod serve_ports;
-#[cfg(feature = "test-clock")]
-pub mod test_clock;
 pub mod transport;
 
 pub use multi_peer_router::{

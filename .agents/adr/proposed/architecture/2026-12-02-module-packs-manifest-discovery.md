@@ -22,7 +22,7 @@ The alternative of leaving discovery out of band worked while one host validated
 
 **Member shape and exactness.**
 
-- Only the three Narrative Pack ids `participant`, `dyadic` and `shared` are allowed as keys; the schema refuses any other key. Each key is optional, so a partial member such as `{ "participant": [1] }` is valid. Values are **integer** arrays naming the Pack versions the host serves. An empty array is that host's explicit opt-out for the Pack.
+- Only the three Narrative Pack ids `participant`, `dyadic` and `shared` are allowed as keys; the schema refuses any other key. Each key is optional, so a partial member such as `{ "participant": [1] }` is valid. Values are arrays of exact integers in `[0, 2^53-1]` naming the Pack versions the host serves; negatives, non-integers and larger values are refused by the schema. An empty array is that host's explicit opt-out for the Pack.
 - Each entry is an integer exactly equal to a stored `pack_version` value: no string form, no conversion and no prefix match is performed when comparing a manifest version with a container's `pack_version`.
 - `narrative-modules` remains the broad capability gate for the bag; `module_packs` says which Pack dialects and versions inside it the host interprets, and the `unsupported_pack_version` refusal applies only to a Pack the host lists there.
 - Only an omitted Pack key, an explicit empty array, or a manifest without the member opts a Pack out: a recognized container of that Pack is preserved verbatim and refused on no version ground, which is the existing opted-out behavior. A Pack declared with a non-empty served-version list is not opted out: a recognized container of that Pack whose stored `pack_version` passes the schema-version gate but is not listed is refused with `unsupported_pack_version`. A stored `pack_version` outside the gate never raises `unsupported_pack_version`: it follows the Pack-validation profile, `invalid_pack_version` on a declaring host or verbatim preservation on an opted-out host.
@@ -59,6 +59,7 @@ The manifest schema is closed. A receiver that validates the hello against it re
 - **Keep negotiation permanently out of band.** Rejected. Two hosts exchanging containers need a wire statement, and router composition by dialect has no other input; out-of-band agreement also cannot be validated or replayed.
 - **Put Pack declarations under `extensions.<product>`.** Rejected. A shared functional name cannot own namespace exclusivity, and it would create a second discovery channel beside the manifest that every router would have to know.
 - **Declare versions only on the container and let the reader guess.** Rejected. A stored version says what a writer meant, not what a reader serves; guessing nearby versions is the silent fallback the Pack decision refuses.
+- **Unbounded integers.** Rejected. A stored `pack_version` is gated `[1, 2^53-1]`, so a negative or larger advertisement can never match a requirement, and the validator context types (`u64` / `number`) cannot hold a negative advertisement exactly.
 
 **No-duplication enforcement.**
 
@@ -84,7 +85,7 @@ The manifest schema is closed. A receiver that validates the hello against it re
 
 ## Acceptance criteria
 
-- A manifest without `module_packs` passes structural schema validation unchanged and stays byte-identical through hello signing and canonicalization; the absent member does not exempt the manifest from the no-duplication helper. A manifest with it passes structural schema validation only when every key is one of the three Pack ids — each key is optional — and every value is an array of integers.
+- A manifest without `module_packs` passes structural schema validation unchanged and stays byte-identical through hello signing and canonicalization; the absent member does not exempt the manifest from the no-duplication helper. A manifest with it passes structural schema validation only when every key is one of the three Pack ids — each key is optional — and every value is an array of exact integers in `[0, 2^53-1]`.
 - Integer equality is exact: `1` matches a stored `1`, while `"1"` and any prefix spelling do not.
 - A Pack declared with a non-empty served-version list drives `unsupported_pack_version` for a recognized container whose stored `pack_version` passes the schema-version gate but is not listed; a stored `pack_version` outside the gate never raises it and follows `invalid_pack_version`, or opted-out preservation. An omitted Pack key, an explicit empty array, or a member absent from the manifest opts the Pack out, preserving the container verbatim and refusing nothing on version grounds.
 - A manifest whose `extensions.<ns>.<key>` value has Pack-declaration shape is rejected with `INVALID_INPUT` and `reason = "duplicate_module_packs"`, whether or not it carries `module_packs`; non-declaration shapes are accepted.

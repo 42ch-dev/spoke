@@ -302,6 +302,40 @@ describe("module-packs decision vectors", () => {
         }
       }
     }
+    // The union is independent of peer order: vectors carrying the same peer
+    // set in another order must publish the same composed member.
+    const byPeerSet = new Map<string, Vector[]>();
+    for (const vector of family) {
+      if (!Array.isArray(vector.peers)) {
+        continue;
+      }
+      const peerSet = vector.peers
+        .map(
+          (peer: unknown) =>
+            `${String((peer as Record<string, unknown>).peer_id)}:${JSON.stringify(
+              (peer as Record<string, unknown>).module_packs ?? null,
+            )}`,
+        )
+        .sort()
+        .join("|");
+      byPeerSet.set(peerSet, [...(byPeerSet.get(peerSet) ?? []), vector]);
+    }
+    for (const group of byPeerSet.values()) {
+      if (group.length < 2) {
+        continue;
+      }
+      const [first, ...rest] = group;
+      for (const vector of rest) {
+        if (
+          JSON.stringify(vector.expect.module_packs) !==
+          JSON.stringify(first.expect.module_packs)
+        ) {
+          problems.push(
+            `${vector.id}: peer-order permutation of ${first.id} disagrees`,
+          );
+        }
+      }
+    }
     expect(problems).toEqual([]);
   });
 
@@ -336,13 +370,11 @@ describe("module-packs decision vectors", () => {
             );
           }
         }
-        const declared = candidate.manifest.module_packs;
+        // An advertisement is an unrestricted integer array; the
+        // schema-version gate applies only to requirement pairs below.
         if (
-          declared !== undefined &&
-          (!isPackMap(declared) ||
-            Object.values(declared).some(
-              (versions) => !versions.every(isSchemaVersion),
-            ))
+          "module_packs" in candidate.manifest &&
+          !isPackMap(candidate.manifest.module_packs)
         ) {
           problems.push(
             `${vector.id}: candidates[${index}].manifest.module_packs`,

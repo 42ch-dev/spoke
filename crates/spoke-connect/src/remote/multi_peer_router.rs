@@ -3268,11 +3268,33 @@ mod tests {
         })
     }
 
+    /// A candidate whose typed manifest carries exactly these dyadic versions.
+    /// Programmatic callers can bypass serde, so the checked projection must
+    /// still drop out-of-domain versions instead of trusting the typed value.
+    fn pack_candidate_with_dyadic(peer_id: &str, versions: Vec<i64>) -> SelectablePeer {
+        let mut candidate = pack_candidate(peer_id, json!({ "dyadic": [0] }));
+        candidate
+            .manifest
+            .module_packs
+            .as_mut()
+            .expect("candidate carries module_packs")
+            .dyadic = Some(versions);
+        candidate
+    }
+
     #[test]
     fn malformed_pack_claims_fail_at_the_wire_boundary() {
-        // A non-array, a string, a fractional number and `null` never decode
-        // into the generated member, so they cannot be cached or consulted.
-        for claim in [json!("2"), json!(1.5), json!({"version": 2}), json!(null)] {
+        // A non-array, a string, a fractional number, `null` and out-of-domain
+        // integer arrays never decode into the generated member, so they
+        // cannot be cached or consulted before the checked projection runs.
+        for claim in [
+            json!("2"),
+            json!(1.5),
+            json!({"version": 2}),
+            json!(null),
+            json!([-1]),
+            json!([9_007_199_254_740_992_i64]),
+        ] {
             let manifest = json!({
                 "schema_version": 1,
                 "host_id": "host_bad_claim",
@@ -3289,14 +3311,11 @@ mod tests {
 
     #[test]
     fn out_of_domain_pack_claims_contribute_nothing_and_an_eligible_peer_wins() {
-        // Negative and above-maximum claims decode (they fit `i64`) but must
-        // contribute nothing — not exclude the peer, not enter the union.
+        // Negative and above-maximum typed claims must contribute nothing —
+        // not exclude the peer, not enter the union.
         let candidates = [
-            pack_candidate(
-                "12D3KooWAlpha",
-                json!({ "dyadic": [-1, 9_007_199_254_740_992_i64] }),
-            ),
-            pack_candidate("12D3KooWBeta", json!({ "dyadic": [0, 2] })),
+            pack_candidate_with_dyadic("12D3KooWAlpha", vec![-1, 9_007_199_254_740_992]),
+            pack_candidate_with_dyadic("12D3KooWBeta", vec![0, 2]),
         ];
 
         match select_peer_for_op(&candidates, "port.knowledge.put", &dyadic_v2_payload()) {
@@ -3322,10 +3341,7 @@ mod tests {
     #[test]
     fn only_out_of_domain_pack_claims_terminally_refuse() {
         let candidates = [
-            pack_candidate(
-                "12D3KooWAlpha",
-                json!({ "dyadic": [-1, 9_007_199_254_740_992_i64] }),
-            ),
+            pack_candidate_with_dyadic("12D3KooWAlpha", vec![-1, 9_007_199_254_740_992]),
             pack_candidate("12D3KooWBeta", json!({ "participant": [1] })),
         ];
 

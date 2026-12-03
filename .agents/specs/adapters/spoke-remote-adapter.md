@@ -482,7 +482,7 @@ The decision is recorded in [`2026-12-02-module-packs-manifest-discovery.md`](..
 | Connected peer set | Composed `module_packs` |
 |---|---|
 | No connected peers | Omitted |
-| One peer carrying the member | That peer's member with each array deduplicated and sorted ascending |
+| One peer carrying the member | That peer's member normalized by the same union rules: each array deduplicated and sorted ascending, empty Packs dropped, and `module_packs` omitted when no Pack survives (`{ "participant": [] }` → omitted) |
 | One peer without the member | Omitted |
 | Several peers with identical version sets | The shared set |
 | Several peers with overlapping or disjoint version sets | The union |
@@ -503,7 +503,7 @@ Both mean an ordered list of `(pack, version)` pairs, the shared vector's `[pack
 
 1. Read `entry.modules` (the top-level `KnowledgeEntry` member, not under `body`) and visit `entry.modules.mental` → `participant`, `entry.modules.relational` → `dyadic`, `entry.modules.shared` → `shared`, in that order.
 2. `mental` yields one container per object-valued mental field in the settled nine-field order; `relational` and `shared` yield the module value itself when it is an object.
-3. A container is recognized exactly when the pure validator recognizes it: at least one known slot of that Pack in the shipped inventory.
+3. A container is recognized exactly when the pure validator recognizes it under its own rule ([`domain-profile-narrative-pack-validation.md`](../domain-profiles/domain-profile-narrative-pack-validation.md) § Recognition and version behavior): a container with no key that is a known slot for its scope is unrecognized. Participant recognition requires a known slot of the current mental field group; a slot known to another group is an extension slot in this container, so a Participant container whose only Pack-known slot belongs to another field group is unrecognized and contributes no requirement.
 4. Each recognized container whose `pack_version` passes the shared schema-version gate contributes `(pack, pack_version)`. A recognized container with a `pack_version` outside the gate contributes nothing; the selected peer's validator owns that refusal (`invalid_pack_version`), or preserves the container when the peer is opted out.
 5. The result is deduplicated, with Packs in frozen order and versions ascending.
 
@@ -585,7 +585,7 @@ The TS and Rust RemoteAdapter/Transport are behaviorally aligned (loopback inter
 - Concurrent port calls on one established session are allowed: outbound `sequence` is allocated atomically at send time, responses demultiplex on `request_id` plus echo checks, in-flight `request_id`s are never reused, and protocol v1 defines no retry.
 - Every post-hello envelope is authenticated (protocol_version 2); a forged, tampered, stripped-signature, or session-unbound envelope fails only that waiter and leaves the session usable.
 - Multi-peer selection is a pure function of the registered peer set: hard capability filter, role soft preference, then lowest `peer_id` in UTF-8 byte order. Capability selection never takes a per-op `peer_id`.
-- A `port.knowledge.put` request with a non-empty derived Narrative Pack requirement is served only by a peer whose cached manifest lists every `(pack, version)` pair by exact integer equality; the Pack filter is the last hard filter, an undeclaring peer is never eligible, a miss is the terminal `no_capable_peer` reject with no retry, and the composed `module_packs` union is a discovery summary that never selects a peer (D18).
+- Decided, not yet implemented (D18): a `port.knowledge.put` request with a non-empty derived Narrative Pack requirement is served only by a peer whose cached manifest lists every `(pack, version)` pair by exact integer equality; the Pack filter is the last hard filter, an undeclaring peer is never eligible, a miss is the terminal `no_capable_peer` reject with no retry, and the composed `module_packs` union is a discovery summary that never selects a peer.
 - Serving order is **capability gate → Scope declaration validation → `spoke-knowledge-scoped` marker gate → Scope conjuncts → decode → provider face probe → serve or deny**; knowledge admission and scope matching follow the knowledge-face probe, and a declared-but-not-provided family denies (`op_unsupported`) instead of succeeding emptily.
 - Knowledge serving derives `scope_id` and `viewpoint` from authenticated-peer admission; admission and scope mismatches answer `NOT_AUTHORIZED` without existence details. A `scope` declared on `port.knowledge.get` / `put` is honoured or refused, never dropped: the dialer sends it only under a negotiated `spoke-knowledge-scoped` and the responder refuses an unnegotiated one.
 - The native ports table is ABI revision 2, with the knowledge admission and scoped callbacks appended after the existing layout.

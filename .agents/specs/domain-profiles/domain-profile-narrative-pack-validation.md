@@ -146,7 +146,7 @@ These rules bind every narrative validator.
 ## Invariants
 
 - Validation is pure and offline: no reference resolution, storage access, manifest read or I/O.
-- The host adapter, never the pure validator, builds `declared_packs`: it MUST obtain it through `narrativePacksFromManifest` / `narrative_packs_from_manifest` and MUST propagate that helper's `duplicate_module_packs` reject; `validateNarrativeModule` / `validate_narrative_module` receive the context only.
+- Decided, not yet implemented (§Host adapter duty): the host adapter, never the pure validator, builds `declared_packs`; it MUST obtain it through `narrativePacksFromManifest` / `narrative_packs_from_manifest` and MUST propagate that helper's `duplicate_module_packs` reject. `validateNarrativeModule` / `validate_narrative_module` receive the context only.
 - A container with no known slot key is reported as `recognized: false` and preserved; partitions are reported for a recognized container whether or not the host declares its Pack.
 - On a declaring host, a recognized container whose `pack_version` fails the shared schema-version gate (`[1, 2^53-1]`) is refused as `invalid_pack_version`, distinct from `unsupported_pack_version`; the same container is preserved verbatim on an opted-out host.
 - All three Pack keys are present in a valid `declared_packs` context; an empty array is the explicit opt-out for that Pack, and omission is a malformed context rather than an opt-out. A Pack with an empty array is preserved without version, reserved-metadata or slot validation.

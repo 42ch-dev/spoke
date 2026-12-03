@@ -1,4 +1,9 @@
-import type { OpenLoopStatus } from "@42ch/spoke-schemas";
+import type {
+  DyadicOpenLoop,
+  OpenLoop,
+  OpenLoopStatus,
+  Timestamp,
+} from "@42ch/spoke-schemas";
 
 import {
   spokeOk,
@@ -238,4 +243,64 @@ export function validateOpenLoopItems(
     seen.add(itemKey);
   }
   return spokeOk();
+}
+
+const ALLOWED_OPEN_LOOP_TRANSITIONS: Record<
+  OpenLoopStatus,
+  readonly OpenLoopStatus[]
+> = {
+  open: ["resolved", "cancelled", "invalidated"],
+  resolved: [],
+  cancelled: [],
+  invalidated: [],
+};
+
+function isOpenLoopStatusValue(status: string): status is OpenLoopStatus {
+  return OPEN_LOOP_STATUSES[status as OpenLoopStatus] === true;
+}
+
+/**
+ * Returns whether an OpenLoop status transition is allowed by the one-way
+ * lifecycle table; false for any string outside the four statuses.
+ */
+export function isOpenLoopStatusTransition(from: string, to: string): boolean {
+  if (!isOpenLoopStatusValue(from) || !isOpenLoopStatusValue(to)) {
+    return false;
+  }
+  return ALLOWED_OPEN_LOOP_TRANSITIONS[from].includes(to);
+}
+
+/**
+ * Applies an OpenLoop status transition to either record variant, returning
+ * a new record with only `status` and `closed_at` changed. The input is
+ * never mutated and `closedAt` is copied verbatim; the helper does not
+ * decide that a loop should close.
+ */
+export function transitionOpenLoopStatus<T extends OpenLoop | DyadicOpenLoop>(
+  loop: T,
+  to: string,
+  closedAt: Timestamp,
+): SpokeResult<T> {
+  if (!isOpenLoopStatusValue(to)) {
+    return spokeReject(
+      SpokeRejectCode.INVALID_STATUS,
+      `Invalid open loop status: ${to}`,
+      { status: to },
+    );
+  }
+  if (!isOpenLoopStatusValue(loop.status)) {
+    return spokeReject(
+      SpokeRejectCode.INVALID_STATUS,
+      `Invalid current open loop status: ${loop.status}`,
+      { status: loop.status },
+    );
+  }
+  if (!isOpenLoopStatusTransition(loop.status, to)) {
+    return spokeReject(
+      SpokeRejectCode.INVALID_STATUS_TRANSITION,
+      `Disallowed open loop status transition: ${loop.status} -> ${to}`,
+      { from: loop.status, to },
+    );
+  }
+  return spokeOk({ ...loop, status: to, closed_at: closedAt });
 }

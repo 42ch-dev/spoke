@@ -4,8 +4,15 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import type { SpokeResult } from "../result.js";
-import { validateOpenLoop, validateOpenLoopItems } from "./open-loop.js";
+import type { DyadicOpenLoop, OpenLoop } from "@42ch/spoke-schemas";
+
+import { SpokeRejectCode, type SpokeResult } from "../result.js";
+import {
+  isOpenLoopStatusTransition,
+  transitionOpenLoopStatus,
+  validateOpenLoop,
+  validateOpenLoopItems,
+} from "./open-loop.js";
 import type { SlotItemScope } from "./slot-item.js";
 
 type RejectExpect = {
@@ -110,6 +117,219 @@ describe("validateOpenLoop / validateOpenLoopItems", () => {
     if (!dateScope.ok) {
       expect(dateScope.details?.reason).toBe("invalid_slot_item");
       expect(dateScope.details?.field).toBe("scope_kind");
+    }
+  });
+});
+
+type TransitionMatrixRow = {
+  from: string;
+  to: string;
+  predicate: boolean;
+  result?: { status: string; closed_at: string };
+};
+
+type InvalidStatusRow = {
+  from: string;
+  to: string;
+  predicate: false;
+  code: string;
+  details: { status: string };
+};
+
+const transitionFixture = JSON.parse(
+  readFileSync(
+    join(
+      dirname(fileURLToPath(import.meta.url)),
+      "../../../../fixtures/narrative/open-loop-transition-vectors.json",
+    ),
+    "utf8",
+  ),
+) as {
+  statuses: string[];
+  matrix: TransitionMatrixRow[];
+  invalid_status: InvalidStatusRow[];
+};
+
+const openLoopRecord: OpenLoop = {
+  item_key: "loop_open",
+  origin: "product:world",
+  extensions: { "product.world": { note: "kept" } },
+  supersedes_item_key: "loop_prev",
+  valid_from: "2026-01-01T00:00:00Z",
+  valid_until: "2027-01-01T00:00:00Z",
+  status: "open",
+  scope_kind: { ns: "memory", id: "subject_1" },
+  statement: "Will the bridge hold?",
+};
+
+const dyadicOpenLoopRecord: DyadicOpenLoop = {
+  item_key: "loop_dyadic",
+  counterparty_entry_id: "entry_bob",
+  origin: "product:relationship",
+  valid_from: "2026-02-01T00:00:00Z",
+  status: "open",
+  scope_kind: { ns: "relationship", id: "pair_1" },
+  statement: "Will they reconcile?",
+};
+
+function withStatus<T extends OpenLoop | DyadicOpenLoop>(
+  record: T,
+  status: string,
+): T {
+  return { ...record, status: status as T["status"] };
+}
+
+describe("isOpenLoopStatusTransition", () => {
+  it("covers all 16 ordered status pairs exactly once with three allowed", () => {
+    const { statuses, matrix } = transitionFixture;
+    expect(statuses).toHaveLength(4);
+    expect(matrix).toHaveLength(16);
+    const pairs = new Set(matrix.map((row) => `${row.from}->${row.to}`));
+    expect(pairs.size).toBe(16);
+    for (const from of statuses) {
+      for (const to of statuses) {
+        expect(pairs.has(`${from}->${to}`)).toBe(true);
+      }
+    }
+    expect(matrix.filter((row) => row.predicate)).toHaveLength(3);
+  });
+
+  it("matches the predicate result of every matrix row", () => {
+    for (const row of transitionFixture.matrix) {
+      expect(
+        isOpenLoopStatusTransition(row.from, row.to),
+        `${row.from}->${row.to}`,
+      ).toBe(row.predicate);
+    }
+  });
+
+  it("returns false for invalid status strings", () => {
+    for (const row of transitionFixture.invalid_status) {
+      expect(
+        isOpenLoopStatusTransition(row.from, row.to),
+        `${row.from}->${row.to}`,
+      ).toBe(false);
+    }
+  });
+});
+
+describe("transitionOpenLoopStatus", () => {
+  const variants: ReadonlyArray<
+    readonly [string, OpenLoop | DyadicOpenLoop]
+  > = [
+    ["OpenLoop", openLoopRecord],
+    ["DyadicOpenLoop", dyadicOpenLoopRecord],
+  ];
+
+  it("returns INVALID_STATUS with { status } for invalid status strings", () => {
+    for (const row of transitionFixture.invalid_status) {
+      for (const [name, record] of variants) {
+        const result = transitionOpenLoopStatus(
+          withStatus(record, row.from),
+          row.to,
+          "2026-12-03T00:00:00Z",
+        );
+        expect(result.ok, `${name} ${row.from}->${row.to}`).toBe(false);
+        if (result.ok) {
+          continue;
+        }
+        expect(result.code, `${name} ${row.from}->${row.to}`).toBe(
+          SpokeRejectCode.INVALID_STATUS,
+        );
+        expect(result.details, `${name} ${row.from}->${row.to}`).toStrictEqual(
+          row.details,
+        );
+      }
+    }
+  });
+
+  it("applies every allowed edge without mutating the input", () => {
+    for (const row of transitionFixture.matrix) {
+      if (!row.predicate || row.result === undefined) {
+        continue;
+      }
+      for (const [name, record] of variants) {
+        const label = `${name} ${row.from}->${row.to}`;
+        const input = withStatus(record, row.from);
+        const snapshot = structuredClone(input);
+        const typed: SpokeResult<typeof input> = transitionOpenLoopStatus(
+          input,
+          row.to,
+          row.result.closed_at,
+        );
+
+        expect(input, label).toStrictEqual(snapshot);
+        expect(typed.ok, label).toBe(true);
+        if (!typed.ok) {
+          continue;
+        }
+        const value = typed.value as Record<string, unknown>;
+        const before = snapshot as Record<string, unknown>;
+        expect(value.status, label).toBe(row.result.status);
+        expect(value.closed_at, label).toBe(row.result.closed_at);
+        // Every member other than status/closed_at is preserved verbatim,
+        // and the variant gains no member beyond closed_at.
+        for (const key of Object.keys(before)) {
+          if (key === "status" || key === "closed_at") {
+            continue;
+          }
+          expect(value[key], `${label} member ${key}`).toStrictEqual(
+            before[key],
+          );
+        }
+        expect(Object.keys(value).sort(), label).toEqual(
+          [...new Set([...Object.keys(before), "closed_at"])].sort(),
+        );
+      }
+    }
+  });
+
+  it("refuses every refused edge with INVALID_STATUS_TRANSITION { from, to }", () => {
+    for (const row of transitionFixture.matrix) {
+      if (row.predicate) {
+        continue;
+      }
+      for (const [name, record] of variants) {
+        const result = transitionOpenLoopStatus(
+          withStatus(record, row.from),
+          row.to,
+          "2026-12-03T00:00:00Z",
+        );
+        expect(result.ok, `${name} ${row.from}->${row.to}`).toBe(false);
+        if (result.ok) {
+          continue;
+        }
+        expect(result.code, `${name} ${row.from}->${row.to}`).toBe(
+          SpokeRejectCode.INVALID_STATUS_TRANSITION,
+        );
+        expect(result.details, `${name} ${row.from}->${row.to}`).toStrictEqual(
+          { from: row.from, to: row.to },
+        );
+      }
+    }
+  });
+
+  it("preserves the concrete DyadicOpenLoop variant", () => {
+    const result: SpokeResult<DyadicOpenLoop> = transitionOpenLoopStatus(
+      dyadicOpenLoopRecord,
+      "resolved",
+      "2026-12-03T00:00:00Z",
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.counterparty_entry_id).toBe("entry_bob");
+    }
+  });
+
+  it("copies closedAt verbatim without validating it", () => {
+    const result = transitionOpenLoopStatus(
+      openLoopRecord,
+      "resolved",
+      "not-a-timestamp",
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.closed_at).toBe("not-a-timestamp");
     }
   });
 });

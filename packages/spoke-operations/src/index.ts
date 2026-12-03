@@ -93,9 +93,12 @@ export {
   type NarrativeValidationContext,
 } from "./narrative/validate.js";
 export {
+  isOpenLoopStatusTransition,
+  transitionOpenLoopStatus,
   validateOpenLoop,
   validateOpenLoopItems,
 } from "./narrative/open-loop.js";
+export type { OpenLoopStatus } from "@42ch/spoke-schemas";
 export {
   DYADIC_PACK_VERSION,
   DYADIC_RESERVED_METADATA,

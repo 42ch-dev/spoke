@@ -291,8 +291,9 @@ export type TransitionedOpenLoop<T extends OpenLoop | DyadicOpenLoop> =
 /**
  * Applies an OpenLoop status transition to either record variant, returning
  * a new record with only `status` and `closed_at` changed. The input is
- * never mutated and `closedAt` is copied verbatim; the helper does not
- * decide that a loop should close.
+ * never mutated and a valid `closedAt` is copied verbatim; a malformed one
+ * is refused so the helper cannot emit an invalid record. The helper does
+ * not decide that a loop should close.
  */
 export function transitionOpenLoopStatus<T extends OpenLoop | DyadicOpenLoop>(
   loop: T,
@@ -320,6 +321,13 @@ export function transitionOpenLoopStatus<T extends OpenLoop | DyadicOpenLoop>(
       SpokeRejectCode.INVALID_STATUS_TRANSITION,
       `Disallowed open loop status transition: ${loop.status} -> ${to}`,
       { from: loop.status, to },
+    );
+  }
+  if (!isStrictTimestamp(closedAt)) {
+    return spokeReject(
+      SpokeRejectCode.INVALID_INPUT,
+      "Invalid open loop closed_at timestamp",
+      { field: "closed_at" },
     );
   }
   // The spread keeps every other member of the concrete variant; only the

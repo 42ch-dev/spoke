@@ -1,4 +1,9 @@
-import type { OpenLoopStatus } from "@42ch/spoke-schemas";
+import type {
+  DyadicOpenLoop,
+  OpenLoop,
+  OpenLoopStatus,
+  Timestamp,
+} from "@42ch/spoke-schemas";
 
 import {
   spokeOk,
@@ -238,4 +243,90 @@ export function validateOpenLoopItems(
     seen.add(itemKey);
   }
   return spokeOk();
+}
+
+const ALLOWED_OPEN_LOOP_TRANSITIONS: Record<
+  OpenLoopStatus,
+  readonly OpenLoopStatus[]
+> = {
+  open: ["resolved", "cancelled", "invalidated"],
+  resolved: [],
+  cancelled: [],
+  invalidated: [],
+};
+
+function isOpenLoopStatusValue(status: unknown): status is OpenLoopStatus {
+  // The typeof guard keeps the keyed lookup non-coercing: runtime values
+  // like ["open"] must not pass as the key "open".
+  return (
+    typeof status === "string" &&
+    OPEN_LOOP_STATUSES[status as OpenLoopStatus] === true
+  );
+}
+
+/**
+ * Returns whether an OpenLoop status transition is allowed by the one-way
+ * lifecycle table; false for any string outside the four statuses.
+ */
+export function isOpenLoopStatusTransition(from: string, to: string): boolean {
+  if (!isOpenLoopStatusValue(from) || !isOpenLoopStatusValue(to)) {
+    return false;
+  }
+  return ALLOWED_OPEN_LOOP_TRANSITIONS[from].includes(to);
+}
+
+/**
+ * Result record of a successful transition: the concrete variant with
+ * `status` and `closed_at` overwritten, so a narrowed input status does not
+ * leak into the result type.
+ */
+export type TransitionedOpenLoop<T extends OpenLoop | DyadicOpenLoop> =
+  T extends unknown
+    ? Omit<T, "status" | "closed_at"> & {
+        status: OpenLoopStatus;
+        closed_at: Timestamp;
+      }
+    : never;
+
+/**
+ * Applies an OpenLoop status transition to either record variant, returning
+ * a new record with only `status` and `closed_at` changed. The input is
+ * never mutated and `closedAt` is copied verbatim; the helper does not
+ * decide that a loop should close.
+ */
+export function transitionOpenLoopStatus<T extends OpenLoop | DyadicOpenLoop>(
+  loop: T,
+  to: string,
+  closedAt: Timestamp,
+): SpokeResult<TransitionedOpenLoop<T>> {
+  if (!isOpenLoopStatusValue(to)) {
+    return spokeReject(
+      SpokeRejectCode.INVALID_STATUS,
+      `Invalid open loop status: ${to}`,
+      { status: to },
+    );
+  }
+  if (!isOpenLoopStatusValue(loop.status)) {
+    // Stable message plus the raw value in details: interpolating a
+    // malformed runtime status (e.g. { toString: 0 }) would throw.
+    return spokeReject(
+      SpokeRejectCode.INVALID_STATUS,
+      "Invalid current open loop status",
+      { status: loop.status },
+    );
+  }
+  if (!isOpenLoopStatusTransition(loop.status, to)) {
+    return spokeReject(
+      SpokeRejectCode.INVALID_STATUS_TRANSITION,
+      `Disallowed open loop status transition: ${loop.status} -> ${to}`,
+      { from: loop.status, to },
+    );
+  }
+  // The spread keeps every other member of the concrete variant; only the
+  // two overwritten keys change, which the cast records for the generic T.
+  return spokeOk({
+    ...loop,
+    status: to,
+    closed_at: closedAt,
+  } as TransitionedOpenLoop<T>);
 }

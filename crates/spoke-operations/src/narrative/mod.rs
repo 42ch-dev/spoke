@@ -5,7 +5,10 @@ mod packs;
 mod slot_item;
 mod validate;
 
-pub use open_loop::{validate_open_loop, validate_open_loop_items};
+pub use open_loop::{
+    is_open_loop_status_transition, transition_open_loop_status, validate_open_loop,
+    validate_open_loop_items, OpenLoopRecord,
+};
 pub use packs::{
     DYADIC_PACK_VERSION, DYADIC_RESERVED_METADATA, NARRATIVE_PACK_IDS, NARRATIVE_PACK_INVENTORY,
     PARTICIPANT_PACK_VERSION, PARTICIPANT_RESERVED_METADATA, SHARED_PACK_VERSION,

@@ -22,10 +22,10 @@ The alternative of leaving discovery out of band worked while one host validated
 
 **Member shape and exactness.**
 
-- Keys are exactly the three Narrative Pack ids `participant`, `dyadic` and `shared`; the schema refuses any other key. Values are **integer** arrays naming the Pack versions the host serves. An empty array is that host's explicit opt-out for the Pack.
+- Only the three Narrative Pack ids `participant`, `dyadic` and `shared` are allowed as keys; the schema refuses any other key. Each key is optional, so a partial member such as `{ "participant": [1] }` is valid. Values are **integer** arrays naming the Pack versions the host serves. An empty array is that host's explicit opt-out for the Pack.
 - Each entry is an integer exactly equal to a stored `pack_version` value: no string form, no conversion and no prefix match is performed when comparing a manifest version with a container's `pack_version`.
 - `narrative-modules` remains the broad capability gate for the bag; `module_packs` says which Pack dialects and versions inside it the host interprets, and the `unsupported_pack_version` refusal applies only to a Pack the host lists there.
-- A Pack the member does not list, and a manifest without the member, promise nothing: a recognized container of that Pack is preserved verbatim and refused on no version ground, which is the existing opted-out behavior.
+- Only an omitted Pack key, an explicit empty array, or a manifest without the member opts a Pack out: a recognized container of that Pack is preserved verbatim and refused on no version ground, which is the existing opted-out behavior. A declared Pack is not opted out: a recognized container of a declared Pack at a stored version the host does not list is refused with `unsupported_pack_version`.
 - The validation context's `declared_packs` is built from this member by the host adapter: a Pack absent from `module_packs` maps to an empty version array, and when the manifest member itself is absent all three Packs map to empty arrays. The resulting context always contains all three keys, so the validator's explicit opt-out (an empty array for a Pack) stays reachable without treating a missing context key as one. Validation itself reads no manifest.
 
 **One declaration channel.**
@@ -40,7 +40,9 @@ The composed `module_packs` of a multi-peer router is a per-Pack, per-integer-ve
 
 **Per-peer request routing: one terminal exact-version filter.**
 
-A request that carries recognized Narrative Pack containers adds one hard filter: a peer is eligible only when its cached authenticated manifest lists, under `module_packs`, every `(Pack, version)` the request carries, by exact integer equality. The filter is the last hard filter; when no candidate survives the router returns the existing terminal `no_capable_peer` reject and never retries another peer. A peer whose manifest lacks the member is undeclaring: never eligible for such a request and unaffected for every other one. Read operations are not constrained, because returning a stored container is not interpreting it. The composition algorithm and routing rule are owned by `.agents/specs/adapters/spoke-remote-adapter.md`.
+A `port.knowledge.put` request derives its `(Pack, version)` requirement from the recognized Narrative Pack containers it carries: each one whose stored `pack_version` passes the schema-version gate contributes a pair; a recognized container with a stored version outside the gate (for example `pack_version: 0`) contributes nothing.
+
+When the requirement is non-empty, selection adds one hard filter: a peer is eligible only when its cached authenticated manifest lists, under `module_packs`, every pair by exact integer equality. The filter is terminal: when no candidate survives, the router returns the existing terminal `no_capable_peer` reject and never retries another peer. A peer whose manifest lacks the member is undeclaring: never eligible for a requirement-bearing request and unaffected for every other one. When the requirement is empty, selection is the baseline router's and the selected peer's validator owns the refusal (`invalid_pack_version`) or opted-out preservation. Read operations are not constrained, because returning a stored container is not interpreting it. The requirement derivation, filter order and reject payload are owned by `.agents/specs/adapters/spoke-remote-adapter.md`.
 
 **Older peers: reject, fail-closed.**
 
@@ -82,13 +84,13 @@ The manifest schema is closed. A receiver that validates the hello against it re
 
 ## Acceptance criteria
 
-- A manifest without `module_packs` validates unchanged; a manifest with it validates only when its keys are the three Pack ids and every value is an array of integers.
+- A manifest without `module_packs` passes structural schema validation unchanged and stays byte-identical through hello signing and canonicalization; the absent member does not exempt the manifest from the no-duplication helper. A manifest with it passes structural schema validation only when every key is one of the three Pack ids — each key is optional — and every value is an array of integers.
 - Integer equality is exact: `1` matches a stored `1`, while `"1"` and any prefix spelling do not.
-- A declared Pack version list drives `unsupported_pack_version` for a recognized container at a version it omits; a Pack absent from the member, or a member absent from the manifest, preserves the container verbatim and refuses nothing on version grounds.
+- A declared Pack version list drives `unsupported_pack_version` for a recognized container at a stored version it omits; an omitted Pack key, an explicit empty array, or a member absent from the manifest opts the Pack out, preserving the container verbatim and refusing nothing on version grounds.
 - A manifest whose `extensions.<ns>.<key>` value has Pack-declaration shape is rejected with `INVALID_INPUT` and `reason = "duplicate_module_packs"`, whether or not it carries `module_packs`; non-declaration shapes are accepted.
 - The host adapter obtains `declared_packs` only through the helper and propagates its reject; pure validation stays manifest-free.
 - Composed `module_packs` is the per-Pack, per-integer-version union of the connected peers, with no provider-specific field.
-- A request carrying recognized Pack containers selects only peers whose cached manifest lists every requested `(Pack, version)` by exact integer equality; when none does, the router rejects terminally with the existing `no_capable_peer` reject and does not retry.
+- A `port.knowledge.put` request with a non-empty derived requirement — recognized Pack containers whose stored `pack_version` passes the schema-version gate — selects only peers whose cached manifest lists every requested `(Pack, version)` by exact integer equality; when none does, the router rejects terminally with the existing `no_capable_peer` reject and does not retry. A recognized container with a stored `pack_version` outside the gate contributes no pair, and a request whose requirement is empty selects exactly as the baseline router.
 - A hello whose manifest carries `module_packs` fails the handshake against the closed manifest schema without the member; a manifest without the member remains byte-identical through hello signing and canonicalization.
 - No new capability flag is introduced; `narrative-modules` remains the only bag gate.
 

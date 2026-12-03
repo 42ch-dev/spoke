@@ -70,7 +70,7 @@ Schema: `schemas/data/host-capability-manifest.schema.json`.
 |-------|------|-----------|
 | `authority` | object | Closed scope pointer for data-store OCC — see §Authority |
 | `tools` | ToolDescriptor[] | Optional self-describing tool ABIs — see §Tools |
-| `module_packs` | object | Optional Narrative Pack version declaration — see §Module packs |
+| `module_packs` | object | Optional Narrative Pack version declaration — decided wire contract, not yet implemented; see §Module packs |
 
 #### Host roles (open vocabulary)
 
@@ -143,11 +143,13 @@ Manifest `extensions` MUST NOT duplicate `roles`, `capabilities`, `namespaces` o
 
 #### Module packs (optional)
 
+Decided wire contract, not yet implemented: the closed schema does not yet define this property, so today's schema validation and Rust decoder reject a manifest that carries it.
+
 `module_packs` declares which Narrative Pack dialects and versions inside the `modules` bag (§Narrative Pack dialects) the host interprets. `narrative-modules` stays the broad bag gate.
 
-- Keys are exactly the three Pack ids `participant`, `dyadic` and `shared`; the schema refuses any other key. Each value is an **integer** array naming the stored `pack_version` values the host serves. An empty array is that host's explicit opt-out for the Pack.
+- Only the three Pack ids `participant`, `dyadic` and `shared` are allowed as keys; the schema refuses any other key. Each key is optional, so a partial member such as `{ "participant": [1] }` is valid; only `declared_packs` must contain all three keys. Each value is an **integer** array naming the stored `pack_version` values the host serves. An empty array is that host's explicit opt-out for the Pack.
 - Integer equality is exact: a manifest version matches a stored `pack_version` only when both are the same integer. No string form, no conversion and no prefix match.
-- A Pack the member does not list promises nothing: a recognized container of that Pack is preserved verbatim and refused on no version ground. The same holds for every Pack when the manifest has no `module_packs`. Only a Pack the host lists can raise `unsupported_pack_version`.
+- Only an omitted Pack key, an explicit empty array, or an absent member opts a Pack out: a recognized container of that Pack is preserved verbatim and refused on no version ground. A declared Pack is not opted out: a recognized container of a declared Pack at a stored version the host does not list is refused with `unsupported_pack_version`.
 - The validation context's `declared_packs` is built from this member by the host adapter: an absent Pack, and an absent member, map to an empty version array, so the context always carries all three keys. Pure validation reads no manifest.
 - Manifest `extensions` MUST NOT restate `module_packs`. A value at `extensions.<ns>.<key>` restates it when it is a non-empty JSON object whose every key is one of the three Pack ids and whose every value is an array of integers; one such value rejects the manifest whether or not `module_packs` is present. An empty object, an object with any non-Pack key, a Pack-keyed value that is not an integer array, an array, a scalar and a value nested deeper than `extensions.<ns>.<key>` are accepted. The schema stays structural; the rule is enforced by a focused pure helper (`narrativePacksFromManifest` / `narrative_packs_from_manifest`) that runs this check before mapping `declared_packs` and rejects with `INVALID_INPUT`, `details.reason = "duplicate_module_packs"`, `details.field = "extensions"`, and `details.namespace` / `details.key` naming the first restatement in sorted namespace order, then sorted member-key order. The host adapter MUST obtain `declared_packs` through this helper and MUST propagate its reject.
 

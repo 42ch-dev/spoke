@@ -101,6 +101,7 @@ fn manifest_with_capabilities(
         capabilities: capabilities.iter().map(|c| (*c).to_string()).collect(),
         extensions: Default::default(),
         host_id: host_id.parse().expect("host id parses"),
+        module_packs: None,
         namespaces: Vec::new(),
         roles: roles.iter().map(|r| (*r).to_string()).collect(),
         schema_version: std::num::NonZeroU64::new(1).expect("non-zero"),

@@ -39,6 +39,7 @@ fn make_manifest(
         capabilities: capabilities.iter().map(|s| s.to_string()).collect(),
         extensions: HashMap::new(),
         host_id: "host-1".parse().unwrap(),
+        module_packs: None,
         namespaces: namespaces.iter().map(|s| s.parse().unwrap()).collect(),
         roles: vec!["data-store".to_string()],
         schema_version: NonZeroU64::new(1).unwrap(),

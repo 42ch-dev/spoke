@@ -31,20 +31,21 @@
 //! plus the three read-only session getters). `RemoteAdapter` satisfies it
 //! by forwarding each port method to its concrete `BaselinePorts` impl.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use serde_json::{json, Map, Value};
 use spoke_operations::{
-    parse_tool_capability_id, spoke_ok, FindingPort, HostManifestPort, KnowledgeEntryPort,
-    KnowledgeQueryPort, RelationPort, RuleQueryPort, ScopeQueryPort, SpokeReject, SpokeRejectCode,
-    SpokeResult,
+    narrative_pack_requirement, parse_tool_capability_id, spoke_ok, FindingPort, HostManifestPort,
+    KnowledgeEntryPort, KnowledgeQueryPort, NarrativePackId, RelationPort, RuleQueryPort,
+    ScopeQueryPort, SpokeReject, SpokeRejectCode, SpokeResult, NARRATIVE_PACK_IDS,
 };
 use spoke_schemas::host_capability_manifest::{
-    ExtensionKey, HostCapabilityManifestHostId, ToolDescriptor,
+    ExtensionKey, HostCapabilityManifestHostId, HostCapabilityManifestModulePacks, ToolDescriptor,
 };
+use spoke_schemas::integers::SCHEMA_VERSION_MAX;
 use spoke_schemas::{
     Finding, HostCapabilityManifest, KnowledgeEntry, Relation, Rule, Scope, TimelineEvent,
 };
@@ -175,6 +176,79 @@ fn union_of_strings<'a>(arrays: impl IntoIterator<Item = &'a [String]>) -> Vec<S
     out
 }
 
+// ── Narrative Pack advertising (D18) ────────────────────────────────────
+
+/// The manifest member's advertised versions for one Pack (schema domain:
+/// exact integers in `[0, 2^53-1]`). `None` = the Pack key is absent — an
+/// absent Pack and an explicit `[]` both advertise nothing.
+fn advertised_pack_versions(
+    packs: &HostCapabilityManifestModulePacks,
+    pack: NarrativePackId,
+) -> Option<&[i64]> {
+    match pack {
+        NarrativePackId::Participant => packs.participant.as_deref(),
+        NarrativePackId::Dyadic => packs.dyadic.as_deref(),
+        NarrativePackId::Shared => packs.shared.as_deref(),
+    }
+}
+
+/// Checked Pack projection: the versions a manifest may legitimately offer —
+/// exact integers in the schema's `[0, 2^53-1]` domain. An absent Pack and an
+/// out-of-domain value contribute nothing, so one malformed claim neither
+/// poisons the composed union nor excludes the peer. Composition and
+/// eligibility share this projection; the cached raw manifest is never
+/// rejected or rewritten.
+fn checked_pack_versions<'a>(
+    packs: &'a HostCapabilityManifestModulePacks,
+    pack: NarrativePackId,
+) -> impl Iterator<Item = u64> + 'a {
+    advertised_pack_versions(packs, pack)
+        .into_iter()
+        .flatten()
+        .filter_map(|version| u64::try_from(*version).ok())
+        .filter(|version| *version <= SCHEMA_VERSION_MAX)
+}
+
+/// Wire spelling of a Pack id (its serde rename).
+fn pack_name(pack: NarrativePackId) -> &'static str {
+    match pack {
+        NarrativePackId::Participant => "participant",
+        NarrativePackId::Dyadic => "dyadic",
+        NarrativePackId::Shared => "shared",
+    }
+}
+
+/// Per-Pack, per-version union of the connected peers' advertised Packs
+/// (D18 decision 1): versions deduplicated ascending in frozen Pack order, a
+/// Pack with no version omitted, and the whole member omitted when no Pack
+/// survives. Advisory discovery summary — never a routing input; selection
+/// re-checks each candidate's own manifest.
+fn compose_module_packs<'a>(
+    advertised: impl IntoIterator<Item = Option<&'a HostCapabilityManifestModulePacks>>,
+) -> Option<HostCapabilityManifestModulePacks> {
+    let mut collected: [BTreeSet<u64>; 3] = Default::default();
+    for packs in advertised.into_iter().flatten() {
+        for (index, pack) in NARRATIVE_PACK_IDS.iter().enumerate() {
+            collected[index].extend(checked_pack_versions(packs, *pack));
+        }
+    }
+    let [participant, dyadic, shared]: [Vec<i64>; 3] = collected.map(|versions| {
+        versions
+            .into_iter()
+            .map(|version| i64::try_from(version).expect("checked versions are <= 2^53-1"))
+            .collect()
+    });
+    if participant.is_empty() && dyadic.is_empty() && shared.is_empty() {
+        return None;
+    }
+    // D18: a Pack with no version is omitted, never emitted as `[]`.
+    Some(HostCapabilityManifestModulePacks {
+        participant: (!participant.is_empty()).then_some(participant),
+        dyadic: (!dyadic.is_empty()).then_some(dyadic),
+        shared: (!shared.is_empty()).then_some(shared),
+    })
+}
+
 // ── Pure selection (contract §3 + §4 + §5) ───────────────────────────────
 
 /// One selection candidate: a registered peer's id + cached manifest (§2).
@@ -208,6 +282,13 @@ pub struct SelectablePeer {
 /// 6. Deterministic tie-break: lowest `peer_id` in lexicographic UTF-8 byte
 ///    order (§4) — no clock, no random, no health score. Rust `String`
 ///    ordering IS UTF-8 byte order, so a plain sort is the faithful sort.
+///
+/// The assemble-exclusion, cognition and Narrative Pack conjuncts also run
+/// between steps 4 and 5. The Pack filter is the last hard filter: when the
+/// payload's `entry` carries recognized Pack containers, the cached manifest
+/// MUST list every requested `(Pack, version)` by exact integer equality — an
+/// omitted member, an omitted Pack or a non-listing array excludes the peer,
+/// an empty array included (explicit opt-out).
 ///
 /// Returns a `no_capable_peer` reject (§5) when the op has no capability
 /// mapping or no candidate survives the hard gates — terminal, stable, no
@@ -341,6 +422,38 @@ pub fn select_peer_for_op(
             return SpokeResult::Reject(no_capable_peer(
                 op,
                 format!("no peer advertises capability \"{CAPABILITY_SPOKE_COGNITION}\""),
+            ));
+        }
+    }
+
+    // Narrative Pack eligibility (D18 decision 2): an `entry` carrying
+    // recognized Pack containers may only reach a peer whose cached manifest
+    // lists every requested `(Pack, version)` by exact integer equality — an
+    // omitted member, an omitted Pack or a non-listing array excludes it, an
+    // empty array included. Last hard filter, so every earlier filter keeps
+    // its first denial.
+    let pack_requirement = narrative_pack_requirement(&payload["entry"]);
+    if !pack_requirement.is_empty() {
+        survivors.retain(|candidate| {
+            pack_requirement.iter().all(|(pack, version)| {
+                candidate
+                    .manifest
+                    .module_packs
+                    .as_ref()
+                    .is_some_and(|packs| {
+                        checked_pack_versions(packs, *pack).any(|advertised| advertised == *version)
+                    })
+            })
+        });
+        if survivors.is_empty() {
+            let requested = pack_requirement
+                .iter()
+                .map(|(pack, version)| format!("{}@{version}", pack_name(*pack)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return SpokeResult::Reject(no_capable_peer(
+                op,
+                format!("no peer serves narrative Pack versions {requested}"),
             ));
         }
     }
@@ -713,7 +826,12 @@ impl KnowledgeEntryPort for MultiPeerRouter {
         entry: KnowledgeEntry,
         expected_base_revision: Option<u64>,
     ) -> SpokeResult<KnowledgeEntry> {
-        let selected = match self.select_for_op("port.knowledge.put", &json!({})) {
+        // The selection payload carries the entry (the Pack requirement source)
+        // and the expected base revision; the peer receives the same values.
+        let selected = match self.select_for_op(
+            "port.knowledge.put",
+            &json!({ "entry": &entry, "expected_base_revision": expected_base_revision }),
+        ) {
             Ok(selected) => selected,
             Err(reject) => return SpokeResult::Reject(reject),
         };
@@ -815,6 +933,11 @@ impl HostManifestPort for MultiPeerRouter {
     /// never used for routing (§6 aggregation vs routing non-conflation).
     async fn get_host_capability_manifest(&self) -> SpokeResult<HostCapabilityManifest> {
         let connected = self.connected_peers();
+        let module_packs = compose_module_packs(
+            connected
+                .iter()
+                .map(|peer| peer.manifest.module_packs.as_ref()),
+        );
         let capabilities = union_of_strings(
             connected
                 .iter()
@@ -867,6 +990,7 @@ impl HostManifestPort for MultiPeerRouter {
             roles,
             namespaces,
             authority: None,
+            module_packs,
             extensions,
             tools,
         };
@@ -3034,5 +3158,315 @@ mod tests {
         }
         // Terminal: no peer was selected, no delegate ran.
         assert!(add_peer.calls().is_empty());
+    }
+
+    // ── Narrative module Packs (D18) — shared decision vectors ────────────
+
+    /// `fixtures/narrative/module-packs-decision-vectors.json` (composition +
+    /// routing families), shared with the TypeScript router tests.
+    fn module_pack_vectors() -> Value {
+        serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/narrative/module-packs-decision-vectors.json"
+        )))
+        .expect("parse narrative module Pack vectors")
+    }
+
+    fn routing_candidates(vector: &Value) -> Vec<SelectablePeer> {
+        vector["candidates"]
+            .as_array()
+            .expect("candidates array")
+            .iter()
+            .map(|candidate| SelectablePeer {
+                peer_id: candidate["peer_id"]
+                    .as_str()
+                    .expect("candidate peer_id")
+                    .to_string(),
+                manifest: serde_json::from_value(candidate["manifest"].clone())
+                    .expect("valid candidate manifest"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn narrative_pack_routing_vectors_select_or_reject_as_the_shared_decisions_expect() {
+        let fixture = module_pack_vectors();
+        let mut ran = 0usize;
+        for vector in fixture["vectors"].as_array().expect("vectors array") {
+            if vector["family"].as_str() != Some("routing") {
+                continue;
+            }
+            ran += 1;
+            let id = vector["id"].as_str().expect("vector id");
+            let op = vector["op"].as_str().expect("vector op");
+            let result = select_peer_for_op(&routing_candidates(vector), op, &vector["payload"]);
+
+            if let Some(expected_peer) = vector["expect"]["select"].as_str() {
+                match result {
+                    SpokeResult::Ok(selected) => {
+                        assert_eq!(selected.peer_id, expected_peer, "{id}: selected peer");
+                    }
+                    SpokeResult::Reject(reject) => {
+                        panic!("{id}: expected {expected_peer}, rejected: {reject:?}");
+                    }
+                }
+                continue;
+            }
+
+            let expected = &vector["expect"]["reject"];
+            let SpokeResult::Reject(reject) = result else {
+                panic!("{id}: expected a terminal no_capable_peer reject");
+            };
+            assert_eq!(
+                reject.code,
+                SpokeRejectCode::CapabilityPortMissing,
+                "{id}: reject code"
+            );
+            assert_eq!(
+                reject.message,
+                expected["message"].as_str().expect("reject message"),
+                "{id}: reject message"
+            );
+            let details = reject.details.as_ref().expect("reject details");
+            for key in ["wire_code", "kind", "op"] {
+                assert_eq!(details.get(key), expected.get(key), "{id}: details.{key}");
+            }
+        }
+        assert!(ran > 0, "the shared vectors must cover routing");
+    }
+
+    // ── Checked Pack projection (QC-02) ───────────────────────────────────
+
+    /// A `SelectablePeer` whose manifest advertises exactly this
+    /// `module_packs` member.
+    fn pack_candidate(peer_id: &str, module_packs: Value) -> SelectablePeer {
+        SelectablePeer {
+            peer_id: peer_id.to_string(),
+            manifest: serde_json::from_value(json!({
+                "schema_version": 1,
+                "host_id": format!("host_{peer_id}"),
+                "roles": ["data-store"],
+                "capabilities": KNOWLEDGE_PEER_CAPS,
+                "namespaces": ["toy_world"],
+                "extensions": {},
+                "module_packs": module_packs,
+            }))
+            .expect("candidate manifest decodes"),
+        }
+    }
+
+    fn dyadic_v2_payload() -> Value {
+        json!({
+            "entry": {
+                "modules": {
+                    "relational": {
+                        "pack_version": 2,
+                        "relationship.framework": "slow burn"
+                    }
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn malformed_pack_claims_fail_at_the_wire_boundary() {
+        // A non-array, a string, a fractional number and `null` never decode
+        // into the generated member, so they cannot be cached or consulted.
+        for claim in [json!("2"), json!(1.5), json!({"version": 2}), json!(null)] {
+            let manifest = json!({
+                "schema_version": 1,
+                "host_id": "host_bad_claim",
+                "roles": ["data-store"],
+                "capabilities": KNOWLEDGE_PEER_CAPS,
+                "namespaces": ["toy_world"],
+                "extensions": {},
+                "module_packs": { "dyadic": claim },
+            });
+            serde_json::from_value::<HostCapabilityManifest>(manifest)
+                .expect_err("malformed Pack claim must not decode");
+        }
+    }
+
+    #[test]
+    fn out_of_domain_pack_claims_contribute_nothing_and_an_eligible_peer_wins() {
+        // Negative and above-maximum claims decode (they fit `i64`) but must
+        // contribute nothing — not exclude the peer, not enter the union.
+        let candidates = [
+            pack_candidate(
+                "12D3KooWAlpha",
+                json!({ "dyadic": [-1, 9_007_199_254_740_992_i64] }),
+            ),
+            pack_candidate("12D3KooWBeta", json!({ "dyadic": [0, 2] })),
+        ];
+
+        match select_peer_for_op(&candidates, "port.knowledge.put", &dyadic_v2_payload()) {
+            SpokeResult::Ok(selected) => {
+                assert_eq!(selected.peer_id, "12D3KooWBeta", "eligible peer must win");
+            }
+            SpokeResult::Reject(reject) => panic!("expected beta, rejected: {reject:?}"),
+        }
+
+        // The composed view reads the same projection, and zero stays valid.
+        let composed = compose_module_packs(
+            candidates
+                .iter()
+                .map(|candidate| candidate.manifest.module_packs.as_ref()),
+        )
+        .expect("one valid advertisement");
+        assert_eq!(
+            serde_json::to_value(&composed).expect("serialize composed packs"),
+            json!({ "dyadic": [0, 2] })
+        );
+    }
+
+    #[test]
+    fn only_out_of_domain_pack_claims_terminally_refuse() {
+        let candidates = [
+            pack_candidate(
+                "12D3KooWAlpha",
+                json!({ "dyadic": [-1, 9_007_199_254_740_992_i64] }),
+            ),
+            pack_candidate("12D3KooWBeta", json!({ "participant": [1] })),
+        ];
+
+        let SpokeResult::Reject(reject) =
+            select_peer_for_op(&candidates, "port.knowledge.put", &dyadic_v2_payload())
+        else {
+            panic!("no peer advertises dyadic@2");
+        };
+        assert_eq!(reject.code, SpokeRejectCode::CapabilityPortMissing);
+        assert_eq!(
+            reject.message,
+            "no capable peer for port.knowledge.put: no peer serves narrative Pack versions dyadic@2"
+        );
+        assert!(
+            compose_module_packs(
+                candidates
+                    .iter()
+                    .map(|candidate| candidate.manifest.module_packs.as_ref())
+            )
+            .is_some_and(|composed| composed.dyadic.is_none()),
+            "the invalid dyadic claim must not enter the union"
+        );
+    }
+
+    #[tokio::test]
+    async fn put_knowledge_entry_ships_the_entry_as_the_selection_payload() {
+        let fixture = module_pack_vectors();
+        let vector = fixture["vectors"]
+            .as_array()
+            .expect("vectors array")
+            .iter()
+            .find(|vector| vector["id"] == "routing-version-mismatch-excluded")
+            .cloned()
+            .expect("routing-version-mismatch-excluded vector");
+        let mut entry_json = vector["payload"]["entry"].clone();
+        // The vector entry is the wire payload subset; the typed port value
+        // also carries the product extensions bag.
+        entry_json["extensions"] = json!({});
+        let entry: KnowledgeEntry =
+            serde_json::from_value(entry_json).expect("valid KnowledgeEntry");
+        let peers: Vec<Arc<FakePeer>> = routing_candidates(&vector)
+            .into_iter()
+            .map(|candidate| {
+                FakePeer::new(
+                    &candidate.peer_id,
+                    candidate.manifest,
+                    RemoteAdapterState::Established,
+                )
+            })
+            .collect();
+        let router = connect_multi_peer_router(MultiPeerRouterOptions::default());
+        for peer in &peers {
+            router.register_peer(peer.clone()).expect("register peer");
+        }
+
+        let result = router.put_knowledge_entry(entry, Some(7)).await;
+
+        assert!(matches!(result, SpokeResult::Ok(_)));
+        let selected = vector["expect"]["select"].as_str().expect("select");
+        for peer in &peers {
+            if peer.peer_id == selected {
+                assert_eq!(peer.calls(), vec!["putKnowledgeEntry"]);
+            } else {
+                assert!(
+                    peer.calls().is_empty(),
+                    "unselected peer {} must not be called",
+                    peer.peer_id
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn composes_the_per_pack_union_without_changing_the_per_peer_view() {
+        let fixture = module_pack_vectors();
+        let mut ran = 0usize;
+        for vector in fixture["vectors"].as_array().expect("vectors array") {
+            if vector["family"].as_str() != Some("composition") {
+                continue;
+            }
+            ran += 1;
+            let id = vector["id"].as_str().expect("vector id");
+            let router = connect_multi_peer_router(MultiPeerRouterOptions::default());
+            let peers = vector["peers"].as_array().expect("peers array");
+            for peer in peers {
+                let peer_id = peer["peer_id"].as_str().expect("peer_id");
+                let mut manifest = json!({
+                    "schema_version": 1,
+                    "host_id": peer_id,
+                    "roles": ["data-store"],
+                    "capabilities": KNOWLEDGE_PEER_CAPS,
+                    "namespaces": ["toy_world"],
+                    "extensions": {},
+                });
+                if let Some(module_packs) = peer.get("module_packs") {
+                    manifest["module_packs"] = module_packs.clone();
+                }
+                router
+                    .register_peer(FakePeer::new(
+                        peer_id,
+                        serde_json::from_value(manifest).expect("valid manifest"),
+                        RemoteAdapterState::Established,
+                    ))
+                    .expect("register peer");
+            }
+
+            let composed = match router.get_host_capability_manifest().await {
+                SpokeResult::Ok(composed) => composed,
+                SpokeResult::Reject(reject) => {
+                    panic!("{id}: composed view must succeed: {reject:?}");
+                }
+            };
+            assert_eq!(
+                serde_json::to_value(&composed.module_packs).expect("serialize composed packs"),
+                vector["expect"]["module_packs"],
+                "{id}: composed module_packs"
+            );
+
+            let per_peer = match router.list_peer_host_capability_manifests().await {
+                SpokeResult::Ok(manifests) => manifests,
+                SpokeResult::Reject(reject) => {
+                    panic!("{id}: per-peer view must succeed: {reject:?}");
+                }
+            };
+            let mut expected_peers: Vec<&Value> = peers.iter().collect();
+            expected_peers
+                .sort_by(|a, b| a["peer_id"].as_str().cmp(&b["peer_id"].as_str()));
+            // Compare the wire member itself: presence of `[]` versus an
+            // absent Pack key must survive the cached per-peer view.
+            let expected: Vec<Value> = expected_peers
+                .iter()
+                .map(|peer| peer.get("module_packs").cloned().unwrap_or(Value::Null))
+                .collect();
+            let actual: Vec<Value> = per_peer
+                .iter()
+                .map(|manifest| {
+                    serde_json::to_value(&manifest.module_packs).expect("serialize per-peer packs")
+                })
+                .collect();
+            assert_eq!(actual, expected, "{id}: per-peer view stays unchanged");
+        }
+        assert!(ran > 0, "the shared vectors must cover composition");
     }
 }

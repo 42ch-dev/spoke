@@ -58,6 +58,27 @@ export interface HostCapabilityManifest {
    * @generated
    */
   tools?: ToolDescriptor[];
+  /**
+   * Optional declared Narrative Pack support: only participant, dyadic and shared are allowed as keys, each is optional, and each value is the exact stored pack_version values the host serves as integers in [0, 2^53-1]. Comparison is exact integer equality with no string form, conversion or prefix matching; the stored pack_version gate [1, 2^53-1] is unaffected. Manifest extensions MUST NOT restate this member (spec-level MUST, enforced by validation helpers).
+   * @generated
+   */
+  module_packs?: {
+    /**
+     * Participant Pack versions this host interprets. An empty array is an explicit opt-out.
+     * @generated
+     */
+    participant?: number[];
+    /**
+     * Dyadic Pack versions this host interprets. An empty array is an explicit opt-out.
+     * @generated
+     */
+    dyadic?: number[];
+    /**
+     * Shared Pack versions this host interprets. An empty array is an explicit opt-out.
+     * @generated
+     */
+    shared?: number[];
+  };
 }
 /**
  * Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip.

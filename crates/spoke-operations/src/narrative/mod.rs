@@ -1,9 +1,12 @@
 //! Narrative Pack identity helpers — pure validators over wire values.
 
+mod manifest_packs;
 mod open_loop;
 mod packs;
 mod slot_item;
 mod validate;
+
+pub use manifest_packs::narrative_packs_from_manifest;
 
 pub use open_loop::{
     is_open_loop_status_transition, transition_open_loop_status, validate_open_loop,
@@ -19,6 +22,7 @@ pub use slot_item::{
     NarrativePackId, SlotItemScope,
 };
 pub use validate::{
-    validate_narrative_module, NarrativeContainerPartition, NarrativeDeclaredPacks,
-    NarrativeModulePartition, NarrativeValidationContext,
+    narrative_pack_requirement, validate_narrative_module, NarrativeContainerPartition,
+    NarrativeDeclaredPacks, NarrativeModulePartition, NarrativePackRequirement,
+    NarrativeValidationContext,
 };

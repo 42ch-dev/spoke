@@ -60,7 +60,10 @@ import {
 import { verifyHelloEd25519 } from "../../src/core/hello.js";
 import { generateNonce } from "../../src/core/nonce.js";
 import { signHelloEd25519 } from "../../src/core/hello.js";
-import { schemaConformantManifest } from "../fixtures/golden.js";
+import {
+  goldenWithModulePacksManifest,
+  schemaConformantManifest,
+} from "../fixtures/golden.js";
 import { decodeJsonMessage, encodeJsonMessage } from "../../src/framing.js";
 import { derivePeerIdFromEd25519Pubkey } from "../../src/identity.js";
 import {
@@ -372,6 +375,37 @@ describe("connectResponder handshake and session", () => {
       } finally {
         client.close();
         responder.close();
+      }
+    },
+    15000,
+  );
+
+  it(
+    "caches known and unknown module_packs members on the established adapter (production dial)",
+    async () => {
+      // I-000257: the TS dial runs no schema validation, so the production
+      // handshake must cache the wire host verbatim — checking the parsed
+      // value the guard/verifier saw would stay green even if the dial path
+      // stripped members before `#establish` or the getter stopped returning
+      // the stored host.
+      const known = goldenWithModulePacksManifest();
+      const unknown = {
+        ...known,
+        module_packs: { ...(known.module_packs ?? {}), future_pack: [7] },
+        future_member: true,
+      };
+      for (const responderManifest of [known, unknown]) {
+        const { responder, client } = await dialWithResponder({
+          responderManifest,
+        });
+        try {
+          expect(client.state).toBe("Established");
+          expect(client.remoteManifest).toEqual(responderManifest);
+          expect(client.remoteManifest.module_packs?.participant).toEqual([1]);
+        } finally {
+          client.close();
+          responder.close();
+        }
       }
     },
     15000,

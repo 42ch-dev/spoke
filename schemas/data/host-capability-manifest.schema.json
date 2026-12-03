@@ -71,6 +71,40 @@
         "$ref": "https://spoke42.invalid/schemas/data/tool-descriptor.schema.json"
       },
       "description": "Optional declared tool ABIs. Every tool capability_id MUST also appear in capabilities[] and derive a namespace owned by this manifest (namespaces[] membership); capability_id is unique within tools[] (spec-level MUSTs, enforced by validation helpers)."
+    },
+    "module_packs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "participant": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "description": "Participant Pack versions this host interprets. An empty array is an explicit opt-out."
+        },
+        "dyadic": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "description": "Dyadic Pack versions this host interprets. An empty array is an explicit opt-out."
+        },
+        "shared": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "description": "Shared Pack versions this host interprets. An empty array is an explicit opt-out."
+        }
+      },
+      "description": "Optional declared Narrative Pack support: only participant, dyadic and shared are allowed as keys, each is optional, and each value is the exact stored pack_version values the host serves as integers in [0, 2^53-1]. Comparison is exact integer equality with no string form, conversion or prefix matching; the stored pack_version gate [1, 2^53-1] is unaffected. Manifest extensions MUST NOT restate this member (spec-level MUST, enforced by validation helpers)."
     }
   },
   "additionalProperties": false,

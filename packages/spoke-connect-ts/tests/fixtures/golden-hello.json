@@ -19,6 +19,60 @@
   "jcs_hex": "7b22686f7374223a7b226361706162696c6974696573223a5b2273706f6b652d626173656c696e65225d2c22657874656e73696f6e73223a7b7d2c22686f73745f6964223a22676f6c64656e2d686f7374222c226e616d65737061636573223a5b5d2c22726f6c6573223a5b22646174612d73746f7265225d2c22736368656d615f76657273696f6e223a317d2c226e6f6e6365223a22676f6c64656e2d6e6f6e63652d303030303030303030303031222c22706565725f6964223a22313244334b6f6f574a315473696a48374835463734686641443558697368517a337378726d41745659333747744e643943715966222c2270726f746f636f6c5f76657273696f6e223a317d",
   "signature_b64u": "yWu5Dl0jcKPWGyFDWJ1K8PbgoGcxerFSXSxiCu6Sdh8cqwH667TuAZJwgbuRHJFWehVaJtn5ox2vuYRO8IcMCg",
   "manifest_json": "{\"capabilities\":[\"spoke-baseline\"],\"extensions\":{},\"host_id\":\"golden-host\",\"namespaces\":[],\"roles\":[\"data-store\"],\"schema_version\":1}",
+  "with_module_packs": {
+    "manifest": {
+      "host_id": "golden-host",
+      "namespaces": [],
+      "capabilities": [
+        "spoke-baseline"
+      ],
+      "roles": [
+        "data-store"
+      ],
+      "schema_version": 1,
+      "extensions": {},
+      "module_packs": {
+        "participant": [
+          1
+        ],
+        "dyadic": [
+          2
+        ],
+        "shared": [
+          2
+        ]
+      }
+    },
+    "manifest_json": "{\"capabilities\":[\"spoke-baseline\"],\"extensions\":{},\"host_id\":\"golden-host\",\"module_packs\":{\"dyadic\":[2],\"participant\":[1],\"shared\":[2]},\"namespaces\":[],\"roles\":[\"data-store\"],\"schema_version\":1}",
+    "jcs_hex": "7b22686f7374223a7b226361706162696c6974696573223a5b2273706f6b652d626173656c696e65225d2c22657874656e73696f6e73223a7b7d2c22686f73745f6964223a22676f6c64656e2d686f7374222c226d6f64756c655f7061636b73223a7b22647961646963223a5b325d2c227061727469636970616e74223a5b315d2c22736861726564223a5b325d7d2c226e616d65737061636573223a5b5d2c22726f6c6573223a5b22646174612d73746f7265225d2c22736368656d615f76657273696f6e223a317d2c226e6f6e6365223a22676f6c64656e2d6e6f6e63652d303030303030303030303031222c22706565725f6964223a22313244334b6f6f574a315473696a48374835463734686641443558697368517a337378726d41745659333747744e643943715966222c2270726f746f636f6c5f76657273696f6e223a317d",
+    "signature_b64u": "ZPyxhnZHThJNF-75knWh49-OSKqDqG7PgsCcMGsueKxxvAPiWqmXjcYXACjwP2DuVZgVGThpZSJxZTZhSEhoAg"
+  },
+  "with_empty_module_packs": {
+    "manifest": {
+      "host_id": "golden-host",
+      "namespaces": [],
+      "capabilities": [
+        "spoke-baseline"
+      ],
+      "roles": [
+        "data-store"
+      ],
+      "schema_version": 1,
+      "extensions": {},
+      "module_packs": {
+        "participant": [],
+        "dyadic": [
+          2
+        ],
+        "shared": [
+          2
+        ]
+      }
+    },
+    "manifest_json": "{\"capabilities\":[\"spoke-baseline\"],\"extensions\":{},\"host_id\":\"golden-host\",\"module_packs\":{\"dyadic\":[2],\"participant\":[],\"shared\":[2]},\"namespaces\":[],\"roles\":[\"data-store\"],\"schema_version\":1}",
+    "jcs_hex": "7b22686f7374223a7b226361706162696c6974696573223a5b2273706f6b652d626173656c696e65225d2c22657874656e73696f6e73223a7b7d2c22686f73745f6964223a22676f6c64656e2d686f7374222c226d6f64756c655f7061636b73223a7b22647961646963223a5b325d2c227061727469636970616e74223a5b5d2c22736861726564223a5b325d7d2c226e616d65737061636573223a5b5d2c22726f6c6573223a5b22646174612d73746f7265225d2c22736368656d615f76657273696f6e223a317d2c226e6f6e6365223a22676f6c64656e2d6e6f6e63652d303030303030303030303031222c22706565725f6964223a22313244334b6f6f574a315473696a48374835463734686641443558697368517a337378726d41745659333747744e643943715966222c2270726f746f636f6c5f76657273696f6e223a317d",
+    "signature_b64u": "8YOCFGlc-E5nchDJgZLHI4ia6ttyMzcDSMx1gS3LnX4iP0sqzVcgRAcygXudfCbL0bwdU8W8E7yWqKN0q_22AA"
+  },
   "responder": {
     "nonce": "golden-responder-nonce-0001",
     "peer_nonce": "golden-nonce-000000000001",

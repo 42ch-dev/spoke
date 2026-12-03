@@ -128,7 +128,7 @@ export type View1 = "recorded_at";
 export interface AssembleRequest {
   scope: Scope;
   /**
-   * Optional entry limit hint (not enforced by protocol).
+   * Optional entry limit hint (not enforced by protocol). Bounded to the JSON-safe integer domain [1, 2^53-1] so every stack validates the same wire values.
    * @generated
    */
   max_entries?: number;

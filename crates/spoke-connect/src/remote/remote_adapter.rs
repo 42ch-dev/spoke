@@ -1478,10 +1478,33 @@ impl RemoteAdapter {
     ) -> SpokeResult<AssembleResponse> {
         let require_revisions = self.negotiates(CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION)
             || self.negotiates(CAPABILITY_SPOKE_KNOWLEDGE_VIEW);
-        let response: AssembleResponse = match self.invoke_mapped("assemble", json!(request)).await
+        // Decode through the raw payload first: the generated `Option<T>`
+        // carriers erase a present JSON `null` into `None`, so the presence
+        // check must run before the typed decode can discard it (TS parity —
+        // `isValidAssembleSuccessPayload` rejects the same wire values).
+        let response: AssembleResponse = match self.invoke_op("assemble", json!(request)).await
         {
-            SpokeResult::Ok(response) => response,
-            SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
+            Ok(ConnectInvokeResponse::Variant0 { payload, .. }) => {
+                if !crate::remote::assemble_success_optional_members_valid(&payload) {
+                    return internal_error(
+                        "transport",
+                        "assemble response carries a present null where the schema forbids it",
+                    );
+                }
+                match serde_json::from_value(payload) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        return internal_error(
+                            "transport",
+                            format!("response payload decode failed: {error}"),
+                        )
+                    }
+                }
+            }
+            Ok(ConnectInvokeResponse::Variant1 { error, .. }) => {
+                return SpokeResult::Reject(map_error_envelope(&error))
+            }
+            Err(error) => return internal_error(error.kind.as_str(), error.message),
         };
         if !crate::remote::assemble_response_revisions_valid(&response, require_revisions) {
             return internal_error(

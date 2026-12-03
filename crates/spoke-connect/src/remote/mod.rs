@@ -328,6 +328,41 @@ pub(crate) fn baseline_scope_shape(op: &str, payload: &Value) -> Result<(), Spok
     validate_scope_declaration(op, &serde_json::json!({ "scope": baseline })).map(|_| ())
 }
 
+/// Pre-decode presence check for a served `assemble` success (M3): the
+/// generated `Option<T>` carriers erase an explicit JSON `null` into `None`,
+/// but the schema forbids `null` for these optional members. A present `null`
+/// is a transport fault in both stacks, so the dialer checks the authenticated
+/// raw payload before the typed decode can discard the distinction. Legal
+/// omission stays accepted; only a supplied `null` (or wrong kind) rejects.
+pub(crate) fn assemble_success_optional_members_valid(payload: &Value) -> bool {
+    let Some(response) = payload.as_object() else {
+        return true;
+    };
+    if let Some(extensions) = response.get("extensions") {
+        if !extensions.is_object() {
+            return false;
+        }
+    }
+    let Some(packet) = response.get("packet").and_then(Value::as_object) else {
+        return true;
+    };
+    if let Some(cognition) = packet.get("cognition") {
+        if !cognition.is_object() {
+            return false;
+        }
+    }
+    if let Some(entries) = packet.get("entries").and_then(Value::as_array) {
+        for entry in entries {
+            if let Some(snippet) = entry.get("snippet") {
+                if !snippet.is_string() {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
 /// Response-revision composition for a served `assemble` success (M3): when
 /// either composing capability (`spoke-assemble-exclusion` /
 /// `spoke-knowledge-view`) was negotiated, every returned `AssembleEntry`

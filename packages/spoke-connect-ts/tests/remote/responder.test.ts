@@ -80,6 +80,7 @@ const ADMITTED_SCOPE: Scope = { scope_id: "toy-scope-001" };
 function knowledgeFaceAdmitting(
   ports: BaselinePorts,
   scope: Scope = ADMITTED_SCOPE,
+  onAdmission?: () => void,
 ): RemoteKnowledgeFace {
   return {
     store: {
@@ -90,17 +91,21 @@ function knowledgeFaceAdmitting(
       listScopedKnowledgeEntries: (admitted) =>
         ports.listKnowledgeEntries(admitted),
     },
-    admission: () => spokeOk(scope),
+    admission: () => {
+      onAdmission?.();
+      return spokeOk(scope);
+    },
   };
 }
 
 function toServePorts(
   ports: BaselinePorts & Partial<RemoteExtractService> & Partial<RemoteMemoryService>,
   admitted?: Scope,
+  onAdmission?: () => void,
 ): RemoteServePorts & Partial<RemoteExtractService> & Partial<RemoteMemoryService> {
   return {
     baseline: ports,
-    knowledge: knowledgeFaceAdmitting(ports, admitted ?? ADMITTED_SCOPE),
+    knowledge: knowledgeFaceAdmitting(ports, admitted ?? ADMITTED_SCOPE, onAdmission),
     extract: ports.extract,
     invoke: ports.invoke,
   };
@@ -169,6 +174,7 @@ interface DialResponderOptions {
     Partial<RemoteExtractService> &
     Partial<RemoteMemoryService>;
   admittedScope?: Scope;
+  onAdmission?: () => void;
   responderTimeoutMs?: number;
   clientTimeoutMs?: number;
   clientTransport?: (clientEnd: Transport) => Transport;
@@ -209,7 +215,7 @@ async function dialWithResponder(
     manifest: responderManifest,
     allowlist: [peerIdClient],
     peerKeys: { [peerIdClient]: pubkeyClient },
-    ports: options.ports && toServePorts(options.ports, options.admittedScope),
+    ports: options.ports && toServePorts(options.ports, options.admittedScope, options.onAdmission),
     invokeTimeoutMs: options.responderTimeoutMs,
   });
   const client = await connectRemoteAdapter({
@@ -3379,6 +3385,13 @@ describe("validateAssembleRequestPayload (M3 raw request shape)", () => {
         extensions: {},
       }),
     ).toBeNull();
+    // The wire hint spans the JSON-safe integer domain inclusively.
+    expect(
+      validateAssembleRequestPayload({
+        scope,
+        max_entries: Number.MAX_SAFE_INTEGER,
+      }),
+    ).toBeNull();
     // A shape-valid cognition selection passes shape validation; the
     // capability and availability gates judge it later.
     expect(
@@ -3396,6 +3409,7 @@ describe("validateAssembleRequestPayload (M3 raw request shape)", () => {
       { scope: { scope_id: "s", viewpoint: "" } },
       { scope, max_entries: 0 },
       { scope, max_entries: 1.5 },
+      { scope, max_entries: 2 ** 53 },
       { scope, exclude_injected: null },
       { scope, exclude_injected: [{ entry_id: "entry-a", revision: 2 ** 53 + 2 }] },
       { scope, extensions: { BAD: {} } },
@@ -3486,6 +3500,8 @@ describe("connectResponder assemble serving (M3)", () => {
     entries: KnowledgeEntry[];
     capabilities: string[];
     admittedScope?: Scope;
+    responderTimeoutMs?: number;
+    onAdmission?: () => void;
   }): Promise<{
     responder: ConnectResponder;
     client: RemoteAdapter;
@@ -3495,6 +3511,8 @@ describe("connectResponder assemble serving (M3)", () => {
     const { responder, client } = await dialWithResponder({
       ports: stub.ports,
       admittedScope: options.admittedScope,
+      onAdmission: options.onAdmission,
+      responderTimeoutMs: options.responderTimeoutMs,
       clientManifest: assembleManifest("test-client", options.capabilities),
       responderManifest: assembleManifest("test-responder", options.capabilities),
     });
@@ -4101,4 +4119,73 @@ describe("connectResponder assemble serving (M3)", () => {
       });
     }
   });
+
+  it("zero budget answers the signed timeout before admission runs", async () => {
+    let admissionCalls = 0;
+    const { responder, client, stub } = await dialAssemble({
+      entries: [assembleEntry("entry-a", 4)],
+      capabilities: ["spoke-baseline"],
+      responderTimeoutMs: 0,
+      onAdmission: () => {
+        admissionCalls += 1;
+      },
+    });
+    try {
+      const result = await client.assemble({ scope: ADMITTED_SCOPE });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
+      expect(result.details?.kind).toBe("timeout");
+      expect(admissionCalls, "zero budget must not admit").toBe(0);
+      expectZeroPortReads(stub);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  }, 15000);
+
+  it("a knowledge read that resolves after the timeout does not start the timeline read", async () => {
+    let resolveEntries:
+      | ((value: SpokeResult<KnowledgeEntry[]>) => void)
+      | undefined;
+    const entriesPromise = new Promise<SpokeResult<KnowledgeEntry[]>>(
+      (resolve) => {
+        resolveEntries = resolve;
+      },
+    );
+    let timelineReads = 0;
+    const stub = assembleStubPorts([]);
+    const ports: BaselinePorts = {
+      ...stub.ports,
+      listKnowledgeEntries: () => entriesPromise,
+      listTimelineEvents: (scope) => {
+        timelineReads += 1;
+        return Promise.resolve(spokeOk([]));
+      },
+    };
+    const { responder, client } = await dialWithResponder({
+      ports,
+      admittedScope: ADMITTED_SCOPE,
+      clientManifest: assembleManifest("test-client", ["spoke-baseline"]),
+      responderManifest: assembleManifest("test-responder", ["spoke-baseline"]),
+      responderTimeoutMs: 25,
+    });
+    try {
+      const resultPromise = client.assemble({ scope: ADMITTED_SCOPE });
+      // The responder answers the signed timeout while the knowledge read is
+      // still pending, so this resolves before the read is released.
+      const result = await resultPromise;
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.details?.kind).toBe("timeout");
+      // Releasing the read after the timeout must not start the timeline read:
+      // the continuation sees the expired deadline and stops.
+      resolveEntries?.(spokeOk([assembleEntry("entry-a", 4)]));
+      await delay(100);
+      expect(timelineReads, "no post-timeout timeline read").toBe(0);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  }, 15000);
 });

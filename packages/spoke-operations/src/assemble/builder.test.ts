@@ -141,17 +141,32 @@ describe("buildAssemblePacket", () => {
     }
   });
 
-  it("rejects negative maxEntries", () => {
-    const result = buildAssemblePacket({
-      packetId: "pkt_4",
-      knowledgeEntries: [],
-      maxEntries: -1,
-      capabilities: BASELINE_CAPABILITIES,
-    });
+  it("rejects maxEntries outside the safe-integer domain", () => {
+    for (const maxEntries of [-1, 0, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      const result = buildAssemblePacket({
+        packetId: "pkt_4",
+        knowledgeEntries: [],
+        maxEntries,
+        capabilities: BASELINE_CAPABILITIES,
+      });
 
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.code).toBe(SpokeRejectCode.INVALID_PACKET_INPUT);
+      expect(result.ok, `maxEntries ${maxEntries}`).toBe(false);
+      if (!result.ok) {
+        expect(result.code).toBe(SpokeRejectCode.INVALID_PACKET_INPUT);
+      }
+    }
+  });
+
+  it("accepts maxEntries at the safe-integer boundaries", () => {
+    for (const maxEntries of [1, Number.MAX_SAFE_INTEGER]) {
+      const result = buildAssemblePacket({
+        packetId: "pkt_4b",
+        knowledgeEntries: [],
+        maxEntries,
+        capabilities: BASELINE_CAPABILITIES,
+      });
+
+      expect(result.ok, `maxEntries ${maxEntries}`).toBe(true);
     }
   });
 

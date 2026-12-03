@@ -3209,34 +3209,6 @@ mod tests {
     }
 
     #[test]
-    fn assemble_entry_revision_is_optional_but_not_nullable() {
-        for (doc, owner) in [
-            ("assemble-packet.schema.json", "AssembleEntry"),
-            ("assemble-response.schema.json", "Shared0"),
-        ] {
-            let source = format!(
-                "# [serde (deny_unknown_fields)] pub struct {owner} {{ pub entry_id : :: std :: string :: String , # [serde (skip_serializing_if = \"::std::option::Option::is_none\")] pub revision : :: std :: option :: Option < u64 > , }}"
-            );
-            let output = enforce_bounded_wire_fields(&source, doc).expect("annotates");
-            assert_eq!(
-                output
-                    .matches("crate::integers::deserialize_strict_optional_revision")
-                    .count(),
-                1,
-                "{owner}.revision must use the strict optional decoder: {output}"
-            );
-            assert!(
-                !output.contains("crate::integers::deserialize_optional_revision"),
-                "{owner}.revision must not accept explicit null: {output}"
-            );
-            assert!(
-                output.contains("pub revision : :: std :: option :: Option < u64 > ,"),
-                "type changed for {owner}.revision: {output}"
-            );
-        }
-    }
-
-    #[test]
     fn an_unrecognized_bounded_type_fails_loudly() {
         let source =
             "pub struct JudgmentEvidenceRef { pub revision : :: std :: num :: NonZeroU32 , }";

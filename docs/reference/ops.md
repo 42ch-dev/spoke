@@ -123,7 +123,7 @@ Requests carrying `Scope.cognition` require the negotiated `spoke-cognition` fla
 | Field | Notes |
 |-------|-------|
 | `scope` | Assembly scope selector |
-| `max_entries` | Optional entry limit hint (not enforced by the protocol) |
+| `max_entries` | Optional entry limit hint in `[1, 2^53-1]` (not enforced by the protocol) |
 | `exclude_injected` | Optional exact `(entry_id, revision)` exclusion pairs (`spoke-assemble-exclusion`); absent or empty adds no payload-dependent dispatch requirement |
 | `extensions` | Optional transport metadata |
 

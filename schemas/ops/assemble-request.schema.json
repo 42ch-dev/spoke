@@ -13,7 +13,8 @@
     "max_entries": {
       "type": "integer",
       "minimum": 1,
-      "description": "Optional entry limit hint (not enforced by protocol)."
+      "maximum": 9007199254740991,
+      "description": "Optional entry limit hint (not enforced by protocol). Bounded to the JSON-safe integer domain [1, 2^53-1] so every stack validates the same wire values."
     },
     "exclude_injected": {
       "type": "array",

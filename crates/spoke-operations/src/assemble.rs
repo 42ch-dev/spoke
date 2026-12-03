@@ -9,6 +9,7 @@ use crate::util::{
     validate_assemble_body_wire,
 };
 use serde_json::{Map, Value};
+use spoke_schemas::generated::ops::assemble_request::AssembleExclusionPair;
 use spoke_schemas::assemble_packet::{
     AssembleEntry, AssembleEntryCanonicalName, AssemblePacket,
     CognitionProjection as PacketedCognitionProjection, ExtensionKey,
@@ -179,13 +180,6 @@ pub struct AssembleCapabilities {
     pub knowledge_view: bool,
 }
 
-/// Exact `(entry_id, revision)` exclusion pair stated by the caller.
-#[derive(Clone, Debug)]
-pub struct AssembleExclusionPair {
-    pub entry_id: String,
-    pub revision: u64,
-}
-
 /// Input for `build_assemble_packet`.
 pub struct BuildAssemblePacketInput<'a> {
     pub packet_id: &'a str,
@@ -197,7 +191,8 @@ pub struct BuildAssemblePacketInput<'a> {
     pub cognition_selection: Option<&'a spoke_schemas::CognitionSelection>,
     /// Required exactly for a current assessed projection; never a built-in policy.
     pub current_view_policy: Option<&'a dyn CurrentViewPolicy>,
-    /// Exact pairs to exclude when the exclusion capability is active.
+    /// Exact pairs to exclude when the exclusion capability is active. The
+    /// wire carrier is borrowed directly so the orchestrator never copies IDs.
     pub exclude_injected: Option<&'a [AssembleExclusionPair]>,
     /// Negotiated capabilities; revision composition and exclusion gate on these.
     pub capabilities: AssembleCapabilities,
@@ -215,6 +210,20 @@ pub fn build_assemble_packet(
             "packetId must be a non-empty string",
             Some(details),
         );
+    }
+
+    // The wire hint is a JSON-safe integer >= 1: zero and values past 2^53-1
+    // are rejected here exactly as the Connect request gates reject them.
+    if let Some(max) = input.max_entries {
+        if max == 0 || (max as u64) > ((1u64 << 53) - 1) {
+            let mut details = Map::new();
+            details.insert("maxEntries".into(), Value::from(max as u64));
+            return spoke_reject(
+                SpokeRejectCode::InvalidPacketInput,
+                "maxEntries must be a safe integer >= 1",
+                Some(details),
+            );
+        }
     }
 
     for knowledge_entry in input.knowledge_entries {
@@ -611,6 +620,46 @@ mod tests {
     }
 
     #[test]
+    fn max_entries_must_be_a_safe_integer_at_least_one() {
+        let entries = vec![KnowledgeEntryForAssemble::from_entry(make_knowledge_entry(
+            |entry| {
+                entry.entry_id = "kb_a".into();
+                entry.canonical_name =
+                    KnowledgeEntryCanonicalName::try_from("A".to_owned()).unwrap();
+            },
+        ))];
+        let too_large = (1u64 << 53) as usize;
+        for (max_entries, should_reject) in [
+            (0usize, true),
+            (1, false),
+            ((1u64 << 53) as usize - 1, false),
+            (too_large, true),
+        ] {
+            let result = build_assemble_packet(BuildAssemblePacketInput {
+                packet_id: "pkt_bound",
+                knowledge_entries: &entries,
+                extensions: None,
+                max_entries: Some(max_entries),
+                cognition_selection: None,
+                current_view_policy: None,
+                exclude_injected: None,
+                capabilities: AssembleCapabilities::default(),
+            });
+            if should_reject {
+                assert!(
+                    result.is_reject(),
+                    "max_entries {max_entries} must reject: {result:?}"
+                );
+            } else {
+                assert!(
+                    result.is_ok(),
+                    "max_entries {max_entries} must succeed: {result:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn passes_extensions_through() {
         let mut extensions = ExtensionMap::new();
         extensions.insert(
@@ -879,7 +928,7 @@ mod tests {
 
     fn pair(entry_id: &str, revision: u64) -> AssembleExclusionPair {
         AssembleExclusionPair {
-            entry_id: entry_id.into(),
+            entry_id: entry_id.try_into().expect("non-empty entry id"),
             revision,
         }
     }

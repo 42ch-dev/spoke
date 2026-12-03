@@ -151,10 +151,10 @@ export function buildAssemblePacket(
   }
 
   if (maxEntries !== undefined) {
-    if (!Number.isInteger(maxEntries) || maxEntries < 0) {
+    if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) {
       return spokeReject(
         SpokeRejectCode.INVALID_PACKET_INPUT,
-        "maxEntries must be a non-negative integer",
+        "maxEntries must be a safe integer >= 1",
         { maxEntries },
       );
     }
@@ -245,7 +245,7 @@ export function buildAssemblePacket(
             !pairIndex.get(entry.entry_id)?.has(entry.revision),
         );
   const truncatedEntries =
-    maxEntries === undefined
+    maxEntries === undefined || maxEntries >= survivingEntries.length
       ? survivingEntries
       : survivingEntries.slice(0, maxEntries);
 

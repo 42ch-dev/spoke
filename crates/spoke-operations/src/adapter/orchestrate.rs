@@ -6,7 +6,7 @@ use crate::adapter::ports::{
 };
 use crate::adoption::assert_adoption_anchor_preserved;
 use crate::assemble::{
-    build_assemble_packet, AssembleCapabilities, AssembleExclusionPair, BuildAssemblePacketInput,
+    build_assemble_packet, AssembleCapabilities, BuildAssemblePacketInput,
     KnowledgeEntryForAssemble,
 };
 use crate::cognition::CurrentViewPolicy;
@@ -503,15 +503,6 @@ fn assemble_packet_response(
         SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
     };
 
-    let exclusion_pairs: Vec<AssembleExclusionPair> = request
-        .exclude_injected
-        .iter()
-        .map(|pair| AssembleExclusionPair {
-            entry_id: pair.entry_id.to_string(),
-            revision: pair.revision,
-        })
-        .collect();
-
     let packet_id = format!("assemble:{}", scope.scope_id);
     let packet = match build_assemble_packet(BuildAssemblePacketInput {
         packet_id: &packet_id,
@@ -520,7 +511,7 @@ fn assemble_packet_response(
         max_entries: request.max_entries.map(|value| value.get() as usize),
         cognition_selection: scope.cognition.as_ref(),
         current_view_policy,
-        exclude_injected: Some(&exclusion_pairs),
+        exclude_injected: Some(&request.exclude_injected),
         capabilities,
     }) {
         SpokeResult::Ok(packet) => packet,

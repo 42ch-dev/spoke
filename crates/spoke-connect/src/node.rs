@@ -87,6 +87,7 @@ use libp2p::swarm::dial_opts::DialOpts;
 use libp2p::swarm::{ConnectionId, NetworkBehaviour, Swarm, SwarmEvent};
 use libp2p::SwarmBuilder;
 use libp2p::{identify, noise, tcp, yamux, Multiaddr, PeerId, StreamProtocol};
+use serde::Deserialize;
 use serde_json::{Map, Value};
 use spoke_schemas::connect::connect_auth_challenge::ConnectAuthChallenge;
 use spoke_schemas::connect::connect_auth_response::ConnectAuthResponse;
@@ -1983,9 +1984,20 @@ fn decode_assemble_request(payload: &Value) -> Result<spoke_schemas::AssembleReq
             }
         }
     }
-    let normalized = normalize_assemble_integral_members(payload);
-    serde_json::from_value::<spoke_schemas::AssembleRequest>(normalized)
-        .map_err(|error| assemble_invalid(error.to_string()))
+    // Only an integral float spelling of `max_entries` needs a rewrite before
+    // the typed decode; the ordinary integer path borrows the raw payload
+    // instead of deep-cloning the growing exclusion list.
+    let needs_rewrite = object
+        .get("max_entries")
+        .is_some_and(|value| value.is_f64() && integral_u64(value).is_some());
+    if needs_rewrite {
+        let normalized = normalize_assemble_integral_members(payload);
+        serde_json::from_value::<spoke_schemas::AssembleRequest>(normalized)
+            .map_err(|error| assemble_invalid(error.to_string()))
+    } else {
+        spoke_schemas::AssembleRequest::deserialize(payload)
+            .map_err(|error| assemble_invalid(error.to_string()))
+    }
 }
 
 /// The assemble conjunct verdict for one raw invoke: shape first (the
@@ -3255,5 +3267,33 @@ mod tests {
             }
         }
         assert_eq!(ran, 7, "every connect-surface vector ran");
+    }
+
+    /// The raw gate's `max_entries` bound, tested directly: the JCS wire layer
+    /// refuses integers past 2^53 before dispatch, so the gate's own upper
+    /// bound is exercised here rather than through a raw invoke.
+    #[test]
+    fn assemble_max_entries_stays_in_the_safe_integer_domain() {
+        for rejected in [
+            serde_json::json!(0),
+            serde_json::json!(-1),
+            serde_json::json!(1.5),
+            serde_json::json!(9007199254740992u64),
+        ] {
+            assert!(
+                !assemble_max_entries_valid(&rejected),
+                "must reject {rejected}"
+            );
+        }
+        for accepted in [
+            serde_json::json!(1),
+            serde_json::json!(9007199254740991u64),
+            serde_json::json!(1.0),
+        ] {
+            assert!(
+                assemble_max_entries_valid(&accepted),
+                "must accept {accepted}"
+            );
+        }
     }
 }

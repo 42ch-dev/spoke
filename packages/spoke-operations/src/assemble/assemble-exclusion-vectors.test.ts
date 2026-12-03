@@ -289,9 +289,6 @@ function expectPacketEntries(
   }
 }
 
-/** Cognition projections captured per vector id for the invariance pairing. */
-const cognitionProjections = new Map<string, unknown>();
-
 describe("assemble-exclusion shared vectors (TypeScript parity)", () => {
   it("accounts for every fixture vector exactly once", () => {
     const executableIds = new Set(EXECUTABLE.map((vector) => vector.id));
@@ -383,17 +380,28 @@ describe("assemble-exclusion shared vectors (TypeScript parity)", () => {
         expect(selected, vector.id).toEqual(
           expected.cognition_projection.entry_ids.map((entryId) => `rec-${entryId}`),
         );
-        cognitionProjections.set(vector.id, packet.cognition);
       }
     });
   }
 
-  it("ordering.cognition-with-exclusion: cognition is invariant under exclusion", () => {
-    const baseline = cognitionProjections.get("ordering.cognition-baseline");
-    const excluded = cognitionProjections.get("ordering.cognition-with-exclusion");
-    expect(baseline).toBeDefined();
-    expect(excluded).toBeDefined();
-    expect(excluded).toEqual(baseline);
+  it("ordering.cognition-with-exclusion: cognition is invariant under exclusion", async () => {
+    const baselineVector = EXECUTABLE.find(
+      (vector) => vector.id === "ordering.cognition-baseline",
+    );
+    const excludedVector = EXECUTABLE.find(
+      (vector) => vector.id === "ordering.cognition-with-exclusion",
+    );
+    expect(baselineVector).toBeDefined();
+    expect(excludedVector).toBeDefined();
+    if (baselineVector === undefined || excludedVector === undefined) return;
+    const baseline = await runVector(baselineVector);
+    const excluded = await runVector(excludedVector);
+    expect(baseline.result.ok, baselineVector.id).toBe(true);
+    expect(excluded.result.ok, excludedVector.id).toBe(true);
+    if (!baseline.result.ok || !excluded.result.ok) return;
+    expect(excluded.result.value.packet.cognition).toEqual(
+      baseline.result.value.packet.cognition,
+    );
   });
 
   it("authorization control: an unauthorized candidate with cognition is neither served nor projected", async () => {

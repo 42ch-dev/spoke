@@ -1565,18 +1565,21 @@ export class ConnectResponder {
     }
   }
 
+  /** The one signed serve-timeout refusal every budgeted serve path shares. */
+  #serveTimeoutReject(): SpokeReject {
+    return spokeReject(
+      SpokeRejectCode.INTERNAL_ERROR,
+      `serve wait exceeded the local budget of ${this.#invokeTimeoutMs}ms`,
+      { kind: "timeout" },
+    );
+  }
+
   async #withServeBudget<T>(
     work: () => Promise<T>,
     expiryEnvelope?: SpokeReject,
     budgetMs: number = this.#invokeTimeoutMs,
   ): Promise<T | SpokeReject> {
-    const expiryReject =
-      expiryEnvelope ??
-      spokeReject(
-        SpokeRejectCode.INTERNAL_ERROR,
-        `serve wait exceeded the local budget of ${this.#invokeTimeoutMs}ms`,
-        { kind: "timeout" },
-      );
+    const expiryReject = expiryEnvelope ?? this.#serveTimeoutReject();
     if (budgetMs === 0) {
       return expiryReject;
     }
@@ -1968,6 +1971,19 @@ export class ConnectResponder {
       await this.#sendReverseErrorEnvelope(doc, notAuthorized());
       return;
     }
+    // Zero budget answers the signed serve timeout before admission runs —
+    // admission is provider work, exactly like the knowledge ops.
+    if (this.#invokeTimeoutMs === 0) {
+      await this.#sendReverseErrorEnvelope(
+        doc,
+        toErrorEnvelope(this.#serveTimeoutReject()),
+      );
+      return;
+    }
+    // One deadline for the whole op: admission and the orchestration reads
+    // share the local budget, so a slow admission cannot buy a second full
+    // timeout (the same rule the knowledge face already follows).
+    const deadlineMs = Date.now() + this.#invokeTimeoutMs;
     const requestedScope = payload.scope as Scope;
     const admitted = face.admission(peerId, requestedScope.scope_id);
     if (!admitted.ok || !scopeMatchesAdmission(requestedScope, admitted.value)) {
@@ -1996,15 +2012,20 @@ export class ConnectResponder {
       ...(payload as unknown as AssembleRequest),
       scope: effective,
     };
+    const remainingMs = Math.max(0, deadlineMs - Date.now());
     let result: SpokeResult<AssembleResponse>;
     try {
-      result = await this.#withServeBudget(() =>
-        orchestrateAssemble(
-          baselinePorts,
-          request,
-          capabilities,
-          this.#assembleViewPolicy,
-        ),
+      result = await this.#withServeBudget(
+        () =>
+          orchestrateAssemble(
+            baselinePorts,
+            request,
+            capabilities,
+            this.#assembleViewPolicy,
+            deadlineMs,
+          ),
+        undefined,
+        remainingMs,
       );
     } catch (error) {
       result = spokeReject(

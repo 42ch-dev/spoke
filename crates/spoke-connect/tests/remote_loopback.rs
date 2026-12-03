@@ -10274,6 +10274,55 @@ async fn assemble_shape_errors_answer_invalid_input_with_zero_provider_calls() {
 }
 
 #[tokio::test]
+async fn assemble_zero_serve_budget_answers_timeout_before_admission() {
+    let recording = Arc::new(RecordingScopePorts::new());
+    let admissions = Arc::new(AtomicUsize::new(0));
+    let baseline: Arc<dyn BaselinePorts + Send + Sync> = recording.clone();
+    let admissions_for_face = Arc::clone(&admissions);
+    let ports: Arc<dyn RemoteServePorts + Send + Sync> = Arc::new(
+        RemoteServePortsComposite::new(Arc::clone(&baseline), None, None).with_knowledge(Arc::new(
+            RemoteKnowledgeFace {
+                store: Arc::new(ScopedFixtureStore { baseline }),
+                admission: Arc::new(move |_| {
+                    admissions_for_face.fetch_add(1, Ordering::SeqCst);
+                    spoke_ok(default_admitted_scope())
+                }),
+            },
+        )),
+    );
+    let (responder, pair, seed) = start_raw_ke_responder_with_budget(ports, &[], Some(0)).await;
+    let session =
+        raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &[])).await;
+
+    let response = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "assemble-zero-budget",
+        "assemble",
+        json!({ "scope": { "scope_id": "toy-scope-001" } }),
+    )
+    .await;
+    assert_eq!(
+        response["error"]["details"]["kind"].as_str(),
+        Some("timeout"),
+        "{response}"
+    );
+    assert_eq!(
+        admissions.load(Ordering::SeqCst),
+        0,
+        "zero budget must not admit"
+    );
+    assert!(
+        recording.scopes().is_empty(),
+        "zero budget must not read the provider"
+    );
+
+    responder.close();
+}
+
+#[tokio::test]
 async fn assemble_shape_precedes_both_payload_conjuncts() {
     let recording = Arc::new(RecordingScopePorts::new());
     let ports = assemble_ports(&recording, default_admitted_scope());
@@ -10621,6 +10670,34 @@ async fn assemble_accepts_integral_float_spellings() {
     assert_eq!(entries.len(), 1, "{response}");
     assert_eq!(entries[0]["entry_id"], json!("kb_tw_harbor"));
     assert_eq!(entries[0]["revision"], json!(1));
+
+    responder.close();
+}
+
+#[tokio::test]
+async fn assemble_accepts_max_entries_at_the_safe_integer_ceiling() {
+    let recording = Arc::new(RecordingScopePorts::new());
+    let ports = assemble_ports(&recording, default_admitted_scope());
+    let (responder, pair, seed) = start_raw_ke_responder(ports, &[]).await;
+    let session =
+        raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &[])).await;
+
+    // The inclusive upper bound of the wire domain is accepted and, being
+    // larger than every survivor set, truncates nothing.
+    let response = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "assemble-max-safe",
+        "assemble",
+        json!({
+            "scope": { "scope_id": "toy-scope-001" },
+            "max_entries": 9007199254740991u64,
+        }),
+    )
+    .await;
+    assert!(response.get("error").is_none(), "{response}");
 
     responder.close();
 }
@@ -11109,6 +11186,119 @@ async fn revision_malformed_success_client_matches_the_shared_vector() {
         SpokeResult::Ok(other) => panic!(
             "a capability-gated packet without revisions is a transport fault, not a success: {other:?}"
         ),
+    }
+
+    client.close();
+    host.close();
+}
+
+#[tokio::test]
+async fn assemble_signed_success_with_present_null_optional_members_rejects() {
+    let capabilities = [
+        "spoke-baseline",
+        "spoke-knowledge",
+        "spoke-assemble-exclusion",
+    ];
+    // Each payload is an otherwise-valid signed success whose entry carries a
+    // valid negotiated revision, so the revision check cannot fire first; only
+    // the present-null optional member distinguishes it from a servable packet.
+    let malformed_payloads = Arc::new([
+        json!({
+            "packet": {
+                "schema_version": 1,
+                "packet_id": "assemble:test",
+                "entries": [{
+                    "entry_id": "entry-a",
+                    "entry_type": "character",
+                    "canonical_name": "Entry entry-a",
+                    "revision": 4,
+                }],
+                "extensions": {},
+            },
+            "extensions": null,
+        }),
+        json!({
+            "packet": {
+                "schema_version": 1,
+                "packet_id": "assemble:test",
+                "entries": [{
+                    "entry_id": "entry-a",
+                    "entry_type": "character",
+                    "canonical_name": "Entry entry-a",
+                    "revision": 4,
+                }],
+                "extensions": {},
+                "cognition": null,
+            },
+            "extensions": {},
+        }),
+        json!({
+            "packet": {
+                "schema_version": 1,
+                "packet_id": "assemble:test",
+                "entries": [{
+                    "entry_id": "entry-a",
+                    "entry_type": "character",
+                    "canonical_name": "Entry entry-a",
+                    "revision": 4,
+                    "snippet": null,
+                }],
+                "extensions": {},
+            },
+            "extensions": {},
+        }),
+    ]);
+    let next = Arc::new(AtomicUsize::new(0));
+    let next_for_override = Arc::clone(&next);
+    let payloads_for_override = Arc::clone(&malformed_payloads);
+    let (client, host) = dial(
+        ToyWorldAdapter::with_committed_fixtures(),
+        DialOptions {
+            host_manifest: Some(manifest("test-host", &capabilities)),
+            client_manifest: Some(manifest("test-client", &capabilities)),
+            host_response_override: Some(Box::new(move |request| {
+                (request.op.as_str() == "assemble").then(|| {
+                    let index = next_for_override.fetch_add(1, Ordering::SeqCst);
+                    json!({
+                        "session_id": request.session_id,
+                        "sequence": request.sequence,
+                        "request_id": request.request_id,
+                        "payload": payloads_for_override[index % payloads_for_override.len()],
+                        "extensions": {},
+                    })
+                })
+            })),
+            ..DialOptions::default()
+        },
+    )
+    .await;
+
+    let request: AssembleRequest = serde_json::from_value(json!({
+        "scope": { "scope_id": "toy-scope-001" },
+    }))
+    .expect("valid assemble request");
+    for index in 0..malformed_payloads.len() {
+        match client.assemble(request.clone()).await {
+            SpokeResult::Reject(reject) => {
+                assert_eq!(
+                    reject.code.as_str(),
+                    "INTERNAL_ERROR",
+                    "payload {index}: {reject:?}"
+                );
+                assert_eq!(
+                    reject
+                        .details
+                        .as_ref()
+                        .and_then(|details| details.get("kind"))
+                        .and_then(Value::as_str),
+                    Some("transport"),
+                    "payload {index}: {reject:?}"
+                );
+            }
+            SpokeResult::Ok(other) => panic!(
+                "payload {index}: a present null optional member is a transport fault, not a success: {other:?}"
+            ),
+        }
     }
 
     client.close();

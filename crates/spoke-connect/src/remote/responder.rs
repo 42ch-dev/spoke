@@ -2818,8 +2818,12 @@ impl ConnectResponder {
                 return Ok(());
             }
         };
+        // One deadline for the whole op: admission and the orchestration reads
+        // share the local budget, so a slow admission cannot buy a second full
+        // timeout (the same rule the knowledge face already follows).
+        let deadline = std::time::Instant::now() + self.invoke_timeout;
         let Some(admitted) = self
-            .admit_assemble_scope(doc, &requested_scope.scope_id)
+            .admit_assemble_scope(doc, &requested_scope.scope_id, deadline)
             .await?
         else {
             return Ok(());
@@ -2878,11 +2882,12 @@ impl ConnectResponder {
         };
         let policy: Option<&(dyn CurrentViewPolicy + Send + Sync)> =
             self.assemble_view_policy.as_deref();
-        let result = if self.invoke_timeout.is_zero() {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        let result = if remaining.is_zero() {
             SpokeResult::Reject(serve_timeout_reject(self.invoke_timeout))
         } else {
             match tokio::time::timeout(
-                self.invoke_timeout,
+                remaining,
                 orchestrate_assemble(baseline, request, capabilities, policy),
             )
             .await
@@ -2943,11 +2948,14 @@ impl ConnectResponder {
     /// `assemble` request. The selector is what the request declared, never
     /// an authorization grant; an absent admission face, an unbound peer, a
     /// refusal, an expired budget, or a panicking admission all answer here
-    /// with zero port reads (`Ok(None)`).
+    /// with zero port reads (`Ok(None)`). The caller's `deadline` is the one
+    /// serve budget for the whole op: admission consumes what remains of it,
+    /// so a slow admission cannot buy a second full timeout for the reads.
     async fn admit_assemble_scope(
         &self,
         doc: &Value,
         selector: &str,
+        deadline: std::time::Instant,
     ) -> Result<Option<Scope>, ResponderError> {
         let Some(ports) = self.ports.as_ref() else {
             self.deny_knowledge_scope(doc).await?;
@@ -2973,12 +2981,13 @@ impl ConnectResponder {
             self.deny_knowledge_serve_timeout(doc).await?;
             return Ok(None);
         }
+        let admission_wait = deadline.saturating_duration_since(std::time::Instant::now());
         let admission = match &face {
             KnowledgeServingFace::Scoped(face) => {
                 let selector = Some(selector.to_owned());
                 let admission = Arc::clone(&face.admission);
                 tokio::time::timeout(
-                    self.invoke_timeout,
+                    admission_wait,
                     tokio::task::spawn_blocking(move || admission(&peer_id, selector.as_deref())),
                 )
                 .await
@@ -2986,7 +2995,7 @@ impl ConnectResponder {
             KnowledgeServingFace::PeerOnly(face) => {
                 let admission = Arc::clone(&face.admission);
                 tokio::time::timeout(
-                    self.invoke_timeout,
+                    admission_wait,
                     tokio::task::spawn_blocking(move || admission(&peer_id)),
                 )
                 .await

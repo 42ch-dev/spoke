@@ -123,7 +123,7 @@ title: 操作线上参考（Ops wire）
 | 字段 | 说明 |
 |------|------|
 | `scope` | 组装作用域选择器 |
-| `max_entries` | 可选条目数量提示（协议不强制） |
+| `max_entries` | 可选条目数量提示，取值 `[1, 2^53-1]`（协议不强制） |
 | `exclude_injected` | 可选的精确 `(entry_id, revision)` 排除对（`spoke-assemble-exclusion`）；缺省或为空不增加载荷相关的分派要求 |
 | `extensions` | 可选传输元数据 |
 

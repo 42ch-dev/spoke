@@ -150,7 +150,7 @@ No separate “slim embed” type — `Rule` schema is intentionally lean (no ch
 
 | Direction | Core payload |
 |-----------|--------------|
-| Request | `scope: Scope` (required); optional `max_entries: integer` (advisory wire hint for interoperability; the reference builder and responder truncate survivors — see §Capability-gated exclusion and revision composition); optional `exclude_injected: Array<{ entry_id: string; revision: integer }>` under `spoke-assemble-exclusion` (see §Capability-gated exclusion and revision composition); optional `extensions` |
+| Request | `scope: Scope` (required); optional `max_entries: integer` in `[1, 2^53-1]` (advisory wire hint for interoperability; the reference builder and responder truncate survivors — see §Capability-gated exclusion and revision composition); optional `exclude_injected: Array<{ entry_id: string; revision: integer }>` under `spoke-assemble-exclusion` (see §Capability-gated exclusion and revision composition); optional `extensions` |
 | Response (success) | `packet: AssemblePacket`; every `AssembleEntry` carries `revision: integer` exactly once when `spoke-assemble-exclusion` or `spoke-knowledge-view` is negotiated (see §Capability-gated exclusion and revision composition) |
 | Response (failure) | `error: ErrorEnvelope`; optional `extensions` |
 

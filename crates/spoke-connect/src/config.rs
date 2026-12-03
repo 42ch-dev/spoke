@@ -216,6 +216,7 @@ mod tests {
             capabilities: vec!["spoke-baseline".into()],
             extensions: Default::default(),
             host_id: "test-host".parse().expect("host id parses"),
+            module_packs: None,
             namespaces: Vec::new(),
             roles: vec!["data-store".into()],
             schema_version: std::num::NonZeroU64::new(1).expect("non-zero"),

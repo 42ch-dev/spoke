@@ -32,6 +32,14 @@ function isAdvertisedIntegers(value: unknown): value is number[] {
   );
 }
 
+/** Extension restatement shape: integer arrays, without the advertisement interval. */
+function isIntegerArray(value: unknown): value is number[] {
+  return (
+    Array.isArray(value) &&
+    value.every((version) => typeof version === "number" && Number.isInteger(version))
+  );
+}
+
 /**
  * UTF-8 byte order for member names: the project's string ordering (never a
  * default sort). UTF-8 byte order equals Unicode code-point order.
@@ -61,7 +69,7 @@ function isPackDeclaration(value: unknown): boolean {
     entries.every(
       ([key, versions]) =>
         (NARRATIVE_PACK_IDS as readonly string[]).includes(key) &&
-        isAdvertisedIntegers(versions),
+        isIntegerArray(versions),
     )
   );
 }

@@ -101,4 +101,27 @@ describe("narrativePacksFromManifest", () => {
       });
     }
   });
+
+  it("rejects a negative-integer extension restatement without a top-level member", () => {
+    const manifest = manifestOf({
+      id: "no-duplication-extension-negative",
+      family: "no_duplication",
+      extensions: { acme: { packs: { participant: [-1] } } },
+      expect: {},
+    });
+
+    const result = narrativePacksFromManifest(manifest);
+
+    expect(result.ok).toBe(false);
+    if (result.ok) {
+      return;
+    }
+    expect(result.code).toBe("INVALID_INPUT");
+    expect(result.details).toStrictEqual({
+      reason: "duplicate_module_packs",
+      field: "extensions",
+      namespace: "acme",
+      key: "packs",
+    });
+  });
 });

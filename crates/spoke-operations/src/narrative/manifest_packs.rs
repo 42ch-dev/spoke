@@ -26,6 +26,20 @@ fn advertised_integer(value: &Value) -> Option<u64> {
     Some(float as u64)
 }
 
+/// Extension restatement shape: any integral JSON number, unbounded by the
+/// top-level advertisement interval.
+fn integral_number(value: &Value) -> bool {
+    let Some(number) = value.as_number() else {
+        return false;
+    };
+    if number.is_u64() || number.is_i64() {
+        return true;
+    }
+    number
+        .as_f64()
+        .is_some_and(|float| float.fract() == 0.0)
+}
+
 /// A non-empty object keyed only by Pack ids whose values are integer arrays.
 fn is_pack_declaration(value: &Value) -> bool {
     let Some(bag) = value.as_object() else {
@@ -35,9 +49,7 @@ fn is_pack_declaration(value: &Value) -> bool {
         && bag.iter().all(|(key, versions)| {
             matches!(key.as_str(), "participant" | "dyadic" | "shared")
                 && versions.as_array().is_some_and(|items| {
-                    items
-                        .iter()
-                        .all(|version| advertised_integer(version).is_some())
+                    items.iter().all(integral_number)
                 })
         })
 }
@@ -236,6 +248,33 @@ mod tests {
             );
         }
         assert!(seen > 0, "no_duplication vectors present");
+    }
+
+    #[test]
+    fn negative_integer_extension_restatement_rejects() {
+        let manifest: HostCapabilityManifest = serde_json::from_value(json!({
+            "schema_version": 1,
+            "host_id": "host_manifest_helper",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-knowledge"],
+            "namespaces": ["acme"],
+            "extensions": { "acme": { "packs": { "participant": [-1] } } },
+        }))
+        .expect("manifest decodes");
+        let SpokeResult::Reject(reject) = narrative_packs_from_manifest(&manifest) else {
+            panic!("negative-integer extension restatement must reject");
+        };
+        let mut expected = Map::new();
+        expected.insert("reason".to_owned(), json!("duplicate_module_packs"));
+        expected.insert("field".to_owned(), json!("extensions"));
+        expected.insert("namespace".to_owned(), json!("acme"));
+        expected.insert("key".to_owned(), json!("packs"));
+        assert_eq!(reject.code, SpokeRejectCode::InvalidInput);
+        assert_eq!(
+            reject.message,
+            "Host capability manifest rejected: duplicate_module_packs"
+        );
+        assert_eq!(reject.details, Some(expected));
     }
 
     #[test]

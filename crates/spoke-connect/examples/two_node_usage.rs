@@ -21,6 +21,7 @@ fn manifest(host_id: &str, role: &str) -> HostCapabilityManifest {
         capabilities: vec!["spoke-baseline".into()],
         extensions: Default::default(),
         host_id: host_id.parse().expect("host id parses"),
+        module_packs: None,
         namespaces: Vec::new(),
         roles: vec![role.into()],
         schema_version: NonZeroU64::new(1).expect("non-zero"),

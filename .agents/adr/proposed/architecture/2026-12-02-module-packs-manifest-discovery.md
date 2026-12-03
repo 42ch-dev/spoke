@@ -1,6 +1,6 @@
 # ADR: Versioned Pack discovery in the host capability manifest
 
-Status: proposed — Pack ids and integer versions must be advertised and negotiated between hosts; no manifest member, reader or router implements them
+Status: proposed — the member, the router composition, the per-peer routing and the older-peer reject are decided; no manifest member, reader or router implements them yet
 Date: 2026-12-02
 Scope: host manifest Pack declaration and multi-peer router composition for the three Narrative Packs
 
@@ -20,14 +20,35 @@ The alternative of leaving discovery out of band worked while one host validated
 "module_packs": { "participant": [1], "dyadic": [1], "shared": [1] }
 ```
 
-- Keys are Pack ids; values are **integer** arrays naming the Pack versions the host serves. Each entry is an integer exactly equal to a stored `pack_version` value: no string form, no conversion and no prefix match is performed when comparing a manifest version with a container's `pack_version`.
+**Member shape and exactness.**
+
+- Keys are exactly the three Narrative Pack ids `participant`, `dyadic` and `shared`; the schema refuses any other key. Values are **integer** arrays naming the Pack versions the host serves. An empty array is that host's explicit opt-out for the Pack.
+- Each entry is an integer exactly equal to a stored `pack_version` value: no string form, no conversion and no prefix match is performed when comparing a manifest version with a container's `pack_version`.
 - `narrative-modules` remains the broad capability gate for the bag; `module_packs` says which Pack dialects and versions inside it the host interprets, and the `unsupported_pack_version` refusal applies only to a Pack the host lists there.
 - A Pack the member does not list, and a manifest without the member, promise nothing: a recognized container of that Pack is preserved verbatim and refused on no version ground, which is the existing opted-out behavior.
-- The existing rule "manifest `extensions` MUST NOT duplicate `roles`, `capabilities`, or `namespaces`" (`.agents/specs/protocol/spoke-data-model.md` § HostCapabilityManifest (host collaboration)) is extended to cover `module_packs`, so Pack support is stated in one place.
 - The validation context's `declared_packs` is built from this member by the host adapter: a Pack absent from `module_packs` maps to an empty version array, and when the manifest member itself is absent all three Packs map to empty arrays. The resulting context always contains all three keys, so the validator's explicit opt-out (an empty array for a Pack) stays reachable without treating a missing context key as one. Validation itself reads no manifest.
-- Multi-peer router composition reads the member when it composes Peers by the Pack dialects they serve.
+
+**One declaration channel.**
+
+- The existing rule "manifest `extensions` MUST NOT duplicate `roles`, `capabilities`, or `namespaces`" (`.agents/specs/protocol/spoke-data-model.md` § HostCapabilityManifest (host collaboration)) is extended to cover `module_packs`, so Pack support is stated in one place.
+- The restatement test is shape-based: an `extensions.<ns>.<key>` value restates `module_packs` when it is a non-empty JSON object whose every key is one of the three Pack ids and whose every value is an array of integers. One such value rejects the manifest whether or not it carries `module_packs`. An empty object, an object with any non-Pack key, a non-integer-array Pack value, an array, a scalar and deeper nesting are accepted.
+- Enforcement is a focused pure helper, `narrativePacksFromManifest` / `narrative_packs_from_manifest`, not the schema and not the spec alone. It runs the duplication check first — rejecting with `INVALID_INPUT`, `details.reason = "duplicate_module_packs"`, `details.field = "extensions"` and `details.namespace` / `details.key` naming the first restatement in sorted namespace, then sorted member-key order — and only then maps `declared_packs`, copying the three arrays exactly.
+
+**Composed-peer semantics: union.**
+
+The composed `module_packs` of a multi-peer router is a per-Pack, per-integer-version **union** over the connected peers' cached authenticated manifests, deduplicated and sorted ascending. A Pack with no version is omitted and the member is omitted when no Pack survives; a peer without the member contributes nothing and suppresses nothing. The composed view is a discovery summary with the same standing as the `capabilities`, `roles` and `namespaces` unions: an entry states that at least one connected peer lists it, and the view is never a routing input.
+
+**Per-peer request routing: one terminal exact-version filter.**
+
+A request that carries recognized Narrative Pack containers adds one hard filter: a peer is eligible only when its cached authenticated manifest lists, under `module_packs`, every `(Pack, version)` the request carries, by exact integer equality. The filter is the last hard filter; when no candidate survives the router returns the existing terminal `no_capable_peer` reject and never retries another peer. A peer whose manifest lacks the member is undeclaring: never eligible for such a request and unaffected for every other one. Read operations are not constrained, because returning a stored container is not interpreting it. The composition algorithm and routing rule are owned by `.agents/specs/adapters/spoke-remote-adapter.md`.
+
+**Older peers: reject, fail-closed.**
+
+The manifest schema is closed. A receiver that validates the hello against it rejects a manifest carrying a member it does not know; the handshake fails and no session is established. No ignore rule and no compatibility shim is introduced for this member, matching the mixed-version policy of `protocol_version`. The sender never trims its manifest, so declaring `module_packs` is a host configuration decision with a stated cost (see § Risks).
 
 ## Alternatives considered
+
+**Member shape.**
 
 - **Per-Pack capability flags (`narrative-participant`, `narrative-dyadic`, `narrative-shared`).** Rejected. They advertise Pack adoption twice, once as a flag and once as a versioned member, and a flag cannot say which stored version the host reads.
 - **String versions such as `"1"` or `"v1"` in the manifest.** Rejected. Stored `pack_version` is an integer; a second representation would need a conversion rule and would invite `"1"` ≠ `"01"` disagreements. Integers on both sides compare by equality.
@@ -37,19 +58,45 @@ The alternative of leaving discovery out of band worked while one host validated
 - **Put Pack declarations under `extensions.<product>`.** Rejected. A shared functional name cannot own namespace exclusivity, and it would create a second discovery channel beside the manifest that every router would have to know.
 - **Declare versions only on the container and let the reader guess.** Rejected. A stored version says what a writer meant, not what a reader serves; guessing nearby versions is the silent fallback the Pack decision refuses.
 
+**No-duplication enforcement.**
+
+- **Schema-only.** Rejected. Draft-07 would need nested `not` over `propertyNames`, codegen behavior for that shape is unverified, and the existing no-duplication rule deliberately stays out of the schema.
+- **Spec-only.** Rejected. The acceptance criterion promises rejection, and a MUST without an executable check is not testable.
+- **Key-name match only (`extensions.<ns>.module_packs`).** Rejected; it misses a restatement under any other member name.
+- **Any-depth recursion.** Rejected; it interprets opaque product JSON without bound.
+- **Value equality with the manifest's own member.** Rejected; it would let a restatement pass whenever the manifest omits the member, which is the second-channel case the rule exists for.
+
+**Composed-peer semantics.**
+
+- **Intersection per Pack and version.** Rejected. One undeclaring peer — an older peer or an opted-out peer — would empty every Pack in the view, and it would add a second aggregation rule inside one synthesized manifest. Intersection would be right only if the composed view were a promise that any selected peer serves; routing makes that promise per request instead.
+
+**Per-peer request routing.**
+
+- **Collect every `pack_version` without recognition.** Rejected. The validator preserves an unrecognized container on no version ground, so an unrecognized version must not constrain selection either.
+- **Retry the next eligible peer after a runtime version refusal.** Rejected. It contradicts the frozen no-alternate-retry policy and masks a false manifest: the authenticated manifest already established eligibility, so a runtime `unsupported_pack_version` after selection means the manifest is stale or false.
+- **Constrain read operations.** Rejected. Returning a stored container is not interpreting it.
+
+**Older-peer behavior.**
+
+- **Ignore the unknown member under an explicit compatibility rule.** Rejected. An ignoring receiver drops the member from its cached manifest, maps the sender to the all-empty `declared_packs` and treats a declaring peer as undeclaring — the silent disagreement this ADR refuses. A rejected handshake tells the declaring sender immediately. Changing codegen to tolerate unknown members would contradict the closed schema, would not reach already-shipped Rust peers, and would buy exactly that silent disagreement.
+
 ## Acceptance criteria
 
-- A manifest without `module_packs` validates unchanged; a manifest with it validates only when every value is an array of integers.
-- A manifest with a non-integer version value is rejected, and a manifest whose `extensions` repeats its Pack ids or versions is rejected by the extended no-duplication rule.
+- A manifest without `module_packs` validates unchanged; a manifest with it validates only when its keys are the three Pack ids and every value is an array of integers.
 - Integer equality is exact: `1` matches a stored `1`, while `"1"` and any prefix spelling do not.
 - A declared Pack version list drives `unsupported_pack_version` for a recognized container at a version it omits; a Pack absent from the member, or a member absent from the manifest, preserves the container verbatim and refuses nothing on version grounds.
+- A manifest whose `extensions.<ns>.<key>` value has Pack-declaration shape is rejected with `INVALID_INPUT` and `reason = "duplicate_module_packs"`, whether or not it carries `module_packs`; non-declaration shapes are accepted.
+- The host adapter obtains `declared_packs` only through the helper and propagates its reject; pure validation stays manifest-free.
+- Composed `module_packs` is the per-Pack, per-integer-version union of the connected peers, with no provider-specific field.
+- A request carrying recognized Pack containers selects only peers whose cached manifest lists every requested `(Pack, version)` by exact integer equality; when none does, the router rejects terminally with the existing `no_capable_peer` reject and does not retry.
+- A hello whose manifest carries `module_packs` fails the handshake against the closed manifest schema without the member; a manifest without the member remains byte-identical through hello signing and canonicalization.
 - No new capability flag is introduced; `narrative-modules` remains the only bag gate.
-- Multi-peer router composition reads `module_packs` and composes Peers by the Pack dialects and versions they serve, with no provider-specific field.
 
 ## Risks
 
 - Advertised support is a claim, not proof: a host can list a version its validator does not implement, and the member cannot check that. The cost is borne by the sender that trusts it, and a conformance check remains a product or test duty.
 - The version list must be maintained across releases; a stale list either refuses readable data or advertises a version the host no longer reads.
 - A partially declared host (for example, Participant declared and Dyadic not) silently preserves Dyadic containers, so a sender can mistake preservation for support. The declaration is the only signal, and the bag's round-trip guarantee keeps the alternative safe.
-- Older peers ignore the member and negotiate out of band, so a mixed-version exchange can still disagree until both sides implement it.
-- Extending the manifest no-duplication rule touches an existing validated surface; a manifest that legitimately repeated a Pack id in `extensions` before this member existed becomes invalid.
+- **Older peers (fail-closed).** The reject of a hello carrying `module_packs` is enforced by the Rust decoder (`#[serde(deny_unknown_fields)]` on the generated `ConnectHello` manifest) and by schema validation only. The baseline TypeScript hello path performs no schema validation: it accepts the signed hello and caches the manifest with the member present, where the baseline router never reads it. This asymmetry predates the member and applies to every optional manifest member; it is disclosed, not fixed. The cost is concrete: a host that declares `module_packs` cannot establish a session with a baseline Rust peer, and must leave the member off until its peers are upgraded.
+- A composed union entry is backed by at least one connected peer but not by every peer; a consumer that needs a per-peer promise reads the per-peer manifests rather than the composed view.
+- Extending the manifest no-duplication rule touches an existing validated surface; a manifest that legitimately carried a Pack-declaration-shaped value in `extensions` before this member existed becomes invalid.

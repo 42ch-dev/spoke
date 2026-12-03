@@ -70,6 +70,7 @@ Schema: `schemas/data/host-capability-manifest.schema.json`.
 |-------|------|-----------|
 | `authority` | object | Closed scope pointer for data-store OCC — see §Authority |
 | `tools` | ToolDescriptor[] | Optional self-describing tool ABIs — see §Tools |
+| `module_packs` | object | Optional Narrative Pack version declaration — see §Module packs |
 
 #### Host roles (open vocabulary)
 
@@ -138,7 +139,19 @@ Within one **collaboration context**, each namespace string in `namespaces[]` MU
 | `HostCapabilityManifest.extensions` | Required `ExtensionMap`; deployment/product metadata only |
 | `KnowledgeEntry.extensions.<ns>` | Product bags only — not the host-role channel |
 
-Manifest `extensions` MUST NOT duplicate `roles`, `capabilities`, or `namespaces`.
+Manifest `extensions` MUST NOT duplicate `roles`, `capabilities`, `namespaces` or `module_packs` (the `module_packs` predicate is in §Module packs).
+
+#### Module packs (optional)
+
+`module_packs` declares which Narrative Pack dialects and versions inside the `modules` bag (§Narrative Pack dialects) the host interprets. `narrative-modules` stays the broad bag gate.
+
+- Keys are exactly the three Pack ids `participant`, `dyadic` and `shared`; the schema refuses any other key. Each value is an **integer** array naming the stored `pack_version` values the host serves. An empty array is that host's explicit opt-out for the Pack.
+- Integer equality is exact: a manifest version matches a stored `pack_version` only when both are the same integer. No string form, no conversion and no prefix match.
+- A Pack the member does not list promises nothing: a recognized container of that Pack is preserved verbatim and refused on no version ground. The same holds for every Pack when the manifest has no `module_packs`. Only a Pack the host lists can raise `unsupported_pack_version`.
+- The validation context's `declared_packs` is built from this member by the host adapter: an absent Pack, and an absent member, map to an empty version array, so the context always carries all three keys. Pure validation reads no manifest.
+- Manifest `extensions` MUST NOT restate `module_packs`. A value at `extensions.<ns>.<key>` restates it when it is a non-empty JSON object whose every key is one of the three Pack ids and whose every value is an array of integers; one such value rejects the manifest whether or not `module_packs` is present. An empty object, an object with any non-Pack key, a Pack-keyed value that is not an integer array, an array, a scalar and a value nested deeper than `extensions.<ns>.<key>` are accepted. The schema stays structural; the rule is enforced by a focused pure helper (`narrativePacksFromManifest` / `narrative_packs_from_manifest`) that runs this check before mapping `declared_packs` and rejects with `INVALID_INPUT`, `details.reason = "duplicate_module_packs"`, `details.field = "extensions"`, and `details.namespace` / `details.key` naming the first restatement in sorted namespace order, then sorted member-key order. The host adapter MUST obtain `declared_packs` through this helper and MUST propagate its reject.
+
+Multi-peer composition of the member and per-peer request routing are specified in [`spoke-remote-adapter.md`](../adapters/spoke-remote-adapter.md).
 
 #### Illustrative instance
 
@@ -1135,7 +1148,7 @@ Normative mirror of the Spoke Protocol Research canvas `TYPE_MAP`. Integrators c
 - Computable log entries MUST NOT reuse Finding fields (`finding_id`, `severity`, `title`, `suggested_fix`, …); generated TypeScript and Rust types MUST reflect opaque JSON (`unknown` / `OpaqueJson`, `serde_json::Value`) rather than object-only maps.
 - Adapters MUST preserve unknown `extensions` namespaces and unknown keys inside a namespace on round-trip, and MUST preserve unknown `modules` namespaces on round-trip; empty `extensions` / `modules` bags are valid and MUST NOT be dropped. Core fields MUST NOT use open `additionalProperties` as a substitute for `extensions`.
 - Cross-field tool consistency is a spec-level MUST enforced by validation helpers: every `tools[].capability_id` also appears in the same manifest's `capabilities[]`, is unique within `tools[]`, and equals that descriptor's `op`.
-- Within one collaboration context, each namespace string in `namespaces[]` MUST appear on at most one `host_id`; manifest `extensions` MUST NOT duplicate `roles`, `capabilities` or `namespaces`.
+- Within one collaboration context, each namespace string in `namespaces[]` MUST appear on at most one `host_id`; manifest `extensions` MUST NOT duplicate `roles`, `capabilities`, `namespaces` or `module_packs`.
 - `entry_type`, KnowledgeEntry `status`, `relation_type`, and Finding `severity` / `status` stay `type: string` with no `enum`; the core vocabulary is documented in `description` fields only.
 - `SchemaVersion`, `Timestamp` and the revision integers MUST stay inside the intervals and grammar of §Shared wire scalars, and the schema validator, the generated types and the runtime validators of both stacks MUST give the same verdict for every value.
 

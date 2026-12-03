@@ -53,7 +53,8 @@ use super::remote_adapter::{RemoteAdapter, RemoteAdapterState};
 use super::{port_op_requirement, requires_ownership_capability};
 use crate::core::{
     assemble_exclusion_requirement_present, capability_satisfies, cognition_requirement_present,
-    CAPABILITY_KE_OWNERSHIP, CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION, CAPABILITY_SPOKE_COGNITION,
+    knowledge_view_requirement_present, CAPABILITY_KE_OWNERSHIP, CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION,
+    CAPABILITY_SPOKE_COGNITION, CAPABILITY_SPOKE_KNOWLEDGE_VIEW,
 };
 
 /// The router's own identity when the consumer configures none (contract §8).
@@ -319,6 +320,26 @@ pub fn select_peer_for_op(
             return SpokeResult::Reject(no_capable_peer(
                 op,
                 format!("no peer advertises capability \"{CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION}\""),
+            ));
+        }
+    }
+
+    // Payload-dependent knowledge-view conjunct (M4): a request carrying a
+    // present `knowledge_view` object may only be routed to a peer that
+    // advertises `spoke-knowledge-view`, in addition to the op's static row.
+    // Hard filter, before the cognition conjunct like the TS router.
+    if knowledge_view_requirement_present(op, payload) {
+        survivors.retain(|candidate| {
+            candidate
+                .manifest
+                .capabilities
+                .iter()
+                .any(|c| c == CAPABILITY_SPOKE_KNOWLEDGE_VIEW)
+        });
+        if survivors.is_empty() {
+            return SpokeResult::Reject(no_capable_peer(
+                op,
+                format!("no peer advertises capability \"{CAPABILITY_SPOKE_KNOWLEDGE_VIEW}\""),
             ));
         }
     }

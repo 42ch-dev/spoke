@@ -9,24 +9,26 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 use spoke_operations::{
     assert_adoption_anchor_preserved, from_error_envelope, orchestrate_assemble,
-    parse_tool_capability_id, spoke_ok, spoke_reject, to_error_envelope, validate_source_anchor,
-    AssembleCapabilities, BaselinePorts, CurrentViewPolicy, ScopedKnowledgePort, SpokeReject,
-    SpokeRejectCode, SpokeResult,
+    orchestrate_assemble_with_view, parse_tool_capability_id, project_knowledge_view_entry,
+    spoke_ok, spoke_reject, to_error_envelope, validate_knowledge_view_layers,
+    validate_knowledge_view_request, validate_source_anchor, AssembleCapabilities, BaselinePorts,
+    CurrentViewPolicy, KnowledgeViewPort, KnowledgeViewSectionCatalog, ScopedKnowledgePort,
+    SpokeReject, SpokeRejectCode, SpokeResult, ValidatedKnowledgeViewRequest,
 };
 use spoke_schemas::connect::connect_hello::HostCapabilityManifest as ConnectHostCapabilityManifest;
 use spoke_schemas::connect::connect_invoke_response::ConnectInvokeResponse;
 use spoke_schemas::connect::ConnectHello;
 use spoke_schemas::{
     ComputeRequest, ExtractRequest, ExtractResponse, Finding, HostCapabilityManifest,
-    KnowledgeEntry, ProjectRequest, Relation, Scope,
+    KnowledgeEntry, KnowledgeViewRequest, ProjectRequest, Relation, Scope,
 };
 
 use crate::cognition::{unsupported_cognition_requirement, WIRE_INVALID_INPUT};
 use crate::core::{
     authenticate_invoke_request, authenticate_invoke_response_with_op, authenticate_session,
     check_response_correlation, cognition_requirement_present, derive_peer_id_from_ed25519_pubkey,
-    is_allowlisted, negotiated_capabilities, require_negotiated_capabilities,
-    required_capability, sign_hello_ed25519, verify_hello_ed25519,
+    is_allowlisted, knowledge_view_requirement_present,
+    require_negotiated_capabilities, required_capability, sign_hello_ed25519, verify_hello_ed25519,
     verify_invoke_request_auth, verify_invoke_response_auth_with_op, Correlation,
     EnvelopeAuthError, InboundSequence, InvokeRequestSignInput, InvokeResponseSignInput,
     NonceStore, OutboundSequence, SessionSignInput, CAPABILITY_KE_OWNERSHIP,
@@ -45,8 +47,8 @@ use crate::remote::serve_ports::{
 };
 use crate::remote::transport::Transport;
 use crate::remote::{
-    assemble_response_revisions_valid, baseline_scope_shape, optional_scope_op,
-    port_dispatch_allowed, requires_ownership_capability, validate_scope_declaration,
+    baseline_scope_shape, optional_scope_op, port_dispatch_allowed,
+    requires_ownership_capability, validate_scope_declaration,
 };
 use crate::runtime::generate_request_id;
 
@@ -136,6 +138,169 @@ fn missing_declared_scope(op: &str) -> SpokeReject {
         code: SpokeRejectCode::InvalidInput,
         message: format!("invalid {op} payload: missing scope"),
         details: None,
+    }
+}
+
+/// Shape-only decode of the optional `knowledge_view` carrier on the two
+/// knowledge reads and `assemble` (spoke-knowledge-view contract), mirroring
+/// the TypeScript `validateKnowledgeViewCarrier`: an absent member adds
+/// nothing, a non-object carrier or unknown member is `INVALID_INPUT`, and a
+/// schema-valid `l2` set passes here (receiver support is the later
+/// capability decision).
+fn knowledge_view_shape_reject(op: &str, payload: &Value) -> Option<SpokeReject> {
+    if !matches!(
+        op,
+        "port.knowledge.get" | "port.scope.list_knowledge_entries" | "assemble"
+    ) {
+        return None;
+    }
+    let view = payload.get("knowledge_view")?;
+    let Some(object) = view.as_object() else {
+        return Some(invalid_view_payload(op, "knowledge_view must be an object"));
+    };
+    for key in object.keys() {
+        if key != "layers" {
+            return Some(invalid_view_payload(
+                op,
+                &format!("unknown property `{key}` at knowledge_view"),
+            ));
+        }
+    }
+    match serde_json::from_value::<KnowledgeViewRequest>(view.clone()) {
+        Ok(decoded) => match validate_knowledge_view_layers(&decoded) {
+            SpokeResult::Ok(_) => None,
+            SpokeResult::Reject(reject) => Some(reject),
+        },
+        Err(error) => Some(invalid_view_payload(op, &error.to_string())),
+    }
+}
+
+fn invalid_view_payload(op: &str, detail: &str) -> SpokeReject {
+    let mut details = Map::new();
+    details.insert("op".into(), Value::String(op.to_owned()));
+    SpokeReject {
+        code: SpokeRejectCode::InvalidInput,
+        message: format!("invalid {op} payload: {detail}"),
+        details: Some(details),
+    }
+}
+
+/// The view capability gate followed by the L2 named refusal: only a request
+/// that declared the carrier and negotiated `spoke-knowledge-view` reaches
+/// `validate_knowledge_view_request`, whose `l2` verdict is the
+/// `unsupported_view_layer` refusal.
+fn resolve_knowledge_view_request(
+    op: &str,
+    payload: &Value,
+) -> SpokeResult<Option<ValidatedKnowledgeViewRequest>> {
+    if !knowledge_view_requirement_present(op, payload) {
+        return spoke_ok(None);
+    }
+    let Some(view) = payload.get("knowledge_view") else {
+        return spoke_ok(None);
+    };
+    let decoded = match serde_json::from_value::<KnowledgeViewRequest>(view.clone()) {
+        Ok(decoded) => decoded,
+        Err(error) => return spoke_reject(
+            SpokeRejectCode::InvalidInput,
+            format!("invalid {op} payload: {error}"),
+            None,
+        ),
+    };
+    match validate_knowledge_view_request(&decoded) {
+        SpokeResult::Ok(validated) => spoke_ok(Some(validated)),
+        SpokeResult::Reject(reject) => SpokeResult::Reject(reject),
+    }
+}
+
+/// The frozen missing-revision refusal for a view candidate: absence rejects
+/// the whole operation with `{entry_id, field: "revision", capability}`.
+fn missing_view_revision_reject(entry_id: &str) -> SpokeReject {
+    let mut details = Map::new();
+    details.insert("entry_id".into(), Value::String(entry_id.to_owned()));
+    details.insert("field".into(), Value::String("revision".into()));
+    details.insert(
+        "capability".into(),
+        Value::String("spoke-knowledge-view".into()),
+    );
+    SpokeReject {
+        code: SpokeRejectCode::InvalidPacketInput,
+        message: "knowledge view candidate requires a concrete revision".into(),
+        details: Some(details),
+    }
+}
+
+fn view_serve_timeout() -> SpokeReject {
+    let mut details = Map::new();
+    details.insert("kind".into(), Value::String("timeout".into()));
+    SpokeReject {
+        code: SpokeRejectCode::InternalError,
+        message: "knowledge view serve wait exceeded the local budget".into(),
+        details: Some(details),
+    }
+}
+
+/// Project one authorized full entry into its bare view through the
+/// provider's pinned section catalog. A consumed serve budget starts no new
+/// catalog read; a missing revision fails closed before the catalog fetch.
+async fn project_entry_view(
+    entry: KnowledgeEntry,
+    request: &ValidatedKnowledgeViewRequest,
+    provider: &(dyn KnowledgeViewPort + Send + Sync),
+    deadline: std::time::Instant,
+) -> SpokeResult<spoke_schemas::KnowledgeViewEntry> {
+    if std::time::Instant::now() >= deadline {
+        return SpokeResult::Reject(view_serve_timeout());
+    }
+    if entry.revision.is_none() {
+        return SpokeResult::Reject(missing_view_revision_reject(&entry.entry_id));
+    }
+    let revision = entry.revision.unwrap_or(0);
+    let catalog = match provider
+        .get_knowledge_view_section_catalog(&entry.entry_id, revision)
+        .await
+    {
+        SpokeResult::Ok(catalog) => catalog,
+        SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
+    };
+    project_knowledge_view_entry(&entry, request, &catalog)
+}
+
+/// A section provider whose every call is deadline-guarded: a serve budget
+/// consumed by an earlier read or catalog call starts no further provider
+/// work. Used for the assemble path, where the operations crate owns the
+/// catalog loop.
+struct DeadlineGuardedView<'a> {
+    inner: &'a (dyn KnowledgeViewPort + Send + Sync),
+    deadline: std::time::Instant,
+}
+
+#[async_trait::async_trait]
+impl KnowledgeViewPort for DeadlineGuardedView<'_> {
+    async fn get_knowledge_view_section_catalog(
+        &self,
+        entry_id: &str,
+        revision: u64,
+    ) -> SpokeResult<KnowledgeViewSectionCatalog> {
+        if std::time::Instant::now() >= self.deadline {
+            return SpokeResult::Reject(view_serve_timeout());
+        }
+        self.inner
+            .get_knowledge_view_section_catalog(entry_id, revision)
+            .await
+    }
+}
+
+fn view_port_missing_reject() -> SpokeReject {
+    let mut details = Map::new();
+    details.insert(
+        "method".into(),
+        Value::String("getKnowledgeViewSectionCatalog".into()),
+    );
+    SpokeReject {
+        code: SpokeRejectCode::CapabilityPortMissing,
+        message: "Optional port method missing: getKnowledgeViewSectionCatalog".into(),
+        details: Some(details),
     }
 }
 
@@ -596,13 +761,28 @@ async fn call_knowledge_op(
     call: KnowledgeCall,
     store: &(dyn ScopedKnowledgePort + Send + Sync),
     served_scope: &Scope,
+    view: Option<&ValidatedKnowledgeViewRequest>,
+    provider: Option<&(dyn KnowledgeViewPort + Send + Sync)>,
+    deadline: std::time::Instant,
 ) -> SpokeResult<Value> {
     match call {
-        KnowledgeCall::GetKnowledgeEntry(entry_id) => map_result(
-            store
+        KnowledgeCall::GetKnowledgeEntry(entry_id) => {
+            let read = store
                 .get_scoped_knowledge_entry(served_scope, &entry_id)
-                .await,
-        ),
+                .await;
+            match read {
+                SpokeResult::Ok(entry) => match (view, provider) {
+                    (Some(request), Some(provider)) => {
+                        match project_entry_view(entry, request, provider, deadline).await {
+                            SpokeResult::Ok(view) => map_result(spoke_ok(view)),
+                            SpokeResult::Reject(reject) => SpokeResult::Reject(reject),
+                        }
+                    }
+                    _ => map_result(spoke_ok(entry)),
+                },
+                SpokeResult::Reject(reject) => SpokeResult::Reject(reject),
+            }
+        }
         KnowledgeCall::PutKnowledgeEntry(entry, expected_base_revision) => {
             // The scoped put path serving `port.knowledge.put` owns the
             // same anchor-immutability obligation as the upsert/promote
@@ -688,7 +868,35 @@ async fn call_knowledge_op(
             )
         }
         KnowledgeCall::ListKnowledgeEntries => {
-            map_result(store.list_scoped_knowledge_entries(served_scope).await)
+            match store.list_scoped_knowledge_entries(served_scope).await {
+                SpokeResult::Ok(entries) => match (view, provider) {
+                    (Some(request), Some(provider)) => {
+                        // Whole-list preflight: the frozen missing-revision
+                        // refusal wins over any earlier catalog error, so no
+                        // catalog read starts before every candidate is
+                        // pinned.
+                        for entry in &entries {
+                            if entry.revision.is_none() {
+                                return SpokeResult::Reject(missing_view_revision_reject(
+                                    &entry.entry_id,
+                                ));
+                            }
+                        }
+                        let mut views = Vec::with_capacity(entries.len());
+                        for entry in entries {
+                            match project_entry_view(entry, request, provider, deadline).await {
+                                SpokeResult::Ok(view) => views.push(view),
+                                SpokeResult::Reject(reject) => {
+                                    return SpokeResult::Reject(reject)
+                                }
+                            }
+                        }
+                        map_result(spoke_ok(views))
+                    }
+                    _ => map_result(spoke_ok(entries)),
+                },
+                SpokeResult::Reject(reject) => SpokeResult::Reject(reject),
+            }
         }
     }
 }
@@ -2575,6 +2783,7 @@ impl ConnectResponder {
         op: &str,
         call: KnowledgeCall,
         declared_scope: Option<&Scope>,
+        view: Option<&ValidatedKnowledgeViewRequest>,
         ports: &(dyn RemoteServePorts + Send + Sync),
     ) -> Result<Option<SpokeResult<Value>>, ResponderError> {
         // Gate → probe → serve/deny: a declared `spoke-knowledge` without the
@@ -2704,9 +2913,21 @@ impl ConnectResponder {
         // applied it, so that expiry reports an unknown outcome. Reads have no
         // store effect to be uncertain about and keep the plain timeout.
         let mutates = matches!(&call, KnowledgeCall::PutKnowledgeEntry(..));
+        // Resolve the view provider once, after admission and before the
+        // store read; a requested negotiated view without one is the frozen
+        // port-missing refusal. Baseline get/list never probe it.
+        let provider = match view {
+            Some(_) => match ports.as_knowledge_view() {
+                Some(provider) => Some(provider),
+                None => {
+                    return Ok(Some(SpokeResult::Reject(view_port_missing_reject())));
+                }
+            },
+            None => None,
+        };
         let result = match tokio::time::timeout(
             remaining,
-            call_knowledge_op(call, store.as_ref(), store_scope),
+            call_knowledge_op(call, store.as_ref(), store_scope, view, provider, deadline),
         )
         .await
         {
@@ -2820,6 +3041,39 @@ impl ConnectResponder {
             .await?;
             return Ok(());
         }
+        // Capability-first view gate: the layer shape was validated with the
+        // request, so an unnegotiated view is `capability_missing` before
+        // admission or any provider call, and only a negotiated one reaches
+        // the `unsupported_view_layer` refusal for L2.
+        if knowledge_view_requirement_present("assemble", &payload)
+            && !negotiated
+                .iter()
+                .any(|cap| cap == CAPABILITY_SPOKE_KNOWLEDGE_VIEW)
+        {
+            self.send_reverse_error_envelope(
+                doc,
+                "capability_missing",
+                &format!(
+                    "op assemble requires capability {CAPABILITY_SPOKE_KNOWLEDGE_VIEW} for its declared knowledge_view"
+                ),
+                None,
+            )
+            .await?;
+            return Ok(());
+        }
+        let view_request = match resolve_knowledge_view_request("assemble", &payload) {
+            SpokeResult::Ok(view) => view,
+            SpokeResult::Reject(reject) => {
+                self.send_reverse_error_envelope(
+                    doc,
+                    reject.code.as_str(),
+                    &reject.message,
+                    reject.details.as_ref(),
+                )
+                .await?;
+                return Ok(());
+            }
+        };
         let Some(mut request) = gate.request else {
             return Ok(()); // unreachable: a shape-valid assemble always decodes
         };
@@ -2906,10 +3160,39 @@ impl ConnectResponder {
         let result = if remaining.is_zero() {
             SpokeResult::Reject(serve_timeout_reject(self.invoke_timeout))
         } else {
-            match tokio::time::timeout(
-                remaining,
-                orchestrate_assemble(baseline, request, capabilities, policy),
-            )
+            match tokio::time::timeout(remaining, async {
+                // A negotiated view resolves its real provider exactly once
+                // here, before any baseline read and inside the signed-error
+                // boundary. A baseline request never touches the accessor,
+                // and an absent provider stays absent so orchestrate refuses
+                // before its reads.
+                let view_provider = if view_request.is_some() {
+                    let provider = ports.as_knowledge_view();
+                    if std::time::Instant::now() >= deadline {
+                        return SpokeResult::Reject(serve_timeout_reject(self.invoke_timeout));
+                    }
+                    provider
+                } else {
+                    None
+                };
+                match (view_request.as_ref(), view_provider) {
+                    (Some(_), Some(provider)) => {
+                        let guarded = DeadlineGuardedView {
+                            inner: provider,
+                            deadline,
+                        };
+                        orchestrate_assemble_with_view(
+                            baseline,
+                            &guarded,
+                            request,
+                            capabilities,
+                            policy,
+                        )
+                        .await
+                    }
+                    _ => orchestrate_assemble(baseline, request, capabilities, policy).await,
+                }
+            })
             .await
             {
                 Ok(result) => result,
@@ -2923,9 +3206,10 @@ impl ConnectResponder {
         }
         match result {
             SpokeResult::Ok(response) => {
-                if !assemble_response_revisions_valid(
+                if !crate::remote::assemble_response_valid(
                     &response,
                     capabilities.exclude_injected || capabilities.knowledge_view,
+                    view_request.as_ref().map(|view| view.layers.as_slice()),
                 ) {
                     let mut details = Map::new();
                     details.insert("kind".into(), Value::from("transport"));
@@ -3099,6 +3383,38 @@ impl ConnectResponder {
                 }
             }
         };
+        // The `knowledge_view` carrier shape runs before the marker,
+        // ownership, cognition, and view capability gates: a malformed
+        // carrier or layer set answers `INVALID_INPUT` first. A declared view
+        // also decodes the full knowledge payload (get entry selector
+        // included) before its capability/L2 verdict or any admission.
+        if let Some(reject) = knowledge_view_shape_reject(op, payload) {
+            self.send_reverse_error_envelope(
+                doc,
+                reject.code.as_str(),
+                &reject.message,
+                reject.details.as_ref(),
+            )
+            .await?;
+            return Ok(());
+        }
+        let view_declared = knowledge_view_requirement_present(op, payload);
+        let early_view_decode = if view_declared && is_knowledge_op(op) {
+            let decoded = decode_knowledge_call(op, payload, declared_scope.as_ref());
+            if let SpokeResult::Reject(reject) = &decoded {
+                self.send_reverse_error_envelope(
+                    doc,
+                    reject.code.as_str(),
+                    &reject.message,
+                    reject.details.as_ref(),
+                )
+                .await?;
+                return Ok(());
+            }
+            Some(decoded)
+        } else {
+            None
+        };
         // A2-D3: the marker is a conjunct on the raw declared `scope` member —
         // checked after the baseline shape (a malformed baseline scope answers
         // `INVALID_INPUT` above) and before the ownership/cognition conjuncts.
@@ -3163,13 +3479,49 @@ impl ConnectResponder {
             .await?;
             return Ok(());
         }
+        // Capability first, then the L2 named refusal: an unnegotiated view
+        // is `capability_missing` before the ports probe, admission or any
+        // provider call, and only a negotiated one reaches the
+        // `unsupported_view_layer` verdict.
+        if view_declared
+            && !negotiated
+                .iter()
+                .any(|cap| cap == CAPABILITY_SPOKE_KNOWLEDGE_VIEW)
+        {
+            self.send_reverse_error_envelope(
+                doc,
+                "capability_missing",
+                &format!(
+                    "op {op} requires capability {CAPABILITY_SPOKE_KNOWLEDGE_VIEW} for its declared knowledge_view"
+                ),
+                None,
+            )
+            .await?;
+            return Ok(());
+        }
+        let view_request = match resolve_knowledge_view_request(op, payload) {
+            SpokeResult::Ok(view) => view,
+            SpokeResult::Reject(reject) => {
+                self.send_reverse_error_envelope(
+                    doc,
+                    reject.code.as_str(),
+                    &reject.message,
+                    reject.details.as_ref(),
+                )
+                .await?;
+                return Ok(());
+            }
+        };
         // A2-D3 step 6 for a request that declares a scope: decode before the
         // face probe, so a malformed scoped payload answers INVALID_INPUT even
         // on a host with no ports face configured. A payload WITHOUT `scope`
         // keeps the `0.18.1` order — the probe first, then the decode — so a
         // port-less host still answers the legacy `op_unsupported`.
         let knowledge_decode = if is_knowledge_op(op) {
-            let decoded = decode_knowledge_call(op, payload, declared_scope.as_ref());
+            let decoded = match early_view_decode {
+                Some(decoded) => decoded,
+                None => decode_knowledge_call(op, payload, declared_scope.as_ref()),
+            };
             if payload.get("scope").is_some() {
                 if let SpokeResult::Reject(reject) = &decoded {
                     self.send_reverse_error_envelope(
@@ -3217,7 +3569,14 @@ impl ConnectResponder {
         }
         let result = if let Some(SpokeResult::Ok(call)) = knowledge_decode {
             match self
-                .serve_knowledge_op(doc, op, call, declared_scope.as_ref(), ports.as_ref())
+                .serve_knowledge_op(
+                    doc,
+                    op,
+                    call,
+                    declared_scope.as_ref(),
+                    view_request.as_ref(),
+                    ports.as_ref(),
+                )
                 .await?
             {
                 Some(result) => result,
@@ -3832,6 +4191,25 @@ pub async fn connect_responder(options: ConnectResponderOptions) -> Arc<ConnectR
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::core::negotiated_capabilities;
+    use std::time::{Duration, Instant};
+
+    async fn call_knowledge_op_without_view(
+        call: KnowledgeCall,
+        store: &(dyn ScopedKnowledgePort + Send + Sync),
+        served_scope: &Scope,
+    ) -> SpokeResult<Value> {
+        call_knowledge_op(
+            call,
+            store,
+            served_scope,
+            None,
+            None,
+            Instant::now() + Duration::from_secs(60),
+        )
+        .await
+    }
 
 
     fn minimal_put_entry() -> Value {
@@ -4374,7 +4752,6 @@ mod tests {
         }
     }
 
-    use super::*;
     use crate::remote::transport::loopback_transport_pair;
 
     fn test_manifest() -> HostCapabilityManifest {
@@ -4791,7 +5168,7 @@ mod tests {
             get_code: SpokeRejectCode::KnowledgeEntryNotFound,
             cas_bases: Mutex::new(Vec::new()),
         });
-        let result = call_knowledge_op(
+        let result = call_knowledge_op_without_view(
             KnowledgeCall::PutKnowledgeEntry(put_entry("new-entry", None), None),
             store.as_ref(),
             &put_scope(),
@@ -4808,7 +5185,7 @@ mod tests {
         );
 
         // An update fence on an absent entry refuses before any write.
-        let stale = call_knowledge_op(
+        let stale = call_knowledge_op_without_view(
             KnowledgeCall::PutKnowledgeEntry(put_entry("absent-entry", None), Some(7)),
             store.as_ref(),
             &put_scope(),
@@ -4849,7 +5226,7 @@ mod tests {
         });
         // Anchor preserved byte-identically + a stale wire base: the put
         // refuses before any store write.
-        let stale = call_knowledge_op(
+        let stale = call_knowledge_op_without_view(
             KnowledgeCall::PutKnowledgeEntry(
                 put_entry("anchored-entry", Some(put_anchor())),
                 Some(2),
@@ -4874,7 +5251,7 @@ mod tests {
         );
 
         // A create-only request cannot replace the occupied slot.
-        let create = call_knowledge_op(
+        let create = call_knowledge_op_without_view(
             KnowledgeCall::PutKnowledgeEntry(put_entry("anchored-entry", Some(put_anchor())), None),
             store.as_ref(),
             &put_scope(),
@@ -4896,7 +5273,7 @@ mod tests {
         // anchor still refuses the create-only `REVISION_CONFLICT` — the
         // caller OCC fence evaluates before the anchor-immutability
         // check on the same snapshot, matching the TS responder.
-        let create_removing_anchor = call_knowledge_op(
+        let create_removing_anchor = call_knowledge_op_without_view(
             KnowledgeCall::PutKnowledgeEntry(put_entry("anchored-entry", None), None),
             store.as_ref(),
             &put_scope(),
@@ -4919,7 +5296,7 @@ mod tests {
 
         // The matched base writes — the CAS base IS the caller fence,
         // equal to the inspected revision.
-        let result = call_knowledge_op(
+        let result = call_knowledge_op_without_view(
             KnowledgeCall::PutKnowledgeEntry(
                 put_entry("anchored-entry", Some(put_anchor())),
                 Some(5),
@@ -4937,7 +5314,7 @@ mod tests {
 
         // Mutate-then-put still refuses ADOPTION_ANCHOR_IMMUTABLE before
         // any store write.
-        let mutated = call_knowledge_op(
+        let mutated = call_knowledge_op_without_view(
             KnowledgeCall::PutKnowledgeEntry(put_entry("anchored-entry", None), Some(5)),
             store.as_ref(),
             &put_scope(),

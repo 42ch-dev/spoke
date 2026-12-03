@@ -62,7 +62,8 @@ use spoke_operations::{
     parse_tool_capability_id, spoke_ok, spoke_reject, BaselinePorts, CheckRunInput, ComputablePort,
     ExtractRunInput, ExtractionPort, ExtractionResult, FindingPort, ForkTimelineQueryPort,
     HistoryPort, HistoryPruneResult, HistoryRevisionDiff, HistoryRevisionList, HostManifestPort,
-    KnowledgeEntryPort, KnowledgeQueryPort,
+    KnowledgeEntryPort, KnowledgeQueryPort, KnowledgeViewPort, KnowledgeViewSection,
+    KnowledgeViewSectionCatalog,
     RelationPort, RuleQueryPort, ScopeQueryPort, ScopedKnowledgePort, SpokeReject, SpokeRejectCode,
     SpokeResult,
 };
@@ -73,9 +74,9 @@ use spoke_schemas::connect::ConnectSession;
 use spoke_schemas::host_capability_manifest::ExtensionKey;
 use spoke_schemas::{
     AssembleRequest, AssembleResponse, CheckRequest, ComputeRequest, ComputeResponse,
-    ExtractRequest, ExtractResponse, Finding, HostCapabilityManifest, KnowledgeEntry, Principal,
-    ProjectRequest, ProjectResponse, Relation, RevisionSnapshot, Rule, Scope, TimelineEvent,
-    UpsertRequest,
+    ExtractRequest, ExtractResponse, Finding, HostCapabilityManifest, KnowledgeEntry,
+    KnowledgeViewLayer, KnowledgeViewRequest, Principal, ProjectRequest,
+    ProjectResponse, Relation, RevisionSnapshot, Rule, Scope, TimelineEvent, UpsertRequest,
 };
 use tokio::sync::Notify;
 
@@ -11382,6 +11383,491 @@ async fn assemble_signed_success_with_present_null_optional_members_rejects() {
                 "payload {index}: a present null optional member is a transport fault, not a success: {other:?}"
             ),
         }
+    }
+
+    client.close();
+    host.close();
+}
+
+// ── Knowledge view serving (M4) ──────────────────────────────────────────
+
+/// A deterministic section provider: returns the seeded catalog for a pinned
+/// `(entry_id, revision)` (an empty catalog otherwise) and records every call.
+#[derive(Default)]
+struct RecordingViewProvider {
+    catalogs: HashMap<(String, u64), KnowledgeViewSectionCatalog>,
+    calls: Mutex<Vec<(String, u64)>>,
+}
+
+impl RecordingViewProvider {
+    fn new(catalogs: Vec<KnowledgeViewSectionCatalog>) -> Self {
+        Self {
+            catalogs: catalogs
+                .into_iter()
+                .map(|catalog| {
+                    (
+                        (catalog.entry_id.clone(), catalog.revision),
+                        catalog,
+                    )
+                })
+                .collect(),
+            calls: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn calls(&self) -> Vec<(String, u64)> {
+        self.calls.lock().expect("view calls lock").clone()
+    }
+}
+
+#[async_trait]
+impl KnowledgeViewPort for RecordingViewProvider {
+    async fn get_knowledge_view_section_catalog(
+        &self,
+        entry_id: &str,
+        revision: u64,
+    ) -> SpokeResult<KnowledgeViewSectionCatalog> {
+        self.calls
+            .lock()
+            .expect("view calls lock")
+            .push((entry_id.to_owned(), revision));
+        spoke_ok(
+            self.catalogs
+                .get(&(entry_id.to_owned(), revision))
+                .cloned()
+                .unwrap_or_else(|| KnowledgeViewSectionCatalog {
+                    entry_id: entry_id.to_owned(),
+                    revision,
+                    sections: Vec::new(),
+                }),
+        )
+    }
+}
+
+fn view_catalog(
+    entry_id: &str,
+    revision: u64,
+    sections: &[(&str, &str, &str)],
+) -> KnowledgeViewSectionCatalog {
+    KnowledgeViewSectionCatalog {
+        entry_id: entry_id.to_owned(),
+        revision,
+        sections: sections
+            .iter()
+            .map(|(section_id, label, text)| KnowledgeViewSection {
+                section_id: (*section_id).to_owned(),
+                label: (*label).to_owned(),
+                text: (*text).to_owned(),
+                byte_range: None,
+                digest: None,
+            })
+            .collect(),
+    }
+}
+
+fn versioned_entry(entry_id: &str, summary: &str, revision: u64) -> KnowledgeEntry {
+    let mut entry = scoped_entry(entry_id, summary);
+    entry.revision = Some(revision);
+    entry
+}
+
+#[tokio::test]
+async fn knowledge_view_get_and_list_project_bare_entries_after_authorized_reads() {
+    let store = Arc::new(ScopedKnowledgeStore::default());
+    let scope = scope_of("toy-scope-001");
+    store.seed(&scope, versioned_entry("entry-a", "Alpha", 4));
+    store.seed(&scope, versioned_entry("entry-b", "Beta", 2));
+    let admitted = scope.clone();
+    let face = knowledge_face(Arc::clone(&store), move |_| spoke_ok(admitted.clone()));
+    let provider = Arc::new(RecordingViewProvider::new(vec![view_catalog(
+        "entry-a",
+        4,
+        &[("intro", "Intro", "alpha"), ("body", "Body", "beta")],
+    )]));
+    let ports: Arc<dyn RemoteServePorts + Send + Sync> = Arc::new(
+        RemoteServePortsComposite::knowledge_only(face)
+            .with_knowledge_view(Arc::clone(&provider) as Arc<dyn KnowledgeViewPort + Send + Sync>),
+    );
+    let capabilities = ["spoke-knowledge", "spoke-knowledge-view"];
+    let (responder, pair, seed) = start_raw_ke_responder(ports, &capabilities).await;
+    let session =
+        raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &capabilities)).await;
+
+    let one = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "view-get",
+        "port.knowledge.get",
+        json!({
+            "entry_id": "entry-a",
+            "knowledge_view": { "layers": ["l0", "l1"] },
+        }),
+    )
+    .await;
+    assert!(one.get("error").is_none(), "{one}");
+    let payload = &one["payload"];
+    assert_eq!(payload["entry_id"], "entry-a");
+    assert_eq!(payload["revision"], 4);
+    assert_eq!(payload["layers"], json!(["l0", "l1"]));
+    assert_eq!(payload["summary"], "Alpha");
+    assert!(payload.get("body").is_none(), "{one}");
+    assert!(payload.get("status").is_none(), "{one}");
+    let outline = payload["outline"].as_array().expect("outline array");
+    assert_eq!(outline.len(), 2);
+    assert_eq!(outline[0]["label"], "Intro");
+    assert_eq!(outline[0]["byte_size"], 5);
+    assert_eq!(outline[0]["entry_id"], "entry-a");
+    assert_eq!(outline[0]["revision"], 4);
+
+    let all = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        1,
+        "view-list",
+        "port.scope.list_knowledge_entries",
+        json!({
+            "scope": { "scope_id": "toy-scope-001" },
+            "knowledge_view": { "layers": ["l0", "l1"] },
+        }),
+    )
+    .await;
+    assert!(all.get("error").is_none(), "{all}");
+    let views = all["payload"].as_array().expect("view list");
+    assert_eq!(views.len(), 2);
+    assert_eq!(views[0]["entry_id"], "entry-a");
+    assert_eq!(views[1]["entry_id"], "entry-b");
+    assert_eq!(views[1]["layers"], json!(["l0", "l1"]));
+    assert_eq!(views[1]["outline"], json!([]));
+    assert_eq!(
+        provider.calls(),
+        vec![
+            ("entry-a".to_owned(), 4),
+            ("entry-a".to_owned(), 4),
+            ("entry-b".to_owned(), 2),
+        ]
+    );
+
+    responder.close();
+}
+
+#[tokio::test]
+async fn knowledge_view_unnegotiated_refuses_with_zero_store_and_provider_calls() {
+    let store = Arc::new(ScopedKnowledgeStore::default());
+    let scope = scope_of("toy-scope-001");
+    store.seed(&scope, versioned_entry("entry-a", "Alpha", 4));
+    let admitted = scope.clone();
+    let face = knowledge_face(Arc::clone(&store), move |_| spoke_ok(admitted.clone()));
+    let provider = Arc::new(RecordingViewProvider::default());
+    let ports: Arc<dyn RemoteServePorts + Send + Sync> = Arc::new(
+        RemoteServePortsComposite::knowledge_only(face)
+            .with_knowledge_view(Arc::clone(&provider) as Arc<dyn KnowledgeViewPort + Send + Sync>),
+    );
+    let capabilities = ["spoke-knowledge"];
+    let (responder, pair, seed) = start_raw_ke_responder(ports, &capabilities).await;
+    let session =
+        raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &capabilities)).await;
+
+    let response = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "view-unnegotiated",
+        "port.knowledge.get",
+        json!({
+            "entry_id": "entry-a",
+            "knowledge_view": { "layers": ["l0"] },
+        }),
+    )
+    .await;
+    assert_eq!(response["error"]["code"], "capability_missing", "{response}");
+    assert!(store.calls().is_empty(), "no store call may run: {response}");
+    assert!(provider.calls().is_empty(), "no catalog call may run: {response}");
+
+    responder.close();
+}
+
+#[tokio::test]
+async fn knowledge_view_negotiated_l2_refuses_unsupported_view_layer_with_zero_reads() {
+    let store = Arc::new(ScopedKnowledgeStore::default());
+    let scope = scope_of("toy-scope-001");
+    store.seed(&scope, versioned_entry("entry-a", "Alpha", 4));
+    let admitted = scope.clone();
+    let face = knowledge_face(Arc::clone(&store), move |_| spoke_ok(admitted.clone()));
+    let provider = Arc::new(RecordingViewProvider::default());
+    let ports: Arc<dyn RemoteServePorts + Send + Sync> = Arc::new(
+        RemoteServePortsComposite::knowledge_only(face)
+            .with_knowledge_view(Arc::clone(&provider) as Arc<dyn KnowledgeViewPort + Send + Sync>),
+    );
+    let capabilities = ["spoke-knowledge", "spoke-knowledge-view"];
+    let (responder, pair, seed) = start_raw_ke_responder(ports, &capabilities).await;
+    let session =
+        raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &capabilities)).await;
+
+    let response = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "view-l2",
+        "port.knowledge.get",
+        json!({
+            "entry_id": "entry-a",
+            "knowledge_view": { "layers": ["l2"] },
+        }),
+    )
+    .await;
+    assert_eq!(response["error"]["code"], "INVALID_INPUT", "{response}");
+    assert_eq!(response["error"]["details"]["reason"], "unsupported_view_layer");
+    assert_eq!(response["error"]["details"]["layer"], "l2");
+    assert!(store.calls().is_empty(), "zero store reads: {response}");
+    assert!(provider.calls().is_empty(), "zero catalog reads: {response}");
+
+    responder.close();
+}
+
+#[tokio::test]
+async fn knowledge_view_malformed_layer_set_is_invalid_input_before_the_capability_gate() {
+    let store = Arc::new(ScopedKnowledgeStore::default());
+    let admitted = scope_of("toy-scope-001");
+    let face = knowledge_face(Arc::clone(&store), move |_| spoke_ok(admitted.clone()));
+    let ports: Arc<dyn RemoteServePorts + Send + Sync> =
+        Arc::new(RemoteServePortsComposite::knowledge_only(face));
+    let capabilities = ["spoke-knowledge"];
+    let (responder, pair, seed) = start_raw_ke_responder(ports, &capabilities).await;
+    let session =
+        raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &capabilities)).await;
+
+    let response = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "view-malformed",
+        "port.knowledge.get",
+        json!({
+            "entry_id": "entry-a",
+            "knowledge_view": { "layers": ["l0", "l0"] },
+        }),
+    )
+    .await;
+    assert_eq!(response["error"]["code"], "INVALID_INPUT", "{response}");
+    assert_eq!(response["error"]["details"]["field"], "layers", "{response}");
+    assert!(store.calls().is_empty(), "zero store reads: {response}");
+
+    responder.close();
+}
+
+#[tokio::test]
+async fn assemble_view_requires_capability_and_provider_then_composes_view_fields() {
+    // Unnegotiated view: capability_missing with zero baseline reads.
+    let recording = Arc::new(RecordingScopePorts::new());
+    let ports = assemble_ports(&recording, default_admitted_scope());
+    let capabilities = ["spoke-baseline"];
+    let (responder, pair, seed) = start_raw_ke_responder(ports, &capabilities).await;
+    let session =
+        raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &capabilities)).await;
+    let denied = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "assemble-view-denied",
+        "assemble",
+        json!({
+            "scope": { "scope_id": "toy-scope-001" },
+            "knowledge_view": { "layers": ["l0"] },
+        }),
+    )
+    .await;
+    assert_eq!(denied["error"]["code"], "capability_missing", "{denied}");
+    assert!(
+        recording.scopes().is_empty(),
+        "zero baseline reads: {denied}"
+    );
+    responder.close();
+
+    // Negotiated view with a provider composes the projected fields.
+    let recording = Arc::new(RecordingScopePorts::new());
+    let baseline: Arc<dyn BaselinePorts + Send + Sync> = Arc::clone(&recording) as _;
+    let provider = Arc::new(RecordingViewProvider::default());
+    let ports: Arc<dyn RemoteServePorts + Send + Sync> = Arc::new(
+        baseline_serve_ports(baseline, default_admitted_scope())
+            .with_knowledge_view(Arc::clone(&provider) as Arc<dyn KnowledgeViewPort + Send + Sync>),
+    );
+    let capabilities = ["spoke-baseline", "spoke-knowledge", "spoke-knowledge-view"];
+    let (responder, pair, seed) = start_raw_ke_responder(ports, &capabilities).await;
+    let session =
+        raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &capabilities)).await;
+    let response = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "assemble-view-ok",
+        "assemble",
+        json!({
+            "scope": { "scope_id": "toy-scope-001" },
+            "knowledge_view": { "layers": ["l0", "l1"] },
+        }),
+    )
+    .await;
+    assert!(response.get("error").is_none(), "{response}");
+    let entries = response["payload"]["packet"]["entries"]
+        .as_array()
+        .expect("packet entries");
+    assert!(!entries.is_empty(), "{response}");
+    for entry in entries {
+        assert_eq!(entry["layers"], json!(["l0", "l1"]), "{response}");
+        assert_eq!(entry["outline"], json!([]), "{response}");
+        assert!(entry["revision"].is_u64(), "{response}");
+        assert!(entry["summary"].is_string(), "{response}");
+    }
+    assert_eq!(provider.calls().len(), entries.len());
+    responder.close();
+}
+
+#[tokio::test]
+async fn remote_adapter_round_trips_bare_view_methods_over_the_loopback() {
+    let store = Arc::new(ScopedKnowledgeStore::default());
+    let scope = scope_of("toy-scope-001");
+    store.seed(&scope, versioned_entry("entry-a", "Alpha", 4));
+    let admitted = scope.clone();
+    let face = knowledge_face(Arc::clone(&store), move |_| spoke_ok(admitted.clone()));
+    let provider = Arc::new(RecordingViewProvider::new(vec![view_catalog(
+        "entry-a",
+        4,
+        &[("intro", "Intro", "alpha")],
+    )]));
+    let ports: Arc<dyn RemoteServePorts + Send + Sync> = Arc::new(
+        RemoteServePortsComposite::knowledge_only(face)
+            .with_knowledge_view(Arc::clone(&provider) as Arc<dyn KnowledgeViewPort + Send + Sync>),
+    );
+    let capabilities = ["spoke-knowledge", "spoke-knowledge-view"];
+    let (responder, pair, _seed) = start_raw_ke_responder(ports, &capabilities).await;
+    let peer_id_responder = derive_peer_id_from_ed25519_pubkey(&pubkey_host());
+    let client = connect_remote_adapter(RemoteAdapterOptions {
+        transport: Arc::new(pair.client),
+        local_identity: RemoteIdentity {
+            seed: seed_client(),
+        },
+        local_manifest: ke_remote_manifest("test-client", &capabilities),
+        remote_pubkey: pubkey_host(),
+        allowlist: vec![peer_id_responder],
+        invoke_timeout_ms: None,
+        capability_token: None,
+    })
+    .await
+    .expect("dial");
+
+    let one = client
+        .get_knowledge_entry_view(
+            "entry-a",
+            KnowledgeViewRequest {
+                layers: vec![KnowledgeViewLayer::L0, KnowledgeViewLayer::L1],
+            },
+            None,
+        )
+        .await;
+    let one = match one {
+        SpokeResult::Ok(view) => view,
+        SpokeResult::Reject(reject) => panic!("view get refused: {reject:?}"),
+    };
+    assert_eq!(one.entry_id, "entry-a");
+    assert_eq!(one.revision, 4);
+    assert_eq!(
+        serde_json::to_value(&one.layers).expect("layers serialize"),
+        json!(["l0", "l1"])
+    );
+    assert_eq!(
+        one.outline.expect("outline").first().map(|handle| handle.label.as_str()),
+        Some("Intro")
+    );
+
+    let all = client
+        .list_knowledge_entries_view(
+            &scope,
+            KnowledgeViewRequest {
+                layers: vec![KnowledgeViewLayer::L0],
+            },
+        )
+        .await;
+    let all = match all {
+        SpokeResult::Ok(views) => views,
+        SpokeResult::Reject(reject) => panic!("view list refused: {reject:?}"),
+    };
+    assert_eq!(all.len(), 1);
+    assert_eq!(
+        serde_json::to_value(&all[0].layers).expect("layers serialize"),
+        json!(["l0"])
+    );
+    assert!(all[0].outline.is_none());
+
+    client.close();
+    responder.close();
+}
+
+#[tokio::test]
+async fn remote_adapter_rejects_a_signed_view_success_that_disagrees_with_the_request() {
+    let capabilities = ["spoke-knowledge", "spoke-knowledge-view"];
+    let (client, host) = dial(
+        ToyWorldAdapter::with_committed_fixtures(),
+        DialOptions {
+            host_manifest: Some(manifest("test-host", &capabilities)),
+            client_manifest: Some(manifest("test-client", &capabilities)),
+            // The host signs an otherwise-valid bare view whose canonical
+            // layers disagree with the request's L0+L1 selector.
+            host_response_override: Some(Box::new(|request| {
+                (request.op.as_str() == "port.knowledge.get").then(|| {
+                    json!({
+                        "session_id": request.session_id,
+                        "sequence": request.sequence,
+                        "request_id": request.request_id,
+                        "payload": {
+                            "entry_id": "ke-a",
+                            "entry_type": "note",
+                            "canonical_name": "A",
+                            "revision": 4,
+                            "layers": ["l0"],
+                            "summary": "alpha",
+                        },
+                        "extensions": {},
+                    })
+                })
+            })),
+            ..DialOptions::default()
+        },
+    )
+    .await;
+
+    match client
+        .get_knowledge_entry_view(
+            "ke-a",
+            KnowledgeViewRequest {
+                layers: vec![KnowledgeViewLayer::L0, KnowledgeViewLayer::L1],
+            },
+            None,
+        )
+        .await
+    {
+        SpokeResult::Reject(reject) => {
+            assert_eq!(reject.code, SpokeRejectCode::InternalError, "{reject:?}");
+            assert_eq!(
+                reject
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.get("kind"))
+                    .and_then(Value::as_str),
+                Some("transport"),
+                "{reject:?}"
+            );
+        }
+        SpokeResult::Ok(other) => panic!(
+            "a layer-disagreeing view is a transport fault, not a success: {other:?}"
+        ),
     }
 
     client.close();

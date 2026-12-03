@@ -64,9 +64,11 @@
 use crate::cognition::{unsupported_cognition_requirement, WIRE_INVALID_INPUT};
 use crate::config::{ConnectConfig, InvokeHandler, InvokeHandlerV2};
 use crate::core::{
-    assemble_exclusion_requirement_present, cognition_requirement_present, token_authorizes_op,
-    verify_capability_token, CapabilityTokenProof, CoreError, CoreInvokeError, InboundSequence,
+    assemble_exclusion_requirement_present, cognition_requirement_present,
+    token_authorizes_op, verify_capability_token,
+    CapabilityTokenProof, CoreError, CoreInvokeError, InboundSequence,
     CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION, CAPABILITY_SPOKE_COGNITION,
+    CAPABILITY_SPOKE_KNOWLEDGE_VIEW,
 };
 use crate::error::{ConnectError, InvokeError};
 use crate::gate::{gate_hello, is_allowlisted, NonceStore};
@@ -96,8 +98,10 @@ use spoke_schemas::connect::connect_invoke_request::ConnectInvokeRequest;
 use spoke_schemas::connect::connect_invoke_response::{ConnectInvokeResponse, ErrorEnvelope};
 use spoke_schemas::connect::ConnectHello;
 use spoke_operations::{
-    validate_cognition_selection, SpokeReject, SpokeRejectCode, SpokeResult,
+    validate_cognition_selection, validate_knowledge_view_layers,
+    validate_knowledge_view_request, SpokeReject, SpokeRejectCode, SpokeResult,
 };
+use spoke_schemas::KnowledgeViewRequest;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -1130,6 +1134,21 @@ impl EventLoop {
                                 } else {
                                     AssembleGate::default()
                                 };
+                                // Payload-dependent knowledge-view gate
+                                // (M4): carrier shape first, then the
+                                // capability-first gate, then the L2 named
+                                // refusal. Computed only when the original
+                                // op/token gates pass so a denied request
+                                // keeps its first denial.
+                                let view = if negotiated_allowed && token_allowed {
+                                    knowledge_view_gate(
+                                        request.op.as_str(),
+                                        &request.payload,
+                                        &session.negotiated_capabilities,
+                                    )
+                                } else {
+                                    KnowledgeViewGate::default()
+                                };
                                 if !negotiated_allowed || !token_allowed {
                                     self.error_response(
                                         request,
@@ -1144,6 +1163,13 @@ impl EventLoop {
                                     // its own ops spelling (`INVALID_INPUT`),
                                     // not the generic cognition dispatch
                                     // spelling used by the branch below.
+                                    self.error_response_with_details(
+                                        request,
+                                        reject.code.as_str(),
+                                        reject.message.clone(),
+                                        reject.details.clone().unwrap_or_default(),
+                                    )
+                                } else if let Some(reject) = &view.shape_reject {
                                     self.error_response_with_details(
                                         request,
                                         reject.code.as_str(),
@@ -1177,6 +1203,23 @@ impl EventLoop {
                                             "op assemble requires capability {} for its declared exclude_injected",
                                             CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION
                                         ),
+                                    )
+                                } else if view.capability_missing {
+                                    self.error_response(
+                                        request,
+                                        "capability_missing",
+                                        format!(
+                                            "op {} requires capability {} for its declared knowledge_view",
+                                            request.op.as_str(),
+                                            CAPABILITY_SPOKE_KNOWLEDGE_VIEW
+                                        ),
+                                    )
+                                } else if let Some(reject) = &view.semantic_reject {
+                                    self.error_response_with_details(
+                                        request,
+                                        reject.code.as_str(),
+                                        reject.message.clone(),
+                                        reject.details.clone().unwrap_or_default(),
                                     )
                                 } else {
                                     // The handler runs synchronously on the
@@ -1814,8 +1857,13 @@ pub(crate) struct AssembleGate {
 }
 
 /// Top-level wire members of `assemble-request`.
-const ASSEMBLE_REQUEST_WIRE_KEYS: [&str; 4] =
-    ["scope", "max_entries", "exclude_injected", "extensions"];
+const ASSEMBLE_REQUEST_WIRE_KEYS: [&str; 5] = [
+    "scope",
+    "max_entries",
+    "exclude_injected",
+    "knowledge_view",
+    "extensions",
+];
 /// Closed pair members of `assemble-request.exclude_injected[]`.
 const ASSEMBLE_PAIR_WIRE_KEYS: [&str; 2] = ["entry_id", "revision"];
 
@@ -1984,6 +2032,20 @@ fn decode_assemble_request(payload: &Value) -> Result<spoke_schemas::AssembleReq
             }
         }
     }
+    // The `knowledge_view` carrier is part of the full raw request shape: a
+    // non-object or malformed layer set is `INVALID_INPUT` before every
+    // capability verdict. L2 stays schema-valid here (the later gate decides
+    // receiver support).
+    if let Some(view) = object.get("knowledge_view") {
+        match serde_json::from_value::<KnowledgeViewRequest>(view.clone()) {
+            Ok(decoded) => {
+                if let SpokeResult::Reject(reject) = validate_knowledge_view_layers(&decoded) {
+                    return Err(assemble_invalid(reject.message));
+                }
+            }
+            Err(error) => return Err(assemble_invalid(format!("knowledge_view: {error}"))),
+        }
+    }
     // Only an integral float spelling of `max_entries` needs a rewrite before
     // the typed decode; the ordinary integer path borrows the raw payload
     // instead of deep-cloning the growing exclusion list.
@@ -2023,6 +2085,97 @@ pub(crate) fn assemble_exclusion_gate(
         Err(reject) => AssembleGate {
             reject: Some(reject),
             ..AssembleGate::default()
+        },
+    }
+}
+
+/// The payload-dependent `knowledge_view` verdict of the inbound op dispatch
+/// gate (M4): the carrier shape runs first (malformed → `INVALID_INPUT` with
+/// zero handler calls), then the capability-first gate on a consumed
+/// declaration, and only a negotiated request reaches the L2 named refusal.
+/// Non-`knowledge_view` ops get the empty verdict — this gate never touches
+/// them.
+#[derive(Default)]
+pub(crate) struct KnowledgeViewGate {
+    /// Shape verdict for a malformed carrier or layer set.
+    pub(crate) shape_reject: Option<SpokeReject>,
+    /// Declared carrier without the negotiated view capability.
+    pub(crate) capability_missing: bool,
+    /// Negotiated request the receiver cannot serve (L2).
+    pub(crate) semantic_reject: Option<SpokeReject>,
+}
+
+pub(crate) fn knowledge_view_gate(
+    op: &str,
+    payload: &Value,
+    negotiated: &[String],
+) -> KnowledgeViewGate {
+    if !matches!(
+        op,
+        "port.knowledge.get" | "port.scope.list_knowledge_entries" | "assemble"
+    ) {
+        return KnowledgeViewGate::default();
+    }
+    let Some(view) = payload.get("knowledge_view") else {
+        return KnowledgeViewGate::default();
+    };
+    let invalid = |detail: String| SpokeReject {
+        code: SpokeRejectCode::InvalidInput,
+        message: format!("invalid {op} payload: {detail}"),
+        details: None,
+    };
+    let Some(object) = view.as_object() else {
+        return KnowledgeViewGate {
+            shape_reject: Some(invalid("knowledge_view must be an object".into())),
+            ..KnowledgeViewGate::default()
+        };
+    };
+    if let Some(key) = object.keys().find(|key| *key != "layers") {
+        return KnowledgeViewGate {
+            shape_reject: Some(invalid(format!(
+                "unknown property `{key}` at knowledge_view"
+            ))),
+            ..KnowledgeViewGate::default()
+        };
+    }
+    let decoded = match serde_json::from_value::<KnowledgeViewRequest>(view.clone()) {
+        Ok(decoded) => decoded,
+        Err(error) => {
+            return KnowledgeViewGate {
+                shape_reject: Some(invalid(error.to_string())),
+                ..KnowledgeViewGate::default()
+            }
+        }
+    };
+    if let SpokeResult::Reject(reject) = validate_knowledge_view_layers(&decoded) {
+        return KnowledgeViewGate {
+            shape_reject: Some(reject),
+            ..KnowledgeViewGate::default()
+        };
+    }
+    // The get selector is part of the declared view request's raw shape.
+    if op == "port.knowledge.get"
+        && !matches!(payload.get("entry_id"), Some(Value::String(id)) if !id.is_empty())
+    {
+        return KnowledgeViewGate {
+            shape_reject: Some(invalid("entry_id must be a non-empty string".into())),
+            ..KnowledgeViewGate::default()
+        };
+    }
+    if !negotiated
+        .iter()
+        .any(|cap| cap == CAPABILITY_SPOKE_KNOWLEDGE_VIEW)
+    {
+        return KnowledgeViewGate {
+            capability_missing: true,
+            ..KnowledgeViewGate::default()
+        };
+    }
+    match validate_knowledge_view_request(&decoded) {
+        SpokeResult::Ok(_) => KnowledgeViewGate::default(),
+        SpokeResult::Reject(reject) => KnowledgeViewGate {
+            semantic_reject: Some(reject),
+            ..KnowledgeViewGate::default()
         },
     }
 }
@@ -2317,6 +2470,7 @@ mod tests {
             "port.scope.list_knowledge_entries",
             CAPABILITY_SPOKE_KNOWLEDGE,
         ),
+        ("port.knowledge.get", CAPABILITY_SPOKE_KNOWLEDGE),
         ("port.scope.list_timeline_events", CAPABILITY_SPOKE_BASELINE),
         ("port.fork.list_timeline_events", CAPABILITY_SPOKE_BASELINE),
     ];
@@ -3295,5 +3449,84 @@ mod tests {
                 "must accept {accepted}"
             );
         }
+    }
+
+    /// Raw-node knowledge-view gate (M4): carrier shape first, then the
+    /// capability-first verdict, and only a negotiated request reaches the
+    /// L2 named refusal — every denial before the configured handler.
+    #[tokio::test]
+    async fn knowledge_view_is_decided_before_the_node_handler() {
+        let knowledge = vec![CAPABILITY_SPOKE_KNOWLEDGE.to_owned()];
+        let view = vec![
+            CAPABILITY_SPOKE_KNOWLEDGE.to_owned(),
+            CAPABILITY_SPOKE_KNOWLEDGE_VIEW.to_owned(),
+        ];
+
+        // A malformed layer set is INVALID_INPUT even without the view
+        // capability.
+        let (response, calls) = dispatch_cognition_op_request(
+            knowledge.clone(),
+            "port.knowledge.get",
+            serde_json::json!({
+                "entry_id": "ke-a",
+                "knowledge_view": {"layers": []},
+            }),
+        );
+        let ConnectInvokeResponse::Variant1 { error, .. } = response else {
+            panic!("a malformed view must be denied");
+        };
+        assert_eq!(error.code, "INVALID_INPUT", "{error:?}");
+        assert_eq!(calls, 0, "the handler must not run");
+
+        // An unnegotiated declared view is the capability branch.
+        let (response, calls) = dispatch_cognition_op_request(
+            knowledge.clone(),
+            "port.knowledge.get",
+            serde_json::json!({
+                "entry_id": "ke-a",
+                "knowledge_view": {"layers": ["l0"]},
+            }),
+        );
+        let ConnectInvokeResponse::Variant1 { error, .. } = response else {
+            panic!("an unnegotiated view must be denied");
+        };
+        assert_eq!(error.code, "capability_missing", "{error:?}");
+        assert!(error.message.contains(CAPABILITY_SPOKE_KNOWLEDGE_VIEW));
+        assert_eq!(calls, 0, "the handler must not run");
+
+        // A negotiated L2 request is the named layer refusal.
+        let (response, calls) = dispatch_cognition_op_request(
+            view.clone(),
+            "port.knowledge.get",
+            serde_json::json!({
+                "entry_id": "ke-a",
+                "knowledge_view": {"layers": ["l2"]},
+            }),
+        );
+        let ConnectInvokeResponse::Variant1 { error, .. } = response else {
+            panic!("a negotiated L2 view must be denied");
+        };
+        assert_eq!(error.code, "INVALID_INPUT", "{error:?}");
+        assert_eq!(
+            error.details.get("reason"),
+            Some(&serde_json::json!("unsupported_view_layer")),
+            "{error:?}"
+        );
+        assert_eq!(calls, 0, "the handler must not run");
+
+        // A shape-valid negotiated view reaches the handler.
+        let (response, calls) = dispatch_cognition_op_request(
+            view,
+            "port.knowledge.get",
+            serde_json::json!({
+                "entry_id": "ke-a",
+                "knowledge_view": {"layers": ["l0"]},
+            }),
+        );
+        assert!(
+            matches!(response, ConnectInvokeResponse::Variant0 { .. }),
+            "a served view dispatches to the handler"
+        );
+        assert_eq!(calls, 1);
     }
 }

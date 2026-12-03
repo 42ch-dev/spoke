@@ -34,6 +34,13 @@
  *   JCS bytes and signature. The `manifest_json` convenience field (stable
  *   host JSON string for FFI smokes) is derived from `manifest` with the
  *   canonical serde field order, never hand-maintained separately.
+ * - golden-hello.json also carries a **with_module_packs** block: the same
+ *   key pair / nonce / host manifest with the optional `module_packs` member
+ *   present (NON-empty Pack arrays — the generated Rust type skips empty
+ *   Vecs, so an empty array would serialize as an omitted key and could not
+ *   be pinned byte-identically). The member is inside the signed host
+ *   object, so its JCS bytes/signature differ from the absent-member vector,
+ *   which stays byte-identical (key omitted, never `null`).
  * - golden-envelope-auth.json carries, per envelope family (`session`,
  *   `invoke_request`, `invoke_response`), ≥1 **positive** vector (a full
  *   wire envelope with pinned JCS bytes + signature that must verify) and
@@ -83,10 +90,24 @@ function canonicalManifestJson(manifest) {
     capabilities: manifest.capabilities,
     extensions: manifest.extensions,
     host_id: manifest.host_id,
+    ...(manifest.module_packs === undefined
+      ? {}
+      : { module_packs: canonicalModulePacksJson(manifest.module_packs) }),
     namespaces: manifest.namespaces,
     roles: manifest.roles,
     schema_version: manifest.schema_version,
   });
+}
+
+/** Serde field order of the generated `HostCapabilityManifestModulePacks`. */
+function canonicalModulePacksJson(modulePacks) {
+  const canonical = {};
+  for (const pack of ["dyadic", "participant", "shared"]) {
+    if (modulePacks[pack] !== undefined) {
+      canonical[pack] = modulePacks[pack];
+    }
+  }
+  return canonical;
 }
 
 /**
@@ -185,6 +206,90 @@ function checkHelloSsot(ssot, problems) {
   }
   if (ssot.manifest_json !== canonicalManifestJson(manifest)) {
     problems.push("manifest_json: not the canonical serde serialization of manifest");
+  }
+
+  // with_module_packs: the same key pair / nonce / host manifest with the
+  // optional member present. The member is INSIDE the signed host object, so
+  // both languages must reproduce these bytes + signature, while the
+  // absent-member vector above stays byte-identical (key omitted, never null).
+  const withModulePacks = ssot.with_module_packs;
+  if (
+    typeof withModulePacks !== "object" ||
+    withModulePacks === null ||
+    Array.isArray(withModulePacks)
+  ) {
+    problems.push("with_module_packs: expected an object");
+    return;
+  }
+  const memberManifest = withModulePacks.manifest;
+  if (
+    typeof memberManifest !== "object" ||
+    memberManifest === null ||
+    Array.isArray(memberManifest)
+  ) {
+    problems.push("with_module_packs.manifest: expected an object");
+    return;
+  }
+  const modulePacks = memberManifest.module_packs;
+  if (
+    typeof modulePacks !== "object" ||
+    modulePacks === null ||
+    Array.isArray(modulePacks)
+  ) {
+    problems.push("with_module_packs.manifest.module_packs: expected an object");
+  } else {
+    for (const pack of ["participant", "dyadic", "shared"]) {
+      const versions = modulePacks[pack];
+      // Non-empty only: the generated Rust type skips empty Vecs, so an empty
+      // Pack array would serialize as an omitted key and could not be pinned
+      // byte-identically in both languages.
+      if (!Array.isArray(versions) || versions.length < 1) {
+        problems.push(
+          `with_module_packs.manifest.module_packs.${pack}: expected a non-empty array`,
+        );
+      } else if (!versions.every(isU64)) {
+        problems.push(
+          `with_module_packs.manifest.module_packs.${pack}: expected integers in [0, 2^53-1]`,
+        );
+      }
+    }
+  }
+  const { module_packs: _member, ...baseManifest } = memberManifest;
+  if (!deepEqual(baseManifest, manifest)) {
+    problems.push(
+      "with_module_packs.manifest: must be the golden manifest plus module_packs",
+    );
+  }
+  if (typeof withModulePacks.manifest_json !== "string") {
+    problems.push("with_module_packs.manifest_json: expected a string");
+  } else if (
+    withModulePacks.manifest_json !== canonicalManifestJson(memberManifest)
+  ) {
+    problems.push(
+      "with_module_packs.manifest_json: not the canonical serde serialization of the manifest",
+    );
+  }
+  if (
+    typeof withModulePacks.jcs_hex !== "string" ||
+    !HEX_EVEN.test(withModulePacks.jcs_hex)
+  ) {
+    problems.push("with_module_packs.jcs_hex: expected even-length lowercase hex");
+  } else if (withModulePacks.jcs_hex === ssot.jcs_hex) {
+    problems.push(
+      "with_module_packs.jcs_hex: must differ from the absent-member jcs_hex",
+    );
+  }
+  if (
+    typeof withModulePacks.signature_b64u !== "string" ||
+    !B64U86.test(withModulePacks.signature_b64u)
+  ) {
+    problems.push(
+      "with_module_packs.signature_b64u: expected 86 base64url no-padding chars (64 bytes)",
+    );
+  } else if (withModulePacks.signature_b64u === ssot.signature_b64u) {
+    problems.push(
+      "with_module_packs.signature_b64u: must differ from the absent-member signature",
+    );
   }
 
   // Responder golden (5-field signed object, dial binding): a NEW additional
@@ -490,6 +595,9 @@ const VECTORS = [
     refreshSsot: (ssot) => {
       const canonical = JSON.parse(JSON.stringify(ssot));
       canonical.manifest_json = canonicalManifestJson(canonical.manifest);
+      canonical.with_module_packs.manifest_json = canonicalManifestJson(
+        canonical.with_module_packs.manifest,
+      );
       return JSON.stringify(canonical, null, 2) + "\n";
     },
   },

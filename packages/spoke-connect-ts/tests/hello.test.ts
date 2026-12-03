@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
 
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import type { ConnectHello, HostCapabilityManifest } from "@42ch/spoke-schemas";
+
 import { getPublicKeyEd25519 } from "../src/crypto.js";
 import {
   GOLDEN_JCS_HEX,
@@ -12,14 +18,40 @@ import {
   RESPONDER_NONCE,
   RESPONDER_PEER_NONCE,
   RESPONDER_SIGNATURE,
+  WITH_MODULE_PACKS_JCS_HEX,
+  WITH_MODULE_PACKS_SIGNATURE,
   goldenManifest,
+  goldenWithModulePacksManifest,
   schemaConformantManifest,
 } from "./fixtures/golden.js";
 import { derivePeerIdFromEd25519Pubkey } from "../src/identity.js";
 import { canonicalHelloBytes } from "../src/jcs.js";
 import { signHelloEd25519, verifyHelloEd25519 } from "../src/core/hello.js";
 import { PROTOCOL_VERSION } from "../src/core/version.js";
+import { isConnectHello } from "../src/remote/guards.js";
 import { toHex } from "./hex.js";
+
+// Shared with the Rust router and TS router tests: the `older_peer` family
+// pins the closed-schema (Rust) vs baseline (TS) asymmetry, I-000257.
+const MODULE_PACK_VECTORS = JSON.parse(
+  readFileSync(
+    join(
+      dirname(fileURLToPath(import.meta.url)),
+      "../../../fixtures/narrative/module-packs-decision-vectors.json",
+    ),
+    "utf8",
+  ),
+) as {
+  vectors: Array<{ id: string; family: string; manifest?: Record<string, unknown> }>;
+};
+
+function olderPeerManifest(id: string): Record<string, unknown> {
+  const vector = MODULE_PACK_VECTORS.vectors.find((entry) => entry.id === id);
+  if (vector?.manifest === undefined) {
+    throw new Error(`missing older_peer decision vector ${id}`);
+  }
+  return vector.manifest;
+}
 
 describe("signHelloEd25519 / verifyHelloEd25519 (port of hello_crypto.rs)", () => {
   it("signs the golden hello to the golden signature (full envelope)", async () => {
@@ -292,5 +324,46 @@ describe("signHelloEd25519 / verifyHelloEd25519 (port of hello_crypto.rs)", () =
         peer_nonce: "short",
       }),
     ).rejects.toThrowError(expect.objectContaining({ code: "invalid_nonce" }));
+  });
+
+  it("signs the with_module_packs golden hello to the pinned signature (member byte parity)", async () => {
+    const manifest = goldenWithModulePacksManifest();
+    const hello = await signHelloEd25519(GOLDEN_SEED, GOLDEN_NONCE, manifest);
+    expect(hello.signature).toBe(WITH_MODULE_PACKS_SIGNATURE);
+    // The member is inside the signed host object: the bytes MUST differ
+    // from the absent-member vector and match the pinned 325-byte case.
+    expect(toHex(canonicalHelloBytes(GOLDEN_PEER_ID, GOLDEN_NONCE, manifest))).toBe(
+      WITH_MODULE_PACKS_JCS_HEX,
+    );
+    expect(WITH_MODULE_PACKS_JCS_HEX).not.toBe(GOLDEN_JCS_HEX);
+    await expect(
+      verifyHelloEd25519(GOLDEN_PUBKEY, GOLDEN_PEER_ID, hello),
+    ).resolves.toBeUndefined();
+  });
+
+  it("pins the older-peer asymmetry: the TS baseline accepts and keeps members it does not schema-validate", async () => {
+    // I-000257: the TS hello path runs no schema validation, so it accepts
+    // and caches manifest members the Rust closed-schema decoder rejects.
+    // Pinned only — adding schema validation here is out of scope.
+    const known = olderPeerManifest("older-peer-typescript-baseline-accepts-member");
+    const unknown = {
+      ...known,
+      module_packs: { ...(known.module_packs as object), future_pack: [7] },
+      future_member: true,
+    };
+    for (const host of [known, unknown]) {
+      // The vector pins a wire manifest shape, not the generated type.
+      const manifest = host as unknown as HostCapabilityManifest;
+      const hello = await signHelloEd25519(GOLDEN_SEED, GOLDEN_NONCE, manifest);
+      // What the receiving side sees after the wire round trip: the guard
+      // passes, the signature verifies, and the cached host keeps the member.
+      const wire = JSON.parse(JSON.stringify(hello)) as ConnectHello;
+      expect(isConnectHello(wire)).toBe(true);
+      await expect(
+        verifyHelloEd25519(GOLDEN_PUBKEY, GOLDEN_PEER_ID, wire),
+      ).resolves.toBeUndefined();
+      expect(wire.host).toEqual(host);
+      expect(wire.host.module_packs?.participant).toEqual([1]);
+    }
   });
 });

@@ -254,10 +254,10 @@ fn view_serve_timeout() -> SpokeReject {
     }
 }
 
-/// Project one authorized full entry into its bare view through the
-/// provider's pinned section catalog. A consumed serve budget starts no new
-/// catalog read; an absent or out-of-domain revision fails closed before the
-/// catalog fetch.
+/// Project one authorized full entry into its bare view. L0 uses a pinned
+/// empty catalog; L1 reads the provider's pinned section catalog. A consumed
+/// serve budget starts no new catalog read; an absent or out-of-domain revision
+/// fails closed before the catalog fetch.
 async fn project_entry_view(
     entry: KnowledgeEntry,
     request: &ValidatedKnowledgeViewRequest,

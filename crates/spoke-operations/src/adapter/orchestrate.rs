@@ -526,8 +526,8 @@ fn validate_assemble_view_shape(
 }
 
 /// Payload-dependent gate: a requested `knowledge_view` requires the
-/// negotiated view capability and a section source; its shape was validated at
-/// entry.
+/// negotiated view capability; only an L1 request also requires a section
+/// source. Its shape was validated at entry.
 fn resolve_assemble_view(
     capabilities: AssembleCapabilities,
     view_port: Option<&dyn KnowledgeViewPort>,

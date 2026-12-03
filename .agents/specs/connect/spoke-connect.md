@@ -378,7 +378,7 @@ Open string (documented, not JSON Schema enum). Schema `description` on `Connect
 | `compute` | compute-* | Optional; same |
 | `extract` | extract-request / extract-response | Optional; meaningful when remote declares `ke-extraction` |
 
-`assemble` is classified as `spoke-baseline` by the capability gate; that classification does not make it a responder-served op. The responder has no `assemble` arm: assembly is executed locally by `orchestrateAssemble`.
+`assemble` keeps the static `spoke-baseline` requirement and is a responder-served op: the responder validates the raw `AssembleRequest`, applies the payload-dependent `spoke-assemble-exclusion` gate below, derives `AssembleCapabilities` from the signed `negotiated_capabilities`, and serves through the existing baseline face with `orchestrateAssemble` and the host-local `CurrentViewPolicy`. The Rust raw node applies the same payload-dependent gate before its configured invoke handler runs. `RemoteAdapter.assemble(request)` is the client surface ([`spoke-remote-adapter.md`](../adapters/spoke-remote-adapter.md) D4).
 
 `extract` is a **whole-operation** core op: `payload` carries the existing extraction request envelope itself and the success `payload` carries the existing extraction response envelope (`{ candidates, run, extensions? }`) — no `{ request }` / `{ result }` wrapper. The serving host performs the extraction orchestration, including source loading through its own in-process loader port, so the loaded input value is host-local and is never a request or response field. Its requester-side surface is the `extract` method on the remote adapter ([`spoke-remote-adapter.md`](../adapters/spoke-remote-adapter.md) D4).
 
@@ -401,6 +401,8 @@ Required capabilities (core table):
 | `memory.*` (reserved product prefix; 34 ops) | `spoke-memory` for the 26 core ops; `spoke-memory-reflection` for `memory.reflections.state` / `.list` / `.generate`; `spoke-memory-transfer` for `memory.exports.*` / `memory.imports.*` |
 | `knowledge.adopt` (under the `knowledge.*` reserved product prefix) | `spoke-knowledge-adoption` and mandatory co-capability `spoke-knowledge` — both exact strings must be members of `negotiated_capabilities` |
 | `tools.<ns>.<tool_id>` (reserved product prefix) | the op string itself |
+
+Payload-dependent additions to a row capability are listed in the conditional paragraphs below: `ke-ownership`, `spoke-knowledge-scoped`, `spoke-cognition`, `spoke-assemble-exclusion` and `spoke-knowledge-view`. They are additional, never replacements, and are evaluated at the dispatch boundary rather than in this core table.
 
 Product capability mapping (`port.*`):
 
@@ -431,6 +433,10 @@ A payload that declares the Scope location with a `viewpoint` of any other value
 
 **Conditional capability requirement — cognition selection/filter/projection (`spoke-cognition`).** A request whose payload carries a `Scope.cognition` selection, a Memory `cognition_filter`, or a cognition projection requirement adds one payload-dependent conjunct: `negotiated_capabilities` MUST also contain `spoke-cognition`. The conjunct is additional to the operation's row capability (`spoke-knowledge` for a scoped knowledge op, `spoke-baseline` for the other baseline Scope ops, or the applicable `spoke-memory` flag), never a replacement, and it is evaluated at the same remote dispatch boundary as the viewpoint conjunct. An unnegotiated cognition requirement answers the existing dispatch-deny branch (`op_unsupported` / `capability_missing`) with no handler side effect. Ordinary KnowledgeEntry, AssemblePacket or Memory payloads without the optional cognition members remain ordinary data and never trigger this requirement.
 
+**Conditional capability requirement — assemble exclusion (`spoke-assemble-exclusion`).** `assemble` carries one payload-dependent conjunct on top of its row `spoke-baseline`: when a valid request carries a present, non-empty `exclude_injected` array, `negotiated_capabilities` MUST also contain `spoke-assemble-exclusion`. An absent or empty list adds no conjunct and preserves baseline dispatch. The conjunct is evaluated on the shape-valid request at the remote dispatch boundary — `required_capability(op)` keeps its op-only signature. `entry_id` is non-empty and `revision` is an exact integer in `[0, 2^53]`; a malformed pair answers `INVALID_INPUT`, while an unnegotiated non-empty list answers `capability_missing` before the provider or raw-node handler runs, with zero side effects and no partial packet. A peer-selection layer that filters on capability MUST select only peers advertising `spoke-assemble-exclusion` for such a request. When `spoke-assemble-exclusion` is negotiated, every returned `AssembleEntry` carries `revision` exactly once even for an absent or empty list; negotiation of `spoke-knowledge-view` alone also emits `revision`, while the M4 view members remain absent. The exclusion list names caller-held facts only and never carries cache, snapshot, KV-prefix or token-budget vocabulary.
+
+**Conditional capability requirement — knowledge views (`spoke-knowledge-view`, M4 contract).** A knowledge get/list request carrying `knowledge_view` adds one payload-dependent conjunct: exact negotiated membership of `spoke-knowledge-view` beside the op's `spoke-knowledge` row capability; without it the responder answers `capability_missing` before any handler runs. The M5 `knowledge.hydrate` read-only operation is itself gated on the same flag. Under the flag, get returns a bare `KnowledgeViewEntry` and list returns a bare `KnowledgeViewEntry[]` ([`spoke-data-model.md`](../protocol/spoke-data-model.md) §Knowledge views); there is no wrapper or response discriminator. A non-empty unique layer set with L1 includes-L0 normalization yields canonical `["l0"]` or `["l0", "l1"]`; `l2` on get/list/assemble answers `invalid_input` with `details.reason = "unsupported_view_layer"` and `details.layer = "l2"`; an unknown, empty or duplicate layer set is `INVALID_INPUT` with no reason code. M3 recognizes the flag only for `AssembleEntry.revision` composition and serves no view request.
+
 Product-defined `op` values MUST document their required capability name(s). The gate is evaluated against **`negotiated_capabilities`**, not against the remote manifest alone and not against unsigned hello `extensions`.
 
 Sequence and correlation checks (§[Session-core state machine](#session-core-state-machine)) apply before or with this gate; a failed sequence check also produces no handler side effect.
@@ -444,7 +450,7 @@ The gate applies **identically in both directions**: a reverse `ConnectInvokeReq
 3. **Sequence peek** (non-mutating): a `sequence` not equal to `next_expected_inbound` answers the error branch with `invalid_sequence`; the inbound counter is NOT advanced.
 4. **Envelope-auth verify**: verify per [§Envelope authentication (protocol_version 2)](#envelope-authentication-protocol_version-2); failure answers `auth_failed` and does NOT advance session state (auth-before-advance — that section's Verify rules).
 5. **Advance** the inbound counter.
-6. **Dispatch gate**: `negotiated_capabilities` MUST contain the required capability for `op` (this table), including explicit `spoke-knowledge` membership for the three knowledge ops, together with the conditional `ke-ownership` conjunct when the declared Scope carries a viewpoint and the conditional `spoke-knowledge-scoped` conjunct when a knowledge get/put declares a scope. The optional capability-token gate, when policy requires one, runs within this step (per [§Method — capability-token](#method--capability-token)); token grants also require exact capability membership.
+6. **Dispatch gate**: `negotiated_capabilities` MUST contain the required capability for `op` (this table), including explicit `spoke-knowledge` membership for the three knowledge ops, together with the conditional `ke-ownership` conjunct when the declared Scope carries a viewpoint, the conditional `spoke-knowledge-scoped` conjunct when a knowledge get/put declares a scope, the conditional `spoke-assemble-exclusion` conjunct when an `assemble` request carries a non-empty `exclude_injected`, and the conditional `spoke-knowledge-view` conjunct when a knowledge get/list carries `knowledge_view` or a `knowledge.hydrate` request arrives. The optional capability-token gate, when policy requires one, runs within this step (per [§Method — capability-token](#method--capability-token)); token grants also require exact capability membership.
 7. **Handler or deny**, then a signed `ConnectInvokeResponse` echoing `session_id` / `sequence` / `request_id`.
 
 Steps 3–5 MUST be serialized per session — they read and mutate the same inbound counter, so a concurrent request must not observe a pre-advance counter; dispatch (steps 6–7) may interleave.
@@ -456,6 +462,8 @@ Steps 3–5 MUST be serialized per session — they read and mutate the same inb
 | Gate fail: `tools.*` op ∉ `negotiated_capabilities` | `op_unsupported` | No handler side effect |
 | Gate fail: `ke-ownership` required by a declared Scope viewpoint ∉ `negotiated_capabilities` | `op_unsupported` | No host side effect; a malformed Scope answers `INVALID_INPUT` instead |
 | Gate fail: `spoke-knowledge-scoped` required by a declared `scope` on `port.knowledge.get` / `put` ∉ `negotiated_capabilities` | `op_unsupported` | No host side effect; a declared scope is never dropped silently |
+| Gate fail: `spoke-assemble-exclusion` required by a non-empty `exclude_injected` ∉ `negotiated_capabilities` | `capability_missing` | No provider or raw-node handler side effect, no partial packet; a malformed pair answers `INVALID_INPUT` |
+| Gate fail: `spoke-knowledge-view` required by `knowledge_view` or `knowledge.hydrate` ∉ `negotiated_capabilities` | `capability_missing` | No handler side effect; M4 delivery surface, not served by M3 |
 | Gate pass but no registered handler for that `capability_id` | `op_unsupported` | Fail-closed — a peer that serves no handlers still answers `op_unsupported` |
 | Unknown non-`tools` op (no core-table row, no product-defined mapping) | `op_unsupported` | Existing behavior |
 | Signature missing / invalid / session-unbound | `auth_failed` | Existing envelope-auth branch |
@@ -469,7 +477,8 @@ Every revision-typed integer that crosses a connect session is an exact integer 
 
 | Member | Payload |
 |--------|---------|
-| `revision` | `KnowledgeEntry` / `Relation` entities, the `RevisionSnapshot` of `history.revisions.get`, and the `history.revisions.get` request |
+| `revision` | `KnowledgeEntry` / `Relation` entities, the `RevisionSnapshot` of `history.revisions.get`, and the `history.revisions.get` request; the injected revision on capability-gated `AssembleEntry`; and the pinned revision on M4 `HydrationHandle` / `KnowledgeViewEntry` |
+| `exclude_injected[].revision` | The `assemble` request payload under `spoke-assemble-exclusion` |
 | `revisions[].revision`, `floor_revision` | `HistoryRevisionList` of `history.revisions.list` |
 | `from_revision`, `to_revision` | `HistoryRevisionsDiffRequest` and `HistoryRevisionDiff` of `history.revisions.diff` |
 | `deleted`, `floor_revision` | `HistoryPruneResult` of `history.revisions.prune` |
@@ -833,9 +842,10 @@ The Rust reference maps these envelopes onto rust-libp2p: **noise** for authenti
 - The hello signature is RFC 8785 JCS + Ed25519 over a role-aware field set: 4 fields for the initiator, 5 for the responder. A responder hello MUST carry `peer_nonce` equal to the initiator's nonce; an initiator rejects a responder hello without it (fail-closed dial binding).
 - A `(peer_id, nonce)` pair is accepted at most once per process, and the nonce of a rejected hello MUST NOT be recorded (retry-safe).
 - Outbound sequence counters are per session and per direction, start at `initial_sequence = 0`, and MUST NOT wrap — the session closes at 2⁵³−1.
-- Revision integers (`revision`, `deleted`, `floor_revision`, `keep`, `expected_base_revision`, `source_revision`) MUST be exact integers in `[0, 2^53]`; `sequence` keeps its own `2⁵³−1` bound.
+- Revision integers (`revision`, `exclude_injected[].revision`, `deleted`, `floor_revision`, `keep`, `expected_base_revision`, `source_revision`) MUST be exact integers in `[0, 2^53]`; `sequence` keeps its own `2⁵³−1` bound.
 - No op handler runs unless the op's required capability is in `negotiated_capabilities`; every deny path answers the existing wire code and leaves no handler side effect. Sequence and envelope-auth denies leave session state unadvanced; capability denials occur after the inbound counter advances.
 - A declared `scope` on `port.knowledge.get` / `port.knowledge.put` is honoured or refused, never ignored: the session must have negotiated `spoke-knowledge-scoped` (`op_unsupported` otherwise), and a declared scope must equal the admitted one (`NOT_AUTHORIZED` otherwise). The three required-scope query ops keep their own rule unchanged.
+- A valid non-empty `exclude_injected` requires `spoke-assemble-exclusion` and is refused `capability_missing` before any provider or raw-node handler side effect; absent or empty lists stay baseline. When either `spoke-assemble-exclusion` or `spoke-knowledge-view` is negotiated, every returned `AssembleEntry` carries `revision` exactly once, and an authorized candidate without a concrete revision answers the signed `INVALID_PACKET_INPUT` failure rather than a partial packet.
 - protocol_version 2 requires `signature` on `ConnectSession`, `ConnectInvokeRequest` and both `ConnectInvokeResponse` branches; mixed-version or unknown `protocol_version` fails closed with no compat shim and no silent downgrade.
 
 ## Where it lives

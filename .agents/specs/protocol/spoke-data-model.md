@@ -101,6 +101,8 @@ Only **data-store** commits settled KnowledgeEntry state. Checker, assembler, an
 | `ke-extraction` | MUST appear when the host declares the optional `extract` operation: pairs the unchanged `input-source` role with the standalone `ExtractionPort` + `orchestrateExtract` family (not part of `BaselinePorts` / `FullPorts`). Candidates stay provisional; settled writes remain with `data-store`. Design contract: [`2026-09-17-ke-extraction.md`](../../adr/implemented/feature/2026-09-17-ke-extraction.md) |
 | `spoke-cognition` | MUST appear when the host serves closed cognition records, selection/projection or Memory cognition semantics on its advertised surface; exact served-surface conformance is in [`spoke-cognition-consumer-contract.md`](../cognition/spoke-cognition-consumer-contract.md) |
 | `spoke-history` | Optional declaration for a host serving revision snapshots and the history operation contract. Exact negotiated membership gates `history.revisions.get` and `history.revisions.prune`; neither `spoke-baseline` nor `spoke-knowledge` implies or replaces it |
+| `spoke-assemble-exclusion` | Optional declaration for a host serving capability-gated exact `(entry_id, revision)` exclusion on `assemble`. A valid non-empty `exclude_injected` requires exact negotiated membership and is refused with `capability_missing` otherwise; absent or empty lists stay baseline. When negotiated, every returned `AssembleEntry` carries `revision` |
+| `spoke-knowledge-view` | Optional declaration for a host serving the M4 knowledge view levels and hydration contract (§Knowledge views). M3 recognizes the flag only for `AssembleEntry.revision` composition and serves no view request; `knowledge_view`, view projection and `knowledge.hydrate` are M4/M5 surfaces. A host that negotiated it emits `revision` exactly once on every returned `AssembleEntry` |
 | `spoke-knowledge-adoption` | Optional declaration for a host serving `knowledge.adopt` and the `AdoptionAnchor` contract. Declaring it requires also declaring `spoke-knowledge`; both exact strings are mandatory for adoption negotiation and dispatch |
 | `spoke-judgment` | Optional conformance-only declaration for a host validating or producing the `Judgment` envelope and conforming to its pure-validation and canonical-comparison contract. It has no Connect dispatch row or operation of its own |
 
@@ -514,7 +516,7 @@ Every member typed `Timestamp` — the `created_at` / `updated_at` envelopes, `C
 
 | Member | Where it rides |
 |--------|----------------|
-| `revision` | The optimistic-concurrency revision of `KnowledgeEntry` and `Relation`, the `RevisionSnapshot` of `history.revisions.get`, and the `history.revisions.get` request |
+| `revision` | The optimistic-concurrency revision of `KnowledgeEntry` and `Relation`, the `RevisionSnapshot` of `history.revisions.get`, and the `history.revisions.get` request; the injected revision on capability-gated `AssembleEntry` and `exclude_injected[].revision`; and the pinned revision on M4 `HydrationHandle` / `KnowledgeViewEntry` |
 | `deleted`, `floor_revision` | `HistoryPruneResult` of `history.revisions.prune` |
 | `keep` | `HistoryRevisionsPruneRequest` |
 | `expected_base_revision` | The compare-and-swap fence of a conditional `knowledge.put` / `relation.put` |
@@ -819,10 +821,77 @@ Optional: `kind`, `target_entry_id`, `source_anchor`, `suggested_fix`, `text_pos
 | `entry_type` | yes | string |
 | `canonical_name` | yes | string |
 | `snippet` | no | string (trimmed text for context window) |
+| `revision` | no | integer `[0, 2^53]` — the injected revision; present exactly once when `spoke-assemble-exclusion` or `spoke-knowledge-view` is negotiated, absent under baseline (`spoke-baseline` packet shape unchanged) |
 
 `entries` MAY embed full `KnowledgeEntry` objects only when an op response schema explicitly `$ref`s `knowledge-entry.schema.json` instead of `AssembleEntry` — default is the slim entry shape above.
 
+Under either composing capability, an authorized candidate without a concrete `KnowledgeEntry.revision` fails the whole operation with `INVALID_PACKET_INPUT` and no partial packet; revision `0` is never synthesized and absence is never a wildcard. The view members `summary`, `layers` and `outline` are M4 contract-only (§Knowledge views) and are not emitted by M3.
+
 **Out of scope in v0.1 data schema:** ranking scores, retrieval provenance, token budgets, model routing hints — products place those under `extensions.<namespace>` if needed.
+
+---
+
+### Knowledge views (`spoke-knowledge-view`, M4 contract)
+
+**Contract-only in M3.** M4 delivers view responses and M5 delivers pinned hydration; M3 freezes the wire shape and implements only the `AssembleEntry.revision` composition above. A host that has not negotiated `spoke-knowledge-view` refuses a view request or `knowledge.hydrate` with `capability_missing` before the handler runs.
+
+A capability-gated `KnowledgeViewEntry` replaces the full `KnowledgeEntry` as the bare payload on view responses. The layer set is non-empty and unique; input order has no semantic effect. L1 includes L0, so singleton `layers: ["l1"]` is accepted and normalized to canonical `layers: ["l0", "l1"]`.
+
+```ts
+type KnowledgeViewLayer = "l0" | "l1" | "l2";
+
+interface KnowledgeViewRequest {
+  layers: KnowledgeViewLayer[]; // non-empty, unique; input order is not semantic
+}
+
+interface HydrationHandle {
+  entry_id: string;
+  revision: number;             // exact integer in [0, 2^53]
+  section_id: string;           // non-empty; opaque within (entry_id, revision)
+  label: string;                // required, non-empty navigation text
+  byte_size: number;            // exact UTF-8 byte length, >= 0
+  byte_range?: { start: number; end: number }; // optional half-open UTF-8 [start, end)
+  digest?: { algorithm: "sha256"; value: string }; // 64 lowercase hex over section bytes
+}
+
+interface KnowledgeViewEntry {                 // L0
+  entry_id: string;
+  entry_type: string;
+  canonical_name: string;
+  revision: number;             // required exact integer in [0, 2^53]
+  summary?: string;
+  layers: ("l0" | "l1")[];     // canonical ["l0"] or ["l0", "l1"]
+  outline?: HydrationHandle[]; // present iff "l1" ∈ layers; [] when the entry has no sections
+}
+```
+
+| Layer | Payload responsibility | Contains | Never contains |
+|-------|------------------------|----------|----------------|
+| **L0 card** | Identity and a one-line description for browsing | `entry_id`, `entry_type`, `canonical_name`, `revision`, `summary` when present | Attribute maps, section bodies, source metadata |
+| **L1 outline** | Navigation: what the entry contains and how to fetch it | Everything in L0, plus one hydration handle per section/child with its label and byte size | Section text, descendant bodies |
+| **L2 span** | The text a handle names, at the version the handle pinned | Text, section id, `revision`, optional byte range and digest | Other sections, metadata the caller did not request |
+
+#### Bare get/list responses
+
+Under `spoke-knowledge-view`, a knowledge get request carrying `knowledge_view` returns one bare `KnowledgeViewEntry`; a list request returns a bare `KnowledgeViewEntry[]`. There is no wrapper or response discriminator because the request identifies the shape. L0 contains identity, revision and optional summary only; `summary` copies `body.summary` verbatim when that member is present and a string, and is never trimmed, coerced or replaced by the assemble `snippet`. L1 adds handles and never section or descendant bodies. L2 is returned only by `knowledge.hydrate`; list, get and assemble never return it. A request names only the selected node and never implicitly traverses children. A section-less entry requested at L1 returns `outline: []` and succeeds.
+
+| Request | Outcome |
+|---|---|
+| `layers` outside `l0` / `l1` / `l2`, an empty set, or a duplicate layer | Ordinary schema decoding failure: `INVALID_INPUT`, no `details.reason`, no partial result |
+| `l2` in a list, get or assemble request | Schema-valid but receiver-unsupported: `invalid_input`, `details.reason = "unsupported_view_layer"`, `details.layer = "l2"`; no entry, span or fallback body |
+
+#### Section handles
+
+Sections are provider-defined catalog data carried by a protocol-defined handle. The protocol does not add a `sections` member to `KnowledgeEntry.body`, infer sections from `body` or `source_anchor`, or prescribe a provider parser; providers own discovery, identifiers, labels, text, encoding and deterministic outline order.
+
+- `section_id` is non-empty, opaque and stable only within one `(entry_id, revision)`. It is not globally unique, and the same spelling in another revision names no implicit relationship.
+- `label` is required non-empty text so an L1 outline is navigable without a further read.
+- `byte_size` is the exact number of bytes in the pinned section text encoded as UTF-8. Zero is valid.
+- When `byte_range` is present, `0 <= start <= end`, both endpoints are exact integers in `[0, 2^53]`, and `end - start === byte_size`. The range is relative to the provider-defined canonical UTF-8 entry representation for that `(entry_id, revision)`, not to the whole source and not to `SourceAnchor.span`; all ranged handles for one revision use the same representation. When absent, the handle still pins `(entry_id, revision, section_id)` and `byte_size` but makes no offset claim.
+- `digest`, when present, is `{algorithm: "sha256", value: <64 lowercase hex>}` over the exact UTF-8 section bytes and is independent of `byte_range`.
+- A handle is data, not a credential: anyone may construct one and it grants nothing. Hydration re-authorizes every handle against the entry's current disclosure and the caller's admitted scope before any byte is read; a handle to an entry the caller may not read answers a generic absence and never a newer revision.
+
+The M5 delivery surface is one read-only operation, `knowledge.hydrate`, gated on `spoke-knowledge-view`; it takes `{ handles: HydrationHandle[] }` and returns `{ spans: [{ handle, text }] }` or a generic absence. M3 defines neither the operation nor its schemas.
 
 ---
 

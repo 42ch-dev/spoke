@@ -72,6 +72,20 @@ pub const CAPABILITY_SPOKE_KNOWLEDGE_ADOPTION: &str = "spoke-knowledge-adoption"
 /// the member instead of ignoring it. A session without it must answer
 /// `op_unsupported` for such a request (no silent scope drop).
 pub const CAPABILITY_SPOKE_KNOWLEDGE_SCOPED: &str = "spoke-knowledge-scoped";
+/// Optional capability: the payload-dependent conjunct for an `assemble`
+/// request carrying a present, non-empty `exclude_injected` list
+/// (spoke-assemble-exclusion contract). It is additional to the op's static
+/// `spoke-baseline` row — [`required_capability`] keeps its op-only
+/// signature and has no row for it — and it composes
+/// `AssembleEntry.revision` on every served entry. An absent or empty list
+/// adds no conjunct.
+pub const CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION: &str = "spoke-assemble-exclusion";
+/// Optional capability: knowledge views (spoke-knowledge-view contract; view
+/// delivery itself is M4). In M3 it is the second composing capability for
+/// `AssembleEntry.revision`: a responder that negotiated either this flag or
+/// [`CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION`] injects `revision` on every served
+/// entry.
+pub const CAPABILITY_SPOKE_KNOWLEDGE_VIEW: &str = "spoke-knowledge-view";
 
 /// Ops whose registered request carries a `Scope` and therefore the
 /// `Scope.cognition` selection slot (`common.schema.json` → `Scope`):
@@ -138,6 +152,29 @@ pub fn cognition_requirement_field(op: &str, payload: &Value) -> Option<&'static
 #[must_use]
 pub fn cognition_requirement_present(op: &str, payload: &Value) -> bool {
     cognition_requirement_field(op, payload).is_some()
+}
+
+/// Whether `assemble`'s payload declares an exclusion requirement: a
+/// present, non-empty `exclude_injected` array (spoke-assemble-exclusion
+/// contract). The dispatch boundary then requires
+/// [`CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION`] in the negotiated set, in
+/// addition to the op's static `spoke-baseline` row.
+///
+/// Declared-location predicate on the RAW payload, mirroring
+/// [`cognition_requirement_present`]: pair well-formedness is the
+/// full-request shape validator's job and runs first, so a malformed pair
+/// answers `INVALID_INPUT` before this conjunct is evaluated. Only an actual
+/// array with at least one element declares the requirement — an absent
+/// member, an empty list, or a non-array value declares nothing.
+#[must_use]
+pub fn assemble_exclusion_requirement_present(op: &str, payload: &Value) -> bool {
+    if op != "assemble" {
+        return false;
+    }
+    payload
+        .get("exclude_injected")
+        .and_then(Value::as_array)
+        .is_some_and(|list| !list.is_empty())
 }
 
 /// The minimum capability required to dispatch `op`, per the protocol v1
@@ -836,5 +873,49 @@ mod tests {
         ] {
             assert_ne!(required_capability(op), Some(CAPABILITY_SPOKE_COGNITION), "{op}");
         }
+    }
+
+    #[test]
+    fn assemble_exclusion_is_a_payload_conjunct_not_an_op_row() {
+        // Parity with TS `dispatch-parity.test.ts` / `dispatch.test.ts`: the
+        // static row stays `spoke-baseline` and neither new flag is an op
+        // requirement.
+        assert_eq!(CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION, "spoke-assemble-exclusion");
+        assert_eq!(CAPABILITY_SPOKE_KNOWLEDGE_VIEW, "spoke-knowledge-view");
+        assert_eq!(required_capability("assemble"), Some(CAPABILITY_SPOKE_BASELINE));
+        assert!(!dispatch_allowed(
+            "assemble",
+            &caps(&[CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION])
+        ));
+        assert!(dispatch_allowed(
+            "assemble",
+            &caps(&[CAPABILITY_SPOKE_BASELINE, CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION])
+        ));
+        assert!(!token_authorizes_op(
+            required_capability("assemble"),
+            &caps(&[CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION])
+        ));
+        // The conjunct reads only assemble's declared carrier: absent, empty
+        // and non-array values declare nothing, and no other op carries it.
+        assert!(assemble_exclusion_requirement_present(
+            "assemble",
+            &json!({"scope": {"scope_id": "s"}, "exclude_injected": [{"entry_id": "e", "revision": 0}]})
+        ));
+        assert!(!assemble_exclusion_requirement_present(
+            "assemble",
+            &json!({"scope": {"scope_id": "s"}, "exclude_injected": []})
+        ));
+        assert!(!assemble_exclusion_requirement_present(
+            "assemble",
+            &json!({"scope": {"scope_id": "s"}})
+        ));
+        assert!(!assemble_exclusion_requirement_present(
+            "assemble",
+            &json!({"scope": {"scope_id": "s"}, "exclude_injected": null})
+        ));
+        assert!(!assemble_exclusion_requirement_present(
+            "upsert",
+            &json!({"exclude_injected": [{"entry_id": "e", "revision": 0}]})
+        ));
     }
 }

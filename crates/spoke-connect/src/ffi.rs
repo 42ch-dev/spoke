@@ -1689,6 +1689,7 @@ mod connect_responder_ffi {
             allowlist,
             peer_keys,
             ports: ports.map(|handler| into_remote_serve_ports(handler, faces)),
+            assemble_view_policy: None,
             invoke_timeout_ms,
         }))?;
         Ok(Arc::new(ConnectResponderFFI { inner: responder }))
@@ -4066,6 +4067,7 @@ mod remote_adapter_ffi_tests {
                 allowlist: vec![peer_id_client.clone()],
                 peer_keys: HashMap::from([(peer_id_client.clone(), pubkey_client())]),
                 ports: None,
+                assemble_view_policy: None,
                 invoke_timeout_ms: responder_timeout_ms,
             })
             .await;
@@ -6674,6 +6676,7 @@ mod multi_peer_router_ffi_tests {
             allowlist: vec![peer_id_client.clone()],
             peer_keys: HashMap::from([(peer_id_client.clone(), pubkey_client())]),
             ports: None,
+            assemble_view_policy: None,
             invoke_timeout_ms: None,
         })
         .await;

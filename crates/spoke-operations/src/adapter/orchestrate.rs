@@ -562,7 +562,9 @@ pub async fn orchestrate_assemble(
     ports: &(impl BaselinePorts + ?Sized),
     request: AssembleRequest,
     capabilities: AssembleCapabilities,
-    current_view_policy: Option<&dyn CurrentViewPolicy>,
+    // Spawned connect dispatch futures require a Send policy reference; the
+    // fork orchestrator keeps the bare `dyn` because its future is not spawned.
+    current_view_policy: Option<&(dyn CurrentViewPolicy + Send + Sync)>,
 ) -> SpokeResult<AssembleResponse> {
     let scope = match scope_from_assemble_request(&request.scope) {
         SpokeResult::Ok(scope) => scope,
@@ -604,7 +606,10 @@ pub async fn orchestrate_assemble(
         &entries,
         &request,
         capabilities,
-        current_view_policy,
+        current_view_policy.map(|policy| {
+            let policy: &dyn CurrentViewPolicy = policy;
+            policy
+        }),
     )
 }
 
@@ -3867,7 +3872,9 @@ mod tests {
             &ports,
             request,
             AssembleCapabilities::default(),
-            policy.as_ref().map(|policy| policy as &dyn CurrentViewPolicy),
+            policy
+                .as_ref()
+                .map(|policy| policy as &(dyn CurrentViewPolicy + Send + Sync)),
         ));
 
         let calls = {

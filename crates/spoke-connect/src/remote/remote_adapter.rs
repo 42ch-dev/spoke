@@ -48,7 +48,8 @@ use spoke_schemas::connect::connect_invoke_response::{
 use spoke_schemas::connect::ConnectHello;
 use spoke_schemas::connect::ConnectSession;
 use spoke_schemas::{
-    ComputeRequest, ComputeResponse, ExtractRequest, ExtractResponse, Finding,
+    AssembleRequest, AssembleResponse, ComputeRequest, ComputeResponse, ExtractRequest,
+    ExtractResponse, Finding,
     HostCapabilityManifest, KnowledgeAdoptRequest, KnowledgeAdoptResponse, KnowledgeEntry,
     MemoryCandidatesDismissRequest, MemoryCandidatesDismissResponse, MemoryCandidatesGetRequest,
     MemoryCandidatesGetResponse, MemoryCandidatesListRequest, MemoryCandidatesListResponse,
@@ -82,7 +83,8 @@ use crate::core::{
     is_allowlisted, require_signed_negotiated_capabilities, sign_hello_ed25519,
     verify_hello_ed25519, CapabilityTokenProof, CoreError, Correlation, EnvelopeAuthError,
     EnvelopeAuthErrorKind, InboundSequence, NonceStore, OutboundSequence,
-    CAPABILITY_SPOKE_KNOWLEDGE_SCOPED,
+    CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION, CAPABILITY_SPOKE_KNOWLEDGE_SCOPED,
+    CAPABILITY_SPOKE_KNOWLEDGE_VIEW,
 };
 use crate::hello::generate_nonce;
 use crate::remote::transport::{Transport, TransportError};
@@ -1459,6 +1461,37 @@ impl RemoteAdapter {
         self.invoke_mapped("extract", json!(request)).await
     }
 
+    /// Core `assemble` op (M3): context assembly served by the responder's
+    /// baseline face. The request passes through verbatim — capability
+    /// authority (the static `spoke-baseline` row, the payload-dependent
+    /// cognition/exclusion conjuncts, and scope admission) lives on the
+    /// responder, and its deny codes map through the D7 rows
+    /// (`capability_missing` → `CAPABILITY_PORT_MISSING` with
+    /// `details.wire_code` preserved). After decode, every served entry must
+    /// carry its injected `revision` exactly when either composing
+    /// capability (`spoke-assemble-exclusion` / `spoke-knowledge-view`) was
+    /// negotiated; a packet that disagrees is a transport fault, never a
+    /// success.
+    pub async fn assemble(
+        &self,
+        request: AssembleRequest,
+    ) -> SpokeResult<AssembleResponse> {
+        let require_revisions = self.negotiates(CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION)
+            || self.negotiates(CAPABILITY_SPOKE_KNOWLEDGE_VIEW);
+        let response: AssembleResponse = match self.invoke_mapped("assemble", json!(request)).await
+        {
+            SpokeResult::Ok(response) => response,
+            SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
+        };
+        if !crate::remote::assemble_response_revisions_valid(&response, require_revisions) {
+            return internal_error(
+                "transport",
+                "assemble response revisions do not match the negotiated capabilities",
+            );
+        }
+        spoke_ok(response)
+    }
+
     /// Remote `port.knowledge.get` naming the scope to read in (A2). The
     /// member is sent only when both sides negotiated
     /// `spoke-knowledge-scoped`; a caller-named scope without the marker is
@@ -2705,6 +2738,7 @@ mod tests {
             allowlist: vec![client_peer.clone()],
             peer_keys: HashMap::from([(client_peer, client_pubkey)]),
             ports: None,
+            assemble_view_policy: None,
             invoke_timeout_ms: None,
         })
         .await;
@@ -2917,6 +2951,7 @@ mod tests {
             allowlist: vec![client_peer.clone()],
             peer_keys: HashMap::from([(client_peer, client_pubkey)]),
             ports: None,
+            assemble_view_policy: None,
             invoke_timeout_ms: None,
         })
         .await;

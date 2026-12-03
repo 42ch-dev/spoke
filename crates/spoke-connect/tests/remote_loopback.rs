@@ -72,9 +72,10 @@ use spoke_schemas::connect::ConnectHello;
 use spoke_schemas::connect::ConnectSession;
 use spoke_schemas::host_capability_manifest::ExtensionKey;
 use spoke_schemas::{
-    CheckRequest, ComputeRequest, ComputeResponse, ExtractRequest, ExtractResponse, Finding,
-    HostCapabilityManifest, KnowledgeEntry, Principal, ProjectRequest, ProjectResponse, Relation,
-    RevisionSnapshot, Rule, Scope, TimelineEvent, UpsertRequest,
+    AssembleRequest, AssembleResponse, CheckRequest, ComputeRequest, ComputeResponse,
+    ExtractRequest, ExtractResponse, Finding, HostCapabilityManifest, KnowledgeEntry, Principal,
+    ProjectRequest, ProjectResponse, Relation, RevisionSnapshot, Rule, Scope, TimelineEvent,
+    UpsertRequest,
 };
 use tokio::sync::Notify;
 
@@ -2955,6 +2956,7 @@ async fn dial_with_responder(
         allowlist: vec![peer_id_client.clone()],
         peer_keys: HashMap::from([(peer_id_client.clone(), pubkey_client())]),
         ports: options.ports,
+        assemble_view_policy: None,
         invoke_timeout_ms: options.responder_timeout_ms,
     })
     .await;
@@ -3025,6 +3027,7 @@ async fn responder_rejects_a_non_allowlisted_peer_during_the_handshake() {
         allowlist: vec![peer_id_stranger.clone()],
         peer_keys: HashMap::from([(peer_id_stranger.clone(), pubkey_stranger)]),
         ports: Some(Arc::new(ToyWorldAdapter::with_committed_fixtures())),
+        assemble_view_policy: None,
         invoke_timeout_ms: None,
     })
     .await;
@@ -3719,6 +3722,7 @@ async fn responder_fails_closed_on_an_empty_capabilities_intersection() {
         allowlist: vec![peer_id_client.clone()],
         peer_keys: HashMap::from([(peer_id_client, pubkey_client())]),
         ports: None,
+        assemble_view_policy: None,
         invoke_timeout_ms: None,
     })
     .await;
@@ -3783,6 +3787,7 @@ async fn start_raw_responder() -> (
             Arc::new(ToyWorldAdapter::with_committed_fixtures()),
             default_admitted_scope(),
         ))),
+        assemble_view_policy: None,
         invoke_timeout_ms: None,
     })
     .await;
@@ -5372,6 +5377,7 @@ async fn start_raw_responder_with_baseline_ports(
         allowlist: vec![peer_id_client.clone()],
         peer_keys: HashMap::from([(peer_id_client, pubkey_client())]),
         ports: Some(ports),
+        assemble_view_policy: None,
         invoke_timeout_ms: None,
     })
     .await;
@@ -5393,6 +5399,7 @@ async fn start_raw_responder_without_ports(
         allowlist: vec![peer_id_client.clone()],
         peer_keys: HashMap::from([(peer_id_client, pubkey_client())]),
         ports: None,
+        assemble_view_policy: None,
         invoke_timeout_ms: None,
     })
     .await;
@@ -5416,6 +5423,7 @@ async fn start_raw_ke_responder_with_budget(
         allowlist: vec![peer_id_client.clone()],
         peer_keys: HashMap::from([(peer_id_client, pubkey_client())]),
         ports: Some(ports),
+        assemble_view_policy: None,
         invoke_timeout_ms: serve_budget_ms,
     })
     .await;
@@ -6628,6 +6636,7 @@ async fn close_race_dial(ports: Arc<dyn RemoteServePorts + Send + Sync>) -> Clos
         allowlist: vec![peer_id_client.clone()],
         peer_keys: HashMap::from([(peer_id_client, pubkey_client())]),
         ports: Some(ports),
+        assemble_view_policy: None,
         invoke_timeout_ms: Some(25),
     })
     .await;
@@ -7629,6 +7638,7 @@ async fn start_knowledge_peer(
         allowlist: vec![peer_id_client.clone()],
         peer_keys: HashMap::from([(peer_id_client, pubkey_of(client_seed))]),
         ports: Some(Arc::new(RemoteServePortsComposite::knowledge_only(face))),
+        assemble_view_policy: None,
         invoke_timeout_ms: None,
     })
     .await;
@@ -9233,17 +9243,27 @@ async fn knowledge_only_host_denies_assemble_and_every_baseline_op() {
     let seed_a = seed(0x86);
     let (responder, pair, session) = start_knowledge_peer(face, seed_a, &["spoke-knowledge"]).await;
 
-    for (sequence, op) in ["assemble", "port.relation.get"].iter().enumerate() {
+    for (sequence, op, payload) in [
+        (
+            0,
+            "assemble",
+            json!({ "scope": { "scope_id": "scope-a" } }),
+        ),
+        (1, "port.relation.get", json!({ "relation_id": "rel-1" })),
+    ] {
         let response = raw_invoke(
             &pair.client,
             seed_a,
             &session,
-            sequence as i64,
+            sequence,
             &format!("deny-{sequence}"),
             op,
-            json!({ "relation_id": "rel-1", "scope": { "scope_id": "scope-a" } }),
+            payload,
         )
         .await;
+        // A shape-valid assemble passes the knowledge admission on this
+        // knowledge-only host and is denied only for the absent baseline
+        // face; the port op keeps its dispatch-deny branch.
         assert_eq!(
             response["error"]["code"], "op_unsupported",
             "{op} must be denied by a knowledge-only host: {response}"
@@ -9963,5 +9983,596 @@ async fn knowledge_face_intersects_the_list_scope_with_the_admission() {
         "a refused widening never reaches the store"
     );
 
+    responder.close();
+}
+
+// ── assemble serving (M3): shape → cognition → exclusion → admission ──────
+
+/// Baseline + knowledge-face serve ports where the baseline is the recording
+/// toy-world provider (its `list_*` calls land in `scopes()`). Assembling
+/// reads the baseline face; admission comes from the knowledge face.
+fn assemble_ports(
+    recording: &Arc<RecordingScopePorts>,
+    admitted: Scope,
+) -> Arc<dyn RemoteServePorts + Send + Sync> {
+    let baseline: Arc<dyn BaselinePorts + Send + Sync> = recording.clone();
+    Arc::new(baseline_serve_ports(baseline, admitted))
+}
+
+/// Serve ports whose knowledge admission refuses every peer, so a served
+/// assemble must answer `NOT_AUTHORIZED` before any baseline read.
+fn assemble_ports_with_rejecting_admission(
+    recording: &Arc<RecordingScopePorts>,
+) -> Arc<dyn RemoteServePorts + Send + Sync> {
+    let baseline: Arc<dyn BaselinePorts + Send + Sync> = recording.clone();
+    Arc::new(
+        RemoteServePortsComposite::new(Arc::clone(&baseline), None, None).with_knowledge(Arc::new(
+            RemoteKnowledgeFace {
+                store: Arc::new(ScopedFixtureStore { baseline }),
+                admission: Arc::new(|_| {
+                    spoke_reject(SpokeRejectCode::NotAuthorized, "not admitted", None)
+                }),
+            },
+        )),
+    )
+}
+
+/// The valid wire selection used by capability/ordering cases.
+fn current_cognition_selection() -> Value {
+    json!({
+        "view": "current",
+        "filter": {},
+        "selection_policy": { "policy_id": "policy_first", "policy_version": "v1" },
+    })
+}
+
+#[tokio::test]
+async fn assemble_serves_the_baseline_packet_without_revisions() {
+    let recording = Arc::new(RecordingScopePorts::new());
+    let ports = assemble_ports(&recording, default_admitted_scope());
+    let (responder, pair, seed) = start_raw_ke_responder(ports, &[]).await;
+    let session = raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &[])).await;
+
+    // Absent and present-empty exclusion both keep the baseline packet.
+    for (sequence, payload) in [
+        (
+            0,
+            json!({
+                "scope": {
+                    "scope_id": "toy-scope-001",
+                    "entry_ids": ["kb_tw_mira", "kb_tw_harbor"],
+                },
+            }),
+        ),
+        (
+            1,
+            json!({
+                "scope": {
+                    "scope_id": "toy-scope-001",
+                    "entry_ids": ["kb_tw_mira", "kb_tw_harbor"],
+                },
+                "exclude_injected": [],
+            }),
+        ),
+    ] {
+        let response = raw_invoke(
+            &pair.client,
+            seed,
+            &session,
+            sequence,
+            &format!("assemble-baseline-{sequence}"),
+            "assemble",
+            payload,
+        )
+        .await;
+        assert!(response.get("error").is_none(), "{response}");
+        let entries = response["payload"]["packet"]["entries"]
+            .as_array()
+            .expect("packet entries");
+        assert_eq!(entries.len(), 2, "{response}");
+        assert!(
+            entries.iter().all(|entry| entry.get("revision").is_none()),
+            "under neither composing capability no entry carries revision: {response}"
+        );
+    }
+    // One successful assemble reads entries and events once each.
+    assert_eq!(recording.scopes().len(), 4);
+
+    responder.close();
+}
+
+#[tokio::test]
+async fn assemble_excludes_exact_pairs_and_composes_revisions() {
+    let recording = Arc::new(RecordingScopePorts::new());
+    let ports = assemble_ports(&recording, default_admitted_scope());
+    let capabilities = ["spoke-assemble-exclusion"];
+    let (responder, pair, seed) = start_raw_ke_responder(ports, &capabilities).await;
+    let session =
+        raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &capabilities)).await;
+
+    // A duplicate identical pair behaves like one: mira is excluded.
+    let exact = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "assemble-exact",
+        "assemble",
+        json!({
+            "scope": {
+                "scope_id": "toy-scope-001",
+                "entry_ids": ["kb_tw_mira", "kb_tw_harbor"],
+            },
+            "exclude_injected": [
+                { "entry_id": "kb_tw_mira", "revision": 1 },
+                { "entry_id": "kb_tw_mira", "revision": 1 },
+            ],
+        }),
+    )
+    .await;
+    assert!(exact.get("error").is_none(), "{exact}");
+    let entries = exact["payload"]["packet"]["entries"]
+        .as_array()
+        .expect("packet entries");
+    assert_eq!(entries.len(), 1, "{exact}");
+    assert_eq!(entries[0]["entry_id"], json!("kb_tw_harbor"));
+    assert_eq!(entries[0]["revision"], json!(1));
+
+    // A stale pair matches nothing: both entries survive, revisions injected.
+    let stale = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        1,
+        "assemble-stale",
+        "assemble",
+        json!({
+            "scope": {
+                "scope_id": "toy-scope-001",
+                "entry_ids": ["kb_tw_mira", "kb_tw_harbor"],
+            },
+            "exclude_injected": [{ "entry_id": "kb_tw_mira", "revision": 2 }],
+        }),
+    )
+    .await;
+    let entries = stale["payload"]["packet"]["entries"]
+        .as_array()
+        .expect("packet entries");
+    assert_eq!(entries.len(), 2, "{stale}");
+    assert!(
+        entries
+            .iter()
+            .all(|entry| entry["revision"].as_u64().is_some()),
+        "{stale}"
+    );
+
+    // Exclusion precedes `max_entries`: the excluded entry does not consume
+    // the budget, so the single remaining candidate is served.
+    let truncated = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        2,
+        "assemble-budget",
+        "assemble",
+        json!({
+            "scope": {
+                "scope_id": "toy-scope-001",
+                "entry_ids": ["kb_tw_mira", "kb_tw_harbor"],
+            },
+            "max_entries": 1,
+            "exclude_injected": [{ "entry_id": "kb_tw_mira", "revision": 1 }],
+        }),
+    )
+    .await;
+    let entries = truncated["payload"]["packet"]["entries"]
+        .as_array()
+        .expect("packet entries");
+    assert_eq!(entries.len(), 1, "{truncated}");
+    assert_eq!(entries[0]["entry_id"], json!("kb_tw_harbor"));
+
+    responder.close();
+}
+
+#[tokio::test]
+async fn assemble_view_only_capability_composes_revisions() {
+    let recording = Arc::new(RecordingScopePorts::new());
+    let ports = assemble_ports(&recording, default_admitted_scope());
+    let capabilities = ["spoke-knowledge-view"];
+    let (responder, pair, seed) = start_raw_ke_responder(ports, &capabilities).await;
+    let session =
+        raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &capabilities)).await;
+
+    let response = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "assemble-view",
+        "assemble",
+        json!({
+            "scope": { "scope_id": "toy-scope-001", "entry_ids": ["kb_tw_mira"] },
+        }),
+    )
+    .await;
+    let entries = response["payload"]["packet"]["entries"]
+        .as_array()
+        .expect("packet entries");
+    assert_eq!(entries.len(), 1, "{response}");
+    assert_eq!(entries[0]["revision"], json!(1), "{response}");
+
+    responder.close();
+}
+
+#[tokio::test]
+async fn assemble_shape_errors_answer_invalid_input_with_zero_provider_calls() {
+    let recording = Arc::new(RecordingScopePorts::new());
+    let ports = assemble_ports(&recording, default_admitted_scope());
+    let (responder, pair, seed) = start_raw_ke_responder(ports, &[]).await;
+    let session = raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &[])).await;
+
+    let malformed = [
+        json!({ "scope": { "scope_id": "toy-scope-001" }, "bogus": 1 }),
+        json!({ "payload": { "scope": { "scope_id": "toy-scope-001" } } }),
+        json!({ "scope": { "scope_id": "toy-scope-001" }, "max_entries": 0 }),
+        json!({ "scope": { "scope_id": "toy-scope-001" }, "max_entries": null }),
+        json!({ "scope": { "scope_id": "toy-scope-001" }, "exclude_injected": null }),
+        json!({
+            "scope": { "scope_id": "toy-scope-001" },
+            "exclude_injected": [{ "entry_id": "", "revision": 1 }],
+        }),
+        json!({
+            "scope": { "scope_id": "toy-scope-001" },
+            "exclude_injected": [{ "entry_id": "ke-a", "revision": 1.5 }],
+        }),
+        json!({
+            "scope": { "scope_id": "toy-scope-001" },
+            "exclude_injected": [{ "entry_id": "ke-a", "revision": 1, "extra": true }],
+        }),
+        json!({
+            "scope": { "scope_id": "toy-scope-001", "cognition": null },
+        }),
+        json!({
+            "scope": {
+                "scope_id": "toy-scope-001",
+                "cognition": { "view": "current" },
+            },
+        }),
+    ];
+    for (sequence, payload) in malformed.into_iter().enumerate() {
+        let response = raw_invoke(
+            &pair.client,
+            seed,
+            &session,
+            sequence as i64,
+            &format!("assemble-malformed-{sequence}"),
+            "assemble",
+            payload,
+        )
+        .await;
+        assert_eq!(
+            response["error"]["code"].as_str(),
+            Some("INVALID_INPUT"),
+            "case {sequence}: {response}"
+        );
+    }
+    assert!(
+        recording.scopes().is_empty(),
+        "a malformed full request must never reach the provider"
+    );
+
+    responder.close();
+}
+
+#[tokio::test]
+async fn assemble_shape_precedes_both_payload_conjuncts() {
+    let recording = Arc::new(RecordingScopePorts::new());
+    let ports = assemble_ports(&recording, default_admitted_scope());
+    // Neither `spoke-cognition` nor `spoke-assemble-exclusion` negotiated.
+    let (responder, pair, seed) = start_raw_ke_responder(ports, &[]).await;
+    let session = raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &[])).await;
+
+    // A malformed pair wins over the (absent) cognition capability verdict.
+    let malformed_pair = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "assemble-shape-first-pair",
+        "assemble",
+        json!({
+            "scope": {
+                "scope_id": "toy-scope-001",
+                "cognition": current_cognition_selection(),
+            },
+            "exclude_injected": [{ "entry_id": "", "revision": 1 }],
+        }),
+    )
+    .await;
+    assert_eq!(
+        malformed_pair["error"]["code"].as_str(),
+        Some("INVALID_INPUT"),
+        "{malformed_pair}"
+    );
+
+    // A shape-valid cognition selection without the family is a capability
+    // verdict, still before any provider call.
+    let cognition_missing = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        1,
+        "assemble-cognition-missing",
+        "assemble",
+        json!({
+            "scope": {
+                "scope_id": "toy-scope-001",
+                "cognition": current_cognition_selection(),
+            },
+        }),
+    )
+    .await;
+    assert_eq!(
+        cognition_missing["error"]["code"].as_str(),
+        Some("capability_missing"),
+        "{cognition_missing}"
+    );
+    assert!(recording.scopes().is_empty());
+
+    // A shape-valid non-empty exclusion without its capability is the
+    // exclusion verdict, never a provider call.
+    let exclusion_missing = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        2,
+        "assemble-exclusion-missing",
+        "assemble",
+        json!({
+            "scope": { "scope_id": "toy-scope-001" },
+            "exclude_injected": [{ "entry_id": "kb_tw_mira", "revision": 1 }],
+        }),
+    )
+    .await;
+    assert_eq!(
+        exclusion_missing["error"]["code"].as_str(),
+        Some("capability_missing"),
+        "{exclusion_missing}"
+    );
+    assert!(
+        exclusion_missing["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("spoke-assemble-exclusion"),
+        "{exclusion_missing}"
+    );
+    assert!(recording.scopes().is_empty());
+
+    responder.close();
+}
+
+#[tokio::test]
+async fn assemble_cross_scope_is_not_authorized_with_zero_provider_calls() {
+    let recording = Arc::new(RecordingScopePorts::new());
+    let ports = assemble_ports(&recording, default_admitted_scope());
+    let capabilities = ["spoke-assemble-exclusion"];
+    let (responder, pair, seed) = start_raw_ke_responder(ports, &capabilities).await;
+    let session =
+        raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &capabilities)).await;
+
+    for (sequence, payload) in [
+        (
+            0,
+            json!({ "scope": { "scope_id": "other-scope" } }),
+        ),
+        (
+            1,
+            json!({
+                "scope": { "scope_id": "other-scope" },
+                "exclude_injected": [{ "entry_id": "kb_tw_mira", "revision": 1 }],
+            }),
+        ),
+    ] {
+        let response = raw_invoke(
+            &pair.client,
+            seed,
+            &session,
+            sequence,
+            &format!("assemble-cross-scope-{sequence}"),
+            "assemble",
+            payload,
+        )
+        .await;
+        assert_eq!(
+            response["error"]["code"].as_str(),
+            Some("NOT_AUTHORIZED"),
+            "{response}"
+        );
+        assert_eq!(
+            response["error"]["message"].as_str(),
+            Some("knowledge scope not authorized"),
+            "{response}"
+        );
+    }
+    assert!(
+        recording.scopes().is_empty(),
+        "an out-of-admission assemble reads no port"
+    );
+    responder.close();
+
+    // An admission callback that refuses is the same zero-read refusal.
+    let recording = Arc::new(RecordingScopePorts::new());
+    let ports = assemble_ports_with_rejecting_admission(&recording);
+    let (responder, pair, seed) = start_raw_ke_responder(ports, &capabilities).await;
+    let session =
+        raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &capabilities)).await;
+    let refused = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "assemble-refused-admission",
+        "assemble",
+        json!({ "scope": { "scope_id": "toy-scope-001" } }),
+    )
+    .await;
+    assert_eq!(
+        refused["error"]["code"].as_str(),
+        Some("NOT_AUTHORIZED"),
+        "{refused}"
+    );
+    assert!(recording.scopes().is_empty());
+    responder.close();
+
+    // No knowledge face at all is `NOT_AUTHORIZED`, never an admission-free
+    // serve: the baseline face alone does not authorize a scope.
+    let (responder, pair, seed) = start_raw_responder_with_baseline_ports(&capabilities).await;
+    let session =
+        raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &capabilities)).await;
+    let absent_face = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "assemble-absent-admission-face",
+        "assemble",
+        json!({ "scope": { "scope_id": "toy-scope-001" } }),
+    )
+    .await;
+    assert_eq!(
+        absent_face["error"]["code"].as_str(),
+        Some("NOT_AUTHORIZED"),
+        "{absent_face}"
+    );
+    responder.close();
+}
+
+#[tokio::test]
+async fn assemble_narrows_the_request_scope_to_the_admission() {
+    let recording = Arc::new(RecordingScopePorts::new());
+    // The admission grants two entry ids; the request names one absent id on
+    // top of them. The served scope intersects the ids, so the absent id
+    // never reaches the provider and the packet keeps both granted entries.
+    let admitted: Scope = serde_json::from_value(json!({
+        "scope_id": "toy-scope-001",
+        "entry_ids": ["kb_tw_mira", "kb_tw_harbor"],
+    }))
+    .expect("valid admitted Scope");
+    let ports = assemble_ports(&recording, admitted);
+    let (responder, pair, seed) = start_raw_ke_responder(ports, &[]).await;
+    let session = raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &[])).await;
+
+    let response = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "assemble-narrowed",
+        "assemble",
+        json!({
+            "scope": {
+                "scope_id": "toy-scope-001",
+                "entry_ids": ["kb_tw_mira", "kb_tw_harbor", "kb_tw_absent"],
+            },
+        }),
+    )
+    .await;
+    assert!(response.get("error").is_none(), "{response}");
+    let entries = response["payload"]["packet"]["entries"]
+        .as_array()
+        .expect("packet entries");
+    assert_eq!(entries.len(), 2, "{response}");
+
+    let listed = recording.scopes();
+    assert_eq!(listed.len(), 2, "entries + events reads");
+    for scope in listed {
+        assert_eq!(
+            scope["entry_ids"],
+            json!(["kb_tw_mira", "kb_tw_harbor"]),
+            "the served scope is the admission's id set, never the request's: {scope}"
+        );
+        assert_eq!(scope["scope_id"], json!("toy-scope-001"), "{scope}");
+    }
+    responder.close();
+}
+
+#[tokio::test]
+async fn remote_adapter_assemble_round_trips_exclusion_over_the_loopback() {
+    let recording = Arc::new(RecordingScopePorts::new());
+    let ports = assemble_ports(&recording, default_admitted_scope());
+    let manifest = ke_remote_manifest("test-host", &["spoke-assemble-exclusion"]);
+    let (responder, client, _pair) = dial_with_responder(ResponderDialOptions {
+        ports: Some(ports),
+        client_manifest: Some(manifest.clone()),
+        responder_manifest: Some(manifest),
+        ..ResponderDialOptions::default()
+    })
+    .await;
+
+    let request: AssembleRequest = serde_json::from_value(json!({
+        "scope": {
+            "scope_id": "toy-scope-001",
+            "entry_ids": ["kb_tw_mira", "kb_tw_harbor"],
+        },
+        "exclude_injected": [{ "entry_id": "kb_tw_mira", "revision": 1 }],
+    }))
+    .expect("valid assemble request");
+    match client.assemble(request).await {
+        SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) => {
+            assert_eq!(packet.entries.len(), 1);
+            assert_eq!(packet.entries[0].entry_id, "kb_tw_harbor");
+            assert_eq!(packet.entries[0].revision, Some(1));
+        }
+        other => panic!("assemble must serve the excluded packet: {other:?}"),
+    }
+    responder.close();
+
+    // Neither composing capability: baseline packet with no revisions.
+    let recording = Arc::new(RecordingScopePorts::new());
+    let ports = assemble_ports(&recording, default_admitted_scope());
+    let (responder, client, _pair) =
+        dial_with_responder(ResponderDialOptions { ports: Some(ports), ..ResponderDialOptions::default() }).await;
+    let request: AssembleRequest = serde_json::from_value(json!({
+        "scope": { "scope_id": "toy-scope-001", "entry_ids": ["kb_tw_mira"] },
+    }))
+    .expect("valid assemble request");
+    match client.assemble(request).await {
+        SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) => {
+            assert_eq!(packet.entries.len(), 1);
+            assert_eq!(packet.entries[0].revision, None);
+        }
+        other => panic!("baseline assemble must serve without revisions: {other:?}"),
+    }
+    responder.close();
+}
+
+#[tokio::test]
+async fn remote_adapter_assemble_maps_the_exclusion_deny_to_capability_port_missing() {
+    let recording = Arc::new(RecordingScopePorts::new());
+    let ports = assemble_ports(&recording, default_admitted_scope());
+    // Default manifests: baseline/knowledge/tools only, no exclusion flag.
+    let (responder, client, _pair) =
+        dial_with_responder(ResponderDialOptions { ports: Some(ports), ..ResponderDialOptions::default() }).await;
+
+    let request: AssembleRequest = serde_json::from_value(json!({
+        "scope": { "scope_id": "toy-scope-001" },
+        "exclude_injected": [{ "entry_id": "kb_tw_mira", "revision": 1 }],
+    }))
+    .expect("valid assemble request");
+    match client.assemble(request).await {
+        SpokeResult::Reject(reject) => {
+            assert_eq!(reject.code, SpokeRejectCode::CapabilityPortMissing);
+            assert_eq!(
+                reject
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.get("wire_code"))
+                    .and_then(Value::as_str),
+                Some("capability_missing"),
+                "{reject:?}"
+            );
+        }
+        other => panic!("an unsupported exclusion must deny: {other:?}"),
+    }
     responder.close();
 }

@@ -58,6 +58,7 @@ pub(crate) type RevisionPath = &'static [&'static str];
 /// Request paths that own a revision integer, per op, derived from
 /// `schemas/ops/*-request.schema.json` and the `port.*` payload shapes.
 const REQUEST_REVISION_PATHS: &[(&str, &[RevisionPath])] = &[
+    ("assemble", &[&["payload", "exclude_injected", "revision"]]),
     ("history.revisions.get", &[&["payload", "revision"]]),
     ("history.revisions.list", &[]),
     (
@@ -164,6 +165,10 @@ const REQUEST_REVISION_PATHS: &[(&str, &[RevisionPath])] = &[
 /// reverse-invoke success wrapper `payload.result` (frozen §4), so the shape
 /// `remote-adapter` emits owns the same revisions one level deeper.
 const RESPONSE_REVISION_PATHS: &[(&str, &[RevisionPath])] = &[
+    (
+        "assemble",
+        &[&["payload", "packet", "entries", "revision"]],
+    ),
     (
         "extract",
         &[
@@ -1167,5 +1172,76 @@ mod tests {
             Some("history.revisions.list"),
         )
         .is_err());
+    }
+
+    /// Behavioral assemble ownership: the request owns each exclusion pair's
+    /// `revision` (arrays transparent), the success owns every packet entry's
+    /// injected `revision`, and the reverse-invoke wrapper applies the same
+    /// response paths. Every other member keeps the generic endpoint bound.
+    #[test]
+    fn assemble_owns_the_exclusion_pair_and_entry_revisions() {
+        assert!(signed(
+            &json!({
+                "op": "assemble",
+                "payload": {
+                    "scope": {"scope_id": "s"},
+                    "exclude_injected": [
+                        {"entry_id": "e", "revision": ENDPOINT},
+                        {"entry_id": "e2", "revision": 0},
+                    ],
+                },
+            }),
+            None,
+        )
+        .is_ok());
+        // A non-owning member at the endpoint keeps the generic bound.
+        assert!(signed(
+            &json!({
+                "op": "assemble",
+                "payload": {
+                    "scope": {"scope_id": "s"},
+                    "exclude_injected": [{"entry_id": "e", "revision": 1}],
+                    "max_entries": ENDPOINT,
+                },
+            }),
+            None,
+        )
+        .is_err());
+        // The first integer past the endpoint has no canonical identity.
+        assert!(signed(
+            &json!({
+                "op": "assemble",
+                "payload": {
+                    "scope": {"scope_id": "s"},
+                    "exclude_injected": [{"entry_id": "e", "revision": ENDPOINT + 1}],
+                },
+            }),
+            None,
+        )
+        .is_err());
+
+        let success = json!({
+            "payload": {
+                "packet": {
+                    "entries": [{"revision": ENDPOINT}, {"revision": 2}],
+                },
+            },
+        });
+        assert!(signed(&success, Some("assemble")).is_ok());
+        assert!(signed(
+            &json!({"payload": {"result": {"packet": {"entries": [{"revision": ENDPOINT}]}}}}),
+            Some("assemble"),
+        )
+        .is_ok());
+        // Outside the owned entry path the endpoint still refuses.
+        assert!(signed(
+            &json!({
+                "payload": {"packet": {"entries": [{"revision": 1}], "note": ENDPOINT}},
+            }),
+            Some("assemble"),
+        )
+        .is_err());
+        // Another op never owns the assemble path.
+        assert!(signed(&success, Some("check")).is_err());
     }
 }

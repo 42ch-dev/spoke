@@ -65,8 +65,8 @@ function readJson(path) {
 /** PKCS8 prefix for a raw 32-byte Ed25519 seed. */
 const ED25519_PKCS8_PREFIX = "302e020100300506032b657004220420";
 
-/** Re-pin the with-member vector by re-signing its raw manifest (test only). */
-function repinWithMember(ssot) {
+/** Re-pin one member vector by re-signing its raw manifest (test only). */
+function repinMember(ssot, block) {
   const key = createPrivateKey({
     key: Buffer.concat([
       Buffer.from(ED25519_PKCS8_PREFIX, "hex"),
@@ -76,13 +76,11 @@ function repinWithMember(ssot) {
     type: "pkcs8",
   });
   const bytes = Buffer.from(
-    canonicalHelloJson(ssot.peer_id, ssot.nonce, ssot.with_module_packs.manifest),
+    canonicalHelloJson(ssot.peer_id, ssot.nonce, block.manifest),
     "utf8",
   );
-  ssot.with_module_packs.jcs_hex = bytes.toString("hex");
-  ssot.with_module_packs.signature_b64u = sign(null, bytes, key).toString(
-    "base64url",
-  );
+  block.jcs_hex = bytes.toString("hex");
+  block.signature_b64u = sign(null, bytes, key).toString("base64url");
 }
 
 /** Assert check mode and --write both refuse, leaving every fixture intact. */
@@ -96,6 +94,8 @@ function assertRefusedWithoutWrites(dir, ssotPath, pattern) {
   assert.match(check.stderr, pattern);
   const write = runSync(dir, "--write");
   assert.notEqual(write.status, 0);
+  // --write reports the same structural cause; no vector is refreshed.
+  assert.match(write.stderr, pattern);
   assert.match(write.stderr, /--write aborted/);
   assert.equal(readFileSync(ssotPath, "utf8"), ssotBefore);
   for (const [rel, before] of copiesBefore) {
@@ -233,7 +233,7 @@ describe("derived manifest_json refresh (F3)", () => {
       member.manifest.module_packs.participant = [2];
       // Pins move with the raw manifest (a genuine re-pin); --write must keep
       // them byte-identical instead of regenerating cryptographic fields.
-      repinWithMember(ssot);
+      repinMember(ssot, ssot.with_module_packs);
       const staleManifestJson = member.manifest_json;
       // manifest_json is deliberately left stale.
       writeFileSync(ssotPath, JSON.stringify(ssot, null, 2) + "\n");
@@ -339,18 +339,34 @@ describe("derived manifest_json refresh (F3)", () => {
 });
 
 describe("top-level absent-member pins (DX-01)", () => {
-  it("refuses a raw manifest edit without a re-pin and writes nothing", () => {
+  it("refuses a raw manifest edit without a top-level re-pin and writes nothing", () => {
     const dir = stageRepo();
     try {
       const ssotPath = join(dir, SSOT_REL);
       const ssot = readJson(ssotPath);
       ssot.manifest.namespaces = ["tampered-namespace"];
+      // Keep both member blocks consistent with the edited raw manifest and
+      // re-pin them, so ONLY the top-level absent-member pins are stale.
+      for (const key of ["with_module_packs", "with_empty_module_packs"]) {
+        const block = ssot[key];
+        block.manifest = {
+          ...ssot.manifest,
+          module_packs: block.manifest.module_packs,
+        };
+        block.manifest_json = canonicalManifestJson(block.manifest);
+        repinMember(ssot, block);
+      }
       writeFileSync(ssotPath, JSON.stringify(ssot, null, 2) + "\n");
+
       assertRefusedWithoutWrites(
         dir,
         ssotPath,
         /hello\.jcs_hex: not the canonical JCS bytes of the raw manifest/,
       );
+      // The stale pin stays structural; derived drift is not a refresh
+      // candidate while the pins do not verify.
+      const check = runSync(dir);
+      assert.doesNotMatch(check.stderr, /hello: manifest_json/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

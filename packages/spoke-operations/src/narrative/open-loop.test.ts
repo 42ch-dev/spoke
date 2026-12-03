@@ -379,15 +379,29 @@ describe("transitionOpenLoopStatus", () => {
     expect(stillOpen).toBe("resolved");
   });
 
-  it("copies closedAt verbatim without validating it", () => {
+  it("copies a valid closedAt verbatim on an allowed edge", () => {
+    const result = transitionOpenLoopStatus(
+      openLoopRecord,
+      "resolved",
+      "2026-12-05T06:07:08Z",
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.closed_at).toBe("2026-12-05T06:07:08Z");
+    }
+  });
+
+  it("rejects a non-timestamp closedAt", () => {
     const result = transitionOpenLoopStatus(
       openLoopRecord,
       "resolved",
       "not-a-timestamp",
     );
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.value.closed_at).toBe("not-a-timestamp");
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe(SpokeRejectCode.INVALID_INPUT);
+      expect(result.details?.field).toBe("closed_at");
     }
+    expect(openLoopRecord.status).toBe("open");
   });
 });

@@ -469,6 +469,89 @@ A callback declining an op it does not serve is ordinary application deny — ne
 
 The FFI surface (D12/D15/D16) carries the session faces — `RemoteAdapterFFI` / `MultiPeerRouterFFI` / `ConnectResponderFFI`, the callback `Transport` and `ToolHandler` interfaces, `invoke_tool`, and `register_tool_handler`. The pure validators `validateManifestTools` and `validateToolArguments` are library-level host-side helpers in `@42ch/spoke-operations` / `spoke-operations` (public API in both languages, with dedicated test coverage) and are not exported over FFI. They sit outside the parity surface as thin conveniences (`2026-08-01-spoke-connect-ts-route.md` §Decision: thin client conveniences stay outside the parity surface), and the connect library adds no pure helpers of its own (`spoke-connect.md` §Relationship to the existing three pillars: connect does not add pure helpers; remote dispatch stays adapter-owned). What the wire path does guarantee is authentication, negotiation, and fail-closed gating — not structural validation: the signed hello cryptographically authenticates the embedded manifest at session establish (signature + identity verify), the negotiated capability set is the intersection of the two authenticated hello manifests, and the `tools.*` dispatch gate evaluates each op against the negotiated capabilities, denying fail-closed — a manifest-declared-but-unregistered tool answers `op_unsupported` → `CAPABILITY_PORT_MISSING` (D13 deny matrix) at invoke time, and the handler-registration gate admits only `tools.` ids. Structural manifest/tool-descriptor validation — namespace ownership, `tools[].capability_id ∈ capabilities[]` membership, descriptor uniqueness, `op === capability_id` — is performed only by the operations-library helpers (`validateManifestTools` / `validateToolArguments`); native hosts that want pre-dial or pre-invoke validation call those helpers directly in their own language, and the wire-path gates are not a substitute for those calls.
 
+#### D18 — Narrative Pack discovery: `module_packs` composition and request routing (decided, not yet implemented)
+
+The decision is recorded in [`2026-12-02-module-packs-manifest-discovery.md`](../../adr/proposed/architecture/2026-12-02-module-packs-manifest-discovery.md); the member's wire shape is in [`spoke-data-model.md`](../protocol/spoke-data-model.md) §Module packs (optional). No router reads the member yet. This section is the normative owner of composition, per-peer selection and the shared vector contract; it extends D11 and changes no other selection row.
+
+**Composition.** The composed `module_packs` is a per-Pack, per-integer-version **union** over the connected (Established) peers' cached authenticated manifests, deterministic and independent of peer order:
+
+1. For each Pack id `p` in the frozen order `participant`, `dyadic`, `shared`, collect every integer listed under `module_packs[p]` by a connected peer whose cached manifest carries `module_packs` with key `p`.
+2. `composed.module_packs[p]` is the collected set deduplicated and sorted in ascending numeric order. Omit `p` when the set is empty.
+3. Omit `module_packs` from the composed manifest when no Pack survives step 2.
+
+| Connected peer set | Composed `module_packs` |
+|---|---|
+| No connected peers | Omitted |
+| One peer carrying the member | That peer's member with each array deduplicated and sorted ascending |
+| One peer without the member | Omitted |
+| Several peers with identical version sets | The shared set |
+| Several peers with overlapping or disjoint version sets | The union |
+| A peer omits the member | Contributes nothing; it never suppresses another peer's entries |
+| A peer lists one Pack and omits another | The omitted Pack is composed only from peers that list it |
+| A peer lists an empty version array | Explicit opt-out for that peer; contributes nothing, and the Pack survives only when another peer lists a version |
+
+The composed view is a **discovery summary, never a routing input**. An entry `(pack, version)` states that at least one connected peer's authenticated manifest lists it; it has the same standing as the `capabilities`, `roles` and `namespaces` unions. Every request is constrained by the selection rule below, and a consumer that needs a per-peer promise reads `listPeerHostCapabilityManifests`.
+
+**Requirement source.** The selection payload's `entry` member, a `KnowledgeEntry`. `putKnowledgeEntry(entry, expectedBaseRevision)` builds the selection payload `{ entry }` for op `port.knowledge.put`; every other router method keeps its current selection payload. Read operations are not constrained: a host returns stored containers verbatim and needs to serve no Pack to return one.
+
+**Requirement derivation.** One pure function derives the requirement, the same in both languages, living beside the validator because it uses its inventory, its settled mental-field order and its recognition rule:
+
+- TypeScript, `packages/spoke-operations/src/narrative/validate.ts`: `export type NarrativePackRequirement = readonly (readonly [pack: NarrativePackId, version: number])[];` and `export function narrativePackRequirement(entry: unknown): NarrativePackRequirement;`
+- Rust, `crates/spoke-operations/src/narrative/validate.rs`: `pub type NarrativePackRequirement = Vec<(NarrativePackId, u64)>;` and `pub fn narrative_pack_requirement(entry: &serde_json::Value) -> NarrativePackRequirement;`
+
+Both mean an ordered list of `(pack, version)` pairs, the shared vector's `[pack, version]` pair. `number` and `u64` both hold a schema-version integer `[1, 2^53-1]`; the shared gate is applied before a pair is contributed. The function is total: an `entry` that is not an object, or that carries no recognized container, yields an empty requirement.
+
+1. Read `entry.modules` (the top-level `KnowledgeEntry` member, not under `body`) and visit `entry.modules.mental` → `participant`, `entry.modules.relational` → `dyadic`, `entry.modules.shared` → `shared`, in that order.
+2. `mental` yields one container per object-valued mental field in the settled nine-field order; `relational` and `shared` yield the module value itself when it is an object.
+3. A container is recognized exactly when the pure validator recognizes it: at least one known slot of that Pack in the shipped inventory.
+4. Each recognized container whose `pack_version` passes the shared schema-version gate contributes `(pack, pack_version)`. A recognized container with a `pack_version` outside the gate contributes nothing; the selected peer's validator owns that refusal (`invalid_pack_version`), or preserves the container when the peer is opted out.
+5. The result is deduplicated, with Packs in frozen order and versions ascending.
+
+**Eligibility.** When the requirement is non-empty, a candidate survives only when its cached manifest carries `module_packs` and, for every `(p, v)` in the requirement, `module_packs[p]` exists and contains `v` by exact integer equality — no string form, conversion or prefix match.
+
+- A peer that omits the member is never eligible for a requirement-bearing request, and is unaffected for every other request.
+- A peer that lists the Pack but not the stored version is excluded.
+- A peer that lists other Packs but not this one is excluded.
+- An empty version array is the explicit opt-out and is excluded.
+
+When the requirement is empty the filter is skipped and selection is byte-identical to the baseline router.
+
+**Placement.** The Pack filter is the **last hard filter**: it runs after the cognition conjunct and before role preference. Every existing hard filter keeps its first-denial, so a request that fails an earlier filter is rejected with the same message as the baseline router. Role preference and the lowest-`peer_id` UTF-8 byte-order tie-break are unchanged and apply only to Pack-eligible survivors. `selectPeerForOp` / `select_peer_for_op` stay the pure entry points: both call the shared requirement derivation, both read `module_packs` from the candidate's cached manifest, and both consume the `routing` family of the shared vector file below.
+
+**Failure.** When no candidate survives, the router returns the existing terminal reject: `CAPABILITY_PORT_MISSING` with `details.wire_code = details.kind = "no_capable_peer"` and `details.op`. The message names the whole requirement in requirement order — `no peer serves narrative Pack versions participant@1, dyadic@2`. No new `details` member is introduced.
+
+**No retry.** Selection is a one-shot pure function of the candidate set. When the selected peer rejects at runtime, the router returns the peer's reject unchanged (D11 failure policy). The authenticated manifest already established eligibility, so a runtime `unsupported_pack_version` after selection means the peer's manifest is stale or false; an alternate retry would hide that.
+
+**Undeclaring peers.** A peer whose cached manifest lacks `module_packs` contributes nothing to composition and is never eligible for a requirement-bearing request. Why such a peer exists — the closed-schema handshake reject and the sender that never trims — is in [`spoke-connect.md`](../connect/spoke-connect.md) §Signature canonicalization (hello).
+
+**Validation boundary.** The host adapter that serves `port.knowledge.put` obtains the validator context's `declared_packs` from its own manifest through `narrativePacksFromManifest` / `narrative_packs_from_manifest` and propagates the helper's reject; pure validation keeps receiving only the context ([`domain-profile-narrative-pack-validation.md`](../domain-profiles/domain-profile-narrative-pack-validation.md) §Host adapter duty). The hello path does not call the helper.
+
+**Shared vector contract.** `fixtures/narrative/module-packs-decision-vectors.json` is provider-neutral JSON shared by both language suites, which already load the sibling `pack-validation-vectors.json`. The file and its coverage guard are not yet present.
+
+Envelope: an object with `version: 1` and a `vectors` array. Every vector carries a unique `id`, a `family`, a non-empty `covers` list of branch keys and an `expect` object.
+
+| Family | Input members | `expect` |
+|---|---|---|
+| `composition` | `peers: [{ peer_id, module_packs? }]` | `module_packs`: the composed object, or `null` for an omitted member |
+| `routing` | `op`, `payload`, `candidates: [{ peer_id, manifest }]` with full manifests | `requirement`: an array of `[pack, version]` pairs; then `select: peer_id`, or `reject: { code, wire_code, kind, op, message }` |
+| `older_peer` | `manifest` | `closed_schema_without_member: "reject"`, `typescript_baseline: "accepts-and-caches"`, or `declared_packs` |
+| `adapter` | `module_packs?` | `declared_packs` |
+| `no_duplication` | `extensions`, `module_packs?` | `ok: true`, or `reject: { reason, field, namespace, key }` |
+| `hello` | `golden`: a top-level key of `crates/spoke-connect/tests/fixtures/golden-hello.json` | Pinned by the golden SSOT, never duplicated here |
+
+Required branches — the coverage guard asserts every key below is covered by at least one vector's `covers`:
+
+- `composition`: `zero-peers`, `single-peer`, `identical-sets`, `overlapping-sets`, `disjoint-sets`, `peer-omits-member`, `partial-pack`, `empty-array-opt-out`, `unsorted-arrays`
+- `routing`: `no-requirement`, `unrecognized-container`, `non-schema-version-pack-version`, `exact-version-match`, `version-mismatch-excluded`, `pack-omitted-excluded`, `peer-omits-member-excluded`, `empty-array-excluded`, `multi-container-requirement`, `terminal-no-capable-peer`, `hard-filter-precedence`, `role-preference-preserved`, `tie-break-preserved`
+- `older_peer`: `closed-schema-rejects-member`, `typescript-baseline-accepts-member`, `older-sender-preserved`
+- `adapter`: `absent-member`, `absent-pack`, `empty-array`, `exact-integers`
+- `no_duplication`: `clean`, `restatement-rejected`, `module-packs-key-rejected`, `non-pack-shape-accepted`, `mixed-shape-accepted`, `empty-object-accepted`, `without-member-rejected`
+- `hello`: `no-member` (the existing golden `manifest`), `with-member` (a new golden top-level key `with_module_packs`)
+
+Coverage guard: `packages/spoke-operations/src/narrative/decision-vectors.test.ts`, a Vitest test co-located with `validate.test.ts`, asserting the envelope, unique ids, the family-specific member shapes and the full required-branch set above. Removing any required vector fails it; no `package.json` script changes.
+
+Consumers: the manifest helper tests consume `adapter`, `no_duplication` and the `requirement` of `routing`; both router suites consume `routing`; `older_peer.closed-schema-rejects-member` is consumed by the focused Ajv manifest-schema test (`tooling/codegen/test/host-capability-manifest-schema.test.mjs`) and by a Rust decode test beside the hello crypto tests; `older_peer.typescript-baseline-accepts-member` by a TypeScript hello characterization test; `hello` through the golden hello suites. The TypeScript baseline branch characterizes current behavior; it is not an endorsement.
+
 ### TS↔Rust parity
 
 The TS and Rust RemoteAdapter/Transport are behaviorally aligned (loopback interop suites in both languages):
@@ -502,6 +585,7 @@ The TS and Rust RemoteAdapter/Transport are behaviorally aligned (loopback inter
 - Concurrent port calls on one established session are allowed: outbound `sequence` is allocated atomically at send time, responses demultiplex on `request_id` plus echo checks, in-flight `request_id`s are never reused, and protocol v1 defines no retry.
 - Every post-hello envelope is authenticated (protocol_version 2); a forged, tampered, stripped-signature, or session-unbound envelope fails only that waiter and leaves the session usable.
 - Multi-peer selection is a pure function of the registered peer set: hard capability filter, role soft preference, then lowest `peer_id` in UTF-8 byte order. Capability selection never takes a per-op `peer_id`.
+- A `port.knowledge.put` request with a non-empty derived Narrative Pack requirement is served only by a peer whose cached manifest lists every `(pack, version)` pair by exact integer equality; the Pack filter is the last hard filter, an undeclaring peer is never eligible, a miss is the terminal `no_capable_peer` reject with no retry, and the composed `module_packs` union is a discovery summary that never selects a peer (D18).
 - Serving order is **capability gate → Scope declaration validation → `spoke-knowledge-scoped` marker gate → Scope conjuncts → decode → provider face probe → serve or deny**; knowledge admission and scope matching follow the knowledge-face probe, and a declared-but-not-provided family denies (`op_unsupported`) instead of succeeding emptily.
 - Knowledge serving derives `scope_id` and `viewpoint` from authenticated-peer admission; admission and scope mismatches answer `NOT_AUTHORIZED` without existence details. A `scope` declared on `port.knowledge.get` / `put` is honoured or refused, never dropped: the dialer sends it only under a negotiated `spoke-knowledge-scoped` and the responder refuses an unnegotiated one.
 - The native ports table is ABI revision 2, with the knowledge admission and scoped callbacks appended after the existing layout.
@@ -516,6 +600,8 @@ The TS and Rust RemoteAdapter/Transport are behaviorally aligned (loopback inter
 | FFI surface | `spoke-connect` cdylib (`ffi` + `remote-adapter` features) |
 | Connect wire, session-core, framing, dispatch gate | `.agents/specs/connect/spoke-connect.md` |
 | Port families, orchestration, `SpokeResult` | `.agents/specs/protocol/spoke-operations.md` |
+| Narrative Pack requirement derivation | `packages/spoke-operations/src/narrative/validate.ts`, `crates/spoke-operations/src/narrative/validate.rs` |
+| Module packs decision vectors (decided, not yet implemented) | `fixtures/narrative/module-packs-decision-vectors.json` (D18) |
 | Language-native client route decision (pure-TS primary, js-libp2p fallback) | `.agents/adr/implemented/architecture/2026-08-01-spoke-connect-ts-route.md` |
 | Memory port families and their op table | `.agents/specs/memory/spoke-memory.md` |
 | Reference responder (demo drives the public `connectResponder` factory) | `examples/connect-demo/server/src/transport/ws-server.ts` |
@@ -526,6 +612,7 @@ The TS and Rust RemoteAdapter/Transport are behaviorally aligned (loopback inter
 - Changing a port-method row, op string, payload shape, or required capability → update the D4 catalogue, the ownership-conjunct text, and the parity rows in §Current state here same PR, and keep `.agents/specs/connect/spoke-connect.md` dispatch-gate rules in step.
 - Adding a decision rule → add it as a `D<n>` section in §Current state here, and record the decision and its real alternatives in an ADR under `.agents/adr/implemented/architecture/` in the same PR.
 - Changing an error mapping row → update D7 and every face that cites it (D13 deny matrix, D15/D16 `FfiError` rows) in the same PR.
+- Changing `module_packs` composition, the Narrative Pack selection rule or the shared vector contract → update D18 and `fixtures/narrative/module-packs-decision-vectors.json` with its coverage guard in the same PR, and keep the ADR under `.agents/adr/proposed/architecture/` in step.
 - Widening or narrowing the public surface → update the parity section and the encapsulation row here same PR; touching session-core parity itself requires a corresponding `.agents/specs/connect/spoke-connect.md` change.
 - Changing an FFI signature or boundary type convention → update D12/D15/D16 here in the same PR as the wrapper code.
 - Changing a connect wire shape → that change belongs to `.agents/specs/connect/spoke-connect.md` and `schemas/`; update this page's references in the same PR.

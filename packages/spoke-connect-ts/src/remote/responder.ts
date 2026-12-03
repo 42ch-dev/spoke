@@ -2227,10 +2227,10 @@ export class ConnectResponder {
     try {
       result = await this.#withServeBudget(
         async (): Promise<SpokeResult<AssembleResponse>> => {
-          // A negotiated view resolves its real provider exactly once here,
+          // A negotiated view resolves its accessor exactly once here,
           // before any baseline read and inside the signed-error boundary.
-          // A baseline request never touches the accessor, and an absent
-          // provider stays absent so orchestrate refuses before its reads.
+          // Orchestration requires the provider only for L1; L0 serves
+          // without one, and a baseline request never touches the accessor.
           let viewProvider: KnowledgeViewPort | undefined;
           if (viewRequest !== undefined) {
             viewProvider = this.#ports?.asKnowledgeView?.();

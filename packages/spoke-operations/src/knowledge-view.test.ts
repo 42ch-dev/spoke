@@ -325,6 +325,57 @@ describe("projectKnowledgeViewEntry", () => {
     expect(result.ok === false && result.details?.section_id).toBe("broken");
   });
 
+  it("rejects a non-object section after a valid one without a success value", () => {
+    const result = projectKnowledgeViewEntry(
+      entry(),
+      validated("l1"),
+      catalog([section(), null as unknown as KnowledgeViewSection]),
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe("INVALID_PACKET_INPUT");
+      expect(result.details?.field).toBe("sections");
+      expect("value" in result).toBe(false);
+    }
+  });
+
+  it("rejects a sparse section slot without throwing", () => {
+    const sections = new Array<KnowledgeViewSection>(2);
+    sections[0] = section();
+    const result = projectKnowledgeViewEntry(
+      entry(),
+      validated("l1"),
+      catalog(sections),
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe("INVALID_PACKET_INPUT");
+      expect(result.details?.field).toBe("sections");
+      expect("value" in result).toBe(false);
+    }
+  });
+
+  it("rejects duplicate section ids even when label and text differ", () => {
+    const result = projectKnowledgeViewEntry(
+      entry(),
+      validated("l1"),
+      catalog([
+        section(),
+        section({ label: "Other label", text: "Other text" }),
+      ]),
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe("INVALID_PACKET_INPUT");
+      expect(result.details).toMatchObject({
+        entry_id: "ke_1",
+        section_id: "intro",
+        field: "section_id",
+      });
+      expect("value" in result).toBe(false);
+    }
+  });
+
   it("rejects mismatched section catalog identity", () => {
     const result = projectKnowledgeViewEntry(
       entry(),

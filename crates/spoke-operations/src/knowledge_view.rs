@@ -343,9 +343,21 @@ pub fn project_knowledge_view_entry(
     }
 
     let mut outline = Vec::with_capacity(catalog.sections.len());
+    let mut seen_section_ids = std::collections::HashSet::with_capacity(catalog.sections.len());
     for section in &catalog.sections {
         match project_handle(&entry.entry_id, revision, section) {
-            SpokeResult::Ok(handle) => outline.push(handle),
+            SpokeResult::Ok(handle) => {
+                let section_id = String::from(handle.section_id.clone());
+                if !seen_section_ids.insert(section_id) {
+                    return section_reject(
+                        &entry.entry_id,
+                        "section_id",
+                        "provider section_id must be unique within one revision",
+                        Some(&handle.section_id),
+                    );
+                }
+                outline.push(handle);
+            }
             SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
         }
     }
@@ -711,6 +723,32 @@ mod tests {
                 );
             }
             SpokeResult::Ok(_) => panic!("partial projection was returned"),
+        }
+    }
+
+    #[test]
+    fn rejects_duplicate_section_ids_even_when_label_and_text_differ() {
+        let mut duplicate = section();
+        duplicate.label = "Other label".into();
+        duplicate.text = "Other text".into();
+        match project_knowledge_view_entry(
+            &entry(Some(3)),
+            &l1(),
+            &catalog(vec![section(), duplicate]),
+        ) {
+            SpokeResult::Reject(reject) => {
+                assert_eq!(reject.code, SpokeRejectCode::InvalidPacketInput);
+                let details = details(&reject);
+                assert_eq!(
+                    details.get("section_id").and_then(Value::as_str),
+                    Some("intro")
+                );
+                assert_eq!(
+                    details.get("field").and_then(Value::as_str),
+                    Some("section_id")
+                );
+            }
+            SpokeResult::Ok(_) => panic!("duplicate section id produced a partial outline"),
         }
     }
 

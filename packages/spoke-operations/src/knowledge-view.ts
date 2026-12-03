@@ -9,7 +9,7 @@
  */
 
 import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 
 import type {
   HydrationHandle,
@@ -22,6 +22,7 @@ import {
   SpokeRejectCode,
   spokeOk,
   spokeReject,
+  type SpokeReject,
   type SpokeResult,
 } from "./result.js";
 
@@ -91,7 +92,7 @@ function sectionReject(
   field: string,
   message: string,
   sectionId?: string,
-): SpokeResult<HydrationHandle> {
+): SpokeReject {
   return spokeReject(SpokeRejectCode.INVALID_PACKET_INPUT, message, {
     entry_id: entryId,
     ...(sectionId === undefined ? {} : { section_id: sectionId }),
@@ -179,7 +180,8 @@ function projectHandle(
     );
   }
 
-  const byteSize = utf8Encoder.encode(section.text).length;
+  const sectionBytes = utf8Encoder.encode(section.text);
+  const byteSize = sectionBytes.length;
   const handle: HydrationHandle = {
     entry_id: entryId,
     revision,
@@ -224,7 +226,7 @@ function projectHandle(
         section.section_id,
       );
     }
-    if (value !== bytesToHex(sha256(utf8ToBytes(section.text)))) {
+    if (value !== bytesToHex(sha256(sectionBytes))) {
       return sectionReject(
         entryId,
         "digest",
@@ -298,11 +300,28 @@ export function projectKnowledgeViewEntry(
   }
 
   const outline: HydrationHandle[] = [];
+  const seenSectionIds = new Set<string>();
   for (const section of catalog.sections) {
+    if (!isPlainObject(section)) {
+      return sectionReject(
+        entry.entry_id,
+        "sections",
+        "provider section must be an object",
+      );
+    }
     const projected = projectHandle(entry.entry_id, revision, section);
     if (!projected.ok) {
       return projected;
     }
+    if (seenSectionIds.has(projected.value.section_id)) {
+      return sectionReject(
+        entry.entry_id,
+        "section_id",
+        "provider section_id must be unique within one revision",
+        projected.value.section_id,
+      );
+    }
+    seenSectionIds.add(projected.value.section_id);
     outline.push(projected.value);
   }
   view.layers = ["l0", "l1"];

@@ -154,6 +154,29 @@ function unionTools(
 }
 
 /**
+ * Checked projection of one advertised Pack: only arrays of exact integers in
+ * the closed `[0, 2^53-1]` domain contribute. The dial caches the raw
+ * manifest (I-000257), so a declared Pack member is not a runtime guarantee —
+ * a non-array, or an entry outside the domain, contributes nothing and never
+ * throws.
+ */
+function advertisedVersions(claimed: unknown): number[] {
+  const versions: number[] = [];
+  if (Array.isArray(claimed)) {
+    for (const version of claimed) {
+      if (
+        typeof version === "number" &&
+        Number.isSafeInteger(version) &&
+        version >= 0
+      ) {
+        versions.push(version);
+      }
+    }
+  }
+  return versions;
+}
+
+/**
  * Per-Pack, per-version union of the connected peers' advertised Packs
  * (D18 decision 1): versions deduplicated ascending in frozen Pack order, a
  * Pack with no version omitted, and the whole member omitted when no Pack
@@ -167,7 +190,7 @@ function composeModulePacks(
   for (const pack of NARRATIVE_PACK_IDS) {
     const versions = new Set<number>();
     for (const member of advertised) {
-      for (const version of member?.[pack] ?? []) {
+      for (const version of advertisedVersions(member?.[pack])) {
         versions.add(version);
       }
     }
@@ -313,7 +336,9 @@ export function selectPeerForOp(
   if (packRequirement.length > 0) {
     survivors = survivors.filter((candidate) =>
       packRequirement.every(([pack, version]) =>
-        candidate.manifest.module_packs?.[pack]?.includes(version) === true,
+        advertisedVersions(candidate.manifest.module_packs?.[pack]).includes(
+          version,
+        ),
       ),
     );
     if (survivors.length === 0) {

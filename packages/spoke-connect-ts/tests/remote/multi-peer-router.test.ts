@@ -852,6 +852,88 @@ describe("selectPeerForOp narrative Pack eligibility (module_packs D18)", () => 
   });
 });
 
+describe("selectPeerForOp narrative Pack claim validation (QC-02)", () => {
+  const participantPayload = {
+    entry: {
+      schema_version: 1,
+      entry_id: "kb_pack",
+      entry_type: "character",
+      canonical_name: "Mira Vale",
+      status: "confirmed",
+      body: { summary: "Protagonist." },
+      modules: {
+        mental: { goals: { pack_version: 1, "user.goal": "map the coast" } },
+      },
+    },
+  };
+
+  const MALFORMED_CLAIMS: ReadonlyArray<[string, unknown]> = [
+    ["a non-array member", "1"],
+    ["a string version", ["1"]],
+    ["a negative version", [-1]],
+    ["a fractional version", [1.5]],
+    ["a version above the advertisement maximum", [2 ** 53]],
+  ];
+
+  function peer(peerId: string, modulePacks: unknown): SelectablePeer {
+    return {
+      peerId,
+      manifest: manifest({
+        host_id: peerId,
+        module_packs: modulePacks as HostCapabilityManifest["module_packs"],
+      }),
+    };
+  }
+
+  it.each(MALFORMED_CLAIMS)(
+    "ignores %s and selects another eligible peer",
+    (_label, claim) => {
+      const selection = selectPeerForOp(
+        [
+          peer("peer-a", { participant: claim }),
+          peer("peer-b", { participant: [1] }),
+        ],
+        "port.knowledge.put",
+        participantPayload,
+      );
+
+      expect(selection.ok).toBe(true);
+      if (selection.ok) {
+        expect(selection.value.peerId).toBe("peer-b");
+      }
+    },
+  );
+
+  it("does not throw when module_packs itself is not an object", () => {
+    const selection = selectPeerForOp(
+      [peer("peer-a", "participant"), peer("peer-b", { participant: [1] })],
+      "port.knowledge.put",
+      participantPayload,
+    );
+
+    expect(selection.ok).toBe(true);
+    if (selection.ok) {
+      expect(selection.value.peerId).toBe("peer-b");
+    }
+  });
+
+  it("refuses terminally when no peer holds a well-formed claim", () => {
+    const selection = selectPeerForOp(
+      [peer("peer-a", { participant: "1" })],
+      "port.knowledge.put",
+      participantPayload,
+    );
+
+    expect(selection.ok).toBe(false);
+    if (!selection.ok) {
+      expect(selection.code).toBe(SpokeRejectCode.CAPABILITY_PORT_MISSING);
+      expect(selection.message).toBe(
+        "no capable peer for port.knowledge.put: no peer serves narrative Pack versions participant@1",
+      );
+    }
+  });
+});
+
 describe("failure policy (§7.2)", () => {
   it("returns the selected peer's underlying reject as-is — no automatic alternate-retry", async () => {
     const router = connectMultiPeerRouter();
@@ -1104,6 +1186,51 @@ describe("HostManifest aggregation (§6)", () => {
           vector.expect.module_packs,
         );
       }
+    }
+  });
+
+  it("composes only exact advertised integers, keeps valid zero, and drops malformed claims (QC-02)", async () => {
+    const router = connectMultiPeerRouter();
+    router.registerPeer(
+      new FakePeer(
+        "peer-a",
+        manifest({
+          host_id: "h-a",
+          module_packs: {
+            participant: [0, 1, -1, 1.5, 2 ** 53, "2"],
+            dyadic: "2",
+            shared: [2],
+            unknown_pack: [9],
+          } as unknown as HostCapabilityManifest["module_packs"],
+        }),
+      ),
+    );
+
+    const result = await router.getHostCapabilityManifest();
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.module_packs).toEqual({
+        participant: [0, 1],
+        shared: [2],
+      });
+    }
+  });
+
+  it("serves the cached raw Pack claim unchanged on the per-peer manifest view (QC-02)", async () => {
+    const router = connectMultiPeerRouter();
+    const raw = {
+      participant: [1, -1],
+    } as unknown as HostCapabilityManifest["module_packs"];
+    router.registerPeer(
+      new FakePeer("peer-a", manifest({ host_id: "h-a", module_packs: raw })),
+    );
+
+    const result = await router.listPeerHostCapabilityManifests();
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value[0].module_packs).toEqual(raw);
     }
   });
 });

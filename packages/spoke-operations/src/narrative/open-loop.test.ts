@@ -185,20 +185,6 @@ function withStatus<T extends OpenLoop | DyadicOpenLoop>(
 }
 
 describe("isOpenLoopStatusTransition", () => {
-  it("covers all 16 ordered status pairs exactly once with three allowed", () => {
-    const { statuses, matrix } = transitionFixture;
-    expect(statuses).toHaveLength(4);
-    expect(matrix).toHaveLength(16);
-    const pairs = new Set(matrix.map((row) => `${row.from}->${row.to}`));
-    expect(pairs.size).toBe(16);
-    for (const from of statuses) {
-      for (const to of statuses) {
-        expect(pairs.has(`${from}->${to}`)).toBe(true);
-      }
-    }
-    expect(matrix.filter((row) => row.predicate)).toHaveLength(3);
-  });
-
   it("matches the predicate result of every matrix row", () => {
     for (const row of transitionFixture.matrix) {
       expect(

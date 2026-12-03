@@ -102,8 +102,19 @@ describe("narrativePacksFromManifest", () => {
     }
   });
 
-  it("rejects a present non-object module_packs member", () => {
-    for (const invalid of [null, [], "participant"]) {
+  it("rejects a present non-plain-object module_packs member", () => {
+    class PackBag {
+      participant = [1];
+    }
+
+    for (const invalid of [
+      null,
+      [],
+      "participant",
+      new Map([["participant", [1]]]),
+      new Date(0),
+      new PackBag(),
+    ]) {
       const manifest = {
         ...manifestOf({ id: "non-object-member", family: "adapter", expect: {} }),
         module_packs: invalid,

@@ -15,7 +15,11 @@ import type { NarrativeValidationContext } from "./validate.js";
 type DeclaredPacks = NarrativeValidationContext["declared_packs"];
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }
 
 /** Advertisement arrays: exact integers in the closed `[0, 2^53-1]` domain. */

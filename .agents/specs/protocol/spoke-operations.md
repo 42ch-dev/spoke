@@ -266,7 +266,7 @@ Rust mirrors the types as `AssembleCapabilities { exclude_injected, knowledge_vi
 4. Compute the cognition projection from the original authorized candidate set, never from the filtered or truncated packet entries.
 5. Apply exact `(entry_id, revision)` pair filtering only when `excludeInjected` is true; a stale pair is a no-op, repeated pairs are independent and duplicate identical pairs are idempotent.
 6. Truncate the surviving entries to `maxEntries` in input order.
-7. When `knowledgeView` is present, compose each survivor's `summary` and `layers` from the entry; for L1 also project `outline` from the supplied catalog. A missing L1 catalog for a survivor's pinned revision, or malformed catalog data, rejects the build with `INVALID_PACKET_INPUT`. L0 performs no section lookup; orchestration supplies a pinned empty catalog for the builder's uniform input. A dropped candidate never needs a catalog.
+7. When `knowledgeView` is present, the builder looks up a pinned catalog for every survivor and composes that survivor's `summary`, `layers` and, for L1, `outline`. A missing catalog for any survivor's pinned revision, or malformed catalog data, rejects the build with `INVALID_PACKET_INPUT`. L0 projection reads no sections; orchestration supplies a pinned empty catalog for L0 and reads provider catalogs only for L1 survivors. A dropped candidate never needs a catalog.
 
 `knowledgeEntryToAssembleEntry` stays a baseline mapper; capability composition belongs to the builder so direct mapper callers do not silently gain `revision`.
 

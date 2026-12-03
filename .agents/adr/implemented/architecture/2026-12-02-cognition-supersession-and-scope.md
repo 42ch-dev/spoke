@@ -28,7 +28,7 @@ Structured slot items on `modules.mental`, `modules.relational` and `modules.sha
 |---|---|
 | Same slot | The predecessor is not in the same `(entry, module, slot)` |
 | Acyclic | Following the lineage member from the new item reaches the new item or an item already on the path; a self-reference is the one-step case |
-| Single predecessor | The member is absent or is one non-empty id; it is never a list |
+| Single predecessor | A supplied `supersedes_item_key` is not one non-empty string; omission and one valid key are accepted, and a list is rejected |
 | Interval | `valid_from > valid_until`, or either bound fails the existing timestamp grammar |
 | Member match | A slot item carries `supersedes_record_id` |
 

@@ -48,7 +48,7 @@ Exactly three of the 16 ordered pairs are valid.
 - The predicate is true only for `open -> resolved`, `open -> cancelled` and `open -> invalidated`; the other thirteen pairs, including `open -> open` and every terminal-to-terminal or terminal-to-open pair, are false.
 - An allowed helper call returns a new record, preserves the concrete OpenLoop/DyadicOpenLoop variant and every other member, and changes only `status` and `closed_at`.
 - Invalid target status strings return `INVALID_STATUS` with `{ status }`; TypeScript also rejects a non-string or invalid runtime current status with the same code/detail. Every refused edge returns `INVALID_STATUS_TRANSITION` with `{ from, to }`; the predicate returns false for invalid strings.
-- The helper does not parse a `closedAt` string in TypeScript, set `resolution`, decide that a loop should close, or perform recall, ranking, automatic closure or product inference. Rust refuses a caller-constructed `Timestamp` outside the four-digit UTC year with `INVALID_INPUT` and otherwise converts without a second grammar.
+- The helper does not parse a `closedAt` string in TypeScript; the caller supplies a value in the protocol timestamp grammar and record validation remains the persistence gate. It does not set `resolution`, decide that a loop should close, or perform recall, ranking, automatic closure or product inference. Rust refuses a caller-constructed `Timestamp` outside the four-digit UTC year with `INVALID_INPUT` and otherwise converts without a second grammar.
 - The full shared matrix and focused TypeScript/Rust checks provide local evidence; no live provider, installed artifact, real browser, device or deployed environment is required.
 
 ## Behavior
@@ -59,7 +59,7 @@ Exactly three of the 16 ordered pairs are valid.
 - The input is unchanged in memory in both languages.
 - An invalid target status returns `INVALID_STATUS` with `{ status }`; TypeScript applies the same refusal to an invalid runtime current status, using a non-coercing string check. A refused edge returns `INVALID_STATUS_TRANSITION` with `{ from, to }` details.
 - Rust clones `T`, calls `set_closed` and propagates an `INVALID_INPUT` refusal; it does not deserialize through `serde_json::Value` or erase the variant.
-- TypeScript copies `closedAt` verbatim; Rust refuses an unrepresentable typed `Timestamp` with `INVALID_INPUT`. Neither helper decides that a loop should close, sets `resolution`, reopens a terminal loop or validates/ranks recalled loops.
+- TypeScript copies `closedAt` verbatim; the caller supplies a value in the protocol timestamp grammar and record validation remains the persistence gate. Rust refuses an unrepresentable typed `Timestamp` with `INVALID_INPUT`. Neither helper decides that a loop should close, sets `resolution`, reopens a terminal loop or validates/ranks recalled loops.
 
 ## Shared vectors and parity
 
@@ -69,7 +69,7 @@ Exactly three of the 16 ordered pairs are valid.
 - TypeScript and Rust agree on every predicate result.
 - Allowed-edge tests assert that the input object/value is unchanged, that the result differs only in `status` and `closed_at`, and that the concrete OpenLoop/DyadicOpenLoop variant is preserved.
 - Refused-edge tests assert the same code, `from` and `to` in both languages.
-- Timestamp values use the existing protocol timestamp spelling; TypeScript copies the supplied string verbatim. Rust tests a caller-constructed `Timestamp` outside the four-digit UTC year on both record variants, expecting `INVALID_INPUT` and no panic; a representable typed timestamp converts without a second grammar.
+- Timestamp values use the existing protocol timestamp spelling; TypeScript copies the supplied string verbatim after the caller supplies a protocol-grammar value. Rust tests a caller-constructed `Timestamp` outside the four-digit UTC year on both record variants, expecting `INVALID_INPUT` and no panic; a representable typed timestamp converts without a second grammar.
 
 ## Invariants
 

@@ -3523,6 +3523,7 @@ describe("connectResponder assemble serving (M3)", () => {
     responderTimeoutMs?: number;
     onAdmission?: () => void;
     knowledgeView?: KnowledgeViewPort;
+    knowledgeViewAccessor?: () => KnowledgeViewPort | undefined;
   }): Promise<{
     responder: ConnectResponder;
     client: RemoteAdapter;
@@ -3535,6 +3536,7 @@ describe("connectResponder assemble serving (M3)", () => {
       onAdmission: options.onAdmission,
       responderTimeoutMs: options.responderTimeoutMs,
       knowledgeView: options.knowledgeView,
+      knowledgeViewAccessor: options.knowledgeViewAccessor,
       clientManifest: assembleManifest("test-client", options.capabilities),
       responderManifest: assembleManifest("test-responder", options.capabilities),
     });
@@ -4070,6 +4072,56 @@ describe("connectResponder assemble serving (M3)", () => {
         },
       };
     }
+
+    it("refuses a negotiated view with no provider before any baseline read", async () => {
+      for (const layers of [["l0"], ["l0", "l1"]] as const) {
+        const { responder, client, stub } = await dialAssemble({
+          entries: [],
+          capabilities: ["spoke-baseline", "spoke-knowledge", VIEW],
+        });
+        try {
+          const result = await client.assemble({
+            scope: ADMITTED_SCOPE,
+            knowledge_view: { layers: [...layers] } as KnowledgeViewRequest,
+          });
+          expect(result.ok).toBe(false);
+          if (result.ok) return;
+          expect(result.code).toBe(SpokeRejectCode.CAPABILITY_PORT_MISSING);
+          expect(result.details?.method).toBe(
+            "getKnowledgeViewSectionCatalog",
+          );
+          expect(stub.listedScopes).toEqual([]);
+          expect(stub.eventScopes).toEqual([]);
+        } finally {
+          client.close();
+          responder.close();
+        }
+      }
+    });
+
+    it("maps a throwing view accessor to a signed INTERNAL_ERROR", async () => {
+      const { responder, client } = await dialAssemble({
+        entries: [],
+        capabilities: ["spoke-baseline", "spoke-knowledge", VIEW],
+        knowledgeViewAccessor: () => {
+          throw new Error("view accessor boom");
+        },
+      });
+      try {
+        const result = await client.assemble({
+          scope: ADMITTED_SCOPE,
+          knowledge_view: { layers: ["l0"] } as KnowledgeViewRequest,
+        });
+        expect(result.ok).toBe(false);
+        if (result.ok) return;
+        expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
+        expect(result.message).toContain("view accessor boom");
+        expect(responder.state).toBe("Established");
+      } finally {
+        client.close();
+        responder.close();
+      }
+    });
 
     it("composes view fields for a negotiated assemble request", async () => {
       const calls: { entryId: string; revision: number }[] = [];

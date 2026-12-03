@@ -2128,6 +2128,7 @@ export class ConnectResponder {
       await this.#sendReverseErrorEnvelope(doc, toErrorEnvelope(knowledgeView));
       return;
     }
+    const viewRequest = knowledgeView.value;
     const notAuthorized = (): ErrorEnvelope => ({
       code: SpokeRejectCode.NOT_AUTHORIZED,
       message: "knowledge scope not authorized",
@@ -2211,34 +2212,35 @@ export class ConnectResponder {
         }
         return baselinePorts.listTimelineEvents(scope);
       },
-      // The optional accessor is touched only when a negotiated view actually
-      // reads: a baseline assemble never calls it. The forwarded port keeps
-      // the deadline guard so a timeline read started before expiry cannot
-      // begin a new catalog read after it.
-      asKnowledgeView: () => ({
-        getKnowledgeViewSectionCatalog: (entryId: string, revision: number) => {
-          if (cancelled || Date.now() >= deadlineMs) {
-            return Promise.resolve(
-              spokeReject(
-                SpokeRejectCode.INTERNAL_ERROR,
-                "assemble serve wait exceeded the local budget",
-                { kind: "timeout" },
-              ),
-            );
-          }
-          const provider = this.#ports?.asKnowledgeView?.();
-          if (provider === undefined) {
-            return Promise.resolve(
-              spokeReject(
-                SpokeRejectCode.CAPABILITY_PORT_MISSING,
-                "Optional port method missing: getKnowledgeViewSectionCatalog",
-                { method: "getKnowledgeViewSectionCatalog" },
-              ),
-            );
-          }
-          return provider.getKnowledgeViewSectionCatalog(entryId, revision);
-        },
-      }),
+      // Resolved only for a request that actually carries a negotiated
+      // knowledge_view, inside the serve budget/try-catch, and before any
+      // baseline read (orchestrate calls this first). A baseline assemble
+      // never touches the optional accessor, and an absent provider stays
+      // absent so orchestrate answers the port-missing refusal instead of a
+      // facade masking it.
+      asKnowledgeView: () => {
+        if (viewRequest === undefined) {
+          return undefined;
+        }
+        const provider = this.#ports?.asKnowledgeView?.();
+        if (provider === undefined) {
+          return undefined;
+        }
+        return {
+          getKnowledgeViewSectionCatalog: (entryId: string, revision: number) => {
+            if (cancelled || Date.now() >= deadlineMs) {
+              return Promise.resolve(
+                spokeReject(
+                  SpokeRejectCode.INTERNAL_ERROR,
+                  "assemble serve wait exceeded the local budget",
+                  { kind: "timeout" },
+                ),
+              );
+            }
+            return provider.getKnowledgeViewSectionCatalog(entryId, revision);
+          },
+        };
+      },
     };
     const remainingMs = Math.max(0, deadlineMs - Date.now());
     let result: SpokeResult<AssembleResponse>;
@@ -2275,11 +2277,11 @@ export class ConnectResponder {
         kind: "assemble",
         requireRevisions:
           capabilities.excludeInjected || capabilities.knowledgeView,
-        ...(knowledgeView.value === undefined
+        ...(viewRequest === undefined
           ? {}
           : {
               knowledgeView: {
-                layers: knowledgeView.value.layers,
+                layers: viewRequest.layers,
                 negotiated: capabilities.knowledgeView,
               },
             }),

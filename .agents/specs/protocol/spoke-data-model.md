@@ -825,7 +825,7 @@ Optional: `kind`, `target_entry_id`, `source_anchor`, `suggested_fix`, `text_pos
 
 `entries` MAY embed full `KnowledgeEntry` objects only when an op response schema explicitly `$ref`s `knowledge-entry.schema.json` instead of `AssembleEntry` — default is the slim entry shape above.
 
-Under either composing capability, an authorized candidate without a concrete `KnowledgeEntry.revision` fails the whole operation with `INVALID_PACKET_INPUT` and no partial packet; revision `0` is never synthesized and absence is never a wildcard. The view members `summary`, `layers` and `outline` are M4 contract-only (§Knowledge views) and are not emitted by M3.
+Under either composing capability, an authorized candidate without a concrete `KnowledgeEntry.revision` fails the whole operation with `INVALID_PACKET_INPUT` and no partial packet; revision `0` is never synthesized and absence is never a wildcard. This requirement is limited to the slim capability-gated `AssembleEntry`: a no-view knowledge get/list keeps the full `KnowledgeEntry` / `KnowledgeEntry[]` shape and preserves any existing optional `revision` unchanged whether or not `spoke-knowledge-view` is negotiated. The view members `summary`, `layers` and `outline` are M4 contract-only (§Knowledge views) and are not emitted by M3.
 
 **Out of scope in v0.1 data schema:** ranking scores, retrieval provenance, token budgets, model routing hints — products place those under `extensions.<namespace>` if needed.
 
@@ -834,6 +834,8 @@ Under either composing capability, an authorized candidate without a concrete `K
 ### Knowledge views (`spoke-knowledge-view`, M4 contract)
 
 **Contract-only in M3.** M4 delivers view responses and M5 delivers pinned hydration; M3 freezes the wire shape and implements only the `AssembleEntry.revision` composition above. A host that has not negotiated `spoke-knowledge-view` refuses a view request or `knowledge.hydrate` with `capability_missing` before the handler runs.
+
+`knowledge_view?: { layers: KnowledgeViewLayer[] }` is a request member of the knowledge get/list carriers and of `AssembleRequest`; it is never placed on the shared `Scope`, which `check` also consumes. A knowledge get/list **without** `knowledge_view` keeps the full `KnowledgeEntry` / `KnowledgeEntry[]` response and its existing optional `revision`, whether or not `spoke-knowledge-view` is negotiated; only a view request returns the bare view payload described here. On `assemble`, `knowledge_view` requires `spoke-knowledge-view` in addition to `spoke-baseline` and adds the L0/L1 view members to every `AssembleEntry` while `snippet` keeps its baseline behavior; L2 remains hydration-only.
 
 A capability-gated `KnowledgeViewEntry` replaces the full `KnowledgeEntry` as the bare payload on view responses. The layer set is non-empty and unique; input order has no semantic effect. L1 includes L0, so singleton `layers: ["l1"]` is accepted and normalized to canonical `layers: ["l0", "l1"]`.
 

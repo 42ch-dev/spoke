@@ -250,6 +250,7 @@ test("assemble entries carry optional summary, layers and outline", () => {
     ["L1 layers without outline", { ...base, revision: 3, layers: ["l0", "l1"] }],
     ["L0 layers with outline", { ...base, revision: 3, layers: ["l0"], outline: [] }],
     ["outline without layers", { ...base, revision: 3, outline: [] }],
+    ["summary without layers", { ...base, summary: "A cartographer." }],
     ["invalid handle", { ...base, revision: 3, layers: ["l0", "l1"], outline: [handle({ section_id: "" })] }],
     ["extra member", { ...base, summary: "x", body: "text" }],
   ]) {

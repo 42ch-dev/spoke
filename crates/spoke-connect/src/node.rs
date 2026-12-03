@@ -1217,7 +1217,7 @@ impl EventLoop {
                                 } else if let Some(reject) = &view.semantic_reject {
                                     self.error_response_with_details(
                                         request,
-                                        reject.code.as_str(),
+                                        knowledge_view_wire_code(reject),
                                         reject.message.clone(),
                                         reject.details.clone().unwrap_or_default(),
                                     )
@@ -2186,6 +2186,30 @@ pub(crate) fn knowledge_view_gate(
             semantic_reject: Some(reject),
             ..KnowledgeViewGate::default()
         },
+    }
+}
+
+/// Wire spelling of a knowledge-view gate refusal (spoke-knowledge-view
+/// contract). The named L2 refusal is a dispatch-layer verdict, so it travels
+/// as the lowercase [`WIRE_INVALID_INPUT`] beside `capability_missing` and
+/// `op_unsupported`; every other view refusal keeps the ops spelling of its
+/// code. `details.reason` / `details.layer` are untouched either way.
+///
+/// Shared by the raw node dispatch and the responder: the local result
+/// vocabulary stays `SpokeRejectCode::InvalidInput`, and only the Connect
+/// boundary re-spells the named refusal.
+pub(crate) fn knowledge_view_wire_code(reject: &SpokeReject) -> &'static str {
+    let named_l2 = reject.code == SpokeRejectCode::InvalidInput
+        && reject
+            .details
+            .as_ref()
+            .and_then(|details| details.get("reason"))
+            .and_then(Value::as_str)
+            == Some("unsupported_view_layer");
+    if named_l2 {
+        WIRE_INVALID_INPUT
+    } else {
+        reject.code.as_str()
     }
 }
 
@@ -3551,7 +3575,9 @@ mod tests {
         assert!(error.message.contains(CAPABILITY_SPOKE_KNOWLEDGE_VIEW));
         assert_eq!(calls, 0, "the handler must not run");
 
-        // A negotiated L2 request is the named layer refusal.
+        // A negotiated L2 request is the named layer refusal: the dispatch
+        // spelling (`invalid_input`) travels on the signed envelope with the
+        // exact reason/layer details.
         let (response, calls) = dispatch_cognition_op_request(
             view.clone(),
             "port.knowledge.get",
@@ -3563,10 +3589,15 @@ mod tests {
         let ConnectInvokeResponse::Variant1 { error, .. } = response else {
             panic!("a negotiated L2 view must be denied");
         };
-        assert_eq!(error.code, "INVALID_INPUT", "{error:?}");
+        assert_eq!(error.code, "invalid_input", "{error:?}");
         assert_eq!(
             error.details.get("reason"),
             Some(&serde_json::json!("unsupported_view_layer")),
+            "{error:?}"
+        );
+        assert_eq!(
+            error.details.get("layer"),
+            Some(&serde_json::json!("l2")),
             "{error:?}"
         );
         assert_eq!(calls, 0, "the handler must not run");

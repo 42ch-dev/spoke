@@ -115,8 +115,17 @@
         },
         {
           "if": {
-            "required": [
-              "outline"
+            "anyOf": [
+              {
+                "required": [
+                  "outline"
+                ]
+              },
+              {
+                "required": [
+                  "summary"
+                ]
+              }
             ]
           },
           "then": {

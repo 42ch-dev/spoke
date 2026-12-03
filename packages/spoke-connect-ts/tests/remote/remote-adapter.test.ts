@@ -2605,6 +2605,22 @@ describe("knowledge view remote (M4)", () => {
       isValidSuccessPayload("port.knowledge.get", [viewPayload()], viewContext),
     ).toBe(false);
 
+    const digestHandle = {
+      entry_id: "ke-view",
+      revision: 3,
+      section_id: "intro",
+      label: "Intro",
+      byte_size: 5,
+      digest: { algorithm: "sha256", value: "a".repeat(64) },
+    };
+    expect(
+      isValidSuccessPayload(
+        "port.knowledge.get",
+        { ...viewPayload(), outline: [digestHandle] },
+        viewContext,
+      ),
+    ).toBe(true);
+
     for (const malformed of [
       // missing required revision
       { ...viewPayload(), revision: undefined },
@@ -2681,6 +2697,13 @@ describe("knowledge view remote (M4)", () => {
             label: "Intro",
             byte_size: 5,
           },
+        ],
+      },
+      // digest is closed to algorithm and value
+      {
+        ...viewPayload(),
+        outline: [
+          { ...digestHandle, digest: { ...digestHandle.digest, extra: "x" } },
         ],
       },
     ]) {
@@ -2779,7 +2802,7 @@ describe("knowledge view remote (M4)", () => {
     );
   });
 
-  it("rejects malformed outline ranges and cross-entry pins at the client boundary", async () => {
+  it("rejects malformed outline ranges, cross-entry pins and open digests at the client boundary", async () => {
     const baseHandle = {
       entry_id: "ke-view",
       revision: 3,
@@ -2793,6 +2816,16 @@ describe("knowledge view remote (M4)", () => {
       [{ ...baseHandle, byte_range: { start: 4, end: 2 } }],
       [{ ...baseHandle, entry_id: "other-entry" }],
       [{ ...baseHandle, revision: 4 }],
+      [
+        {
+          ...baseHandle,
+          digest: {
+            algorithm: "sha256",
+            value: "a".repeat(64),
+            extra: "x",
+          },
+        },
+      ],
     ]) {
       expectTransportReject(
         await viewResultWithOverride(

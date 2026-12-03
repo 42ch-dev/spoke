@@ -2435,19 +2435,6 @@ export class ConnectResponder {
         });
         return;
       }
-      const viewProvider =
-        knowledgeView.value === undefined
-          ? undefined
-          : ports.asKnowledgeView?.();
-      if (viewRequest !== undefined && viewProvider === undefined) {
-        await this.#sendReverseErrorEnvelope(doc, {
-          code: SpokeRejectCode.CAPABILITY_PORT_MISSING,
-          message: "Optional port method missing: getKnowledgeViewSectionCatalog",
-          extensions: {},
-          details: { method: "getKnowledgeViewSectionCatalog" },
-        });
-        return;
-      }
       const requestedScope = isJsonObject(payload.scope)
         ? // members and viewpoint already validated by `validateScopeOpPayload`
           (payload.scope as unknown as Scope)
@@ -2483,6 +2470,53 @@ export class ConnectResponder {
           return;
         }
         servedScope = effective;
+      }
+      // The view provider is resolved only after admission and effective-scope
+      // narrowing, inside the admitted serve budget (Rust `serve_knowledge_op`
+      // parity): an unauthorized request never runs host accessor code and a
+      // baseline get/list/put never probes it. The synchronous accessor may
+      // consume the whole budget, so the one deadline is re-checked right
+      // after it — also when it yields no provider — before any store work or
+      // the port-missing refusal.
+      let viewProvider: KnowledgeViewPort | undefined;
+      if (viewRequest !== undefined) {
+        if (Date.now() >= deadlineMs) {
+          await this.#sendReverseErrorEnvelope(
+            doc,
+            toErrorEnvelope(this.#serveTimeoutReject()),
+          );
+          return;
+        }
+        try {
+          viewProvider = ports.asKnowledgeView?.();
+        } catch (error) {
+          await this.#sendReverseErrorEnvelope(
+            doc,
+            toErrorEnvelope(
+              spokeReject(
+                SpokeRejectCode.INTERNAL_ERROR,
+                error instanceof Error ? error.message : String(error),
+              ),
+            ),
+          );
+          return;
+        }
+        if (Date.now() >= deadlineMs) {
+          await this.#sendReverseErrorEnvelope(
+            doc,
+            toErrorEnvelope(this.#serveTimeoutReject()),
+          );
+          return;
+        }
+        if (viewProvider === undefined) {
+          await this.#sendReverseErrorEnvelope(doc, {
+            code: SpokeRejectCode.CAPABILITY_PORT_MISSING,
+            message: "Optional port method missing: getKnowledgeViewSectionCatalog",
+            extensions: {},
+            details: { method: "getKnowledgeViewSectionCatalog" },
+          });
+          return;
+        }
       }
       // An absent scope keeps the admitted one (the `0.18.1` get/put path).
       const storeScope = servedScope ?? admitted.value;

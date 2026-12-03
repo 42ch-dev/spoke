@@ -84,6 +84,7 @@ function knowledgeFaceAdmitting(
   ports: BaselinePorts,
   scope: Scope = ADMITTED_SCOPE,
   onAdmission?: () => void,
+  admission?: () => SpokeResult<Scope>,
 ): RemoteKnowledgeFace {
   return {
     store: {
@@ -96,7 +97,7 @@ function knowledgeFaceAdmitting(
     },
     admission: () => {
       onAdmission?.();
-      return spokeOk(scope);
+      return admission === undefined ? spokeOk(scope) : admission();
     },
   };
 }
@@ -107,10 +108,16 @@ function toServePorts(
   onAdmission?: () => void,
   knowledgeView?: KnowledgeViewPort,
   knowledgeViewAccessor?: () => KnowledgeViewPort | undefined,
+  knowledgeAdmission?: () => SpokeResult<Scope>,
 ): RemoteServePorts & Partial<RemoteExtractService> & Partial<RemoteMemoryService> {
   return {
     baseline: ports,
-    knowledge: knowledgeFaceAdmitting(ports, admitted ?? ADMITTED_SCOPE, onAdmission),
+    knowledge: knowledgeFaceAdmitting(
+      ports,
+      admitted ?? ADMITTED_SCOPE,
+      onAdmission,
+      knowledgeAdmission,
+    ),
     extract: ports.extract,
     invoke: ports.invoke,
     ...(knowledgeViewAccessor !== undefined
@@ -187,6 +194,7 @@ interface DialResponderOptions {
   onAdmission?: () => void;
   knowledgeView?: KnowledgeViewPort;
   knowledgeViewAccessor?: () => KnowledgeViewPort | undefined;
+  knowledgeAdmission?: () => SpokeResult<Scope>;
   responderTimeoutMs?: number;
   clientTimeoutMs?: number;
   clientTransport?: (clientEnd: Transport) => Transport;
@@ -235,6 +243,7 @@ async function dialWithResponder(
         options.onAdmission,
         options.knowledgeView,
         options.knowledgeViewAccessor,
+        options.knowledgeAdmission,
       ),
     invokeTimeoutMs: options.responderTimeoutMs,
   });
@@ -4664,8 +4673,11 @@ describe("connectResponder knowledge view serving (M4)", () => {
     capabilities: string[];
     knowledgeView?: boolean;
     provider?: KnowledgeViewPort;
+    knowledgeViewAccessor?: () => KnowledgeViewPort | undefined;
+    denyAdmission?: boolean;
     onAdmission?: () => void;
     admittedScope?: Scope;
+    responderTimeoutMs?: number;
   }) {
     const stub = viewStub(options.entries, options.catalogs ?? {});
     const { responder, client } = await dialWithResponder({
@@ -4676,6 +4688,11 @@ describe("connectResponder knowledge view serving (M4)", () => {
         options.knowledgeView === false
           ? undefined
           : options.provider ?? stub.provider,
+      knowledgeViewAccessor: options.knowledgeViewAccessor,
+      knowledgeAdmission: options.denyAdmission
+        ? () => spokeReject(SpokeRejectCode.NOT_AUTHORIZED, "denied")
+        : undefined,
+      responderTimeoutMs: options.responderTimeoutMs,
       clientManifest: viewManifest("view-client", options.capabilities),
       responderManifest: viewManifest("view-responder", options.capabilities),
     });
@@ -5124,6 +5141,186 @@ describe("connectResponder knowledge view serving (M4)", () => {
       expect(result.code).toBe(SpokeRejectCode.CAPABILITY_PORT_MISSING);
       expect(result.message).toContain("getKnowledgeViewSectionCatalog");
       expect(stub.reads).toEqual([]);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("answers a uniform NOT_AUTHORIZED for a denied view request regardless of the provider face", async () => {
+    const variants: {
+      id: string;
+      knowledgeView?: boolean;
+      knowledgeViewAccessor?: () => KnowledgeViewPort | undefined;
+    }[] = [
+      // No accessor configured at all: the old ordering answered
+      // CAPABILITY_PORT_MISSING here, before the denial was known.
+      { id: "absent provider", knowledgeView: false },
+      {
+        id: "counting accessor",
+        knowledgeViewAccessor: () => ({
+          getKnowledgeViewSectionCatalog: async (entryId, revision) =>
+            spokeOk({ entry_id: entryId, revision, sections: [] }),
+        }),
+      },
+      {
+        id: "throwing accessor",
+        knowledgeViewAccessor: (): KnowledgeViewPort => {
+          throw new Error("denied request must not run the accessor");
+        },
+      },
+    ];
+    for (const variant of variants) {
+      for (const op of ["get", "list"] as const) {
+        let accessorCalls = 0;
+        let admissions = 0;
+        const { responder, client, stub } = await dialView({
+          entries: [viewEntry("entry-a", 4)],
+          capabilities: ["spoke-knowledge", VIEW],
+          denyAdmission: true,
+          onAdmission: () => {
+            admissions += 1;
+          },
+          ...(variant.knowledgeView === false
+            ? { knowledgeView: false }
+            : {}),
+          ...(variant.knowledgeViewAccessor === undefined
+            ? {}
+            : {
+                knowledgeViewAccessor: () => {
+                  accessorCalls += 1;
+                  return variant.knowledgeViewAccessor?.();
+                },
+              }),
+        });
+        try {
+          const result =
+            op === "get"
+              ? await client.getKnowledgeEntryView(
+                  "entry-a",
+                  { layers: ["l0"] } as KnowledgeViewRequest,
+                )
+              : await client.listKnowledgeEntriesView(
+                  ADMITTED_SCOPE,
+                  { layers: ["l0"] } as KnowledgeViewRequest,
+                );
+          const label = `${variant.id}/${op}`;
+          expect(result.ok, label).toBe(false);
+          if (result.ok) continue;
+          expect(result.code, label).toBe(SpokeRejectCode.NOT_AUTHORIZED);
+          expect(result.message, label).toBe("knowledge scope not authorized");
+          expect(admissions, `${label} admission`).toBe(1);
+          expect(accessorCalls, `${label} accessor`).toBe(0);
+          expect(stub.reads, `${label} reads`).toEqual([]);
+          expect(stub.lists, `${label} lists`).toEqual([]);
+          expect(stub.providerCalls, `${label} catalogs`).toEqual([]);
+        } finally {
+          client.close();
+          responder.close();
+        }
+      }
+    }
+  });
+
+  it("maps a throwing view accessor to a signed INTERNAL_ERROR for get and list", async () => {
+    for (const op of ["get", "list"] as const) {
+      const { responder, client, stub } = await dialView({
+        entries: [viewEntry("entry-a", 4)],
+        capabilities: ["spoke-knowledge", VIEW],
+        knowledgeViewAccessor: () => {
+          throw new Error("view accessor boom");
+        },
+      });
+      try {
+        const result =
+          op === "get"
+            ? await client.getKnowledgeEntryView(
+                "entry-a",
+                { layers: ["l0"] } as KnowledgeViewRequest,
+              )
+            : await client.listKnowledgeEntriesView(
+                ADMITTED_SCOPE,
+                { layers: ["l0"] } as KnowledgeViewRequest,
+              );
+        expect(result.ok, op).toBe(false);
+        if (result.ok) continue;
+        expect(result.code, op).toBe(SpokeRejectCode.INTERNAL_ERROR);
+        // The accessor's own catch, not the generic `invoke failed:` wrapper.
+        expect(result.message, op).toBe("view accessor boom");
+        expect(stub.reads, `${op} reads`).toEqual([]);
+        expect(stub.lists, `${op} lists`).toEqual([]);
+        expect(stub.providerCalls, `${op} catalogs`).toEqual([]);
+        expect(responder.state).toBe("Established");
+      } finally {
+        client.close();
+        responder.close();
+      }
+    }
+  });
+
+  it("refuses before any store read when the accessor consumes the serve budget", async () => {
+    for (const op of ["get", "list"] as const) {
+      let providerCalls = 0;
+      const { responder, client, stub } = await dialView({
+        entries: [viewEntry("entry-a", 4)],
+        capabilities: ["spoke-knowledge", VIEW],
+        responderTimeoutMs: 5,
+        knowledgeViewAccessor: () => {
+          const end = Date.now() + 40;
+          while (Date.now() < end) {
+            // Synchronous stall: the accessor is charged to the serve budget.
+          }
+          return {
+            getKnowledgeViewSectionCatalog: async (entryId, revision) => {
+              providerCalls += 1;
+              return spokeOk({ entry_id: entryId, revision, sections: [] });
+            },
+          };
+        },
+      });
+      try {
+        const result =
+          op === "get"
+            ? await client.getKnowledgeEntryView(
+                "entry-a",
+                { layers: ["l0"] } as KnowledgeViewRequest,
+              )
+            : await client.listKnowledgeEntriesView(
+                ADMITTED_SCOPE,
+                { layers: ["l0"] } as KnowledgeViewRequest,
+              );
+        expect(result.ok, op).toBe(false);
+        if (result.ok) continue;
+        expect(result.code, op).toBe(SpokeRejectCode.INTERNAL_ERROR);
+        expect(result.details?.kind, op).toBe("timeout");
+        expect(stub.reads, `${op} reads`).toEqual([]);
+        expect(stub.lists, `${op} lists`).toEqual([]);
+        expect(providerCalls, `${op} catalogs`).toBe(0);
+      } finally {
+        client.close();
+        responder.close();
+      }
+    }
+  });
+
+  it("never touches the view accessor for a baseline get or list", async () => {
+    const { responder, client, stub } = await dialView({
+      entries: [viewEntry("entry-a", 4)],
+      capabilities: ["spoke-knowledge", VIEW],
+      knowledgeViewAccessor: () => {
+        throw new Error("baseline get/list must not read the view accessor");
+      },
+    });
+    try {
+      const full = await client.getKnowledgeEntry("entry-a");
+      expect(full.ok).toBe(true);
+      if (!full.ok) return;
+      expect(full.value.body).toEqual({ summary: "Summary of entry-a" });
+      const listed = await client.listKnowledgeEntries(ADMITTED_SCOPE);
+      expect(listed.ok).toBe(true);
+      if (!listed.ok) return;
+      expect(listed.value[0]?.entry_id).toBe("entry-a");
+      expect(stub.providerCalls).toEqual([]);
     } finally {
       client.close();
       responder.close();

@@ -1180,9 +1180,11 @@ function isValidHydrationHandle(
       return false;
     }
   }
+  // The wire shape closes the digest to exactly `algorithm` and `value`.
   if ("digest" in value) {
     const digest = value.digest as Record<string, unknown>;
     if (
+      Object.keys(digest).length !== 2 ||
       digest.algorithm !== "sha256" ||
       typeof digest.value !== "string" ||
       !SHA256_HEX.test(digest.value)

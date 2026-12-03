@@ -213,9 +213,23 @@ fn resolve_knowledge_view_request(
     }
 }
 
-/// The frozen missing-revision refusal for a view candidate: absence rejects
-/// the whole operation with `{entry_id, field: "revision", capability}`.
-fn missing_view_revision_reject(entry_id: &str) -> SpokeReject {
+/// The exact revision domain the shared projector applies: a view candidate
+/// must carry a pinned revision inside `[0, 2^53]`. A store may build a
+/// `KnowledgeEntry` natively (its `Option<u64>` field skips the generated
+/// deserializer guard), so the bound is re-applied here before any catalog
+/// call and an out-of-domain value never reaches the provider.
+fn view_revision(entry: &KnowledgeEntry) -> Option<u64> {
+    match entry.revision {
+        Some(revision) if revision <= crate::core::jcs::EXACT_INTEGER_BOUND => Some(revision),
+        _ => None,
+    }
+}
+
+/// The frozen revision refusal for a view candidate: an absent or
+/// out-of-domain revision rejects the whole operation with
+/// `{entry_id, field: "revision", capability}` — the same shape the shared
+/// projector produces.
+fn invalid_view_revision_reject(entry_id: &str) -> SpokeReject {
     let mut details = Map::new();
     details.insert("entry_id".into(), Value::String(entry_id.to_owned()));
     details.insert("field".into(), Value::String("revision".into()));
@@ -242,7 +256,8 @@ fn view_serve_timeout() -> SpokeReject {
 
 /// Project one authorized full entry into its bare view through the
 /// provider's pinned section catalog. A consumed serve budget starts no new
-/// catalog read; a missing revision fails closed before the catalog fetch.
+/// catalog read; an absent or out-of-domain revision fails closed before the
+/// catalog fetch.
 async fn project_entry_view(
     entry: KnowledgeEntry,
     request: &ValidatedKnowledgeViewRequest,
@@ -252,10 +267,9 @@ async fn project_entry_view(
     if std::time::Instant::now() >= deadline {
         return SpokeResult::Reject(view_serve_timeout());
     }
-    if entry.revision.is_none() {
-        return SpokeResult::Reject(missing_view_revision_reject(&entry.entry_id));
-    }
-    let revision = entry.revision.unwrap_or(0);
+    let Some(revision) = view_revision(&entry) else {
+        return SpokeResult::Reject(invalid_view_revision_reject(&entry.entry_id));
+    };
     let catalog = match provider
         .get_knowledge_view_section_catalog(&entry.entry_id, revision)
         .await
@@ -269,10 +283,12 @@ async fn project_entry_view(
 /// A section provider whose every call is deadline-guarded: a serve budget
 /// consumed by an earlier read or catalog call starts no further provider
 /// work. Used for the assemble path, where the operations crate owns the
-/// catalog loop.
+/// catalog loop; the guard reads the responder's serve clock, so the test
+/// clock drives it exactly as it drives the get/list deadline.
 struct DeadlineGuardedView<'a> {
     inner: &'a (dyn KnowledgeViewPort + Send + Sync),
     deadline: std::time::Instant,
+    clock: &'a (dyn Fn() -> std::time::Instant + Send + Sync),
 }
 
 #[async_trait::async_trait]
@@ -282,7 +298,7 @@ impl KnowledgeViewPort for DeadlineGuardedView<'_> {
         entry_id: &str,
         revision: u64,
     ) -> SpokeResult<KnowledgeViewSectionCatalog> {
-        if std::time::Instant::now() >= self.deadline {
+        if (self.clock)() >= self.deadline {
             return SpokeResult::Reject(view_serve_timeout());
         }
         self.inner
@@ -897,13 +913,13 @@ async fn call_knowledge_op(
             match store.list_scoped_knowledge_entries(served_scope).await {
                 SpokeResult::Ok(entries) => match (view, provider) {
                     (Some(request), Some(provider)) => {
-                        // Whole-list preflight: the frozen missing-revision
-                        // refusal wins over any earlier catalog error, so no
-                        // catalog read starts before every candidate is
-                        // pinned.
+                        // Whole-list preflight: the frozen revision refusal
+                        // wins over any earlier catalog error, so no catalog
+                        // read starts before every candidate is pinned to an
+                        // exact revision in the shared domain.
                         for entry in &entries {
-                            if entry.revision.is_none() {
-                                return SpokeResult::Reject(missing_view_revision_reject(
+                            if view_revision(entry).is_none() {
+                                return SpokeResult::Reject(invalid_view_revision_reject(
                                     &entry.entry_id,
                                 ));
                             }
@@ -1400,6 +1416,21 @@ impl ConnectResponder {
     #[cfg(not(feature = "test-clock"))]
     fn serve_now(&self) -> std::time::Instant {
         std::time::Instant::now()
+    }
+
+    /// The same serve-deadline clock as a shared handle: the assemble path
+    /// hands it to the per-catalog guard, so admission, the accessor and
+    /// every provider read are measured against one budget.
+    #[cfg(feature = "test-clock")]
+    fn serve_clock_handle(&self) -> Arc<dyn Fn() -> std::time::Instant + Send + Sync> {
+        Arc::clone(&*self.serve_clock.lock().expect("serve clock lock"))
+    }
+
+    #[cfg(not(feature = "test-clock"))]
+    fn serve_clock_handle(&self) -> Arc<dyn Fn() -> std::time::Instant + Send + Sync> {
+        static CLOCK: std::sync::LazyLock<Arc<dyn Fn() -> std::time::Instant + Send + Sync>> =
+            std::sync::LazyLock::new(|| Arc::new(std::time::Instant::now));
+        Arc::clone(&CLOCK)
     }
 
     /// Read-only session state (frozen contract §6 labels).
@@ -3134,7 +3165,7 @@ impl ConnectResponder {
             SpokeResult::Reject(reject) => {
                 self.send_reverse_error_envelope(
                     doc,
-                    reject.code.as_str(),
+                    crate::node::knowledge_view_wire_code(&reject),
                     &reject.message,
                     reject.details.as_ref(),
                 )
@@ -3163,7 +3194,8 @@ impl ConnectResponder {
         // One deadline for the whole op: admission and the orchestration reads
         // share the local budget, so a slow admission cannot buy a second full
         // timeout (the same rule the knowledge face already follows).
-        let deadline = std::time::Instant::now() + self.invoke_timeout;
+        let clock = self.serve_clock_handle();
+        let deadline = clock() + self.invoke_timeout;
         let Some(admitted) = self
             .admit_assemble_scope(doc, &requested_scope.scope_id, deadline)
             .await?
@@ -3224,7 +3256,7 @@ impl ConnectResponder {
         };
         let policy: Option<&(dyn CurrentViewPolicy + Send + Sync)> =
             self.assemble_view_policy.as_deref();
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        let remaining = deadline.saturating_duration_since(clock());
         let result = if remaining.is_zero() {
             SpokeResult::Reject(serve_timeout_reject(self.invoke_timeout))
         } else {
@@ -3239,7 +3271,7 @@ impl ConnectResponder {
                         Ok(provider) => provider,
                         Err(reject) => return SpokeResult::Reject(reject),
                     };
-                    if std::time::Instant::now() >= deadline {
+                    if clock() >= deadline {
                         return SpokeResult::Reject(serve_timeout_reject(self.invoke_timeout));
                     }
                     provider
@@ -3251,6 +3283,7 @@ impl ConnectResponder {
                         let guarded = DeadlineGuardedView {
                             inner: provider,
                             deadline,
+                            clock: &*clock,
                         };
                         orchestrate_assemble_with_view(
                             baseline,
@@ -3456,9 +3489,7 @@ impl ConnectResponder {
         };
         // The `knowledge_view` carrier shape runs before the marker,
         // ownership, cognition, and view capability gates: a malformed
-        // carrier or layer set answers `INVALID_INPUT` first. A declared view
-        // also decodes the full knowledge payload (get entry selector
-        // included) before its capability/L2 verdict or any admission.
+        // carrier or layer set answers `INVALID_INPUT` first.
         if let Some(reject) = knowledge_view_shape_reject(op, payload) {
             self.send_reverse_error_envelope(
                 doc,
@@ -3470,7 +3501,12 @@ impl ConnectResponder {
             return Ok(());
         }
         let view_declared = knowledge_view_requirement_present(op, payload);
-        let early_view_decode = if view_declared && is_knowledge_op(op) {
+        // A declared get also decodes its entry selector before the
+        // capability/L2 verdict or any admission. The list op keeps its
+        // scope/cognition pipeline first: its declared scope may be deferred
+        // to the raw §2.2 diagnosis, and decoding it here without that scope
+        // would mask the cognition verdict as a missing scope.
+        let early_view_decode = if view_declared && op == "port.knowledge.get" {
             let decoded = decode_knowledge_call(op, payload, declared_scope.as_ref());
             if let SpokeResult::Reject(reject) = &decoded {
                 self.send_reverse_error_envelope(
@@ -3575,7 +3611,7 @@ impl ConnectResponder {
             SpokeResult::Reject(reject) => {
                 self.send_reverse_error_envelope(
                     doc,
-                    reject.code.as_str(),
+                    crate::node::knowledge_view_wire_code(&reject),
                     &reject.message,
                     reject.details.as_ref(),
                 )

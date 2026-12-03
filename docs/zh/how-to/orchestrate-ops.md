@@ -17,7 +17,7 @@ title: 编排操作（Orchestrate operations）
 | `orchestratePromote(ports, request)` | `PromoteRequest` | `PromoteResponse` | promote 验收门禁 → 合并目标 → OCC put |
 | `orchestrateRelate(ports, request)` | `RelateRequest` | `RelateResponse` | 校验 → 创建/更新 OCC put |
 | `orchestrateCheck(ports, request, runChecker)` | `CheckRequest` | `CheckResponse` | 解析规则 → 加载作用域 → 运行检查器 → 持久化 findings |
-| `orchestrateAssemble(ports, request, capabilities, currentViewPolicy?)` | `AssembleRequest` | `AssembleResponse` | 加载作用域 → 过滤 → 能力门禁 → 构建 `AssemblePacket` |
+| `orchestrateAssemble(ports, request, capabilities, currentViewPolicy?)` | `AssembleRequest` | `AssembleResponse` | 校验 → 能力门禁 → 加载作用域 → 过滤 → 构建 `AssemblePacket` |
 | `orchestrateProject(ports, request)` —— `l2-computable` | `ProjectRequest` | `ProjectResponse` | 校验 → `ComputablePort.project` |
 | `orchestrateCompute(ports, request)` —— `l2-computable` | `ComputeRequest` | `ComputeResponse` | 校验 → `ComputablePort.compute` |
 | `orchestrateForkCheck` / `orchestrateForkAssemble` —— `l5-fork` | fork 作用域请求 | 同形状响应 | 要求 `scope.fork_id` → fork 时间轴读取 |

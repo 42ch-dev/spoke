@@ -55,6 +55,15 @@ const CONTRACT_DEFINITION_EXPORTS = new Map([
     ["SlotItemProvenance", "OpenLoopStatus", "OpenLoopScopeKind", "OpenLoopResolution", "OpenLoop"],
   ],
   ["data/narrative-dyadic-pack.schema.json", ["DyadicSlotItem", "DyadicOpenLoop"]],
+  [
+    "data/knowledge-view.schema.json",
+    [
+      "KnowledgeViewLayer",
+      "KnowledgeViewEntryLayer",
+      "HydrationHandle",
+      "KnowledgeViewEntry",
+    ],
+  ],
 ]);
 
 function buildTypeScriptBarrelExport(relSchema, baseName) {

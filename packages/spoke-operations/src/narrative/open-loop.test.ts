@@ -278,6 +278,21 @@ describe("transitionOpenLoopStatus", () => {
     ).toBe(false);
   });
 
+  it("refuses a non-string runtime target without throwing", () => {
+    const target = { toString: 0 } as unknown as string;
+    const result = transitionOpenLoopStatus(
+      openLoopRecord,
+      target,
+      "2026-12-03T00:00:00Z",
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe(SpokeRejectCode.INVALID_STATUS);
+      expect(result.details?.status).toStrictEqual({ toString: 0 });
+    }
+    expect(openLoopRecord.status).toBe("open");
+  });
+
   it("applies every allowed edge without mutating the input", () => {
     for (const row of transitionFixture.matrix) {
       if (!row.predicate) {

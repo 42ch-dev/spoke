@@ -12334,16 +12334,20 @@ async fn assemble_client_checks_impossible_view_before_entry_members() {
     host.close();
 }
 
+#[cfg(feature = "test-clock")]
 #[tokio::test]
 async fn view_deadline_spent_before_the_accessor_makes_zero_view_calls() {
+    use spoke_connect::remote::test_clock;
+
     let store = Arc::new(ScopedKnowledgeStore::default());
     let scope = scope_of("toy-scope-001");
     store.seed(&scope, versioned_entry("entry-a", "Alpha", 4));
-    // Admission consumes the whole 10 ms budget on the blocking pool, so the
-    // accessor boundary is already past the absolute deadline.
+    // Admission succeeds immediately but advances the controllable clock
+    // past the absolute deadline, so the accessor boundary is deterministically
+    // expired without sleeping or racing the tokio timeout.
     let admitted = scope.clone();
     let face = knowledge_face(Arc::clone(&store), move |_| {
-        std::thread::sleep(Duration::from_millis(60));
+        test_clock::advance(Duration::from_secs(3600));
         spoke_ok(admitted.clone())
     });
     let calls = Arc::new(AtomicUsize::new(0));
@@ -12355,8 +12359,9 @@ async fn view_deadline_spent_before_the_accessor_makes_zero_view_calls() {
         calls: Arc::clone(&calls),
     });
     let capabilities = ["spoke-knowledge", "spoke-knowledge-view"];
+    test_clock::reset();
     let (responder, pair, seed) =
-        start_raw_ke_responder_with_budget(ports, &capabilities, Some(10)).await;
+        start_raw_ke_responder_with_budget(ports, &capabilities, Some(5_000)).await;
     let session =
         raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &capabilities)).await;
 
@@ -12373,6 +12378,8 @@ async fn view_deadline_spent_before_the_accessor_makes_zero_view_calls() {
         }),
     )
     .await;
+    test_clock::reset();
+
     assert_eq!(response["error"]["code"], "INTERNAL_ERROR", "{response}");
     assert_eq!(response["error"]["details"]["kind"], "timeout", "{response}");
     assert_eq!(

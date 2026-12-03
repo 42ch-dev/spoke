@@ -341,6 +341,19 @@ const KNOWLEDGE_SCOPE_NOT_AUTHORIZED: &str = "knowledge scope not authorized";
 /// The boundary is a bounded wait only: it neither terminates host work nor
 /// touches the session (no counter rollback, no capability mutation, no
 /// forced close), so the caller can keep using the session.
+/// The serve-deadline clock: real `Instant` in production; the test-only
+/// adjustable clock under `test-clock` (zero offset by default, identical to
+/// `Instant::now`).
+#[cfg(feature = "test-clock")]
+fn serve_now() -> std::time::Instant {
+    crate::remote::test_clock::now()
+}
+
+#[cfg(not(feature = "test-clock"))]
+fn serve_now() -> std::time::Instant {
+    std::time::Instant::now()
+}
+
 fn serve_timeout_reject(budget: Duration) -> SpokeReject {
     let mut details = Map::new();
     details.insert("kind".into(), Value::String("timeout".into()));
@@ -2853,8 +2866,8 @@ impl ConnectResponder {
         }
         // One deadline for the whole op: admission and the store call share the
         // local budget, so a slow admission cannot buy a second full timeout.
-        let deadline = std::time::Instant::now() + self.invoke_timeout;
-        let wait = deadline.saturating_duration_since(std::time::Instant::now());
+        let deadline = serve_now() + self.invoke_timeout;
+        let wait = deadline.saturating_duration_since(serve_now());
         let admission = match &face {
             KnowledgeServingFace::Scoped(face) => {
                 // The selector the request declares: the list op names one
@@ -2940,7 +2953,7 @@ impl ConnectResponder {
             // A budget already exhausted at this boundary answers the signed
             // timeout before the host accessor runs, so no accessor, store or
             // catalog call starts after the advertised deadline.
-            if std::time::Instant::now() >= deadline {
+            if serve_now() >= deadline {
                 return Ok(Some(SpokeResult::Reject(serve_timeout_reject(
                     self.invoke_timeout,
                 ))));
@@ -2954,7 +2967,7 @@ impl ConnectResponder {
         // budget already spent on admission or the accessor answers the
         // signed timeout without reaching the store, so a caller that timed
         // out cannot still mutate.
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        let remaining = deadline.saturating_duration_since(serve_now());
         if remaining.is_zero() {
             return Ok(Some(SpokeResult::Reject(serve_timeout_reject(
                 self.invoke_timeout,

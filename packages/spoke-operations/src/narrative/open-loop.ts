@@ -300,11 +300,11 @@ export function transitionOpenLoopStatus<T extends OpenLoop | DyadicOpenLoop>(
   closedAt: Timestamp,
 ): SpokeResult<TransitionedOpenLoop<T>> {
   if (!isOpenLoopStatusValue(to)) {
-    return spokeReject(
-      SpokeRejectCode.INVALID_STATUS,
-      `Invalid open loop status: ${to}`,
-      { status: to },
-    );
+    // Stable message plus the raw value in details: interpolating a
+    // malformed runtime target (e.g. { toString: 0 }) would throw.
+    return spokeReject(SpokeRejectCode.INVALID_STATUS, "Invalid open loop status", {
+      status: to,
+    });
   }
   if (!isOpenLoopStatusValue(loop.status)) {
     // Stable message plus the raw value in details: interpolating a

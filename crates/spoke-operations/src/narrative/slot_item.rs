@@ -125,15 +125,15 @@ const ACQUISITION_PATHS: [&str; 7] = [
 ];
 
 /// A named member below the sub-value is malformed.
-enum Problem {
+pub(crate) enum Problem {
     /// The sub-value itself is malformed; the enclosing member path is the field.
     Root,
     Member(String),
 }
 
-struct ItemProblem {
-    reason: &'static str,
-    field: Option<String>,
+pub(crate) struct ItemProblem {
+    pub(crate) reason: &'static str,
+    pub(crate) field: Option<String>,
 }
 
 impl ItemProblem {
@@ -141,12 +141,12 @@ impl ItemProblem {
         Self { reason, field }
     }
 
-    fn invalid(field: Option<String>) -> Self {
+    pub(crate) fn invalid(field: Option<String>) -> Self {
         Self::new("invalid_slot_item", field)
     }
 }
 
-fn is_namespace(value: &str) -> bool {
+pub(crate) fn is_namespace(value: &str) -> bool {
     let mut chars = value.chars();
     matches!(chars.next(), Some(first) if first.is_ascii_lowercase())
         && chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_' || ch == '-')
@@ -187,7 +187,10 @@ fn sorted_keys(map: &Map<String, Value>) -> Vec<&String> {
     keys
 }
 
-fn first_unknown_key<'a>(value: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a String> {
+pub(crate) fn first_unknown_key<'a>(
+    value: &'a Map<String, Value>,
+    keys: &[&str],
+) -> Option<&'a String> {
     sorted_keys(value)
         .into_iter()
         .find(|key| !keys.contains(&key.as_str()))
@@ -205,7 +208,7 @@ fn check_extensions(value: &Value) -> Option<String> {
     None
 }
 
-fn check_reference(value: &Value) -> Option<Problem> {
+pub(crate) fn check_cognition_reference(value: &Value) -> Option<Problem> {
     let Some(reference) = value.as_object() else {
         return Some(Problem::Root);
     };
@@ -250,7 +253,7 @@ fn check_provenance(value: &Value) -> Option<String> {
         return Some("provenance.references".to_string());
     }
     for (index, reference) in references.iter().enumerate() {
-        match check_reference(reference) {
+        match check_cognition_reference(reference) {
             None => {}
             Some(Problem::Root) => return Some(format!("provenance.references[{index}]")),
             Some(Problem::Member(member)) => {
@@ -356,10 +359,18 @@ fn compare_timestamps(left: &str, right: &str) -> Ordering {
     }
 }
 
+/// Shared M1 envelope checks, without the validity interval.
+///
 /// Frozen rule order (compass D31): object, item_key, known-member shapes in
 /// member-name UTF-16 order, first unknown direct member in UTF-16 order,
-/// provenance-or-origin, then the relational counterparty rule.
-fn check_slot_item<'a>(value: &'a Value, scope: &SlotItemScope) -> Result<&'a str, ItemProblem> {
+/// provenance-or-origin, then the relational counterparty rule. Additional
+/// known names are admitted to the unknown-member check but their shapes are
+/// not inspected.
+pub(crate) fn check_slot_item_envelope<'a>(
+    value: &'a Value,
+    scope: &SlotItemScope,
+    additional_keys: &[&str],
+) -> Result<&'a str, ItemProblem> {
     let Some(item) = value.as_object() else {
         return Err(ItemProblem::invalid(None));
     };
@@ -418,7 +429,9 @@ fn check_slot_item<'a>(value: &'a Value, scope: &SlotItemScope) -> Result<&'a st
     } else {
         &SLOT_ITEM_KEYS
     };
-    if let Some(unknown) = first_unknown_key(item, known_keys) {
+    if let Some(unknown) = sorted_keys(item).into_iter().find(|key| {
+        !known_keys.contains(&key.as_str()) && !additional_keys.contains(&key.as_str())
+    }) {
         return Err(ItemProblem::invalid(Some(render_member(unknown))));
     }
     if !item.contains_key("provenance") && !item.contains_key("origin") {
@@ -435,21 +448,23 @@ fn check_slot_item<'a>(value: &'a Value, scope: &SlotItemScope) -> Result<&'a st
             return Err(ItemProblem::invalid(Some("counterparty_entry_id".to_string())));
         }
     }
-    if let (Some(valid_from), Some(valid_until)) = (
-        item.get("valid_from").and_then(Value::as_str),
-        item.get("valid_until").and_then(Value::as_str),
-    ) {
-        if compare_timestamps(valid_from, valid_until) == Ordering::Greater {
-            return Err(ItemProblem::new(
-                "invalid_validity_interval",
-                Some("valid_until".to_string()),
-            ));
-        }
-    }
     Ok(item_key)
 }
 
-fn reject_item(problem: &ItemProblem, prefix: &str) -> SpokeResult<()> {
+/// M1 validity interval rule, applied after the envelope and any type-specific
+/// member checks.
+pub(crate) fn check_slot_item_interval(item: &Map<String, Value>) -> Option<ItemProblem> {
+    let (Some(valid_from), Some(valid_until)) = (
+        item.get("valid_from").and_then(Value::as_str),
+        item.get("valid_until").and_then(Value::as_str),
+    ) else {
+        return None;
+    };
+    (compare_timestamps(valid_from, valid_until) == Ordering::Greater)
+        .then(|| ItemProblem::new("invalid_validity_interval", Some("valid_until".to_string())))
+}
+
+pub(crate) fn reject_item(problem: &ItemProblem, prefix: &str) -> SpokeResult<()> {
     let field = match &problem.field {
         Some(field) => Some(join_member(prefix, Some(field))),
         None => (!prefix.is_empty()).then(|| prefix.to_string()),
@@ -471,9 +486,13 @@ fn reject_item(problem: &ItemProblem, prefix: &str) -> SpokeResult<()> {
 /// `relational` scope, the required non-self `counterparty_entry_id`. Payload
 /// content is never read.
 pub fn validate_slot_item(value: &Value, scope: &SlotItemScope) -> SpokeResult<()> {
-    match check_slot_item(value, scope) {
-        Ok(_) => spoke_ok_unit(),
-        Err(problem) => reject_item(&problem, ""),
+    if let Err(problem) = check_slot_item_envelope(value, scope, &[]) {
+        return reject_item(&problem, "");
+    }
+    let item = value.as_object().expect("validated slot item");
+    match check_slot_item_interval(item) {
+        Some(problem) => reject_item(&problem, ""),
+        None => spoke_ok_unit(),
     }
 }
 
@@ -485,10 +504,15 @@ pub fn validate_slot_items(value: &Value, scope: &SlotItemScope) -> SpokeResult<
     };
     let mut seen: HashSet<&str> = HashSet::new();
     for (index, item) in items.iter().enumerate() {
-        let item_key = match check_slot_item(item, scope) {
+        let item_key = match check_slot_item_envelope(item, scope, &[]) {
             Ok(item_key) => item_key,
             Err(problem) => return reject_item(&problem, &format!("[{index}]")),
         };
+        if let Some(problem) =
+            check_slot_item_interval(item.as_object().expect("validated slot item"))
+        {
+            return reject_item(&problem, &format!("[{index}]"));
+        }
         if !seen.insert(item_key) {
             let mut details = Map::new();
             details.insert("reason".into(), json!("duplicate_item_key"));

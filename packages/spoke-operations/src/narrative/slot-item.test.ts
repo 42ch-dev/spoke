@@ -95,6 +95,53 @@ describe("validateSlotItem / validateSlotItems", () => {
     }
   });
 
+  // Public validateSlotItem must stay blind to OpenLoop-only members: they are
+  // unknown names, never admitted by the seam's empty additional-key list.
+  it("keeps OpenLoop-only members unknown to the public validator", () => {
+    const scope: SlotItemScope = {
+      holder_entry_id: "kb_tw_bo",
+      module: "mental",
+      slot: "user.goal",
+    };
+    const base = { item_key: "loop_1", origin: "o" };
+
+    const singleMembers: Array<[string, unknown]> = [
+      ["status", "open"],
+      ["scope_kind", { ns: "memory", id: "subject_1" }],
+      ["statement", "s"],
+      ["resolution", { text: "x" }],
+      ["closed_at", "2026-03-01T00:00:00Z"],
+      ["loop_id", "loop_1"],
+    ];
+    for (const [member, value] of singleMembers) {
+      const result = validateSlotItem({ ...base, [member]: value }, scope);
+      expect(result.ok, member).toBe(false);
+      if (!result.ok) {
+        expect(result.details, member).toStrictEqual({
+          reason: "invalid_slot_item",
+          field: member,
+        });
+      }
+    }
+
+    const fullOpenLoop = {
+      ...base,
+      status: "resolved",
+      scope_kind: { ns: "memory", id: "subject_1" },
+      statement: "s",
+      resolution: { text: "x" },
+      closed_at: "2026-03-01T00:00:00Z",
+    };
+    const fullResult = validateSlotItem(fullOpenLoop, scope);
+    expect(fullResult.ok).toBe(false);
+    if (!fullResult.ok) {
+      expect(fullResult.details).toStrictEqual({
+        reason: "invalid_slot_item",
+        field: "closed_at",
+      });
+    }
+  });
+
   // JSON vectors cannot carry class instances, so the plain-record boundary
   // for a root value and an extension namespace value is asserted here.
   it("rejects non-plain objects", () => {

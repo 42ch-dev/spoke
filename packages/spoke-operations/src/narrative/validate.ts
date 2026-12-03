@@ -13,6 +13,10 @@ import {
   SHARED_RESERVED_METADATA,
 } from "./packs.js";
 import {
+  validateOpenLoop,
+  validateOpenLoopItems,
+} from "./open-loop.js";
+import {
   validateSlotItem,
   validateSlotItems,
   type NarrativeModule,
@@ -83,6 +87,22 @@ const PARTICIPANT_RESERVED_STRINGS = [
 const DECLARED_PACK_KEYS = ["participant", "dyadic", "shared"] as const;
 
 const MEMBER_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * Served version 2 and later validate the two owning open-loop slots with the
+ * OpenLoop record rules; version 1 and every other slot keep M1 behavior.
+ */
+function usesOpenLoopValidator(
+  module: NarrativeModule,
+  slot: string,
+  version: number,
+): boolean {
+  return (
+    version >= 2 &&
+    ((module === "relational" && slot === "relationship.open_loop") ||
+      (module === "shared" && slot === "storyworld.open_loop"))
+  );
+}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -270,8 +290,15 @@ function validateContainer(
       module: context.module,
       slot,
     };
+    const openLoop = usesOpenLoopValidator(
+      context.module,
+      slot,
+      storedVersion,
+    );
     if (Array.isArray(slotValue)) {
-      const result = validateSlotItems(slotValue, scope);
+      const result = openLoop
+        ? validateOpenLoopItems(slotValue, scope)
+        : validateSlotItems(slotValue, scope);
       if (!result.ok) {
         return rejectUnderSlot(result, slotPath);
       }
@@ -283,7 +310,9 @@ function validateContainer(
         })),
       });
     } else if (isPlainObject(slotValue)) {
-      const result = validateSlotItem(slotValue, scope);
+      const result = openLoop
+        ? validateOpenLoop(slotValue, scope)
+        : validateSlotItem(slotValue, scope);
       if (!result.ok) {
         return rejectUnderSlot(result, slotPath);
       }

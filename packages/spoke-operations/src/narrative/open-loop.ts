@@ -1,0 +1,241 @@
+import type { OpenLoopStatus } from "@42ch/spoke-schemas";
+
+import {
+  spokeOk,
+  spokeReject,
+  SpokeRejectCode,
+  type SpokeResult,
+} from "../result.js";
+import { isStrictTimestamp } from "../timestamp.js";
+import {
+  NAMESPACE_RE,
+  checkCognitionReference,
+  checkSlotItemEnvelope,
+  checkSlotItemInterval,
+  firstUnknownKey,
+  isPlainObject,
+  joinMember,
+  rejectItem,
+  renderMember,
+  type ItemProblem,
+  type SlotItemCheck,
+  type SlotItemScope,
+} from "./slot-item.js";
+
+/** OpenLoop-only members admitted by the shared envelope seam. */
+const OPEN_LOOP_MEMBERS = [
+  "status",
+  "scope_kind",
+  "statement",
+  "resolution",
+  "closed_at",
+] as const;
+
+const OPEN_LOOP_STATUSES: Record<OpenLoopStatus, true> = {
+  open: true,
+  resolved: true,
+  cancelled: true,
+  invalidated: true,
+};
+
+const SCOPE_KIND_KEYS: Record<string, true> = { ns: true, id: true };
+
+const INLINE_RESOLUTION_KEYS: Record<string, true> = { text: true };
+
+/**
+ * Closed `{ ns, id }` scope: `ns` in extension-namespace form and a non-empty
+ * opaque `id`. Returns the failing member path, if any.
+ */
+function checkScopeKind(value: unknown): string | undefined {
+  if (!isPlainObject(value)) {
+    return "scope_kind";
+  }
+  const unknown = firstUnknownKey(value, SCOPE_KIND_KEYS);
+  if (unknown !== undefined) {
+    return joinMember("scope_kind", renderMember(unknown));
+  }
+  if (typeof value.ns !== "string" || !NAMESPACE_RE.test(value.ns)) {
+    return "scope_kind.ns";
+  }
+  if (typeof value.id !== "string" || value.id.length === 0) {
+    return "scope_kind.id";
+  }
+  return undefined;
+}
+
+/**
+ * Namespace set carried by an already-validated provenance value. Type guards
+ * keep the read checked; the envelope seam has already refused malformed
+ * provenance before this helper runs.
+ */
+function provenanceNamespaces(value: unknown): Set<string> {
+  const namespaces = new Set<string>();
+  if (!isPlainObject(value) || !Array.isArray(value.references)) {
+    return namespaces;
+  }
+  for (const reference of value.references) {
+    if (isPlainObject(reference) && typeof reference.namespace === "string") {
+      namespaces.add(reference.namespace);
+    }
+  }
+  return namespaces;
+}
+
+/**
+ * Resolution availability and variant: forbidden outside `resolved`, optional
+ * on `resolved`. Provenance loops use a reference whose namespace belongs to
+ * the provenance reference set; origin-only loops use closed inline text.
+ */
+function checkResolution(
+  value: Record<string, unknown>,
+  status: OpenLoopStatus,
+): ItemProblem | undefined {
+  const resolution = value.resolution;
+  if (resolution === undefined) {
+    return undefined;
+  }
+  if (status !== "resolved") {
+    return { reason: "invalid_slot_item", field: "resolution" };
+  }
+  const provenance = value.provenance;
+  if (provenance !== undefined) {
+    const problem = checkCognitionReference(resolution);
+    if (problem !== undefined) {
+      return {
+        reason: "invalid_slot_item",
+        field: joinMember("resolution", problem),
+      };
+    }
+    if (!isPlainObject(resolution) || typeof resolution.namespace !== "string") {
+      return { reason: "invalid_slot_item", field: "resolution" };
+    }
+    if (!provenanceNamespaces(provenance).has(resolution.namespace)) {
+      return { reason: "invalid_slot_item", field: "resolution.namespace" };
+    }
+    return undefined;
+  }
+  if (!isPlainObject(resolution)) {
+    return { reason: "invalid_slot_item", field: "resolution" };
+  }
+  const unknown = firstUnknownKey(resolution, INLINE_RESOLUTION_KEYS);
+  if (unknown !== undefined) {
+    return {
+      reason: "invalid_slot_item",
+      field: joinMember("resolution", renderMember(unknown)),
+    };
+  }
+  if (typeof resolution.text !== "string") {
+    return { reason: "invalid_slot_item", field: "resolution.text" };
+  }
+  return undefined;
+}
+
+/**
+ * OpenLoop rules after the shared envelope: `status`, `scope_kind`,
+ * `statement`, `closed_at` consistency, resolution, then the M1 interval.
+ */
+function checkOpenLoop(value: unknown, scope: SlotItemScope): SlotItemCheck {
+  const envelope = checkSlotItemEnvelope(value, scope, OPEN_LOOP_MEMBERS);
+  if (!envelope.ok) {
+    return envelope;
+  }
+  const item = value as Record<string, unknown>;
+
+  const status = item.status;
+  if (
+    typeof status !== "string" ||
+    OPEN_LOOP_STATUSES[status as OpenLoopStatus] !== true
+  ) {
+    return {
+      ok: false,
+      problem: { reason: "invalid_slot_item", field: "status" },
+    };
+  }
+
+  const scopeProblem = checkScopeKind(item.scope_kind);
+  if (scopeProblem !== undefined) {
+    return {
+      ok: false,
+      problem: { reason: "invalid_slot_item", field: scopeProblem },
+    };
+  }
+
+  if (typeof item.statement !== "string") {
+    return {
+      ok: false,
+      problem: { reason: "invalid_slot_item", field: "statement" },
+    };
+  }
+
+  if (
+    status === "open"
+      ? item.closed_at !== undefined
+      : typeof item.closed_at !== "string" ||
+        !isStrictTimestamp(item.closed_at)
+  ) {
+    return {
+      ok: false,
+      problem: { reason: "invalid_slot_item", field: "closed_at" },
+    };
+  }
+
+  const resolutionProblem = checkResolution(item, status as OpenLoopStatus);
+  if (resolutionProblem !== undefined) {
+    return { ok: false, problem: resolutionProblem };
+  }
+
+  const interval = checkSlotItemInterval(item);
+  if (interval !== undefined) {
+    return { ok: false, problem: interval };
+  }
+
+  return envelope;
+}
+
+/**
+ * Validates one OpenLoop record on an owning Pack's open-loop slot: the M1
+ * envelope plus the required lifecycle members and resolution rules. Pure
+ * wire-shape validation only; product payload stays in `extensions`.
+ */
+export function validateOpenLoop(
+  value: unknown,
+  scope: SlotItemScope,
+): SpokeResult<void> {
+  const check = checkOpenLoop(value, scope);
+  return check.ok ? spokeOk() : rejectItem(check.problem, "");
+}
+
+/**
+ * Validates every element of one open-loop slot array: an empty array is
+ * valid and a repeated `item_key` inside the array is refused at the later
+ * element.
+ */
+export function validateOpenLoopItems(
+  value: unknown,
+  scope: SlotItemScope,
+): SpokeResult<void> {
+  if (!Array.isArray(value)) {
+    return rejectItem({ reason: "invalid_slot_item" }, "");
+  }
+  const seen = new Set<string>();
+  for (let index = 0; index < value.length; index += 1) {
+    const check = checkOpenLoop(value[index], scope);
+    if (!check.ok) {
+      return rejectItem(check.problem, `[${index}]`);
+    }
+    const itemKey = check.itemKey;
+    if (seen.has(itemKey)) {
+      return spokeReject(
+        SpokeRejectCode.INVALID_INPUT,
+        "slot item rejected: duplicate_item_key",
+        {
+          reason: "duplicate_item_key",
+          field: `[${index}]`,
+          item_key: itemKey,
+        },
+      );
+    }
+    seen.add(itemKey);
+  }
+  return spokeOk();
+}

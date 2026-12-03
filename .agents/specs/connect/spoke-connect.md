@@ -463,7 +463,7 @@ Steps 3–5 MUST be serialized per session — they read and mutate the same inb
 | Gate fail: `ke-ownership` required by a declared Scope viewpoint ∉ `negotiated_capabilities` | `op_unsupported` | No host side effect; a malformed Scope answers `INVALID_INPUT` instead |
 | Gate fail: `spoke-knowledge-scoped` required by a declared `scope` on `port.knowledge.get` / `put` ∉ `negotiated_capabilities` | `op_unsupported` | No host side effect; a declared scope is never dropped silently |
 | Gate fail: `spoke-assemble-exclusion` required by a non-empty `exclude_injected` ∉ `negotiated_capabilities` | `capability_missing` | No provider or raw-node handler side effect, no partial packet; a malformed pair answers `INVALID_INPUT` |
-| Gate fail: `spoke-knowledge-view` required by `knowledge_view` on a knowledge get/list or `assemble`, or by `knowledge.hydrate` ∉ `negotiated_capabilities` | `capability_missing` | No handler side effect; M4 delivery surface, not served by M3 |
+| Gate fail: `spoke-knowledge-view` required by `knowledge_view` on a knowledge get/list or `assemble`, or by `knowledge.hydrate` ∉ `negotiated_capabilities` | `capability_missing` | No handler side effect; view requests are M4, hydration is M5, and the shared refusal code is unchanged |
 | Gate pass but no registered handler for that `capability_id` | `op_unsupported` | Fail-closed — a peer that serves no handlers still answers `op_unsupported` |
 | Unknown non-`tools` op (no core-table row, no product-defined mapping) | `op_unsupported` | Existing behavior |
 | Signature missing / invalid / session-unbound | `auth_failed` | Existing envelope-auth branch |

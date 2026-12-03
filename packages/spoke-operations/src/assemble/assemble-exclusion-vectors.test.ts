@@ -164,6 +164,48 @@ const EXECUTABLE = FIXTURE.vectors.filter(
   (vector) => vector.surface === "assemble" && !VIEW_SURFACE_IDS.includes(vector.id),
 );
 
+const VIEW_EXPECTED_SURFACES: Readonly<Record<string, string>> = Object.fromEntries(
+  VIEW_SURFACE_IDS.map((id) => [
+    id,
+    id === "view.l2.assemble" || id === "composition.both-view-request"
+      ? "assemble"
+      : id === "view.list.l1" || id === "view.l2.list"
+        ? "knowledge.list"
+        : "knowledge.get",
+  ]),
+);
+
+/** Every fixture row must have exactly one owner by its expected surface. */
+function accountingProblems(vectors: readonly AssembleVector[]): string[] {
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  for (const vector of vectors) {
+    if (seen.has(vector.id)) {
+      problems.push(`${vector.id}: duplicate id`);
+    }
+    seen.add(vector.id);
+    const expectedViewSurface = VIEW_EXPECTED_SURFACES[vector.id];
+    if (expectedViewSurface !== undefined) {
+      if (vector.surface !== expectedViewSurface) {
+        problems.push(
+          `${vector.id}: view row has surface ${vector.surface}, expected ${expectedViewSurface}`,
+        );
+      }
+      continue;
+    }
+    if (vector.surface === "assemble" || CONNECT_SURFACES.includes(vector.surface)) {
+      continue;
+    }
+    problems.push(`${vector.id}: unowned surface ${vector.surface}`);
+  }
+  for (const id of VIEW_SURFACE_IDS) {
+    if (!seen.has(id)) {
+      problems.push(`${id}: missing view vector`);
+    }
+  }
+  return problems;
+}
+
 const COGNITION_SELECTION: CognitionSelection = {
   view: "current",
   filter: {},
@@ -336,18 +378,23 @@ function expectPacketEntries(
 }
 
 describe("assemble-exclusion shared vectors (TypeScript parity)", () => {
-  it("accounts for every fixture vector exactly once", () => {
-    const executableIds = new Set(EXECUTABLE.map((vector) => vector.id));
-    const accounted = FIXTURE.vectors.filter(
-      (vector) =>
-        executableIds.has(vector.id) ||
-        VIEW_SURFACE_IDS.includes(vector.id) ||
-        CONNECT_SURFACES.includes(vector.surface),
-    );
-    expect(accounted).toHaveLength(FIXTURE.vectors.length);
-    expect(EXECUTABLE.length + VIEW_SURFACE_IDS.length).toBeLessThanOrEqual(
+  it("accounts for every fixture vector exactly once by expected surface", () => {
+    expect(new Set(FIXTURE.vectors.map((vector) => vector.id)).size).toBe(
       FIXTURE.vectors.length,
     );
+    expect(VIEW_SURFACE_IDS).toHaveLength(17);
+    expect(accountingProblems(FIXTURE.vectors)).toEqual([]);
+
+    const reassigned = FIXTURE.vectors.map((vector) =>
+      vector.id === "view.get.l0" ? { ...vector, surface: "connect" } : vector,
+    );
+    expect(accountingProblems(reassigned)).not.toEqual([]);
+
+    const duplicated = [...FIXTURE.vectors, FIXTURE.vectors[0]!];
+    expect(accountingProblems(duplicated)).not.toEqual([]);
+
+    const missing = FIXTURE.vectors.filter((vector) => vector.id !== "view.get.l1");
+    expect(accountingProblems(missing)).not.toEqual([]);
   });
 
   for (const vector of EXECUTABLE) {
@@ -535,12 +582,18 @@ function expectViewReject(
   result: { ok: boolean; code?: string; details?: unknown },
 ): void {
   expect(result.ok, vector.id).toBe(false);
-  const expectedCode = vector.expected.error?.code;
-  if (expectedCode !== undefined) {
-    expect(result.code?.toUpperCase(), vector.id).toBe(expectedCode.toUpperCase());
-  }
-  if (vector.expected.error?.details !== undefined) {
-    expect(result.details, vector.id).toEqual(vector.expected.error.details);
+  if (result.ok) return;
+  const expected = vector.expected.error;
+  if (expected === undefined) return;
+  // Vector codes are wire-lowercase for the M4 refusal; reject codes are uppercase.
+  expect(result.code?.toUpperCase(), vector.id).toBe(expected.code.toUpperCase());
+  if (expected.details !== undefined) {
+    expect(result.details, vector.id).toEqual(expected.details);
+  } else {
+    expect(
+      (result.details as Record<string, unknown> | undefined)?.reason,
+      vector.id,
+    ).toBeUndefined();
   }
 }
 
@@ -570,12 +623,33 @@ describe("knowledge-view shared vectors (TypeScript parity)", () => {
   });
 
   for (const vector of VIEW_VECTORS) {
-    it(vector.id, () => {
+    it(vector.id, async () => {
       if (vector.id === "view.l2.assemble") {
-        const validated = validateKnowledgeViewRequest({
-          layers: (vector.input.request?.knowledge_view?.layers ?? []) as KnowledgeViewLayer[],
-        } as KnowledgeViewRequest);
-        expectViewReject(vector, validated);
+        let providerCalls = 0;
+        const calls = { listKnowledgeEntries: 0, listTimelineEvents: 0 };
+        const ports = {
+          ...vectorPorts([], calls),
+          asKnowledgeView: () => ({
+            getKnowledgeViewSectionCatalog: async () => {
+              providerCalls += 1;
+              return spokeOk({ entry_id: "entry-a", revision: 4, sections: [] });
+            },
+          }),
+        };
+        const result = await orchestrateAssemble(
+          ports,
+          {
+            scope: { scope_id: "fixture-scope" },
+            knowledge_view: {
+              layers: (vector.input.request?.knowledge_view?.layers ?? []) as KnowledgeViewLayer[],
+            },
+          } as AssembleRequest,
+          { excludeInjected: false, knowledgeView: true },
+        );
+        expectViewReject(vector, result);
+        expect(calls.listKnowledgeEntries, vector.id).toBe(0);
+        expect(calls.listTimelineEvents, vector.id).toBe(0);
+        expect(providerCalls, vector.id).toBe(0);
         return;
       }
 
@@ -650,6 +724,10 @@ describe("knowledge-view shared vectors (TypeScript parity)", () => {
         expect(projected.ok, vector.id).toBe(true);
         if (!projected.ok) return;
         const handles = projected.value.outline ?? [];
+        for (const handle of handles) {
+          expect(handle.entry_id, vector.id).toBe(catalog.entry_id);
+          expect(handle.revision, vector.id).toBe(catalog.revision);
+        }
         if (vector.expected.handle_count !== undefined) {
           expect(handles.length, vector.id).toBe(vector.expected.handle_count);
         }
@@ -696,36 +774,33 @@ describe("knowledge-view shared vectors (TypeScript parity)", () => {
       const view = projected[0];
       if (!view?.ok) return;
       const expected = vector.expected.response as KnowledgeViewEntry;
-      for (const [key, value] of Object.entries(expected)) {
-        if (key === "outline") continue;
-        expect((view.value as Record<string, unknown>)[key], `${vector.id}: ${key}`).toEqual(
-          value,
-        );
-      }
+      let expectedView: KnowledgeViewEntry = { ...expected };
       if (vector.expected.outline_present === false) {
         expect("outline" in view.value, vector.id).toBe(false);
       } else if (vector.expected.outline_from_catalog !== undefined) {
         const catalog = fixtureCatalog(vector.expected.outline_from_catalog);
-        expect(view.value.outline?.length, vector.id).toBe(catalog.sections.length);
-        expect(
-          view.value.outline?.map((handle) => ({
-            section_id: handle.section_id,
-            label: handle.label,
-            byte_size: handle.byte_size,
-            byte_range: handle.byte_range,
-            digest: handle.digest,
-          })),
-          vector.id,
-        ).toEqual(
-          catalog.sections.map((section) => ({
+        expectedView = {
+          ...expected,
+          outline: catalog.sections.map((section) => ({
+            entry_id: catalog.entry_id,
+            revision: catalog.revision,
             section_id: section.section_id,
             label: section.label,
             byte_size: section.byte_size,
-            byte_range: section.byte_range,
-            digest: section.digest,
+            ...(section.byte_range === undefined ? {} : { byte_range: section.byte_range }),
+            ...(section.digest === undefined
+              ? {}
+              : { digest: section.digest as KnowledgeViewSection["digest"] }),
           })),
-        );
+        };
+        for (const handle of view.value.outline ?? []) {
+          expect(handle.entry_id, vector.id).toBe(catalog.entry_id);
+          expect(handle.revision, vector.id).toBe(catalog.revision);
+        }
       }
+      // Exact deep equality rejects extra members such as body/status and
+      // pins the explicit `outline: []` case.
+      expect(view.value, vector.id).toEqual(expectedView);
     });
   }
 });

@@ -4699,11 +4699,17 @@ mod tests {
         /// Baseline ports serving the vector candidates in fixture order.
         struct VectorAssemblePorts {
             entries: Vec<KnowledgeEntry>,
+            lists: std::sync::atomic::AtomicUsize,
+            timelines: std::sync::atomic::AtomicUsize,
         }
 
         impl VectorAssemblePorts {
             fn new(entries: Vec<KnowledgeEntry>) -> Self {
-                Self { entries }
+                Self {
+                    entries,
+                    lists: std::sync::atomic::AtomicUsize::new(0),
+                    timelines: std::sync::atomic::AtomicUsize::new(0),
+                }
             }
         }
 
@@ -4725,6 +4731,8 @@ mod tests {
         #[async_trait]
         impl KnowledgeQueryPort for VectorAssemblePorts {
             async fn list_knowledge_entries(&self, _scope: &Scope) -> SpokeResult<Vec<KnowledgeEntry>> {
+                self.lists
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 spoke_ok(self.entries.clone())
             }
         }
@@ -4747,6 +4755,8 @@ mod tests {
         #[async_trait]
         impl ScopeQueryPort for VectorAssemblePorts {
             async fn list_timeline_events(&self, _scope: &Scope) -> SpokeResult<Vec<TimelineEvent>> {
+                self.timelines
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 spoke_ok(Vec::new())
             }
         }
@@ -4858,6 +4868,84 @@ mod tests {
                 })
                 .cloned()
                 .collect()
+        }
+
+        fn expected_view_surface(id: &str) -> Option<&'static str> {
+            match id {
+                "view.l2.assemble" | "composition.both-view-request" => Some("assemble"),
+                "view.list.l1" | "view.l2.list" => Some("knowledge.list"),
+                id if VIEW_SURFACE_IDS.contains(&id) => Some("knowledge.get"),
+                _ => None,
+            }
+        }
+
+        /// Every fixture row must have exactly one owner by its expected surface.
+        fn accounting_problems(vectors: &[Value]) -> Vec<String> {
+            let mut problems = Vec::new();
+            let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+            for vector in vectors {
+                let id = vector["id"].as_str().unwrap_or_default();
+                let surface = vector["surface"].as_str().unwrap_or_default();
+                if !seen.insert(id) {
+                    problems.push(format!("{id}: duplicate id"));
+                }
+                match expected_view_surface(id) {
+                    Some(expected) if surface != expected => problems.push(format!(
+                        "{id}: view row has surface {surface}, expected {expected}"
+                    )),
+                    Some(_) => {}
+                    None if surface == "assemble" || CONNECT_SURFACES.contains(&surface) => {}
+                    None => problems.push(format!("{id}: unowned surface {surface}")),
+                }
+            }
+            for id in VIEW_SURFACE_IDS {
+                if !seen.contains(id) {
+                    problems.push(format!("{id}: missing view vector"));
+                }
+            }
+            problems
+        }
+
+        #[test]
+        fn accounts_for_every_fixture_vector_exactly_once_by_expected_surface() {
+            let fixture = load_fixture();
+            let vectors: Vec<Value> = fixture["vectors"]
+                .as_array()
+                .expect("vectors array")
+                .clone();
+            let mut ids = std::collections::HashSet::new();
+            for vector in &vectors {
+                assert!(
+                    ids.insert(vector["id"].as_str().expect("vector id")),
+                    "duplicate fixture id"
+                );
+            }
+            assert_eq!(VIEW_SURFACE_IDS.len(), 17);
+            assert!(
+                accounting_problems(&vectors).is_empty(),
+                "{:?}",
+                accounting_problems(&vectors)
+            );
+            assert_eq!(executable_vectors(&fixture).len(), 24);
+
+            let mut reassigned = vectors.clone();
+            for vector in &mut reassigned {
+                if vector["id"] == "view.get.l0" {
+                    vector["surface"] = json!("connect");
+                }
+            }
+            assert!(!accounting_problems(&reassigned).is_empty());
+
+            let mut duplicated = vectors.clone();
+            duplicated.push(vectors[0].clone());
+            assert!(!accounting_problems(&duplicated).is_empty());
+
+            let missing: Vec<Value> = vectors
+                .iter()
+                .filter(|vector| vector["id"] != "view.get.l1")
+                .cloned()
+                .collect();
+            assert!(!accounting_problems(&missing).is_empty());
         }
 
         #[test]
@@ -5309,10 +5397,11 @@ mod tests {
                 panic!("{id}: expected a reject, got {result:?}");
             };
             let expected_code = expected["error"]["code"].as_str().expect("error code");
-            assert!(
-                reject.code.as_str().eq_ignore_ascii_case(expected_code),
-                "{id}: {} vs {expected_code}",
-                reject.code.as_str()
+            // Vector codes are wire-lowercase for the M4 refusal; reject codes are uppercase.
+            assert_eq!(
+                reject.code.as_str(),
+                expected_code.to_ascii_uppercase(),
+                "{id}: error code"
             );
             if let Some(details) = expected["error"].get("details") {
                 assert_eq!(
@@ -5320,6 +5409,15 @@ mod tests {
                         .expect("details wire"),
                     *details,
                     "{id}: error details"
+                );
+            } else {
+                assert!(
+                    reject
+                        .details
+                        .as_ref()
+                        .and_then(|details| details.get("reason"))
+                        .is_none(),
+                    "{id}: unexpected reason detail"
                 );
             }
         }
@@ -5339,10 +5437,46 @@ mod tests {
                 let expected = &vector["expected"];
 
                 if id == "view.l2.assemble" {
-                    let result = validate_view_request(
-                        input["request"]["knowledge_view"]["layers"].clone(),
-                    );
+                    struct PanicViewPort;
+                    #[async_trait]
+                    impl KnowledgeViewPort for PanicViewPort {
+                        async fn get_knowledge_view_section_catalog(
+                            &self,
+                            _entry_id: &str,
+                            _revision: u64,
+                        ) -> SpokeResult<KnowledgeViewSectionCatalog> {
+                            panic!("an L2 assemble must not read a provider catalog");
+                        }
+                    }
+                    let request: AssembleRequest = serde_json::from_value(json!({
+                        "scope": { "scope_id": "fixture-scope" },
+                        "knowledge_view": {
+                            "layers": input["request"]["knowledge_view"]["layers"],
+                        },
+                    }))
+                    .expect("valid AssembleRequest");
+                    let ports = VectorAssemblePorts::new(Vec::new());
+                    let result = pollster::block_on(orchestrate_assemble_with_view(
+                        &ports,
+                        &PanicViewPort,
+                        request,
+                        AssembleCapabilities {
+                            exclude_injected: false,
+                            knowledge_view: true,
+                        },
+                        None,
+                    ));
                     assert_view_reject(id, &result, expected);
+                    assert_eq!(
+                        ports.lists.load(std::sync::atomic::Ordering::SeqCst),
+                        0,
+                        "{id}: zero list reads"
+                    );
+                    assert_eq!(
+                        ports.timelines.load(std::sync::atomic::Ordering::SeqCst),
+                        0,
+                        "{id}: zero timeline reads"
+                    );
                     continue;
                 }
 
@@ -5443,6 +5577,17 @@ mod tests {
                         }
                     };
                     let outline = projected.outline.clone().unwrap_or_default();
+                    for handle in &outline {
+                        let wire = serde_json::to_value(handle).expect("handle wire");
+                        assert_eq!(
+                            wire["entry_id"], catalog_json["entry_id"],
+                            "{id}: handle entry_id"
+                        );
+                        assert_eq!(
+                            wire["revision"], catalog_json["revision"],
+                            "{id}: handle revision"
+                        );
+                    }
                     if let Some(count) = expected["handle_count"].as_u64() {
                         assert_eq!(outline.len() as u64, count, "{id}: handle count");
                     }
@@ -5517,42 +5662,39 @@ mod tests {
                 }
 
                 let wire = serde_json::to_value(&views[0]).expect("view wire");
-                for (key, value) in expected["response"].as_object().expect("response object")
-                {
-                    if key == "outline" {
-                        continue;
-                    }
-                    assert_eq!(&wire[key], value, "{id}: response member {key}");
-                }
+                let mut expected_view = expected["response"]
+                    .as_object()
+                    .expect("response object")
+                    .clone();
                 if expected["outline_present"] == Value::Bool(false) {
                     assert!(wire.get("outline").is_none(), "{id}: outline must be absent");
                 } else if let Some(catalog_id) = expected["outline_from_catalog"].as_str() {
                     let catalog_json = fixture_catalog(&fixture, catalog_id);
-                    let outline = wire["outline"].as_array().expect("outline");
                     let sections = catalog_json["sections"].as_array().expect("sections");
-                    assert_eq!(outline.len(), sections.len(), "{id}: outline length");
-                    for (handle, section) in outline.iter().zip(sections) {
-                        assert_eq!(
-                            handle["section_id"], section["section_id"],
-                            "{id}: section id"
-                        );
-                        assert_eq!(handle["label"], section["label"], "{id}: label");
-                        assert_eq!(
-                            handle["byte_size"], section["byte_size"],
-                            "{id}: byte_size"
-                        );
-                        assert_eq!(
-                            handle.get("byte_range"),
-                            section.get("byte_range"),
-                            "{id}: byte_range"
-                        );
-                        assert_eq!(
-                            handle.get("digest"),
-                            section.get("digest"),
-                            "{id}: digest"
-                        );
-                    }
+                    let handles: Vec<Value> = sections
+                        .iter()
+                        .map(|section| {
+                            let mut handle = json!({
+                                "entry_id": catalog_json["entry_id"],
+                                "revision": catalog_json["revision"],
+                                "section_id": section["section_id"],
+                                "label": section["label"],
+                                "byte_size": section["byte_size"],
+                            });
+                            if let Some(range) = section.get("byte_range") {
+                                handle["byte_range"] = range.clone();
+                            }
+                            if let Some(digest) = section.get("digest") {
+                                handle["digest"] = digest.clone();
+                            }
+                            handle
+                        })
+                        .collect();
+                    expected_view.insert("outline".to_string(), Value::Array(handles));
                 }
+                // Exact deep equality rejects extra members such as body/status
+                // and pins the explicit `outline: []` case.
+                assert_eq!(wire, Value::Object(expected_view), "{id}: exact response");
             }
             assert_eq!(executed, VIEW_SURFACE_IDS.len(), "every view vector executed");
         }

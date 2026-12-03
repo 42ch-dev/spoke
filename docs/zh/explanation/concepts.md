@@ -75,7 +75,7 @@ connect 家族的会话生命周期、信封认证与能力路由在 [Connect �
 
 - **Scope** —— `check` / `assemble` 的共享 ops 选择器：必填不透明 `scope_id` 加可选细化（`entry_ids`、`entry_types`、`timeline_scale`、`fork_id`、`viewpoint`、`cognition` 等）；`viewpoint` 是 `ke-ownership` 读取方选择器，`cognition` 是 `spoke-cognition` 的选择/投影载体。
 - **注入条目排除** —— `assemble` 的 `exclude_injected`（`spoke-assemble-exclusion`）让调用方按精确 `(entry_id, revision)` 对丢弃已注入的条目：精确对排除，过期对不匹配任何内容，重复对等同于单一对。排除在授权与认知投影之后、`max_entries` 之前运行，因此包预算只覆盖幸存条目。在任一组合能力（`spoke-assemble-exclusion` 或 `spoke-knowledge-view`）下，每个返回条目恰好携带一次当前 `revision`，调用方无需猜测；能力门控的候选缺少 `revision` 时整个操作失败关闭。
-- **知识视图** —— 受作用域约束的 get/list 读取与 `assemble` 在 `spoke-knowledge-view` 下接受 `knowledge_view: { layers }`。`l0` 是浏览卡片（身份、固定 `revision`、原样 `summary`），`l1` 增加由 `HydrationHandle` 组成的 `outline`（section id、label、精确 UTF-8 `byte_size`、可选的连续 `byte_range` 与 sha256 `digest`），`l2` 在此以 `invalid_input` / `details.reason = "unsupported_view_layer"` 拒绝。声明视图但未协商该标志时，在任何准入之前返回 `capability_missing`；未请求视图时基线条目与 packet 形状保持不变。
+- **知识视图** —— 受作用域约束的 get/list 读取与 `assemble` 在 `spoke-knowledge-view` 下接受 `knowledge_view: { layers }`。`l0` 是浏览卡片（身份、固定 `revision`、原样 `summary`），`l1` 增加由 `HydrationHandle` 组成的 `outline`（section id、label、精确 UTF-8 `byte_size`、可选的连续 `byte_range` 与 sha256 `digest`），`l2` 在此以 `invalid_input` / `details.reason = "unsupported_view_layer"` 拒绝。声明视图但未协商该标志时，在任何准入之前返回 `capability_missing`。未请求视图时 get/list 保持基线；在已协商组合能力下 assemble 条目只增加 `revision`，只有两个能力都未协商时 packet 字节才保持不变。
 - **Extensions** —— 每个持久对象上的 `extensions.<namespace>` 产品字段袋；adapter 原样往返未知 namespace。
 - **Modules** —— KnowledgeEntry、AssemblePacket 与 TimelineEvent 上的可选 `modules.*` 字段袋（能力标志 `narrative-modules`），用于跨产品功能方言。
 

@@ -134,19 +134,21 @@ title: 操作线上参考（Ops wire）
 
 ## 知识视图（`spoke-knowledge-view`）
 
-`spoke-knowledge-view` 为三个知识读取 —— `port.knowledge.get`、`port.scope.list_knowledge_entries` 与 `assemble` —— 增加能力门控的视图投影。请求携带可选 `knowledge_view`；响应以 `KnowledgeViewEntry`（list 操作为 `KnowledgeViewEntry[]`）取代完整条目。
+`spoke-knowledge-view` 为三个知识读取 —— `port.knowledge.get`、`port.scope.list_knowledge_entries` 与 `assemble` —— 增加能力门控的视图投影。两个读取操作用可选 `knowledge_view` 请求以 `KnowledgeViewEntry`（list 操作为 `KnowledgeViewEntry[]`）取代完整条目；`assemble` 保持 `{ packet }` 响应，并为每个 `AssembleEntry` 装饰 `summary`、`layers` 与 `outline`，基线 `snippet` 保持不变。
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `layers` | `("l0" \| "l1" \| "l2")[]` | 非空且唯一。`l1` 包含 `l0`；输入顺序无意义。`l2` 仅对独立的 hydration 表面模式合法，在此被拒绝 |
 
-响应事实：规范 `layers` 恰为 `["l0"]` 或 `["l0", "l1"]`，`revision` 是固定的具体修订，`summary` 在该成员存在时原样复制 `KnowledgeEntry.body.summary`（与 `assemble` 的 `snippet` 相互独立），`outline` 恰在提供 `l1` 时出现 —— 无 section 的条目携带显式的 `[]`。视图绝不携带 `body`、`status`、属性映射、section 文本或后代正文。
+响应事实：规范 `layers` 恰为 `["l0"]` 或 `["l0", "l1"]`，`revision` 是固定的具体修订，`summary` 在该成员存在时原样复制 `KnowledgeEntry.body.summary`（与 `assemble` 的 `snippet` 相互独立），`outline` 仅在提供 `l1` 时出现，L0-only 请求不携带 —— 无 section 的条目在 L1 下携带显式的 `[]`。视图绝不携带 `body`、`status`、属性映射、section 文本或后代正文。
 
-每个 outline 项都是 `HydrationHandle`：`entry_id` 加精确 `revision`、仅在该修订内稳定的提供方定义 `section_id`、必填非空 `label`、精确 UTF-8 字节长度 `byte_size`（零合法）、可选的半开 `byte_range`（`end - start` 等于 `byte_size`），以及可选的 `digest`（`{ algorithm: "sha256", value }`，对精确字节的 64 位小写十六进制）。handle 是数据而非凭据。
+每个 outline 项都是 `HydrationHandle`：`entry_id` 加精确 `revision`、仅在该修订内稳定的提供方定义**非空** `section_id`、必填非空 `label`、精确 UTF-8 字节长度 `byte_size`（零合法）、可选的半开 `byte_range`（长度（`end - start`）等于 `byte_size`，偏移相对于提供方该修订的规范表示），以及可选的 `digest`（`{ algorithm: "sha256", value }`，对精确字节的 64 个小写十六进制字符）。handle 是数据而非凭据。
 
-拒绝保持能力与形状优先：声明 `knowledge_view` 但未协商该标志时，在任何准入或提供方读取之前返回 `capability_missing`；载体格式错误或层集合为空、重复、未知时返回不带 `details.reason` 的 `invalid_input`；已协商的 `l2` 返回 `invalid_input` 与 `details = { reason: "unsupported_view_layer", layer: "l2" }`，无回退或部分结果；已授权候选缺少具体修订时整个操作以 `INVALID_PACKET_INPUT` 失败，`details = { entry_id, field: "revision", capability: "spoke-knowledge-view" }`。
+组合：视图字段仅在已协商能力下请求 `knowledge_view` 时出现。独立于此，在任一组合能力（`spoke-assemble-exclusion` 或 `spoke-knowledge-view`）下，每个返回的 assemble 条目恰好携带一次当前 `revision`，即使没有视图请求；只有两个能力都未协商时，基线 packet 字节才保持不变。
 
-基线行为不变：未请求视图时，get/list 返回完整 `KnowledgeEntry`，`assemble` 保持不含 `summary`、`layers`、`outline` 的基线精简条目。服务顺序见连接参考中的知识视图门控一节。
+拒绝保持能力与形状优先：声明 `knowledge_view` 但未协商该标志时，在任何准入或提供方读取之前返回 `capability_missing`；载体格式错误或层集合为空、重复、未知时返回不带 `details.reason` 的 `invalid_input`；已协商的 `l2` 返回 `invalid_input` 与 `details = { reason: "unsupported_view_layer", layer: "l2" }`，无回退或部分结果；能力门控候选缺少具体修订时整个操作以 `INVALID_PACKET_INPUT` 失败，`details = { entry_id, field: "revision", capability }`，归因以排除优先 —— 排除激活时 `capability` 为 `spoke-assemble-exclusion`，否则为 `spoke-knowledge-view`。
+
+基线与组合：两个组合能力都未协商时，get/list 返回完整 `KnowledgeEntry`，assemble packet 字节保持不变。在已协商视图能力但未请求视图时，get/list 仍返回完整条目，assemble 条目只增加 `revision`；`summary`、`layers` 与 `outline` 需要视图请求。服务顺序见连接参考中的知识视图门控一节。
 
 ## 可选操作（`ke-extraction`）
 

@@ -104,7 +104,7 @@ title: 数据模型参考
 
 ### 知识视图（`spoke-knowledge-view`）
 
-在协商出 `spoke-knowledge-view` 且请求携带 `knowledge_view: { layers }` 时，受作用域约束的 get/list 读取以 `KnowledgeViewEntry` 取代完整条目，`assemble` packet 条目也增加相同的视图成员。`l0` 是浏览卡片，`l1` 增加由固定 hydration handle 组成的大纲（L1 包含 L0），`l2` 仅对独立的 hydration 表面模式合法，在此被拒绝。
+在协商出 `spoke-knowledge-view` 且请求携带 `knowledge_view: { layers }` 时，受作用域约束的 get/list 读取以 `KnowledgeViewEntry` 取代完整条目，`assemble` 则为每个 packet 条目装饰相同的视图成员，响应仍为 `{ packet }` 且基线 `snippet` 保留。`l0` 是浏览卡片，`l1` 增加由固定 hydration handle 组成的大纲（L1 包含 L0），`l2` 仅对独立的 hydration 表面模式合法，在此被拒绝。视图字段仅在请求时出现；独立于此，在任一组合能力（`spoke-assemble-exclusion` 或 `spoke-knowledge-view`）下，assemble 条目即使没有视图请求也携带 `revision`，只有两个能力都未协商时基线 packet 字节才保持不变。
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
@@ -117,13 +117,13 @@ title: 数据模型参考
 | HydrationHandle 字段 | 类型 | 说明 |
 |----------------------|------|------|
 | `entry_id`、`revision` | string、number | 固定精确条目修订 |
-| `section_id` | string | 提供方定义；仅在一个 `(entry_id, revision)` 内稳定 |
+| `section_id` | string | 提供方定义的**非空** id；仅在一个 `(entry_id, revision)` 内稳定 |
 | `label` | string | 必填非空导航文本 |
 | `byte_size` | number | section 文本的精确 UTF-8 字节长度；零合法 |
-| `byte_range` | `{ start, end }`，可选 | 半开 UTF-8 范围；`end - start` 等于 `byte_size` |
-| `digest` | `{ algorithm: "sha256", value }`，可选 | 对精确 section 字节的 64 位小写十六进制；不认证任何提供方 |
+| `byte_range` | `{ start, end }`，可选 | 提供方相对的半开 UTF-8 范围；长度（`end - start`）等于 `byte_size` |
+| `digest` | `{ algorithm: "sha256", value }`，可选 | 对精确 section 字节的 64 个小写十六进制字符；不认证任何提供方 |
 
-视图绝不携带 `body`、`status`、属性映射、section 文本或后代正文。handle 是数据而非凭据。畸形层集合为 `invalid_input`，未协商的视图在任何准入之前为 `capability_missing`，已协商的 L2 为 `invalid_input` 且 `details.reason = "unsupported_view_layer"`，已授权候选缺少具体修订时整个操作以 `INVALID_PACKET_INPUT` 失败。参见 [Ops 线上参考](/zh/reference/ops#知识视图-spoke-knowledge-view)。
+视图绝不携带 `body`、`status`、属性映射、section 文本或后代正文。handle 是数据而非凭据。畸形层集合为 `invalid_input`，未协商的视图在任何准入之前为 `capability_missing`，已协商的 L2 为 `invalid_input` 且 `details.reason = "unsupported_view_layer"`，已授权候选缺少具体修订时整个操作以 `INVALID_PACKET_INPUT` 失败，归因以排除优先（排除激活时为 `spoke-assemble-exclusion`，否则为 `spoke-knowledge-view`）。参见 [Ops 线上参考](/zh/reference/ops#知识视图-spoke-knowledge-view)。
 
 ## HostCapabilityManifest
 

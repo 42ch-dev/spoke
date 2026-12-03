@@ -237,7 +237,16 @@ const REQUEST_REVISION_PATHS: Readonly<Record<string, readonly RevisionPath[]>> 
 };
 
 const RESPONSE_REVISION_PATHS: Readonly<Record<string, readonly RevisionPath[]>> = {
-  assemble: [["payload", "packet", "entries", "revision"]],
+  assemble: [
+    ["payload", "packet", "entries", "revision"],
+    // A negotiated knowledge view injects one outline handle per section;
+    // its revision and byte-accounting members share the exact-integer
+    // `[0, 2^53]` domain.
+    ["payload", "packet", "entries", "outline", "revision"],
+    ["payload", "packet", "entries", "outline", "byte_size"],
+    ["payload", "packet", "entries", "outline", "byte_range", "start"],
+    ["payload", "packet", "entries", "outline", "byte_range", "end"],
+  ],
   extract: [
     ["payload", "candidates", "adoption_anchor", "source_revision"],
     ["payload", "candidates", "revision"],
@@ -303,6 +312,10 @@ const RESPONSE_REVISION_PATHS: Readonly<Record<string, readonly RevisionPath[]>>
   "port.knowledge.get": [
     ["payload", "adoption_anchor", "source_revision"],
     ["payload", "revision"],
+    ["payload", "outline", "revision"],
+    ["payload", "outline", "byte_size"],
+    ["payload", "outline", "byte_range", "start"],
+    ["payload", "outline", "byte_range", "end"],
   ],
   "port.knowledge.put": [
     ["payload", "adoption_anchor", "source_revision"],
@@ -313,6 +326,10 @@ const RESPONSE_REVISION_PATHS: Readonly<Record<string, readonly RevisionPath[]>>
   "port.scope.list_knowledge_entries": [
     ["payload", "adoption_anchor", "source_revision"],
     ["payload", "revision"],
+    ["payload", "outline", "revision"],
+    ["payload", "outline", "byte_size"],
+    ["payload", "outline", "byte_range", "start"],
+    ["payload", "outline", "byte_range", "end"],
   ],
   promote: [
     ["payload", "knowledge_entry", "adoption_anchor", "source_revision"],

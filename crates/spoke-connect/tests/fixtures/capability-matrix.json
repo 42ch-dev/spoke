@@ -392,6 +392,71 @@
       "expected": { "code": "INVALID_INPUT" }
     }
   ],
+  "knowledge_view_cases": [
+    {
+      "name": "get without knowledge_view keeps the baseline selection",
+      "op": "port.knowledge.get",
+      "payload": { "entry_id": "ke-knowledge-a" },
+      "negotiated": ["spoke-knowledge"],
+      "expected": { "allowed": true, "requirement_present": false }
+    },
+    {
+      "name": "get with knowledge_view requires spoke-knowledge-view",
+      "op": "port.knowledge.get",
+      "payload": { "entry_id": "ke-knowledge-a", "knowledge_view": { "layers": ["l0"] } },
+      "negotiated": ["spoke-knowledge"],
+      "expected": { "allowed": false, "requirement_present": true, "required": "spoke-knowledge-view" }
+    },
+    {
+      "name": "get with knowledge_view and the negotiated capability selects",
+      "op": "port.knowledge.get",
+      "payload": { "entry_id": "ke-knowledge-a", "knowledge_view": { "layers": ["l0"] } },
+      "negotiated": ["spoke-knowledge", "spoke-knowledge-view"],
+      "expected": { "allowed": true, "requirement_present": true }
+    },
+    {
+      "name": "view capability alone never satisfies the static knowledge row",
+      "op": "port.knowledge.get",
+      "payload": { "entry_id": "ke-knowledge-a", "knowledge_view": { "layers": ["l0"] } },
+      "negotiated": ["spoke-knowledge-view"],
+      "expected": { "allowed": false, "requirement_present": true, "required": "spoke-knowledge" }
+    },
+    {
+      "name": "list with knowledge_view requires spoke-knowledge-view",
+      "op": "port.scope.list_knowledge_entries",
+      "payload": { "scope": { "scope_id": "scope_a" }, "knowledge_view": { "layers": ["l0", "l1"] } },
+      "negotiated": ["spoke-knowledge"],
+      "expected": { "allowed": false, "requirement_present": true, "required": "spoke-knowledge-view" }
+    },
+    {
+      "name": "list with knowledge_view and the negotiated capability selects",
+      "op": "port.scope.list_knowledge_entries",
+      "payload": { "scope": { "scope_id": "scope_a" }, "knowledge_view": { "layers": ["l0", "l1"] } },
+      "negotiated": ["spoke-knowledge", "spoke-knowledge-view"],
+      "expected": { "allowed": true, "requirement_present": true }
+    },
+    {
+      "name": "assemble with knowledge_view requires spoke-knowledge-view",
+      "op": "assemble",
+      "payload": { "scope": { "scope_id": "scope_a" }, "knowledge_view": { "layers": ["l0"] } },
+      "negotiated": ["spoke-baseline"],
+      "expected": { "allowed": false, "requirement_present": true, "required": "spoke-knowledge-view" }
+    },
+    {
+      "name": "assemble with knowledge_view and the negotiated capability selects",
+      "op": "assemble",
+      "payload": { "scope": { "scope_id": "scope_a" }, "knowledge_view": { "layers": ["l0"] } },
+      "negotiated": ["spoke-baseline", "spoke-knowledge-view"],
+      "expected": { "allowed": true, "requirement_present": true }
+    },
+    {
+      "name": "a malformed knowledge_view carrier declares no selection conjunct",
+      "op": "port.knowledge.get",
+      "payload": { "entry_id": "ke-knowledge-a", "knowledge_view": null },
+      "negotiated": ["spoke-knowledge"],
+      "expected": { "allowed": true, "requirement_present": false }
+    }
+  ],
   "assemble_exclusion_cases": [
     {
       "name": "assemble without exclude_injected keeps the baseline selection",

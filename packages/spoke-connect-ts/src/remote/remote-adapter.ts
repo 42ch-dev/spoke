@@ -37,6 +37,8 @@ import type {
   KnowledgeAdoptRequest,
   KnowledgeAdoptResponse,
   KnowledgeEntry,
+  KnowledgeViewEntry,
+  KnowledgeViewRequest,
   MemoryCandidatesDismissRequest,
   MemoryCandidatesDismissResponse,
   MemoryCandidatesGetRequest,
@@ -124,6 +126,7 @@ import {
   spokeOk,
   spokeReject,
   toErrorEnvelope,
+  validateKnowledgeViewRequest,
   type AdoptionPort,
   type AdoptionPorts,
   type BaselinePorts,
@@ -587,6 +590,43 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
     });
   }
 
+  /**
+   * Remote `port.knowledge.get` under `spoke-knowledge-view`: returns the
+   * bare `KnowledgeViewEntry` for the requested layers. `scope` follows the
+   * same optional marker rule as {@link getKnowledgeEntryInScope}.
+   */
+  async getKnowledgeEntryView(
+    entryId: string,
+    knowledgeView: KnowledgeViewRequest,
+    scope: Scope | null = null,
+  ): Promise<SpokeResult<KnowledgeViewEntry>> {
+    const payload = this.#scopedKnowledgePayload(
+      PORT_OPS.getKnowledgeEntry,
+      { entry_id: entryId, knowledge_view: knowledgeView },
+      scope,
+    );
+    if (!payload.ok) {
+      return payload;
+    }
+    return this.#invokeMapped<KnowledgeViewEntry>(
+      PORT_OPS.getKnowledgeEntry,
+      payload.value,
+      { kind: "knowledgeView" },
+    );
+  }
+
+  /** Remote `port.scope.list_knowledge_entries` under `spoke-knowledge-view`. */
+  async listKnowledgeEntriesView(
+    scope: Scope,
+    knowledgeView: KnowledgeViewRequest,
+  ): Promise<SpokeResult<KnowledgeViewEntry[]>> {
+    return this.#invokeMapped<KnowledgeViewEntry[]>(
+      PORT_OPS.listKnowledgeEntries,
+      { scope, knowledge_view: knowledgeView },
+      { kind: "knowledgeView" },
+    );
+  }
+
   async listTimelineEvents(scope: Scope): Promise<SpokeResult<TimelineEvent[]>> {
     return this.#invokeMapped<TimelineEvent[]>(PORT_OPS.listTimelineEvents, {
       scope,
@@ -659,6 +699,10 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
     request: AssembleRequest,
   ): Promise<SpokeResult<AssembleResponse>> {
     const negotiated = this.#session?.negotiated_capabilities ?? [];
+    const view =
+      request.knowledge_view === undefined
+        ? undefined
+        : validateKnowledgeViewRequest(request.knowledge_view);
     return this.#invokeMapped<AssembleResponse>(
       "assemble",
       { ...request },
@@ -667,6 +711,7 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
         requireRevisions:
           negotiated.includes(CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION) ||
           negotiated.includes(CAPABILITY_SPOKE_KNOWLEDGE_VIEW),
+        ...(view?.ok === true ? { knowledgeView: view.value } : {}),
       },
     );
   }

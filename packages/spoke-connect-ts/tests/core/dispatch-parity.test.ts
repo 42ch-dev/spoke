@@ -13,6 +13,7 @@ import {
   cognitionRequirementField,
   cognitionRequirementPresent,
   dispatchAllowed,
+  knowledgeViewRequirementPresent,
   requiredCapability,
   tokenAuthorizesOp,
 } from "../../src/core/dispatch.js";
@@ -389,6 +390,56 @@ describe("spoke-assemble-exclusion family (parity with dispatch.rs)", () => {
     // conjunct is evaluated at the remote dispatch boundary on the
     // shape-valid request.
     expect(dispatchAllowed("assemble", [CAPABILITY_SPOKE_BASELINE])).toBe(true);
+    expect(
+      dispatchAllowed("assemble", [
+        CAPABILITY_SPOKE_BASELINE,
+        CAPABILITY_SPOKE_KNOWLEDGE_VIEW,
+      ]),
+    ).toBe(true);
+  });
+});
+
+describe("payload-dependent knowledge-view conjunct (M4)", () => {
+  it("declares only an object knowledge_view on the two reads and assemble", () => {
+    for (const op of [
+      "port.knowledge.get",
+      "port.scope.list_knowledge_entries",
+      "assemble",
+    ]) {
+      expect(
+        knowledgeViewRequirementPresent(op, { knowledge_view: { layers: ["l0"] } }),
+        op,
+      ).toBe(true);
+    }
+    expect(
+      knowledgeViewRequirementPresent("port.knowledge.get", {
+        entry_id: "e",
+      }),
+    ).toBe(false);
+    // A malformed carrier declares nothing: the full-request shape validator
+    // owns its `INVALID_INPUT`, never a capability verdict.
+    expect(
+      knowledgeViewRequirementPresent("port.knowledge.get", {
+        knowledge_view: null,
+      }),
+    ).toBe(false);
+    expect(
+      knowledgeViewRequirementPresent("assemble", {
+        knowledge_view: [["l0"]],
+      }),
+    ).toBe(false);
+    expect(
+      knowledgeViewRequirementPresent("port.knowledge.put", {
+        knowledge_view: { layers: ["l0"] },
+      }),
+    ).toBe(false);
+  });
+
+  it("is a conjunct beside the static row, never a substitute", () => {
+    expect(requiredCapability("assemble")).toBe(CAPABILITY_SPOKE_BASELINE);
+    expect(
+      dispatchAllowed("assemble", ["spoke-knowledge-view"]),
+    ).toBe(false);
     expect(
       dispatchAllowed("assemble", [
         CAPABILITY_SPOKE_BASELINE,

@@ -11,6 +11,8 @@ import type {
   ForkId,
   HostCapabilityManifest,
   KnowledgeEntry,
+  KnowledgeViewEntry,
+  KnowledgeViewRequest,
   ProjectRequest,
   Relation,
   Rule,
@@ -19,8 +21,10 @@ import type {
 import {
   fromErrorEnvelope,
   assertAdoptionAnchorPreserved,
+  KNOWLEDGE_VIEW_CAPABILITY,
   orchestrateAssemble,
   parseToolCapabilityId,
+  projectKnowledgeViewEntry,
   SpokeRejectCode,
   spokeOk,
   spokeReject,
@@ -28,14 +32,18 @@ import {
   isValidSourceAnchor,
   validateCognitionFilter,
   validateCognitionSelection,
+  validateKnowledgeViewLayers,
+  validateKnowledgeViewRequest,
   type AssembleCapabilities,
   type BaselinePorts,
   type ComputablePort,
   type CurrentViewPolicy,
   type ForkTimelineQueryPort,
+  type KnowledgeViewPort,
   type ScopedKnowledgePort,
   type SpokeReject,
   type SpokeResult,
+  type ValidatedKnowledgeViewRequest,
 } from "@42ch/spoke-operations";
 
 import { getPublicKeyEd25519 } from "../crypto.js";
@@ -64,6 +72,7 @@ import {
   cognitionRequirementField,
   cognitionRequirementPresent,
   dispatchAllowed,
+  knowledgeViewRequirementPresent,
   requiredCapability,
   WIRE_INVALID_INPUT,
 } from "../core/dispatch.js";
@@ -545,6 +554,62 @@ function validateKnowledgeEntryFields(
   return null;
 }
 
+const KNOWLEDGE_VIEW_WIRE_KEYS = new Set(["layers"]);
+
+/**
+ * Shape-only decode of the optional `knowledge_view` carrier on the two
+ * knowledge reads and `assemble` (spoke-knowledge-view contract). Runs with
+ * the full raw request shape, before the cognition/exclusion/view capability
+ * gates: an absent member adds nothing, a malformed carrier or layer set is
+ * `INVALID_INPUT`, and a schema-valid `l2` set passes here (receiver support
+ * is the later capability decision).
+ */
+export function validateKnowledgeViewCarrier(
+  op: string,
+  payload: Record<string, unknown>,
+): SpokeReject | null {
+  if (
+    op !== "port.knowledge.get" &&
+    op !== "port.scope.list_knowledge_entries" &&
+    op !== "assemble"
+  ) {
+    return null;
+  }
+  if (!isJsonObject(payload) || payload.knowledge_view === undefined) {
+    return null;
+  }
+  const view = payload.knowledge_view;
+  if (!isJsonObject(view)) {
+    return scopePayloadReject(op, "knowledge_view must be an object");
+  }
+  for (const key of Object.keys(view)) {
+    if (!KNOWLEDGE_VIEW_WIRE_KEYS.has(key)) {
+      return scopePayloadReject(
+        op,
+        `unknown property \`${key}\` at knowledge_view`,
+      );
+    }
+  }
+  const shape = validateKnowledgeViewLayers(view as unknown as KnowledgeViewRequest);
+  return shape.ok ? null : shape;
+}
+
+/**
+ * The view capability gate followed by the L2 named refusal: only a request
+ * that declared the carrier and negotiated `spoke-knowledge-view` reaches
+ * `validateKnowledgeViewRequest`, whose `l2` verdict is the
+ * `unsupported_view_layer` refusal.
+ */
+function resolveKnowledgeViewRequest(
+  op: string,
+  payload: Record<string, unknown>,
+): SpokeResult<ValidatedKnowledgeViewRequest | undefined> {
+  if (!knowledgeViewRequirementPresent(op, payload)) {
+    return spokeOk<ValidatedKnowledgeViewRequest | undefined>(undefined);
+  }
+  return validateKnowledgeViewRequest(payload.knowledge_view as KnowledgeViewRequest);
+}
+
 /**
  * Payload pre-validation for the three knowledge ops, mirroring Rust
  * `decode_knowledge_call`: malformed get/put payloads answer `INVALID_INPUT`
@@ -599,6 +664,7 @@ const ASSEMBLE_REQUEST_WIRE_KEYS = new Set([
   "scope",
   "max_entries",
   "exclude_injected",
+  "knowledge_view",
   "extensions",
 ]);
 
@@ -709,7 +775,7 @@ export function validateAssembleRequestPayload(
       "extensions must be an ExtensionMap object",
     );
   }
-  return null;
+  return validateKnowledgeViewCarrier("assemble", payload);
 }
 
 /** Runtime decode/validate for the `extract` invoke payload (F1/F3 serving order). */
@@ -848,6 +914,12 @@ export interface RemoteServePorts {
   knowledge?: RemoteKnowledgeFace;
   asHistory?: () => RemoteHistoryService | undefined;
   asAdoption?: () => RemoteAdoptionService | undefined;
+  /**
+   * Optional provider section-catalog face (`spoke-knowledge-view`). View
+   * reads project authorized full entries through this seam; an absent face
+   * answers the optional-port-missing refusal for a view request.
+   */
+  asKnowledgeView?: () => KnowledgeViewPort | undefined;
 }
 
 /** Knowledge-only serve ports: no baseline face, so `assemble` and every other baseline op stays denied. */
@@ -977,6 +1049,39 @@ function probeOptionalPortMethod(
     "function"
     ? null
     : method;
+}
+
+/**
+ * Project one authorized full entry into its bare view through the
+ * provider's pinned section catalog. Runs only after admission and the
+ * authorized store read; a missing revision fails closed before the catalog
+ * fetch, and a malformed catalog is the projector's `INVALID_PACKET_INPUT`.
+ */
+async function projectEntryView(
+  entry: KnowledgeEntry,
+  request: ValidatedKnowledgeViewRequest,
+  provider: KnowledgeViewPort,
+): Promise<SpokeResult<KnowledgeViewEntry>> {
+  const revision = entry.revision;
+  if (!isRevisionInteger(revision)) {
+    return spokeReject(
+      SpokeRejectCode.INVALID_PACKET_INPUT,
+      "knowledge view candidate requires a concrete revision",
+      {
+        entry_id: entry.entry_id,
+        field: "revision",
+        capability: KNOWLEDGE_VIEW_CAPABILITY,
+      },
+    );
+  }
+  const catalog = await provider.getKnowledgeViewSectionCatalog(
+    entry.entry_id,
+    revision,
+  );
+  if (!catalog.ok) {
+    return catalog;
+  }
+  return projectKnowledgeViewEntry(entry, request, catalog.value);
 }
 
 function dispatchPortOp(
@@ -1983,6 +2088,26 @@ export class ConnectResponder {
       });
       return;
     }
+    // Capability-first view gate: the layer shape was validated with the
+    // request, so an unnegotiated view is `capability_missing` before
+    // admission or any provider call, and only a negotiated one reaches the
+    // `unsupported_view_layer` refusal for L2.
+    if (
+      knowledgeViewRequirementPresent(doc.op, payload) &&
+      !negotiated.includes(CAPABILITY_SPOKE_KNOWLEDGE_VIEW)
+    ) {
+      await this.#sendReverseErrorEnvelope(doc, {
+        code: "capability_missing",
+        message: `op assemble requires capability ${CAPABILITY_SPOKE_KNOWLEDGE_VIEW} for its declared knowledge_view`,
+        extensions: {},
+      });
+      return;
+    }
+    const knowledgeView = resolveKnowledgeViewRequest(doc.op, payload);
+    if (!knowledgeView.ok) {
+      await this.#sendReverseErrorEnvelope(doc, toErrorEnvelope(knowledgeView));
+      return;
+    }
     const notAuthorized = (): ErrorEnvelope => ({
       code: SpokeRejectCode.NOT_AUTHORIZED,
       message: "knowledge scope not authorized",
@@ -2066,6 +2191,7 @@ export class ConnectResponder {
         }
         return baselinePorts.listTimelineEvents(scope);
       },
+      asKnowledgeView: () => this.#ports?.asKnowledgeView?.(),
     };
     const remainingMs = Math.max(0, deadlineMs - Date.now());
     let result: SpokeResult<AssembleResponse>;
@@ -2100,7 +2226,11 @@ export class ConnectResponder {
     if (
       !isValidSuccessPayload("assemble", result.value, {
         kind: "assemble",
-        requireRevisions: capabilities.excludeInjected || capabilities.knowledgeView,
+        requireRevisions:
+          capabilities.excludeInjected || capabilities.knowledgeView,
+        ...(knowledgeView.value !== undefined
+          ? { knowledgeView: knowledgeView.value }
+          : {}),
       })
     ) {
       await this.#sendReverseErrorEnvelope(
@@ -2128,6 +2258,11 @@ export class ConnectResponder {
     const scopeReject = validateScopeOpPayload(doc.op, payload);
     if (scopeReject !== null) {
       await this.#sendReverseErrorEnvelope(doc, toErrorEnvelope(scopeReject));
+      return;
+    }
+    const viewShapeReject = validateKnowledgeViewCarrier(doc.op, payload);
+    if (viewShapeReject !== null) {
+      await this.#sendReverseErrorEnvelope(doc, toErrorEnvelope(viewShapeReject));
       return;
     }
     if (
@@ -2167,6 +2302,30 @@ export class ConnectResponder {
     ) {
       return;
     }
+    // The `knowledge_view` layer shape was validated with the raw request
+    // (above, before the marker/ownership/cognition gates). Its capability
+    // gate runs here — capability first, then the L2 named refusal — before
+    // the ports probe, admission or any provider call.
+    if (
+      knowledgeViewRequirementPresent(doc.op, payload) &&
+      !negotiated.includes(CAPABILITY_SPOKE_KNOWLEDGE_VIEW)
+    ) {
+      await this.#sendReverseErrorEnvelope(doc, {
+        code: "capability_missing",
+        message: `op ${doc.op} requires capability ${CAPABILITY_SPOKE_KNOWLEDGE_VIEW} for its declared knowledge_view`,
+        extensions: {},
+      });
+      return;
+    }
+    const knowledgeView = resolveKnowledgeViewRequest(
+      doc.op,
+      isJsonObject(payload) ? payload : {},
+    );
+    if (!knowledgeView.ok) {
+      await this.#sendReverseErrorEnvelope(doc, toErrorEnvelope(knowledgeView));
+      return;
+    }
+    const viewRequest = knowledgeView.value;
     const declaresScope = isJsonObject(payload) && "scope" in payload;
     const knowledgePayloadReject = KNOWLEDGE_OPS[doc.op]
       ? validateKnowledgeOpPayload(doc.op, payload)
@@ -2204,6 +2363,19 @@ export class ConnectResponder {
           code: SpokeRejectCode.NOT_AUTHORIZED,
           message: "knowledge scope not authorized",
           extensions: {},
+        });
+        return;
+      }
+      const viewProvider =
+        knowledgeView.value === undefined
+          ? undefined
+          : ports.asKnowledgeView?.();
+      if (viewRequest !== undefined && viewProvider === undefined) {
+        await this.#sendReverseErrorEnvelope(doc, {
+          code: SpokeRejectCode.CAPABILITY_PORT_MISSING,
+          message: "Optional port method missing: getKnowledgeViewSectionCatalog",
+          extensions: {},
+          details: { method: "getKnowledgeViewSectionCatalog" },
         });
         return;
       }
@@ -2260,10 +2432,20 @@ export class ConnectResponder {
           (): Promise<SpokeResult<unknown>> => {
             switch (doc.op) {
               case "port.knowledge.get":
-                return face.store.getScopedKnowledgeEntry(
-                  storeScope,
-                  payload.entry_id as string,
-                );
+                return (async (): Promise<SpokeResult<unknown>> => {
+                  const read = await face.store.getScopedKnowledgeEntry(
+                    storeScope,
+                    payload.entry_id as string,
+                  );
+                  if (
+                    viewRequest === undefined ||
+                    viewProvider === undefined ||
+                    !read.ok
+                  ) {
+                    return read;
+                  }
+                  return projectEntryView(read.value, viewRequest, viewProvider);
+                })();
               case "port.knowledge.put":
                 return (async (): Promise<SpokeResult<unknown>> => {
                   const candidate = payload.entry as KnowledgeEntry;
@@ -2327,7 +2509,31 @@ export class ConnectResponder {
                   );
                 })();
               default:
-                return face.store.listScopedKnowledgeEntries(storeScope);
+                return (async (): Promise<SpokeResult<unknown>> => {
+                  const listed = await face.store.listScopedKnowledgeEntries(
+                    storeScope,
+                  );
+                  if (
+                    viewRequest === undefined ||
+                    viewProvider === undefined ||
+                    !listed.ok
+                  ) {
+                    return listed;
+                  }
+                  const views: KnowledgeViewEntry[] = [];
+                  for (const entry of listed.value) {
+                    const projected = await projectEntryView(
+                      entry,
+                      viewRequest,
+                      viewProvider,
+                    );
+                    if (!projected.ok) {
+                      return projected;
+                    }
+                    views.push(projected.value);
+                  }
+                  return spokeOk(views);
+                })();
             }
           },
           knowledgeUncertainOnExpiry,

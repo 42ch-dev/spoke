@@ -2548,3 +2548,155 @@ describe("assemble remote (M3)", () => {
     ).toBe(false);
   });
 });
+
+describe("knowledge view remote (M4)", () => {
+  const VIEW = "spoke-knowledge-view";
+
+  function viewManifest(hostId: string): HostCapabilityManifest {
+    const base = schemaConformantManifest();
+    return {
+      ...base,
+      host_id: hostId,
+      capabilities: [
+        ...new Set([...base.capabilities, "spoke-knowledge", VIEW]),
+      ] as [string, ...string[]],
+    };
+  }
+
+  function viewPayload(entryId = "ke-view"): Record<string, unknown> {
+    return {
+      entry_id: entryId,
+      entry_type: "note",
+      canonical_name: "View",
+      revision: 3,
+      summary: "verbatim",
+      layers: ["l0", "l1"],
+      outline: [
+        {
+          entry_id: entryId,
+          revision: 3,
+          section_id: "intro",
+          label: "Intro",
+          byte_size: 5,
+        },
+      ],
+    };
+  }
+
+  it("validates the bare view success shape behind the client methods", () => {
+    expect(
+      isValidSuccessPayload("port.knowledge.get", viewPayload(), {
+        kind: "knowledgeView",
+      }),
+    ).toBe(true);
+    expect(
+      isValidSuccessPayload(
+        "port.scope.list_knowledge_entries",
+        [viewPayload("a"), viewPayload("b")],
+        { kind: "knowledgeView" },
+      ),
+    ).toBe(true);
+    expect(
+      isValidSuccessPayload("port.knowledge.get", [viewPayload()], {
+        kind: "knowledgeView",
+      }),
+    ).toBe(false);
+
+    for (const malformed of [
+      // missing required revision
+      { ...viewPayload(), revision: undefined },
+      // non-canonical layer list
+      { ...viewPayload(), layers: ["l1"] },
+      // L1 without its outline
+      { ...viewPayload(), outline: undefined },
+      // closed member set
+      { ...viewPayload(), status: "confirmed" },
+      // handle requires a section id
+      {
+        ...viewPayload(),
+        outline: [
+          {
+            entry_id: "ke-view",
+            revision: 3,
+            section_id: "",
+            label: "Intro",
+            byte_size: 5,
+          },
+        ],
+      },
+    ]) {
+      expect(
+        isValidSuccessPayload("port.knowledge.get", malformed, {
+          kind: "knowledgeView",
+        }),
+      ).toBe(false);
+    }
+    expect(
+      isValidSuccessPayload(
+        "port.scope.list_knowledge_entries",
+        [viewPayload(), { ...viewPayload(), revision: 1.5 }],
+        { kind: "knowledgeView" },
+      ),
+    ).toBe(false);
+  });
+
+  it("maps a malformed capability-gated get success to INTERNAL_ERROR transport", async () => {
+    const dialed = await dial(new ToyWorldAdapter(), {
+      clientManifest: viewManifest("view-client"),
+      hostManifest: viewManifest("view-host"),
+      hostResponseOverride: (request) => ({
+        session_id: request.session_id,
+        sequence: request.sequence,
+        request_id: request.request_id,
+        payload: {
+          entry_id: "ke-view",
+          entry_type: "note",
+          canonical_name: "View",
+          layers: ["l0", "l1"],
+        },
+      }),
+    });
+    try {
+      const result = await dialed.client.getKnowledgeEntryView("ke-view", {
+        layers: ["l0"],
+      });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
+      expect(result.details?.kind).toBe("transport");
+    } finally {
+      dialed.client.close();
+      dialed.host.close();
+      dialed.pair.client.close();
+      dialed.pair.server.close();
+    }
+  });
+
+  it("maps a malformed capability-gated list success to INTERNAL_ERROR transport", async () => {
+    const dialed = await dial(new ToyWorldAdapter(), {
+      clientManifest: viewManifest("view-client-list"),
+      hostManifest: viewManifest("view-host-list"),
+      hostResponseOverride: (request) => ({
+        session_id: request.session_id,
+        sequence: request.sequence,
+        request_id: request.request_id,
+        payload: [viewPayload(), "not-an-entry"],
+      }),
+    });
+    try {
+      const result = await dialed.client.listKnowledgeEntriesView(
+        { scope_id: "toy-scope-001" },
+        { layers: ["l0"] },
+      );
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
+      expect(result.details?.kind).toBe("transport");
+    } finally {
+      dialed.client.close();
+      dialed.host.close();
+      dialed.pair.client.close();
+      dialed.pair.server.close();
+    }
+  });
+});

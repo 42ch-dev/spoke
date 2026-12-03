@@ -85,6 +85,42 @@ const KNOWLEDGE_ENTRY_FIELDS = [
   { name: "disclosure", kind: "string", optional: true },
 ] as const satisfies readonly Field[];
 
+const HYDRATION_HANDLE_FIELDS = [
+  { name: "entry_id", kind: "string" },
+  { name: "revision", kind: "revision" },
+  { name: "section_id", kind: "string" },
+  { name: "label", kind: "string" },
+  { name: "byte_size", kind: "revision" },
+  {
+    name: "byte_range",
+    kind: "object",
+    optional: true,
+    nested: [
+      { name: "start", kind: "revision" },
+      { name: "end", kind: "revision" },
+    ],
+  },
+  {
+    name: "digest",
+    kind: "object",
+    optional: true,
+    nested: [
+      { name: "algorithm", kind: "string" },
+      { name: "value", kind: "string" },
+    ],
+  },
+] as const satisfies readonly Field[];
+
+const KNOWLEDGE_VIEW_ENTRY_FIELDS = [
+  { name: "entry_id", kind: "string" },
+  { name: "entry_type", kind: "string" },
+  { name: "canonical_name", kind: "string" },
+  { name: "revision", kind: "revision" },
+  { name: "summary", kind: "string", optional: true },
+  { name: "layers", kind: "array" },
+  { name: "outline", kind: "array", optional: true },
+] as const satisfies readonly Field[];
+
 const RELATION_FIELDS = [
   { name: "schema_version", kind: "schema_version" },
   { name: "relation_id", kind: "string" },
@@ -622,6 +658,9 @@ const ASSEMBLE_ENTRY_FIELDS = [
   { name: "canonical_name", kind: "string" },
   { name: "snippet", kind: "string", optional: true },
   { name: "revision", kind: "revision", optional: true },
+  { name: "summary", kind: "string", optional: true },
+  { name: "layers", kind: "array", optional: true },
+  { name: "outline", kind: "array", optional: true },
 ] as const satisfies readonly Field[];
 
 const ASSEMBLE_ENTRY_SHAPE: SuccessShape = {
@@ -660,6 +699,9 @@ const ASSEMBLE_ENTRY_WIRE_KEYS = new Set([
   "canonical_name",
   "snippet",
   "revision",
+  "summary",
+  "layers",
+  "outline",
 ]);
 
 /**
@@ -677,6 +719,7 @@ const ASSEMBLE_ENTRY_WIRE_KEYS = new Set([
 function isValidAssembleSuccessPayload(
   value: unknown,
   requireRevisions: boolean,
+  viewLayers?: readonly ("l0" | "l1")[],
 ): boolean {
   if (!isRecord(value)) {
     return false;
@@ -744,9 +787,26 @@ function isValidAssembleSuccessPayload(
     ) {
       return false;
     }
-    return requireRevisions
-      ? isRevisionInteger(entry.revision)
-      : !("revision" in entry);
+    if (requireRevisions ? !isRevisionInteger(entry.revision) : "revision" in entry) {
+      return false;
+    }
+    if (viewLayers === undefined) {
+      return !("summary" in entry) && !("layers" in entry) && !("outline" in entry);
+    }
+    if (
+      !Array.isArray(entry.layers) ||
+      entry.layers.length !== viewLayers.length ||
+      entry.layers.some((layer, index) => layer !== viewLayers[index])
+    ) {
+      return false;
+    }
+    if (viewLayers.length === 2) {
+      return (
+        Array.isArray(entry.outline) &&
+        entry.outline.every(isValidHydrationHandle)
+      );
+    }
+    return !("outline" in entry);
   });
 }
 
@@ -1025,6 +1085,108 @@ function isValidRelationDeep(entity: Record<string, unknown>): boolean {
   );
 }
 
+const HYDRATION_HANDLE_SHAPE: SuccessShape = {
+  kind: "object",
+  fields: HYDRATION_HANDLE_FIELDS,
+};
+
+const KNOWLEDGE_VIEW_ENTRY_SHAPE: SuccessShape = {
+  kind: "object",
+  fields: KNOWLEDGE_VIEW_ENTRY_FIELDS,
+};
+
+const HYDRATION_HANDLE_WIRE_KEYS: Record<string, true> = {
+  entry_id: true,
+  revision: true,
+  section_id: true,
+  label: true,
+  byte_size: true,
+  byte_range: true,
+  digest: true,
+};
+
+const KNOWLEDGE_VIEW_ENTRY_WIRE_KEYS: Record<string, true> = {
+  entry_id: true,
+  entry_type: true,
+  canonical_name: true,
+  revision: true,
+  summary: true,
+  layers: true,
+  outline: true,
+};
+
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+function isCanonicalViewLayers(value: unknown): value is ["l0"] | ["l0", "l1"] {
+  if (!Array.isArray(value)) {
+    return false;
+  }
+  return (
+    (value.length === 1 && value[0] === "l0") ||
+    (value.length === 2 && value[0] === "l0" && value[1] === "l1")
+  );
+}
+
+function isValidHydrationHandle(value: unknown): boolean {
+  if (
+    !isRecord(value) ||
+    !Object.keys(value).every((key) => HYDRATION_HANDLE_WIRE_KEYS[key] === true) ||
+    !matchesShape(value, HYDRATION_HANDLE_SHAPE)
+  ) {
+    return false;
+  }
+  if (
+    (value.section_id as string).length === 0 ||
+    (value.label as string).length === 0
+  ) {
+    return false;
+  }
+  if ("byte_range" in value) {
+    const range = value.byte_range as Record<string, unknown>;
+    if ((range.start as number) > (range.end as number)) {
+      return false;
+    }
+  }
+  if ("digest" in value) {
+    const digest = value.digest as Record<string, unknown>;
+    if (
+      digest.algorithm !== "sha256" ||
+      typeof digest.value !== "string" ||
+      !SHA256_HEX.test(digest.value)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Served bare `KnowledgeViewEntry` (knowledge-view schema; closed member
+ * set). `layers` is canonical and `outline` is present exactly when L1 is
+ * carried — a bare entry is never wrapper-shaped.
+ */
+export function isValidKnowledgeViewEntry(value: unknown): boolean {
+  if (
+    !isRecord(value) ||
+    !Object.keys(value).every(
+      (key) => KNOWLEDGE_VIEW_ENTRY_WIRE_KEYS[key] === true,
+    ) ||
+    !matchesShape(value, KNOWLEDGE_VIEW_ENTRY_SHAPE)
+  ) {
+    return false;
+  }
+  if ((value.canonical_name as string).length === 0) {
+    return false;
+  }
+  const layers = value.layers;
+  if (!isCanonicalViewLayers(layers)) {
+    return false;
+  }
+  return layers.length === 2
+    ? Array.isArray(value.outline) && value.outline.every(isValidHydrationHandle)
+    : !("outline" in value);
+}
+
 /** Request context a caller must supply to validate a context-bearing success. */
 export type SuccessContext =
   | {
@@ -1047,6 +1209,17 @@ export type SuccessContext =
        */
       readonly kind: "assemble";
       readonly requireRevisions: boolean;
+      /**
+       * The validated `knowledge_view` the request declared. Present only
+       * when the session negotiated `spoke-knowledge-view`: every entry then
+       * carries these canonical `layers`, `outline` exactly when L1 is
+       * requested, and an optional verbatim `summary`.
+       */
+      readonly knowledgeView?: { readonly layers: ["l0"] | ["l0", "l1"] };
+    }
+  | {
+      /** Bare `KnowledgeViewEntry` / `KnowledgeViewEntry[]` success shape. */
+      readonly kind: "knowledgeView";
     };
 
 /** Largest integral magnitude allowed inside a generic patch `value` (`2^53 - 1`). */
@@ -1555,9 +1728,19 @@ export function isValidSuccessPayload(
     return isValidHistorySuccessPayload(op, value, successContext);
   }
   if (op === "assemble") {
+    const context = successContext?.kind === "assemble" ? successContext : undefined;
     return isValidAssembleSuccessPayload(
       value,
-      successContext?.kind === "assemble" && successContext.requireRevisions,
+      context?.requireRevisions === true,
+      context?.knowledgeView?.layers,
+    );
+  }
+  if (successContext?.kind === "knowledgeView") {
+    if (op === "port.scope.list_knowledge_entries") {
+      return Array.isArray(value) && value.every(isValidKnowledgeViewEntry);
+    }
+    return (
+      op === "port.knowledge.get" && isValidKnowledgeViewEntry(value)
     );
   }
   const shape = SUCCESS_SHAPES[op];

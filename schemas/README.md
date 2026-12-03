@@ -338,4 +338,4 @@ CI gate: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs `verify-
 | 133 | `data/narrative-shared-pack.schema.json` | done |
 | 134 | `data/knowledge-view.schema.json` | done |
 
-**Total:** 134 schema files (36 pre-existing + 4 narrative data models + 81 spoke-memory: 13 data models + 34 op request/response pairs + 9 spoke-history: 1 data model + 4 op request/response pairs + 1 spoke-judgment data model + 3 spoke-knowledge-adoption: 1 data model + 1 op request/response pair).
+**Total:** 134 schema files (35 pre-existing + 1 `spoke-knowledge-view` data model + 4 narrative data models + 81 spoke-memory: 13 data models + 34 op request/response pairs + 9 spoke-history: 1 data model + 4 op request/response pairs + 1 spoke-judgment data model + 3 spoke-knowledge-adoption: 1 data model + 1 op request/response pair).

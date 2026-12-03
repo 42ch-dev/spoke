@@ -151,8 +151,11 @@ fn map_to_assemble_entry(
         canonical_name,
         entry_id: knowledge_entry.entry_id.clone(),
         entry_type: knowledge_entry.entry_type.clone(),
+        layers: None,
+        outline: None,
         revision: None,
         snippet: None,
+        summary: None,
     };
 
     if let Some(snippet) = extract_snippet_from_body_wire(body_wire) {

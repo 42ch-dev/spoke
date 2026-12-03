@@ -4,7 +4,12 @@
   "title": "AssemblePacket",
   "description": "Wire-only context-assembly payload. No ranking, retrieval, or token-budget fields in v0.1.",
   "type": "object",
-  "required": ["schema_version", "packet_id", "entries", "extensions"],
+  "required": [
+    "schema_version",
+    "packet_id",
+    "entries",
+    "extensions"
+  ],
   "properties": {
     "schema_version": {
       "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/SchemaVersion"
@@ -36,7 +41,11 @@
   "definitions": {
     "AssembleEntry": {
       "type": "object",
-      "required": ["entry_id", "entry_type", "canonical_name"],
+      "required": [
+        "entry_id",
+        "entry_type",
+        "canonical_name"
+      ],
       "properties": {
         "entry_id": {
           "type": "string",
@@ -68,11 +77,18 @@
         },
         "layers": {
           "type": "array",
+          "items": [
+            {
+              "const": "l0"
+            },
+            {
+              "const": "l1"
+            }
+          ],
           "minItems": 1,
+          "maxItems": 2,
+          "additionalItems": false,
           "uniqueItems": true,
-          "items": {
-            "$ref": "https://spoke42.invalid/schemas/data/knowledge-view.schema.json#/definitions/KnowledgeViewEntryLayer"
-          },
           "description": "Canonical view layers carried by this entry when a knowledge_view was requested; absent otherwise."
         },
         "outline": {
@@ -83,7 +99,74 @@
           "description": "L1 outline of pinned hydration handles when a knowledge_view was requested. Present iff layers includes l1; an entry with no sections carries an explicitly present empty array."
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "layers"
+            ]
+          },
+          "then": {
+            "required": [
+              "revision"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "outline"
+            ]
+          },
+          "then": {
+            "required": [
+              "layers"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "layers"
+            ],
+            "properties": {
+              "layers": {
+                "const": [
+                  "l0",
+                  "l1"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "outline"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "layers"
+            ],
+            "properties": {
+              "layers": {
+                "const": [
+                  "l0"
+                ]
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "outline"
+              ]
+            }
+          }
+        }
+      ]
     }
   }
 }

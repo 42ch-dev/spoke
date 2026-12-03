@@ -136,6 +136,53 @@ export type KnowledgeViewLayer = "l0" | "l1" | "l2";
  * @generated
  */
 export type KnowledgeViewEntryLayer = "l0" | "l1";
+/**
+ * L0 card (identity, revision and one-line summary) and optional L1 outline of pinned hydration handles. It never carries attribute maps, section text or descendant bodies.
+ *
+ * This interface was referenced by `KnowledgeViewRequest`'s JSON-Schema
+ * via the `definition` "KnowledgeViewEntry".
+ * @generated
+ */
+export type KnowledgeViewEntry = {
+  /**
+   * Referenced KnowledgeEntry id.
+   * @generated
+   */
+  entry_id: string;
+  /**
+   * Open string. Same core vocabulary as KnowledgeEntry.entry_type.
+   * @generated
+   */
+  entry_type: string;
+  /**
+   * Display name carried by the card.
+   * @generated
+   */
+  canonical_name: string;
+  /**
+   * Required concrete revision. An authorized capability-gated candidate without one rejects the whole operation with INVALID_PACKET_INPUT.
+   * @generated
+   */
+  revision: number;
+  /**
+   * Copies KnowledgeEntry.body.summary verbatim when that member is present; absent otherwise. Not trimmed, coerced or replaced by the assemble snippet.
+   * @generated
+   */
+  summary?: string;
+  /**
+   * Canonical layers this entry carries: exactly ["l0"] or ["l0", "l1"].
+   *
+   * @minItems 1
+   * @maxItems 2
+   * @generated
+   */
+  layers: ["l0"] | ["l0", "l1"];
+  /**
+   * One handle per section, present iff l1 is carried. An entry with no sections carries an explicitly present empty array; outline order is provider-defined and deterministic for a revision.
+   * @generated
+   */
+  outline?: HydrationHandle[];
+};
 
 /**
  * Selector hints for context assembly. Wire-only — no compute semantics.
@@ -398,52 +445,6 @@ export interface HydrationHandle {
      */
     value: string;
   };
-}
-/**
- * L0 card (identity, revision and one-line summary) and optional L1 outline of pinned hydration handles. It never carries attribute maps, section text or descendant bodies.
- *
- * This interface was referenced by `KnowledgeViewRequest`'s JSON-Schema
- * via the `definition` "KnowledgeViewEntry".
- * @generated
- */
-export interface KnowledgeViewEntry {
-  /**
-   * Referenced KnowledgeEntry id.
-   * @generated
-   */
-  entry_id: string;
-  /**
-   * Open string. Same core vocabulary as KnowledgeEntry.entry_type.
-   * @generated
-   */
-  entry_type: string;
-  /**
-   * Display name carried by the card.
-   * @generated
-   */
-  canonical_name: string;
-  /**
-   * Required concrete revision. An authorized capability-gated candidate without one rejects the whole operation with INVALID_PACKET_INPUT.
-   * @generated
-   */
-  revision: number;
-  /**
-   * Copies KnowledgeEntry.body.summary verbatim when that member is present; absent otherwise. Not trimmed, coerced or replaced by the assemble snippet.
-   * @generated
-   */
-  summary?: string;
-  /**
-   * Canonical layers this entry carries: ["l0"] or ["l0", "l1"].
-   *
-   * @minItems 1
-   * @generated
-   */
-  layers: [KnowledgeViewEntryLayer, ...KnowledgeViewEntryLayer[]];
-  /**
-   * One handle per section, present iff l1 is carried. An entry with no sections carries an explicitly present empty array; outline order is provider-defined and deterministic for a revision.
-   * @generated
-   */
-  outline?: HydrationHandle[];
 }
 /**
  * Optional transport metadata.

@@ -134,7 +134,11 @@ test("entry layers are the canonical L0/L1 set and revision is present", () => {
     ["revision above the ceiling", entry({ revision: REVISION_MAX + 2 })],
     ["empty layers", entry({ layers: [] })],
     ["duplicate layers", entry({ layers: ["l0", "l0"] })],
+    ["L1 alone", entry({ layers: ["l1"] })],
+    ["reversed canonical order", entry({ layers: ["l1", "l0"], outline: [] })],
     ["L2 in a response", entry({ layers: ["l0", "l2"] })],
+    ["L1 without outline", entry({ layers: ["l0", "l1"] })],
+    ["L0 with outline", entry({ layers: ["l0"], outline: [] })],
     ["missing canonical_name", entry({ canonical_name: "" })],
     ["extra entry member", entry({ full_body: "text" })],
   ]) {
@@ -224,6 +228,7 @@ test("assemble entries carry optional summary, layers and outline", () => {
       packet({
         ...base,
         summary: "A cartographer.",
+        revision: 3,
         layers: ["l0", "l1"],
         outline: [handle()],
       }),
@@ -231,7 +236,7 @@ test("assemble entries carry optional summary, layers and outline", () => {
     JSON.stringify(validatePacket.errors),
   );
   assert.ok(
-    validatePacket(packet({ ...base, layers: ["l0", "l1"], outline: [] })),
+    validatePacket(packet({ ...base, revision: 3, layers: ["l0", "l1"], outline: [] })),
     "a section-less entry keeps a present empty outline",
   );
 
@@ -239,6 +244,12 @@ test("assemble entries carry optional summary, layers and outline", () => {
     ["L2 in a response", { ...base, layers: ["l2"] }],
     ["empty layers", { ...base, layers: [] }],
     ["duplicate layers", { ...base, layers: ["l0", "l0"] }],
+    ["L1 alone", { ...base, revision: 3, layers: ["l1"], outline: [] }],
+    ["reversed canonical order", { ...base, revision: 3, layers: ["l1", "l0"], outline: [] }],
+    ["view layers without revision", { ...base, layers: ["l0"] }],
+    ["L1 layers without outline", { ...base, revision: 3, layers: ["l0", "l1"] }],
+    ["L0 layers with outline", { ...base, revision: 3, layers: ["l0"], outline: [] }],
+    ["outline without layers", { ...base, revision: 3, outline: [] }],
     ["invalid handle", { ...base, outline: [handle({ section_id: "" })] }],
     ["extra member", { ...base, summary: "x", body: "text" }],
   ]) {

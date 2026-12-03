@@ -9,6 +9,23 @@ use serde_json::{json, Value};
 use spoke_schemas::data::assemble_packet::AssemblePacket;
 use spoke_schemas::data::knowledge_view::{KnowledgeViewEntry, KnowledgeViewRequest};
 use spoke_schemas::ops::assemble_request::AssembleRequest;
+use spoke_schemas::ops::assemble_response::AssembleResponse;
+
+const REVISION_MAX: u64 = 9_007_199_254_740_992;
+
+fn handle_with(overrides: Value) -> Value {
+    let mut handle = json!({
+        "entry_id": "ke_mira",
+        "revision": 3,
+        "section_id": "sec_backstory",
+        "label": "Backstory",
+        "byte_size": 0,
+    });
+    for (key, value) in overrides.as_object().expect("overrides object") {
+        handle[key] = value.clone();
+    }
+    handle
+}
 
 fn view_entry(overrides: Value) -> Value {
     let mut entry = json!({
@@ -47,12 +64,9 @@ fn view_request_accepts_canonical_layer_sets_and_refuses_unknown_layers() {
         assert!(!request.layers.is_empty());
     }
 
-    // minItems/uniqueItems are schema-level facts the typed carrier keeps as a
-    // plain `Vec`; the closed layer vocabulary is the typed decoder's duty.
-    for layers in [json!([]), json!(["l0", "l0"])] {
-        serde_json::from_value::<KnowledgeViewRequest>(json!({ "layers": layers }))
-            .expect("set cardinality is enforced by the wire schema, not the carrier");
-    }
+    // minItems/uniqueItems and canonical order are wire-schema facts; the
+    // typed carrier keeps a plain `Vec` and only the closed layer vocabulary
+    // is its duty.
     for layers in [json!(["l3"]), json!(["L0"])] {
         assert!(
             serde_json::from_value::<KnowledgeViewRequest>(json!({ "layers": layers })).is_err(),
@@ -160,4 +174,96 @@ fn assemble_request_and_packet_carry_the_view_surface() {
         "assemble keeps a present empty outline: {encoded}"
     );
     assert_eq!(encoded["entries"][0]["summary"], json!("A cartographer."));
+}
+
+#[test]
+fn handle_byte_domain_is_enforced_by_the_generated_carrier() {
+    for byte_size in [json!(0), json!(REVISION_MAX)] {
+        serde_json::from_value::<KnowledgeViewEntry>(view_entry(json!({
+            "layers": ["l0", "l1"],
+            "outline": [handle_with(json!({ "byte_size": byte_size }))],
+        })))
+        .expect("an in-domain byte size decodes");
+    }
+
+    for (label, byte_size) in [
+        ("negative byte_size", json!(-1)),
+        ("above-ceiling byte_size", json!(REVISION_MAX + 1)),
+        ("fractional byte_size", json!(1.5)),
+        ("string byte_size", json!("0")),
+        ("null byte_size", json!(null)),
+    ] {
+        assert!(
+            serde_json::from_value::<KnowledgeViewEntry>(view_entry(json!({
+                "layers": ["l0", "l1"],
+                "outline": [handle_with(json!({ "byte_size": byte_size }))],
+            })))
+            .is_err(),
+            "{label} must be refused"
+        );
+    }
+
+    for (label, byte_range) in [
+        ("negative start", json!({ "start": -1, "end": 0 })),
+        ("above-ceiling end", json!({ "start": 0, "end": REVISION_MAX + 1 })),
+        ("fractional start", json!({ "start": 0.5, "end": 1 })),
+    ] {
+        assert!(
+            serde_json::from_value::<KnowledgeViewEntry>(view_entry(json!({
+                "layers": ["l0", "l1"],
+                "outline": [handle_with(json!({ "byte_range": byte_range }))],
+            })))
+            .is_err(),
+            "{label} must be refused"
+        );
+    }
+}
+
+#[test]
+fn assemble_response_envelope_keeps_outline_presence_distinct() {
+    let view_entry = json!({
+        "entry_id": "ke_mira",
+        "entry_type": "character",
+        "canonical_name": "Mira",
+        "revision": 3,
+        "layers": ["l0", "l1"],
+        "outline": [],
+    });
+    let decoded: AssembleResponse =
+        serde_json::from_value(json!({ "packet": packet_with(view_entry) }))
+            .expect("view envelope decodes");
+    let encoded = serde_json::to_value(&decoded).expect("envelope encodes");
+    assert_eq!(
+        encoded["packet"]["entries"][0]["outline"],
+        json!([]),
+        "a present empty outline survives the response envelope: {encoded}"
+    );
+
+    let baseline_entry = json!({
+        "entry_id": "ke_mira",
+        "entry_type": "character",
+        "canonical_name": "Mira",
+    });
+    let decoded: AssembleResponse =
+        serde_json::from_value(json!({ "packet": packet_with(baseline_entry) }))
+            .expect("baseline envelope decodes");
+    let encoded = serde_json::to_value(&decoded).expect("envelope encodes");
+    assert!(
+        encoded["packet"]["entries"][0].get("outline").is_none(),
+        "an absent outline stays absent through the response envelope: {encoded}"
+    );
+
+    let bad_handle = json!({
+        "entry_id": "ke_mira",
+        "entry_type": "character",
+        "canonical_name": "Mira",
+        "revision": 3,
+        "layers": ["l0", "l1"],
+        "outline": [handle_with(json!({ "byte_size": -1 }))],
+    });
+    assert!(
+        serde_json::from_value::<AssembleResponse>(json!({ "packet": packet_with(bad_handle) }))
+            .is_err(),
+        "the response copy enforces the byte domain too"
+    );
 }

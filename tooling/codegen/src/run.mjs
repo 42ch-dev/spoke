@@ -57,12 +57,7 @@ const CONTRACT_DEFINITION_EXPORTS = new Map([
   ["data/narrative-dyadic-pack.schema.json", ["DyadicSlotItem", "DyadicOpenLoop"]],
   [
     "data/knowledge-view.schema.json",
-    [
-      "KnowledgeViewLayer",
-      "KnowledgeViewEntryLayer",
-      "HydrationHandle",
-      "KnowledgeViewEntry",
-    ],
+    ["KnowledgeViewLayer", "KnowledgeViewEntryLayer", "HydrationHandle", "KnowledgeViewEntry"],
   ],
 ]);
 
@@ -446,16 +441,86 @@ export function pruneEmbeddedDocumentDefinitions(bundle) {
   return bundle;
 }
 
+/** Strict response layer shapes whose typify input is reduced (see
+ * `normalizeViewLayerEmission`). Values are the expected normalized counts. */
+export const VIEW_LAYER_EMISSION_SCHEMAS = new Map([
+  ["data/knowledge-view.schema.json", 1],
+  ["data/assemble-packet.schema.json", 1],
+  ["ops/assemble-response.schema.json", 1],
+]);
+
+function isCanonicalViewLayers(node) {
+  return (
+    node !== null &&
+    typeof node === "object" &&
+    Array.isArray(node.items) &&
+    node.items.length === 2 &&
+    node.items[0]?.const === "l0" &&
+    node.items[1]?.const === "l1"
+  );
+}
+
+/**
+ * Reduce a strict view response entry's `layers` tuple to the structural closed
+ * l0/l1 array for typify, and drop the object-level presence conditionals.
+ * Mutates `schemaObj` and returns the number of entry shapes normalized.
+ */
+export function normalizeViewLayerEmission(schemaObj) {
+  let normalized = 0;
+  const visit = (node) => {
+    if (Array.isArray(node)) {
+      node.forEach(visit);
+      return;
+    }
+    if (node === null || typeof node !== "object") return;
+    const layers = node.properties?.layers;
+    if (isCanonicalViewLayers(layers)) {
+      node.properties.layers = {
+        type: "array",
+        minItems: 1,
+        uniqueItems: true,
+        items: { type: "string", enum: ["l0", "l1"] },
+        description: layers.description,
+      };
+      if (Array.isArray(node.allOf) && node.allOf.every((branch) => branch.if !== undefined)) {
+        delete node.allOf;
+      }
+      delete node.if;
+      delete node.then;
+      delete node.else;
+      normalized += 1;
+    }
+    Object.values(node).forEach(visit);
+  };
+  visit(schemaObj);
+  return normalized;
+}
+
 async function buildDereferencedSchemaTree(schemaPaths) {
   // typify resolves intra-document $refs (and dedups shared definitions into a
   // single type per $ref target), but not cross-document ones. Full dereferencing
   // inlines every shared definition at every usage, which typify 0.3.0 then emits
   // as duplicate same-named types. Bundling rewrites cross-file refs to internal
   // "#/definitions/..." refs instead, keeping the shared types shared.
+  //
+  // typify 0.10.1 also cannot model the strict view response constraints: a tuple
+  // `layers` schema and object-level `if/then` presence rules both abort or
+  // silently drop properties. The hand-authored schema stays authoritative for
+  // AJV and receiver validation; only the typify input copy is reduced to the
+  // structural closed layer array.
   fs.rmSync(DEREF_SCHEMAS_DIR, { recursive: true, force: true });
   for (const relSchema of schemaPaths) {
     const input = path.join(LOCAL_SCHEMAS_DIR, relSchema);
     const bundled = await $RefParser.bundle(input);
+    const expectedViewLayers = VIEW_LAYER_EMISSION_SCHEMAS.get(relSchema);
+    if (expectedViewLayers !== undefined) {
+      const normalized = normalizeViewLayerEmission(bundled);
+      if (normalized !== expectedViewLayers) {
+        throw new Error(
+          `view layer emission normalization in ${relSchema}: expected ${expectedViewLayers} shape(s), normalized ${normalized}`,
+        );
+      }
+    }
     if (RELOCATE_TITLED_DEFINITION_SCHEMAS.has(relSchema)) {
       relocateTitledDefinitions(bundled);
     }

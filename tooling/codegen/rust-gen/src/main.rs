@@ -401,6 +401,7 @@ fn rewrite_strict_timestamps(rust: &str) -> Result<String, String> {
 const WIRE_NONZERO_U64: &str = ":: std :: num :: NonZeroU64";
 const WIRE_OPTION_NONZERO_U64: &str = ":: std :: option :: Option < :: std :: num :: NonZeroU64 >";
 const WIRE_U64: &str = "u64";
+const WIRE_I64: &str = "i64";
 const WIRE_OPTION_U64: &str = ":: std :: option :: Option < u64 >";
 const WIRE_DATETIME: &str = ":: chrono :: DateTime < :: chrono :: offset :: Utc >";
 const WIRE_OPTION_DATETIME: &str =
@@ -478,6 +479,15 @@ fn bounded_field_path(
         }
         (name, WIRE_OPTION_U64) if REVISION_FIELDS.contains(&name) => {
             Some("crate::integers::deserialize_optional_revision")
+        }
+        // Pinned section byte facts. typify emits a bare `i64` for the
+        // `[0, 2^53]` schema domain, so the generated handle would otherwise
+        // accept negative and above-ceiling byte values.
+        ("byte_size", WIRE_I64) if owner == "HydrationHandle" => {
+            Some("crate::integers::deserialize_byte_size")
+        }
+        ("start" | "end", WIRE_I64) if owner == "HydrationHandleByteRange" => {
+            Some("crate::integers::deserialize_byte_offset")
         }
         (_, WIRE_DATETIME) => Some("crate::timestamp::deserialize_strict"),
         (_, WIRE_OPTION_DATETIME) => Some("crate::timestamp::deserialize_optional_strict"),

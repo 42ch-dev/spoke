@@ -4,7 +4,9 @@
   "title": "KnowledgeViewRequest",
   "description": "Capability-gated knowledge view request (spoke-knowledge-view). The layer set is non-empty and unique; input order carries no meaning and no requested layer is silently dropped or substituted.",
   "type": "object",
-  "required": ["layers"],
+  "required": [
+    "layers"
+  ],
   "properties": {
     "layers": {
       "type": "array",
@@ -21,19 +23,32 @@
     "KnowledgeViewLayer": {
       "title": "KnowledgeViewLayer",
       "type": "string",
-      "enum": ["l0", "l1", "l2"],
+      "enum": [
+        "l0",
+        "l1",
+        "l2"
+      ],
       "description": "View layer selector. l0 is a browsing card, l1 an outline of hydration handles, l2 a pinned span served only by knowledge.hydrate."
     },
     "KnowledgeViewEntryLayer": {
       "title": "KnowledgeViewEntryLayer",
       "type": "string",
-      "enum": ["l0", "l1"],
+      "enum": [
+        "l0",
+        "l1"
+      ],
       "description": "Canonical layer list carried by a knowledge view response: [\"l0\"] or [\"l0\", \"l1\"]."
     },
     "HydrationHandle": {
       "title": "HydrationHandle",
       "type": "object",
-      "required": ["entry_id", "revision", "section_id", "label", "byte_size"],
+      "required": [
+        "entry_id",
+        "revision",
+        "section_id",
+        "label",
+        "byte_size"
+      ],
       "properties": {
         "entry_id": {
           "type": "string",
@@ -64,7 +79,10 @@
         },
         "byte_range": {
           "type": "object",
-          "required": ["start", "end"],
+          "required": [
+            "start",
+            "end"
+          ],
           "properties": {
             "start": {
               "type": "integer",
@@ -84,11 +102,16 @@
         },
         "digest": {
           "type": "object",
-          "required": ["algorithm", "value"],
+          "required": [
+            "algorithm",
+            "value"
+          ],
           "properties": {
             "algorithm": {
               "type": "string",
-              "enum": ["sha256"],
+              "enum": [
+                "sha256"
+              ],
               "description": "Digest algorithm tag."
             },
             "value": {
@@ -107,7 +130,13 @@
     "KnowledgeViewEntry": {
       "title": "KnowledgeViewEntry",
       "type": "object",
-      "required": ["entry_id", "entry_type", "canonical_name", "revision", "layers"],
+      "required": [
+        "entry_id",
+        "entry_type",
+        "canonical_name",
+        "revision",
+        "layers"
+      ],
       "properties": {
         "entry_id": {
           "type": "string",
@@ -135,12 +164,19 @@
         },
         "layers": {
           "type": "array",
+          "items": [
+            {
+              "const": "l0"
+            },
+            {
+              "const": "l1"
+            }
+          ],
           "minItems": 1,
+          "maxItems": 2,
+          "additionalItems": false,
           "uniqueItems": true,
-          "items": {
-            "$ref": "#/definitions/KnowledgeViewEntryLayer"
-          },
-          "description": "Canonical layers this entry carries: [\"l0\"] or [\"l0\", \"l1\"]."
+          "description": "Canonical layers this entry carries: exactly [\"l0\"] or [\"l0\", \"l1\"]."
         },
         "outline": {
           "type": "array",
@@ -151,7 +187,50 @@
         }
       },
       "additionalProperties": false,
-      "description": "L0 card (identity, revision and one-line summary) and optional L1 outline of pinned hydration handles. It never carries attribute maps, section text or descendant bodies."
+      "description": "L0 card (identity, revision and one-line summary) and optional L1 outline of pinned hydration handles. It never carries attribute maps, section text or descendant bodies.",
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "layers"
+            ],
+            "properties": {
+              "layers": {
+                "const": [
+                  "l0",
+                  "l1"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "outline"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "layers"
+            ],
+            "properties": {
+              "layers": {
+                "const": [
+                  "l0"
+                ]
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "outline"
+              ]
+            }
+          }
+        }
+      ]
     }
   }
 }

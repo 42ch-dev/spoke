@@ -6,10 +6,55 @@
  */
 
 /**
- * Canonical layer list carried by a knowledge view response: ["l0"] or ["l0", "l1"].
+ * This interface was referenced by `AssemblePacket`'s JSON-Schema
+ * via the `definition` "AssembleEntry".
  * @generated
  */
-export type KnowledgeViewEntryLayer = "l0" | "l1";
+export type AssembleEntry = {
+  /**
+   * Referenced KnowledgeEntry id.
+   * @generated
+   */
+  entry_id: string;
+  /**
+   * Open string. Same core vocabulary as KnowledgeEntry.entry_type.
+   * @generated
+   */
+  entry_type: string;
+  /**
+   * Display name for context window.
+   * @generated
+   */
+  canonical_name: string;
+  /**
+   * Optional trimmed text for context window.
+   * @generated
+   */
+  snippet?: string;
+  /**
+   * Exact candidate revision, injected when either spoke-assemble-exclusion or spoke-knowledge-view is negotiated. Absent under neither capability; revision 0 is a real revision.
+   * @generated
+   */
+  revision?: number;
+  /**
+   * L0 summary copied verbatim from KnowledgeEntry.body.summary when a knowledge_view was requested under spoke-knowledge-view. Independent of snippet.
+   * @generated
+   */
+  summary?: string;
+  /**
+   * Canonical view layers carried by this entry when a knowledge_view was requested; absent otherwise.
+   *
+   * @minItems 1
+   * @maxItems 2
+   * @generated
+   */
+  layers?: ["l0"] | ["l0", "l1"];
+  /**
+   * L1 outline of pinned hydration handles when a knowledge_view was requested. Present iff layers includes l1; an entry with no sections carries an explicitly present empty array.
+   * @generated
+   */
+  outline?: HydrationHandle[];
+};
 /**
  * view = "current" is valid only in holder-side current input/authority; view = "recorded_at" is required in Memory and valid for explicitly supplied historical input. A projection does not change either value into an authority grant.
  * @generated
@@ -120,55 +165,6 @@ export interface AssemblePacket {
   extensions: ExtensionMap;
   modules?: ModuleMap;
   cognition?: CognitionProjection;
-}
-/**
- * This interface was referenced by `AssemblePacket`'s JSON-Schema
- * via the `definition` "AssembleEntry".
- * @generated
- */
-export interface AssembleEntry {
-  /**
-   * Referenced KnowledgeEntry id.
-   * @generated
-   */
-  entry_id: string;
-  /**
-   * Open string. Same core vocabulary as KnowledgeEntry.entry_type.
-   * @generated
-   */
-  entry_type: string;
-  /**
-   * Display name for context window.
-   * @generated
-   */
-  canonical_name: string;
-  /**
-   * Optional trimmed text for context window.
-   * @generated
-   */
-  snippet?: string;
-  /**
-   * Exact candidate revision, injected when either spoke-assemble-exclusion or spoke-knowledge-view is negotiated. Absent under neither capability; revision 0 is a real revision.
-   * @generated
-   */
-  revision?: number;
-  /**
-   * L0 summary copied verbatim from KnowledgeEntry.body.summary when a knowledge_view was requested under spoke-knowledge-view. Independent of snippet.
-   * @generated
-   */
-  summary?: string;
-  /**
-   * Canonical view layers carried by this entry when a knowledge_view was requested; absent otherwise.
-   *
-   * @minItems 1
-   * @generated
-   */
-  layers?: [KnowledgeViewEntryLayer, ...KnowledgeViewEntryLayer[]];
-  /**
-   * L1 outline of pinned hydration handles when a knowledge_view was requested. Present iff layers includes l1; an entry with no sections carries an explicitly present empty array.
-   * @generated
-   */
-  outline?: HydrationHandle[];
 }
 /**
  * Pinned section handle. A handle is data, not a credential: anyone may construct one and it grants nothing.

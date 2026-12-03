@@ -21,6 +21,14 @@ export type KnowledgeViewLayer = "l0" | "l1" | "l2";
  * @generated
  */
 export type KnowledgeViewEntryLayer = "l0" | "l1";
+/**
+ * L0 card (identity, revision and one-line summary) and optional L1 outline of pinned hydration handles. It never carries attribute maps, section text or descendant bodies.
+ *
+ * This interface was referenced by `KnowledgeViewRequest`'s JSON-Schema
+ * via the `definition` "KnowledgeViewEntry".
+ * @generated
+ */
+export type KnowledgeViewEntry = KnowledgeViewEntry1;
 
 /**
  * Capability-gated knowledge view request (spoke-knowledge-view). The layer set is non-empty and unique; input order carries no meaning and no requested layer is silently dropped or substituted.
@@ -101,14 +109,7 @@ export interface HydrationHandle {
     value: string;
   };
 }
-/**
- * L0 card (identity, revision and one-line summary) and optional L1 outline of pinned hydration handles. It never carries attribute maps, section text or descendant bodies.
- *
- * This interface was referenced by `KnowledgeViewRequest`'s JSON-Schema
- * via the `definition` "KnowledgeViewEntry".
- * @generated
- */
-export interface KnowledgeViewEntry {
+export interface KnowledgeViewEntry1 {
   /**
    * Referenced KnowledgeEntry id.
    * @generated
@@ -135,12 +136,13 @@ export interface KnowledgeViewEntry {
    */
   summary?: string;
   /**
-   * Canonical layers this entry carries: ["l0"] or ["l0", "l1"].
+   * Canonical layers this entry carries: exactly ["l0"] or ["l0", "l1"].
    *
    * @minItems 1
+   * @maxItems 2
    * @generated
    */
-  layers: [KnowledgeViewEntryLayer, ...KnowledgeViewEntryLayer[]];
+  layers: ["l0"] | ["l0", "l1"];
   /**
    * One handle per section, present iff l1 is carried. An entry with no sections carries an explicitly present empty array; outline order is provider-defined and deterministic for a revision.
    * @generated

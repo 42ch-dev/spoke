@@ -228,11 +228,13 @@ pub trait OpenLoopRecord: Clone {
     /// The record's current lifecycle status.
     fn status(&self) -> OpenLoopStatus;
 
-    /// Overwrites `status` and `closed_at`; every other member is untouched.
-    /// Applies only an allowed `open -> terminal` transition — every
-    /// disallowed pair (including `open -> open` and `terminal -> open`)
-    /// rejects with `InvalidStatusTransition` — and rejects a `closed_at`
-    /// whose UTC year the four-digit wire grammar cannot render.
+    /// Sets `status` and `closed_at`, and clears an existing `resolution` for
+    /// every non-resolved target because the wire contract forbids it there;
+    /// all other members are preserved. Applies only an allowed
+    /// `open -> terminal` transition — every disallowed pair (including
+    /// `open -> open` and `terminal -> open`) rejects with
+    /// `InvalidStatusTransition` — and rejects a `closed_at` whose UTC year
+    /// the four-digit wire grammar cannot render.
     /// `transition_open_loop_status` is the primary mutation path.
     fn set_closed(&mut self, status: OpenLoopStatus, closed_at: &Timestamp) -> SpokeResult<()>;
 }
@@ -266,8 +268,9 @@ fn check_closed_at(closed_at: &Timestamp) -> SpokeResult<()> {
 /// refuses every disallowed pair with `InvalidStatusTransition` (`{ from, to }`).
 /// This checks only that pair — the `closed_at` four-digit UTC-year range
 /// lives in `check_closed_at`, called separately from each `set_closed` — and
-/// not full-record validity either: a caller-built record can still carry
-/// e.g. a `resolution` on a non-resolved status.
+/// not full-record validity either: `set_closed` only normalizes
+/// `resolution` for non-resolved targets, so e.g. a `resolution` namespace
+/// absent from `provenance` stays unchecked.
 fn check_status_transition(from: OpenLoopStatus, to: OpenLoopStatus) -> SpokeResult<()> {
     if is_open_loop_status_transition(&from.to_string(), &to.to_string()) {
         return spoke_ok_unit();
@@ -295,6 +298,10 @@ impl OpenLoopRecord for OpenLoop {
             return SpokeResult::Reject(reject);
         }
         self.status = status;
+        if !matches!(status, OpenLoopStatus::Resolved) {
+            // The wire contract forbids `resolution` outside `resolved`.
+            self.resolution = None;
+        }
         self.closed_at = Some(
             WireTimestamp::try_from(render_timestamp(closed_at))
                 .expect("an in-range typed Timestamp renders valid RFC 3339"),
@@ -328,6 +335,10 @@ impl OpenLoopRecord for DyadicOpenLoop {
             OpenLoopStatus::Cancelled => DyadicOpenLoopStatus::Cancelled,
             OpenLoopStatus::Invalidated => DyadicOpenLoopStatus::Invalidated,
         };
+        if !matches!(status, OpenLoopStatus::Resolved) {
+            // The wire contract forbids `resolution` outside `resolved`.
+            self.resolution = None;
+        }
         self.closed_at = Some(
             DyadicWireTimestamp::try_from(render_timestamp(closed_at))
                 .expect("an in-range typed Timestamp renders valid RFC 3339"),
@@ -800,5 +811,43 @@ mod tests {
     fn set_closed_refuses_every_disallowed_status_pair() {
         assert_direct_set_closed_refusal(open_loop_record, "OpenLoop");
         assert_direct_set_closed_refusal(dyadic_open_loop_record, "DyadicOpenLoop");
+    }
+
+    fn assert_set_closed_clears_resolution<T>(mut json_input: Value, variant: &str)
+    where
+        T: OpenLoopRecord + serde::Serialize + serde::de::DeserializeOwned,
+    {
+        let closed_at = transition_timestamp("2026-12-03T00:00:00Z");
+        json_input["resolution"] = json!({ "text": "Paid in full." });
+        let mut record: T = serde_json::from_value(json_input).expect("record with resolution");
+
+        let result = record.set_closed(OpenLoopStatus::Cancelled, &closed_at);
+        assert!(
+            matches!(result, SpokeResult::Ok(())),
+            "{variant} open -> cancelled must succeed"
+        );
+
+        // The wire contract forbids `resolution` outside `resolved`, so a
+        // stale one must not survive the status change.
+        let wire = serde_json::to_value(&record).expect("serialize result");
+        assert_eq!(wire["status"], json!("cancelled"), "{variant} status");
+        assert_eq!(
+            wire["closed_at"],
+            json!("2026-12-03T00:00:00Z"),
+            "{variant} closed_at"
+        );
+        assert!(
+            wire.get("resolution").is_none(),
+            "{variant} stale resolution must be cleared"
+        );
+    }
+
+    #[test]
+    fn set_closed_clears_resolution_for_a_non_resolved_target() {
+        assert_set_closed_clears_resolution::<OpenLoop>(open_loop_json("open"), "OpenLoop");
+        assert_set_closed_clears_resolution::<DyadicOpenLoop>(
+            dyadic_open_loop_json("open"),
+            "DyadicOpenLoop",
+        );
     }
 }

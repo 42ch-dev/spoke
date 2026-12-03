@@ -123,8 +123,11 @@ title: 操作线上参考（Ops wire）
 | 字段 | 说明 |
 |------|------|
 | `scope` | 组装作用域选择器 |
-| `max_entries` | 可选条目数量提示（协议不强制） |
+| `max_entries` | 可选条目数量提示，取值 `[1, 2^53-1]`（协议不强制） |
+| `exclude_injected` | 可选的精确 `(entry_id, revision)` 排除对（`spoke-assemble-exclusion`）；缺省或为空不增加载荷相关的分派要求 |
 | `extensions` | 可选传输元数据 |
+
+在协商出任一组合能力 —— `spoke-assemble-exclusion` 或 `spoke-knowledge-view` —— 时，每个返回条目恰好携带一次候选的当前 `revision`，即使排除列表缺省或为空也如此；两者都不具备时保持基线条目形状，不发出 `revision`。能力门控的候选若缺少具体 `revision`，整个操作以 `INVALID_PACKET_INPUT` 失败关闭，并携带 `details = { entry_id, field: "revision", capability }`（排除激活时 `capability` 为 `spoke-assemble-exclusion`，否则为 `spoke-knowledge-view`）；缺省绝不是通配符，候选也绝不被静默省略。授权、披露与作用域过滤最先运行，认知投影其次，精确对排除再次，`max_entries` 截断最后：精确 `(entry_id, revision)` 对移除候选，过期对不匹配任何内容，重复对等同于单一对，被排除的条目不消耗包预算。截断边界是参考 builder/responder 的保证 —— 线上成员保持建议性。认知投影在有无排除时完全一致。
 
 当 `scope.cognition` 存在时，`packet.cognition` 是在已授权来源集上选出的 `CognitionProjection` `{ view, items[], extensions }`。每个 item 携带自己的 `holder`、`target`、`assessment_context`、`presence`（`assessed` 或 `no_record`）与 `assessments[]`；`current` 的已评估 item 还携带 `selection: { policy, input_record_ids[], selected_record_id }`。投影在 `max_entries` 截断之前计算 —— 限额只收窄精简的包条目，绝不改变请求了哪些已授权认知 —— 请求不带认知选择时该字段缺省。参见[数据模型参考 §认知](/zh/reference/data-model#cognition-spoke-cognition)。
 

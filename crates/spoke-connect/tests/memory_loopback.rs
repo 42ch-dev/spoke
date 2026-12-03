@@ -241,6 +241,7 @@ async fn start_host_with_budget(
         allowlist: vec![peer_id_client.clone()],
         peer_keys: HashMap::from([(peer_id_client, pubkey_client())]),
         ports: Some(ports),
+        assemble_view_policy: None,
         invoke_timeout_ms: serve_budget_ms,
     })
     .await;
@@ -2420,6 +2421,7 @@ async fn start_cognition_host(
         allowlist: vec![peer_id_client.clone()],
         peer_keys: HashMap::from([(peer_id_client, pubkey_client())]),
         ports: Some(ports),
+        assemble_view_policy: None,
         invoke_timeout_ms: None,
     })
     .await;

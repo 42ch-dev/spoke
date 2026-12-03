@@ -149,6 +149,11 @@ export interface AssembleEntry {
    * @generated
    */
   snippet?: string;
+  /**
+   * Exact candidate revision, injected when either spoke-assemble-exclusion or spoke-knowledge-view is negotiated. Absent under neither capability; revision 0 is a real revision.
+   * @generated
+   */
+  revision?: number;
 }
 /**
  * Product namespace bag keyed by product-chosen ids matching ^[a-z][a-z0-9_-]*$. Values are opaque JSON objects. Adapters MUST preserve unknown namespaces and keys on round-trip.

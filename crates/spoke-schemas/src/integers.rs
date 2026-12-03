@@ -190,6 +190,20 @@ where
         .transpose()
 }
 
+/// One optional revision whose member is not nullable: absence stays `None`
+/// through the field's serde default, but a present value must be an in-range
+/// exact integer, so an explicit `null` is refused (`AssembleEntry.revision`).
+pub fn deserialize_strict_optional_revision<'de, D>(
+    deserializer: D,
+) -> Result<Option<u64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    revision(exact_integer(deserializer)?)
+        .map(Some)
+        .ok_or_else(|| D::Error::custom("revision outside [0, 2^53]"))
+}
+
 /// One optional `limit`: absence stays `None`; a present value must be a
 /// positive exact integer, so an integral spelling (`2.0`) decodes and an
 /// explicit `null` is refused. The service owns the `[1, 1000]` bound and the

@@ -5,7 +5,10 @@ use crate::adapter::ports::{
     KnowledgeEntryPort, RelationPort,
 };
 use crate::adoption::assert_adoption_anchor_preserved;
-use crate::assemble::{build_assemble_packet, BuildAssemblePacketInput, KnowledgeEntryForAssemble};
+use crate::assemble::{
+    build_assemble_packet, AssembleCapabilities, BuildAssemblePacketInput,
+    KnowledgeEntryForAssemble,
+};
 use crate::cognition::CurrentViewPolicy;
 use crate::computable::{validate_compute_request, validate_project_request};
 use crate::extensions::ExtensionMap;
@@ -486,6 +489,7 @@ fn assemble_packet_response(
     scope: &Scope,
     entries: &[KnowledgeEntry],
     request: &AssembleRequest,
+    capabilities: AssembleCapabilities,
     current_view_policy: Option<&dyn CurrentViewPolicy>,
 ) -> SpokeResult<AssembleResponse> {
     let for_assemble: Vec<KnowledgeEntryForAssemble> = entries
@@ -499,14 +503,36 @@ fn assemble_packet_response(
         SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
     };
 
+    // The wire hint is a JSON-safe integer >= 1. Check the u64 domain before
+    // narrowing so a 32-bit `usize` cannot wrap or truncate a larger value; a
+    // value that still exceeds `usize` is clamped, never wrapped.
+    let max_entries = match request.max_entries {
+        None => None,
+        Some(value) => {
+            let raw = value.get();
+            if raw > (1u64 << 53) - 1 {
+                let mut details = Map::new();
+                details.insert("maxEntries".into(), Value::from(raw));
+                return spoke_reject(
+                    SpokeRejectCode::InvalidPacketInput,
+                    "maxEntries must be a safe integer >= 1",
+                    Some(details),
+                );
+            }
+            Some(usize::try_from(raw).unwrap_or(usize::MAX))
+        }
+    };
+
     let packet_id = format!("assemble:{}", scope.scope_id);
     let packet = match build_assemble_packet(BuildAssemblePacketInput {
         packet_id: &packet_id,
         knowledge_entries: &for_assemble,
         extensions: extensions.as_ref(),
-        max_entries: request.max_entries.map(|value| value.get() as usize),
+        max_entries,
         cognition_selection: scope.cognition.as_ref(),
         current_view_policy,
+        exclude_injected: Some(&request.exclude_injected),
+        capabilities,
     }) {
         SpokeResult::Ok(packet) => packet,
         SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
@@ -515,13 +541,41 @@ fn assemble_packet_response(
     success_response(json!({ "packet": packet }))
 }
 
+/// Payload-dependent gate: a non-empty `exclude_injected` requires the
+/// caller-supplied exclusion capability; absent or empty lists are baseline.
+fn assert_assemble_exclusion_capability(
+    request: &AssembleRequest,
+    capabilities: AssembleCapabilities,
+) -> SpokeResult<()> {
+    if !capabilities.exclude_injected && !request.exclude_injected.is_empty() {
+        let mut details = Map::new();
+        details.insert("field".into(), Value::String("exclude_injected".into()));
+        details.insert(
+            "capability".into(),
+            Value::String("spoke-assemble-exclusion".into()),
+        );
+        return spoke_reject(
+            SpokeRejectCode::InvalidInput,
+            "exclude_injected requires the negotiated spoke-assemble-exclusion capability",
+            Some(details),
+        );
+    }
+    spoke_ok_unit()
+}
+
 /// Query scoped KnowledgeEntries/events, apply scope helpers, build AssemblePacket.
 /// A current cognition selection requires the injected product policy; it is
 /// called only after authorization and its identity is traced in the packet.
+/// Capabilities are caller-supplied negotiated flags; the library never
+/// negotiates. A non-empty `exclude_injected` without the exclusion capability
+/// rejects before any port I/O.
 pub async fn orchestrate_assemble(
-    ports: &impl BaselinePorts,
+    ports: &(impl BaselinePorts + ?Sized),
     request: AssembleRequest,
-    current_view_policy: Option<&dyn CurrentViewPolicy>,
+    capabilities: AssembleCapabilities,
+    // Spawned connect dispatch futures require a Send policy reference; the
+    // fork orchestrator keeps the bare `dyn` because its future is not spawned.
+    current_view_policy: Option<&(dyn CurrentViewPolicy + Send + Sync)>,
 ) -> SpokeResult<AssembleResponse> {
     let scope = match scope_from_assemble_request(&request.scope) {
         SpokeResult::Ok(scope) => scope,
@@ -529,6 +583,11 @@ pub async fn orchestrate_assemble(
     };
     if let SpokeResult::Reject(reject) =
         assert_supported_cognition_selection(scope.cognition.as_ref(), "scope.cognition")
+    {
+        return SpokeResult::Reject(reject);
+    }
+    if let SpokeResult::Reject(reject) =
+        assert_assemble_exclusion_capability(&request, capabilities)
     {
         return SpokeResult::Reject(reject);
     }
@@ -553,7 +612,16 @@ pub async fn orchestrate_assemble(
             .cloned()
             .collect();
 
-    assemble_packet_response(&scope, &entries, &request, current_view_policy)
+    assemble_packet_response(
+        &scope,
+        &entries,
+        &request,
+        capabilities,
+        current_view_policy.map(|policy| {
+            let policy: &dyn CurrentViewPolicy = policy;
+            policy
+        }),
+    )
 }
 
 /// Project Session computable view via ComputablePort after request validation.
@@ -702,9 +770,13 @@ where
 }
 
 /// Fork-aware assemble: KE via ScopeQueryPort; timeline via ForkTimelineQueryPort.
+/// Capabilities are caller-supplied negotiated flags; the library never
+/// negotiates. A non-empty `exclude_injected` without the exclusion capability
+/// rejects before any port I/O.
 pub async fn orchestrate_fork_assemble(
-    ports: &impl ForkPorts,
+    ports: &(impl ForkPorts + ?Sized),
     request: AssembleRequest,
+    capabilities: AssembleCapabilities,
     current_view_policy: Option<&dyn CurrentViewPolicy>,
 ) -> SpokeResult<AssembleResponse> {
     if let SpokeResult::Reject(reject) =
@@ -724,6 +796,11 @@ pub async fn orchestrate_fork_assemble(
     };
     if let SpokeResult::Reject(reject) =
         assert_supported_cognition_selection(scope.cognition.as_ref(), "scope.cognition")
+    {
+        return SpokeResult::Reject(reject);
+    }
+    if let SpokeResult::Reject(reject) =
+        assert_assemble_exclusion_capability(&request, capabilities)
     {
         return SpokeResult::Reject(reject);
     }
@@ -755,7 +832,13 @@ pub async fn orchestrate_fork_assemble(
             .cloned()
             .collect();
 
-    assemble_packet_response(&scope, &entries, &request, current_view_policy)
+    assemble_packet_response(
+        &scope,
+        &entries,
+        &request,
+        capabilities,
+        current_view_policy,
+    )
 }
 
 /// Library-boundary gate: non-empty correlation id and non-empty source list.
@@ -2640,7 +2723,12 @@ mod tests {
 
         let packet_ids = |scope: Value| -> Vec<String> {
             let request = assemble_request(json!({ "scope": scope }));
-            match pollster::block_on(orchestrate_assemble(&ports, request, None)) {
+            match pollster::block_on(orchestrate_assemble(
+                &ports,
+                request,
+                AssembleCapabilities::default(),
+                None,
+            )) {
                 SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) => packet
                     .entries
                     .iter()
@@ -2757,7 +2845,12 @@ mod tests {
             "max_entries": 10
         }));
 
-        let result = pollster::block_on(orchestrate_assemble(&ports, request, None));
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            AssembleCapabilities::default(),
+            None,
+        ));
         assert!(result.is_ok());
         if let SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) = result {
             assert_eq!(packet.packet_id, "assemble:world_1");
@@ -3016,7 +3109,12 @@ mod tests {
             "scope": { "scope_id": "world_1", "viewpoint": "kb_mira" }
         }));
 
-        let result = pollster::block_on(orchestrate_assemble(&ports, request, None));
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            AssembleCapabilities::default(),
+            None,
+        ));
         assert!(result.is_ok());
         if let SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) = result {
             let mut entry_ids: Vec<String> = packet
@@ -3038,7 +3136,12 @@ mod tests {
             "scope": { "scope_id": "world_1", "viewpoint": "kb_rival" }
         }));
 
-        let result = pollster::block_on(orchestrate_assemble(&ports, request, None));
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            AssembleCapabilities::default(),
+            None,
+        ));
         assert!(result.is_ok());
         if let SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) = result {
             let mut entry_ids: Vec<String> = packet
@@ -3082,7 +3185,12 @@ mod tests {
             "scope": { "scope_id": "world_1", "viewpoint": "kb_mira", "fork_id": "fork_a" }
         }));
 
-        let result = pollster::block_on(orchestrate_fork_assemble(&ports, request, None));
+        let result = pollster::block_on(orchestrate_fork_assemble(
+            &ports,
+            request,
+            AssembleCapabilities::default(),
+            None,
+        ));
         assert!(result.is_ok());
         if let SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) = result {
             let mut entry_ids: Vec<String> = packet
@@ -3233,6 +3341,7 @@ mod tests {
         let result = pollster::block_on(orchestrate_assemble(
             &ports,
             request,
+            AssembleCapabilities::default(),
             Some(&FirstInputPolicy),
         ));
 
@@ -3253,6 +3362,7 @@ mod tests {
         let result = pollster::block_on(orchestrate_assemble(
             &ports,
             request,
+            AssembleCapabilities::default(),
             Some(&FirstInputPolicy),
         ));
 
@@ -3294,6 +3404,7 @@ mod tests {
         let result = pollster::block_on(orchestrate_fork_assemble(
             &ports,
             request,
+            AssembleCapabilities::default(),
             Some(&FirstInputPolicy),
         ));
 
@@ -3314,7 +3425,12 @@ mod tests {
         let ports = MemoryBaselinePorts::with_entry(cognition_assembly_entry());
         let request = cognition_assembly_request("kb_mira", None);
 
-        let result = pollster::block_on(orchestrate_assemble(&ports, request, None));
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            AssembleCapabilities::default(),
+            None,
+        ));
 
         match result {
             SpokeResult::Reject(reject) => {
@@ -3331,7 +3447,12 @@ mod tests {
             "scope": { "scope_id": "world_1", "viewpoint": "kb_mira" }
         }));
 
-        let result = pollster::block_on(orchestrate_assemble(&ports, request, None));
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            AssembleCapabilities::default(),
+            None,
+        ));
 
         match result {
             SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) => {
@@ -3761,7 +3882,10 @@ mod tests {
         let result = pollster::block_on(orchestrate_assemble(
             &ports,
             request,
-            policy.as_ref().map(|policy| policy as &dyn CurrentViewPolicy),
+            AssembleCapabilities::default(),
+            policy
+                .as_ref()
+                .map(|policy| policy as &(dyn CurrentViewPolicy + Send + Sync)),
         ));
 
         let calls = {
@@ -3855,5 +3979,989 @@ mod tests {
             vectors.len(),
             "every shared assembly vector id must be executed exactly once"
         );
+    }
+
+    // Frozen vectors: connect.exclusion.capability-missing / absent-baseline /
+    // empty-baseline (local pre-I/O half), revision.absent.exclusion,
+    // exclusion.exact; contract §Q4 and the absent-revision fail-closed mapping.
+    fn versioned_entry(entry_id: &str, revision: u64) -> KnowledgeEntry {
+        ke(json!({
+            "schema_version": 1,
+            "entry_id": entry_id,
+            "entry_type": "character",
+            "canonical_name": entry_id,
+            "status": "confirmed",
+            "body": {},
+            "extensions": {},
+            "revision": revision,
+        }))
+    }
+
+    fn exclusion_capabilities() -> AssembleCapabilities {
+        AssembleCapabilities {
+            exclude_injected: true,
+            knowledge_view: false,
+        }
+    }
+
+    #[test]
+    fn assemble_exclusion_without_capability_rejects_before_port_io() {
+        let ports = MemoryBaselinePorts::with_entry(versioned_entry("kb_a", 4));
+        let request = assemble_request(json!({
+            "scope": { "scope_id": "world_1", "entry_ids": ["kb_a"] },
+            "exclude_injected": [{ "entry_id": "kb_a", "revision": 4 }]
+        }));
+
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            AssembleCapabilities::default(),
+            None,
+        ));
+
+        let SpokeResult::Reject(reject) = result else {
+            panic!("non-empty exclusion without capability must reject: {result:?}");
+        };
+        assert_eq!(reject.code, SpokeRejectCode::InvalidInput);
+        let details = reject.details.expect("capability gate details");
+        assert_eq!(
+            details.get("field").and_then(Value::as_str),
+            Some("exclude_injected")
+        );
+        assert_eq!(
+            details.get("capability").and_then(Value::as_str),
+            Some("spoke-assemble-exclusion")
+        );
+        let store = ports.store.lock().expect("store lock");
+        assert_eq!(store.knowledge_entry_list_calls, 0);
+        assert_eq!(store.timeline_list_calls, 0);
+    }
+
+    #[test]
+    fn assemble_direct_call_rejects_max_entries_past_the_safe_integer_ceiling() {
+        let ports = MemoryBaselinePorts::with_entry(versioned_entry("kb_a", 4));
+        let request = assemble_request(json!({
+            "scope": { "scope_id": "world_1", "entry_ids": ["kb_a"] },
+            "max_entries": 9007199254740992u64
+        }));
+
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            AssembleCapabilities::default(),
+            None,
+        ));
+
+        // The direct library call shares the builder's INVALID_PACKET_INPUT
+        // attribution; only the Connect request gate answers INVALID_INPUT.
+        let SpokeResult::Reject(reject) = result else {
+            panic!("max_entries past the ceiling must reject: {result:?}");
+        };
+        assert_eq!(reject.code, SpokeRejectCode::InvalidPacketInput);
+        let details = reject.details.expect("max_entries details");
+        assert_eq!(
+            details.get("maxEntries").and_then(Value::as_u64),
+            Some(9007199254740992)
+        );
+    }
+
+    #[test]
+    fn fork_assemble_exclusion_without_capability_rejects_before_port_io() {
+        let baseline = MemoryBaselinePorts::with_entry(versioned_entry("kb_a", 4));
+        let ports = MemoryForkPorts::new(baseline);
+        let request = assemble_request(json!({
+            "scope": { "scope_id": "world_1", "fork_id": "fork_a" },
+            "exclude_injected": [{ "entry_id": "kb_a", "revision": 4 }]
+        }));
+
+        let result = pollster::block_on(orchestrate_fork_assemble(
+            &ports,
+            request,
+            AssembleCapabilities::default(),
+            None,
+        ));
+
+        assert!(result.is_reject());
+        assert!(ports
+            .fork_list_calls
+            .lock()
+            .expect("fork list lock")
+            .is_empty());
+        let store = ports.baseline.store.lock().expect("store lock");
+        assert_eq!(store.knowledge_entry_list_calls, 0);
+        assert_eq!(store.timeline_list_calls, 0);
+    }
+
+    #[test]
+    fn assemble_absent_and_empty_exclusion_lists_stay_baseline() {
+        let ports = MemoryBaselinePorts::with_entry(versioned_entry("kb_a", 4));
+
+        for request in [
+            assemble_request(json!({
+                "scope": { "scope_id": "world_1", "entry_ids": ["kb_a"] }
+            })),
+            assemble_request(json!({
+                "scope": { "scope_id": "world_1", "entry_ids": ["kb_a"] },
+                "exclude_injected": []
+            })),
+        ] {
+            let result = pollster::block_on(orchestrate_assemble(
+                &ports,
+                request,
+                AssembleCapabilities::default(),
+                None,
+            ));
+            let SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) = result else {
+                panic!("baseline assemble must succeed: {result:?}");
+            };
+            assert_eq!(packet.entries.len(), 1);
+            assert_eq!(packet.entries[0].revision, None);
+        }
+    }
+
+    #[test]
+    fn assemble_applies_exact_pairs_end_to_end() {
+        let ports = MemoryBaselinePorts::with_entries(vec![
+            versioned_entry("kb_a", 4),
+            versioned_entry("kb_b", 5),
+        ]);
+        let request = assemble_request(json!({
+            "scope": { "scope_id": "world_1", "entry_ids": ["kb_a", "kb_b"] },
+            "exclude_injected": [{ "entry_id": "kb_a", "revision": 4 }]
+        }));
+
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            exclusion_capabilities(),
+            None,
+        ));
+
+        let SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) = result else {
+            panic!("exclusion assemble must succeed: {result:?}");
+        };
+        assert_eq!(packet.entries.len(), 1);
+        assert_eq!(packet.entries[0].entry_id, "kb_b");
+        assert_eq!(packet.entries[0].revision, Some(5));
+    }
+
+    #[test]
+    fn assemble_fails_closed_on_absent_candidate_revision() {
+        let ports = MemoryBaselinePorts::with_entries(vec![
+            versioned_entry("kb_a", 4),
+            ke(json!({
+                "schema_version": 1,
+                "entry_id": "kb_no_rev",
+                "entry_type": "character",
+                "canonical_name": "No revision",
+                "status": "confirmed",
+                "body": {},
+                "extensions": {}
+            })),
+        ]);
+        let request = assemble_request(json!({
+            "scope": { "scope_id": "world_1", "entry_ids": ["kb_a", "kb_no_rev"] }
+        }));
+
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            exclusion_capabilities(),
+            None,
+        ));
+
+        let SpokeResult::Reject(reject) = result else {
+            panic!("absent candidate revision must reject: {result:?}");
+        };
+        assert_eq!(reject.code, SpokeRejectCode::InvalidPacketInput);
+        let details = reject.details.expect("absent revision details");
+        assert_eq!(
+            details.get("entry_id").and_then(Value::as_str),
+            Some("kb_no_rev")
+        );
+        assert_eq!(
+            details.get("field").and_then(Value::as_str),
+            Some("revision")
+        );
+        assert_eq!(
+            details.get("capability").and_then(Value::as_str),
+            Some("spoke-assemble-exclusion")
+        );
+    }
+
+    #[test]
+    fn assemble_authorizes_before_the_revision_gate_and_exclusion() {
+        // Vector ordering.authorization-before-exclusion: a provider candidate
+        // the request scope cannot see is removed by authorization before the
+        // builder's full-set revision gate; a stale pair keeps the visible
+        // candidate.
+        let ports = MemoryBaselinePorts::with_entries(vec![
+            versioned_entry("kb_a", 4),
+            ke(json!({
+                "schema_version": 1,
+                "entry_id": "kb_hidden",
+                "entry_type": "character",
+                "canonical_name": "Hidden",
+                "status": "confirmed",
+                "body": {},
+                "extensions": {}
+            })),
+        ]);
+        let request = assemble_request(json!({
+            "scope": { "scope_id": "world_1", "entry_ids": ["kb_a"] },
+            "exclude_injected": [{ "entry_id": "kb_a", "revision": 3 }]
+        }));
+
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            exclusion_capabilities(),
+            None,
+        ));
+
+        let SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) = result else {
+            panic!("hidden candidate must not reach the revision gate: {result:?}");
+        };
+        assert_eq!(packet.entries.len(), 1);
+        assert_eq!(packet.entries[0].entry_id, "kb_a");
+        assert_eq!(packet.entries[0].revision, Some(4));
+    }
+
+    fn scoped_cognition_entry(
+        entry_id: &str,
+        record_id: &str,
+        revision: Option<u64>,
+        owner: Option<&str>,
+    ) -> KnowledgeEntry {
+        let mut wire = json!({
+            "schema_version": 1,
+            "entry_id": entry_id,
+            "entry_type": "character",
+            "canonical_name": entry_id,
+            "status": "confirmed",
+            "body": {},
+            "extensions": {},
+            "modules": {
+                "cognition": {
+                    "records": [{
+                        "kind": "belief",
+                        "record_id": record_id,
+                        "holder": {
+                            "kind": "knowledge_entry",
+                            "namespace": "world_a",
+                            "id": entry_id
+                        },
+                        "target": {
+                            "carrier": {
+                                "kind": "knowledge_entry",
+                                "namespace": "world_a",
+                                "id": "kb_box"
+                            },
+                            "target_id": "t_marble",
+                            "kind": "proposition",
+                            "text": "Mira hides the marble"
+                        },
+                        "assessor": {
+                            "kind": "principal",
+                            "namespace": "world_a",
+                            "id": "assessor_self"
+                        },
+                        "assessor_role": "holder_self_report",
+                        "basis": {
+                            "kind": "evidence",
+                            "evidence": [{
+                                "kind": "knowledge_entry",
+                                "namespace": "world_a",
+                                "id": "kb_box"
+                            }]
+                        },
+                        "assessment_context": {
+                            "context_id": "ctx_main",
+                            "fork_id": "fork_alpha"
+                        },
+                        "effective_at": "2026-07-23T09:00:00Z",
+                        "assessed_at": "2026-07-23T09:05:00Z",
+                        "view": "current",
+                        "order": 1,
+                        "q": {
+                            "value": 0.9,
+                            "assertion": "belief_attribution",
+                            "method": "direct_report",
+                            "calibration": "uncalibrated"
+                        },
+                        "extensions": {}
+                    }],
+                    "world_facts": [],
+                    "extensions": {}
+                }
+            }
+        });
+        if let Some(revision) = revision {
+            wire["revision"] = json!(revision);
+        }
+        if let Some(owner) = owner {
+            wire["owner"] = json!(owner);
+            wire["disclosure"] = json!("owner-private");
+        }
+        ke(wire)
+    }
+
+    #[test]
+    fn assemble_keeps_cognition_on_the_authorized_set_when_pair_names_unauthorized_candidate() {
+        // Vector ordering.authorization-before-exclusion: the exact pair is a
+        // no-op and the projection covers the authorized set, never the hidden
+        // candidate.
+        let ports = MemoryBaselinePorts::with_entries(vec![
+            scoped_cognition_entry("kb_a", "rec_a", Some(4), None),
+            scoped_cognition_entry("kb_private", "rec_private", Some(7), None),
+        ]);
+        let request = assemble_request(json!({
+            "scope": {
+                "scope_id": "world_1",
+                "entry_ids": ["kb_a"],
+                "cognition": {
+                    "view": "current",
+                    "filter": {},
+                    "selection_policy": { "policy_id": "pol_first", "policy_version": "v1" }
+                }
+            },
+            "exclude_injected": [{ "entry_id": "kb_private", "revision": 7 }]
+        }));
+
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            exclusion_capabilities(),
+            Some(&FirstInputPolicy),
+        ));
+
+        let SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) = result else {
+            panic!("unauthorized pair must be a no-op: {result:?}");
+        };
+        assert_eq!(packet.entries.len(), 1);
+        assert_eq!(packet.entries[0].entry_id, "kb_a");
+        let projection = packet
+            .cognition
+            .expect("projection over the authorized set");
+        assert_eq!(projection.items.len(), 1);
+        assert_eq!(
+            projection.items[0]
+                .selection
+                .as_ref()
+                .map(|selection| selection.selected_record_id.as_str()),
+            Some("rec_a")
+        );
+    }
+
+    #[test]
+    fn assemble_applies_disclosure_before_the_revision_gate_and_exclusion() {
+        // Vector ordering.authorization-before-exclusion at the disclosure
+        // boundary: an owner-private candidate inside `scope.entry_ids` but
+        // invisible to the request viewpoint carries no revision — disclosure
+        // removes it before the builder's full-set revision gate and before
+        // exclusion, and cognition never sees it.
+        let ports = MemoryBaselinePorts::with_entries(vec![
+            scoped_cognition_entry("kb_visible", "rec_visible", Some(4), None),
+            scoped_cognition_entry("kb_private", "rec_private", None, Some("kb_other")),
+        ]);
+        let request = assemble_request(json!({
+            "scope": {
+                "scope_id": "world_1",
+                "viewpoint": "kb_viewer",
+                "entry_ids": ["kb_visible", "kb_private"],
+                "cognition": {
+                    "view": "current",
+                    "filter": {},
+                    "selection_policy": { "policy_id": "pol_first", "policy_version": "v1" }
+                }
+            },
+            "exclude_injected": [{ "entry_id": "kb_visible", "revision": 3 }]
+        }));
+
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            exclusion_capabilities(),
+            Some(&FirstInputPolicy),
+        ));
+
+        let SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) = result else {
+            panic!("disclosure must precede the revision gate: {result:?}");
+        };
+        assert_eq!(packet.entries.len(), 1);
+        assert_eq!(packet.entries[0].entry_id, "kb_visible");
+        assert_eq!(packet.entries[0].revision, Some(4));
+        let projection = packet
+            .cognition
+            .expect("projection over the authorized set");
+        assert_eq!(projection.items.len(), 1);
+        assert_eq!(
+            projection.items[0]
+                .selection
+                .as_ref()
+                .map(|selection| selection.selected_record_id.as_str()),
+            Some("rec_visible")
+        );
+    }
+
+    /// Shared parity harness: every executable `assemble`-surface vector in
+    /// fixtures/knowledge-ops/assemble-exclusion-vectors.json runs through
+    /// `orchestrate_assemble` and asserts the frozen expected outcome, so the
+    /// Rust and TypeScript stacks sign the same canonical result per vector id.
+    mod assemble_exclusion_vectors {
+        use super::*;
+        use crate::scope::knowledge_entry_passes_scope_authorization;
+        use std::path::Path;
+
+        /// Frozen rows whose surface is the M4 knowledge-view delivery
+        /// (`knowledge.get` / `knowledge.list`, plus the two assemble-surface
+        /// view rows). No M3 implementation serves them; the fixture README
+        /// validator pins their structure until the view plan lands.
+        const M4_FROZEN_IDS: &[&str] = &[
+            "revision.present.view",
+            "revision.absent.view",
+            "view.get.l0",
+            "view.get.l1",
+            "view.get.singleton-l1",
+            "view.list.l1",
+            "view.sectionless.l1",
+            "view.l2.get",
+            "view.l2.list",
+            "view.l2.assemble",
+            "view.invalid.empty",
+            "view.invalid.duplicate",
+            "view.invalid.unknown",
+            "sections.utf8.consistency",
+            "sections.utf8.zero-length",
+            "sections.rangeless",
+            "composition.both-view-request",
+        ];
+
+        const CONNECT_SURFACES: &[&str] = &["connect", "connect.responder", "remote-adapter"];
+
+        fn load_fixture() -> Value {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/knowledge-ops/assemble-exclusion-vectors.json");
+            let raw = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
+            serde_json::from_str(&raw)
+                .unwrap_or_else(|error| panic!("failed to parse {}: {error}", path.display()))
+        }
+
+        /// Baseline ports serving the vector candidates in fixture order.
+        struct VectorAssemblePorts {
+            entries: Vec<KnowledgeEntry>,
+        }
+
+        impl VectorAssemblePorts {
+            fn new(entries: Vec<KnowledgeEntry>) -> Self {
+                Self { entries }
+            }
+        }
+
+        #[async_trait]
+        impl KnowledgeEntryPort for VectorAssemblePorts {
+            async fn get_knowledge_entry(&self, _entry_id: &str) -> SpokeResult<KnowledgeEntry> {
+                panic!("assemble vector must not call get_knowledge_entry");
+            }
+
+            async fn put_knowledge_entry(
+                &self,
+                _entry: KnowledgeEntry,
+                _expected_base_revision: Option<u64>,
+            ) -> SpokeResult<KnowledgeEntry> {
+                panic!("assemble vector must not call put_knowledge_entry");
+            }
+        }
+
+        #[async_trait]
+        impl KnowledgeQueryPort for VectorAssemblePorts {
+            async fn list_knowledge_entries(&self, _scope: &Scope) -> SpokeResult<Vec<KnowledgeEntry>> {
+                spoke_ok(self.entries.clone())
+            }
+        }
+
+        #[async_trait]
+        impl RelationPort for VectorAssemblePorts {
+            async fn get_relation(&self, _relation_id: &str) -> SpokeResult<Relation> {
+                panic!("assemble vector must not call get_relation");
+            }
+
+            async fn put_relation(
+                &self,
+                _relation: Relation,
+                _expected_base_revision: Option<u64>,
+            ) -> SpokeResult<Relation> {
+                panic!("assemble vector must not call put_relation");
+            }
+        }
+
+        #[async_trait]
+        impl ScopeQueryPort for VectorAssemblePorts {
+            async fn list_timeline_events(&self, _scope: &Scope) -> SpokeResult<Vec<TimelineEvent>> {
+                spoke_ok(Vec::new())
+            }
+        }
+
+        #[async_trait]
+        impl FindingPort for VectorAssemblePorts {
+            async fn put_findings(&self, _findings: Vec<Finding>) -> SpokeResult<Vec<Finding>> {
+                panic!("assemble vector must not call put_findings");
+            }
+        }
+
+        #[async_trait]
+        impl RuleQueryPort for VectorAssemblePorts {
+            async fn list_rules(&self, _rule_refs: &[String]) -> SpokeResult<Vec<Rule>> {
+                panic!("assemble vector must not call list_rules");
+            }
+        }
+
+        #[async_trait]
+        impl HostManifestPort for VectorAssemblePorts {
+            async fn get_host_capability_manifest(&self) -> SpokeResult<spoke_schemas::HostCapabilityManifest> {
+                panic!("assemble vector must not call get_host_capability_manifest");
+            }
+
+            async fn list_peer_host_capability_manifests(
+                &self,
+            ) -> SpokeResult<Vec<spoke_schemas::HostCapabilityManifest>> {
+                panic!("assemble vector must not call list_peer_host_capability_manifests");
+            }
+        }
+
+        fn seed_entry(fixture: &Value, vector: &Value, entry_id: &str) -> KnowledgeEntry {
+            let subject = &fixture["subjects"][entry_id];
+            assert!(!subject.is_null(), "{}: unknown subject {entry_id}", vector["id"]);
+            // Authorization seeding: a candidate outside authorized_entry_ids
+            // is owner-private to a foreign holder, so the scope disclosure
+            // predicate refuses it while the request carries no viewpoint.
+            let authorized = vector["input"]["authorized_entry_ids"]
+                .as_array()
+                .map(|ids| ids.iter().any(|id| id.as_str() == Some(entry_id)))
+                .unwrap_or(true);
+            let mut wire = json!({
+                "schema_version": 1,
+                "entry_id": subject["entry_id"],
+                "entry_type": subject["entry_type"],
+                "canonical_name": subject["canonical_name"],
+                "status": "confirmed",
+                "body": subject["body"],
+                "extensions": {},
+            });
+            if let Some(revision) = subject.get("revision") {
+                wire["revision"] = revision.clone();
+            }
+            if !authorized {
+                wire["owner"] = json!("fixture-foreign-owner");
+                wire["disclosure"] = json!("owner-private");
+            }
+            ke(wire)
+        }
+
+        fn with_cognition_carrier(entry: &KnowledgeEntry, record_id: &str) -> KnowledgeEntry {
+            let mut wire = serde_json::to_value(entry).expect("entry wire");
+            wire["modules"] = json!({
+                "cognition": {
+                    "records": [{
+                        "kind": "belief",
+                        "record_id": record_id,
+                        "holder": { "kind": "knowledge_entry", "namespace": "world_a", "id": entry.entry_id },
+                        "target": {
+                            "carrier": { "kind": "knowledge_entry", "namespace": "world_a", "id": "kb_box" },
+                            "target_id": "t_marble",
+                            "kind": "proposition",
+                            "text": "Mira hides the marble"
+                        },
+                        "assessor": { "kind": "principal", "namespace": "world_a", "id": "assessor_self" },
+                        "assessor_role": "holder_self_report",
+                        "basis": {
+                            "kind": "evidence",
+                            "evidence": [{ "kind": "knowledge_entry", "namespace": "world_a", "id": "kb_box" }]
+                        },
+                        "assessment_context": { "context_id": "ctx_main", "fork_id": "fork_alpha" },
+                        "effective_at": "2026-07-23T09:00:00Z",
+                        "assessed_at": "2026-07-23T09:05:00Z",
+                        "view": "current",
+                        "order": 1,
+                        "q": {
+                            "value": 0.9,
+                            "assertion": "belief_attribution",
+                            "method": "direct_report",
+                            "calibration": "uncalibrated"
+                        },
+                        "extensions": {}
+                    }],
+                    "world_facts": [],
+                    "extensions": {}
+                }
+            });
+            ke(wire)
+        }
+
+        fn executable_vectors(fixture: &Value) -> Vec<Value> {
+            fixture["vectors"]
+                .as_array()
+                .expect("vectors array")
+                .iter()
+                .filter(|vector| {
+                    vector["surface"].as_str() == Some("assemble")
+                        && !M4_FROZEN_IDS.contains(&vector["id"].as_str().unwrap_or_default())
+                })
+                .cloned()
+                .collect()
+        }
+
+        #[test]
+        fn accounts_for_every_fixture_vector_exactly_once() {
+            let fixture = load_fixture();
+            let vectors = fixture["vectors"].as_array().expect("vectors array");
+            let executable = executable_vectors(&fixture);
+            let accounted = vectors
+                .iter()
+                .filter(|vector| {
+                    let id = vector["id"].as_str().unwrap_or_default();
+                    let surface = vector["surface"].as_str().unwrap_or_default();
+                    executable.iter().any(|row| row["id"] == id)
+                        || M4_FROZEN_IDS.contains(&id)
+                        || CONNECT_SURFACES.contains(&surface)
+                })
+                .count();
+            assert_eq!(accounted, vectors.len(), "every vector has an owning harness");
+            assert_eq!(executable.len(), 24, "M3 executable assemble-surface vectors");
+        }
+
+        #[test]
+        fn assemble_exclusion_vectors_match_shared_expectations() {
+            let fixture = load_fixture();
+            let mut cognition_projections: HashMap<String, Value> = HashMap::new();
+
+            for vector in executable_vectors(&fixture) {
+                let id = vector["id"].as_str().expect("vector id").to_owned();
+                let input = &vector["input"];
+                let expected = &vector["expected"];
+                let cognition_ids: Vec<&str> = input["cognition_projection"]["entry_ids"]
+                    .as_array()
+                    .map(|ids| ids.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+
+                let entries: Vec<KnowledgeEntry> = input["candidate_ids"]
+                    .as_array()
+                    .expect("candidate_ids")
+                    .iter()
+                    .map(|candidate| {
+                        let entry_id = candidate.as_str().expect("candidate id");
+                        let seeded = seed_entry(&fixture, &vector, entry_id);
+                        if cognition_ids.contains(&entry_id) {
+                            with_cognition_carrier(&seeded, &format!("rec-{entry_id}"))
+                        } else {
+                            seeded
+                        }
+                    })
+                    .collect();
+
+                let mut scope = json!({ "scope_id": "fixture-scope" });
+                if let Some(entry_ids) = input.get("scope_entry_ids") {
+                    scope["entry_ids"] = entry_ids.clone();
+                }
+                if input.get("cognition_projection").is_some() {
+                    scope["cognition"] = json!({
+                        "view": "current",
+                        "filter": {},
+                        "selection_policy": { "policy_id": "pol_vector", "policy_version": "v1" },
+                    });
+                }
+                let scope: Scope =
+                    serde_json::from_value(scope.clone()).expect("valid Scope");
+                let mut request = json!({ "scope": scope });
+                if let Some(pairs) = input.get("exclude_injected") {
+                    request["exclude_injected"] = pairs.clone();
+                }
+                if let Some(max_entries) = input.get("max_entries") {
+                    request["max_entries"] = max_entries.clone();
+                }
+                let request: AssembleRequest =
+                    serde_json::from_value(request).expect("valid AssembleRequest");
+
+                let negotiated: Vec<&str> = input["capabilities"]
+                    .as_array()
+                    .expect("capabilities")
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect();
+                let capabilities = AssembleCapabilities {
+                    exclude_injected: negotiated.contains(&"spoke-assemble-exclusion"),
+                    knowledge_view: negotiated.contains(&"spoke-knowledge-view"),
+                };
+                let policy = VectorPolicy {
+                    selects_first: true,
+                    fixed: None,
+                };
+                let ports = VectorAssemblePorts::new(entries.clone());
+                let result = pollster::block_on(orchestrate_assemble(
+                    &ports,
+                    request,
+                    capabilities,
+                    input
+                        .get("cognition_projection")
+                        .map(|_| &policy as &(dyn CurrentViewPolicy + Send + Sync)),
+                ));
+
+                if !expected["success"].as_bool().expect("success flag") {
+                    let SpokeResult::Reject(reject) = result else {
+                        panic!("{id}: expected a reject, got {result:?}");
+                    };
+                    assert_eq!(
+                        reject.code.as_str(),
+                        expected["error"]["code"].as_str().expect("error code"),
+                        "{id}: {}",
+                        reject.message
+                    );
+                    if let Some(details) = expected["error"].get("details") {
+                        assert_eq!(
+                            serde_json::to_value(reject.details.as_ref().expect("details"))
+                                .expect("details wire"),
+                            *details,
+                            "{id}: error details"
+                        );
+                    }
+                    continue;
+                }
+
+                let SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) = result else {
+                    panic!("{id}: expected a packet success, got {result:?}");
+                };
+
+                if let Some(expected_entries) = expected.get("entries") {
+                    let expected_entries = expected_entries.as_array().expect("entries");
+                    assert_eq!(
+                        packet.entries.len(),
+                        expected_entries.len(),
+                        "{id}: entry count"
+                    );
+                    for (actual, expected_entry) in packet.entries.iter().zip(expected_entries) {
+                        assert_eq!(
+                            actual.entry_id,
+                            expected_entry["entry_id"].as_str().expect("entry_id"),
+                            "{id}: entry order"
+                        );
+                        match expected_entry.get("revision") {
+                            Some(revision) => assert_eq!(
+                                actual.revision,
+                                revision.as_u64(),
+                                "{id}: {} revision",
+                                actual.entry_id
+                            ),
+                            None => assert_eq!(
+                                actual.revision, None,
+                                "{id}: {} must not carry revision",
+                                actual.entry_id
+                            ),
+                        }
+                    }
+                }
+                if let Some(snippet) = expected.get("snippet") {
+                    assert_eq!(
+                        packet.entries[0].snippet.as_deref(),
+                        snippet.as_str(),
+                        "{id}: snippet"
+                    );
+                }
+                if let Some(revision_count) = expected.get("revision_count") {
+                    assert_eq!(
+                        packet
+                            .entries
+                            .iter()
+                            .filter(|entry| entry.revision.is_some())
+                            .count(),
+                        revision_count.as_u64().expect("revision_count") as usize,
+                        "{id}: revision_count"
+                    );
+                }
+                if expected.get("view_fields_present") == Some(&Value::Bool(false)) {
+                    for entry in &packet.entries {
+                        let wire = serde_json::to_value(entry).expect("entry wire");
+                        for member in ["summary", "layers", "outline"] {
+                            assert!(
+                                wire.get(member).is_none(),
+                                "{id}: baseline entry must not carry {member}"
+                            );
+                        }
+                    }
+                }
+                if let Some(entry_members) = expected.get("entry_members") {
+                    let wire = serde_json::to_value(&packet.entries[0]).expect("entry wire");
+                    let mut keys: Vec<&str> = wire
+                        .as_object()
+                        .expect("entry object")
+                        .keys()
+                        .map(String::as_str)
+                        .collect();
+                    keys.sort_unstable();
+                    let mut expected_keys: Vec<&str> = entry_members
+                        .as_array()
+                        .expect("entry_members")
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect();
+                    expected_keys.sort_unstable();
+                    assert_eq!(keys, expected_keys, "{id}: entry members");
+                }
+                if let Some(disclosed) = expected.get("disclosed_entry_ids") {
+                    let actual: Vec<&str> =
+                        packet.entries.iter().map(|entry| entry.entry_id.as_str()).collect();
+                    let expected_ids: Vec<&str> = disclosed
+                        .as_array()
+                        .expect("disclosed_entry_ids")
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect();
+                    assert_eq!(actual, expected_ids, "{id}: disclosed entries");
+                }
+                if let Some(observations) = expected.get("authorization_observations") {
+                    // Predicate assertion: observations cover every in-scope
+                    // candidate before exclusion, computed through the
+                    // implementation's own authorization predicate. The
+                    // behavioral control test proves the same filtering end
+                    // to end.
+                    let in_scope: Vec<&str> = input["scope_entry_ids"]
+                        .as_array()
+                        .expect("scope_entry_ids")
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect();
+                    let disclosed: Vec<&str> = packet
+                        .entries
+                        .iter()
+                        .map(|entry| entry.entry_id.as_str())
+                        .collect();
+                    let actual: Vec<Value> = entries
+                        .iter()
+                        .filter(|entry| in_scope.contains(&entry.entry_id.as_str()))
+                        .map(|entry| {
+                            json!({
+                                "entry_id": entry.entry_id,
+                                "authorized": knowledge_entry_passes_scope_authorization(entry, &scope),
+                                "disclosed": disclosed.contains(&entry.entry_id.as_str()),
+                            })
+                        })
+                        .collect();
+                    assert_eq!(&Value::Array(actual), observations, "{id}: observations");
+                }
+                if let Some(projection) = expected.get("cognition_projection") {
+                    let selected: Vec<&str> = packet
+                        .cognition
+                        .as_ref()
+                        .expect("cognition projection")
+                        .items
+                        .iter()
+                        .filter_map(|item| {
+                            item.selection
+                                .as_ref()
+                                .map(|selection| selection.selected_record_id.as_str())
+                        })
+                        .collect();
+                    let expected_selected: Vec<String> = projection["entry_ids"]
+                        .as_array()
+                        .expect("cognition entry_ids")
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(|entry_id| format!("rec-{entry_id}"))
+                        .collect();
+                    assert_eq!(selected, expected_selected, "{id}: cognition projection");
+                    cognition_projections.insert(
+                        id.clone(),
+                        serde_json::to_value(packet.cognition.as_ref().expect("projection"))
+                            .expect("projection wire"),
+                    );
+                }
+            }
+
+            // ordering.cognition-with-exclusion: cognition is invariant under
+            // exclusion; both runs share the frozen expected projection.
+            let baseline = cognition_projections
+                .get("ordering.cognition-baseline")
+                .expect("baseline cognition run");
+            let excluded = cognition_projections
+                .get("ordering.cognition-with-exclusion")
+                .expect("exclusion cognition run");
+            assert_eq!(excluded, baseline, "cognition invariance under exclusion");
+        }
+
+        /// Behavioral control for the exclusion.unauthorized-noop /
+        /// ordering.authorization-before-exclusion seeding: the same private
+        /// candidate carries a cognition record and no exact pair names it,
+        /// so its absence from the packet and from the projection is
+        /// observable authorization behavior, not a predicate re-read. The
+        /// frozen vector expectations stay untouched.
+        #[test]
+        fn authorization_control_unauthorized_cognition_candidate_is_neither_served_nor_projected()
+        {
+            let fixture = load_fixture();
+            let control: Value = json!({
+                "id": "control.authorization-observability",
+                "input": {
+                    "capabilities": ["spoke-assemble-exclusion"],
+                    "candidate_ids": ["entry-a", "entry-private"],
+                    "authorized_entry_ids": ["entry-a"],
+                    "scope_entry_ids": ["entry-a", "entry-private"],
+                    "cognition_projection": { "entry_ids": ["entry-a", "entry-private"] },
+                },
+            });
+            let input = &control["input"];
+            let entries: Vec<KnowledgeEntry> = input["candidate_ids"]
+                .as_array()
+                .expect("candidate_ids")
+                .iter()
+                .map(|candidate| {
+                    let entry_id = candidate.as_str().expect("candidate id");
+                    let seeded = seed_entry(&fixture, &control, entry_id);
+                    with_cognition_carrier(&seeded, &format!("rec-{entry_id}"))
+                })
+                .collect();
+            let request: AssembleRequest = serde_json::from_value(json!({
+                "scope": {
+                    "scope_id": "fixture-scope",
+                    "entry_ids": ["entry-a", "entry-private"],
+                    "cognition": {
+                        "view": "current",
+                        "filter": {},
+                        "selection_policy": { "policy_id": "pol_vector", "policy_version": "v1" },
+                    },
+                },
+            }))
+            .expect("valid AssembleRequest");
+            let policy = VectorPolicy {
+                selects_first: true,
+                fixed: None,
+            };
+            let ports = VectorAssemblePorts::new(entries);
+            let result = pollster::block_on(orchestrate_assemble(
+                &ports,
+                request,
+                AssembleCapabilities {
+                    exclude_injected: true,
+                    knowledge_view: false,
+                },
+                Some(&policy),
+            ));
+
+            let SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) = result else {
+                panic!("the control run must succeed: {result:?}");
+            };
+            assert_eq!(packet.entries.len(), 1);
+            assert_eq!(packet.entries[0].entry_id, "entry-a");
+            let projection = packet.cognition.expect("projection over the authorized set");
+            let selected: Vec<&str> = projection
+                .items
+                .iter()
+                .filter_map(|item| {
+                    item.selection
+                        .as_ref()
+                        .map(|selection| selection.selected_record_id.as_str())
+                })
+                .collect();
+            assert_eq!(selected, ["rec-entry-a"]);
+        }
     }
 }

@@ -20,6 +20,7 @@ import {
   isRevisionInteger,
   isStrictTimestamp,
   isValidSourceAnchor,
+  validateCognitionProjection,
   type HistoryCursorBinding,
 } from "@42ch/spoke-operations";
 
@@ -615,6 +616,140 @@ function isValidExtractSuccessPayload(value: unknown): boolean {
   return true;
 }
 
+const ASSEMBLE_ENTRY_FIELDS = [
+  { name: "entry_id", kind: "string" },
+  { name: "entry_type", kind: "string" },
+  { name: "canonical_name", kind: "string" },
+  { name: "snippet", kind: "string", optional: true },
+  { name: "revision", kind: "revision", optional: true },
+] as const satisfies readonly Field[];
+
+const ASSEMBLE_ENTRY_SHAPE: SuccessShape = {
+  kind: "object",
+  fields: ASSEMBLE_ENTRY_FIELDS,
+};
+
+const ASSEMBLE_PACKET_FIELDS = [
+  { name: "schema_version", kind: "schema_version" },
+  { name: "packet_id", kind: "string" },
+  { name: "entries", kind: "array" },
+  { name: "extensions", kind: "object" },
+  { name: "modules", kind: "object", optional: true },
+  { name: "cognition", kind: "object", optional: true },
+] as const satisfies readonly Field[];
+
+const ASSEMBLE_PACKET_SHAPE: SuccessShape = {
+  kind: "object",
+  fields: ASSEMBLE_PACKET_FIELDS,
+};
+
+const ASSEMBLE_RESPONSE_WIRE_KEYS = new Set(["packet", "extensions"]);
+
+const ASSEMBLE_PACKET_WIRE_KEYS = new Set([
+  "schema_version",
+  "packet_id",
+  "entries",
+  "extensions",
+  "modules",
+  "cognition",
+]);
+
+const ASSEMBLE_ENTRY_WIRE_KEYS = new Set([
+  "entry_id",
+  "entry_type",
+  "canonical_name",
+  "snippet",
+  "revision",
+]);
+
+/**
+ * Served `assemble` success payload (assemble-response schema `OneOf0`):
+ * the closed top-level member set `{packet, extensions?}` with an
+ * `ExtensionMap` when supplied, the closed packet member set (with
+ * `modules` as a ModuleMap when present), and closed slim-entry members
+ * with a non-empty `canonical_name`. Revision composition is negotiated:
+ * when either composing capability (`spoke-assemble-exclusion` /
+ * `spoke-knowledge-view`) was negotiated (`requireRevisions`), every entry
+ * must carry its injected `revision`; under neither capability no entry may
+ * carry one — a packet that disagrees with the session's negotiated set is
+ * a provider fault, never a servable success (M3 contract).
+ */
+function isValidAssembleSuccessPayload(
+  value: unknown,
+  requireRevisions: boolean,
+): boolean {
+  if (!isRecord(value)) {
+    return false;
+  }
+  for (const key of Object.keys(value)) {
+    if (!ASSEMBLE_RESPONSE_WIRE_KEYS.has(key)) {
+      return false;
+    }
+  }
+  if (
+    "extensions" in value &&
+    value.extensions !== undefined &&
+    !isValidExtensionMap(value.extensions)
+  ) {
+    return false;
+  }
+  const packet = value.packet;
+  if (!isRecord(packet)) {
+    return false;
+  }
+  for (const key of Object.keys(packet)) {
+    if (!ASSEMBLE_PACKET_WIRE_KEYS.has(key)) {
+      return false;
+    }
+  }
+  if (!matchesShape(packet, ASSEMBLE_PACKET_SHAPE)) {
+    return false;
+  }
+  if (!isValidExtensionMap(packet.extensions)) {
+    return false;
+  }
+  if ("modules" in packet && !isValidModulesMap(packet.modules)) {
+    return false;
+  }
+  // A served cognition projection must satisfy the full projection
+  // contract (required `view` / `items` / `extensions` and per-item
+  // shape), not merely be an object — an empty or partial projection is a
+  // provider fault.
+  if (
+    "cognition" in packet &&
+    packet.cognition !== undefined &&
+    !validateCognitionProjection(packet.cognition)
+  ) {
+    return false;
+  }
+  const entries = packet.entries;
+  if (!Array.isArray(entries)) {
+    return false;
+  }
+  return entries.every((entry) => {
+    if (!isRecord(entry)) {
+      return false;
+    }
+    for (const key of Object.keys(entry)) {
+      if (!ASSEMBLE_ENTRY_WIRE_KEYS.has(key)) {
+        return false;
+      }
+    }
+    if (!matchesShape(entry, ASSEMBLE_ENTRY_SHAPE)) {
+      return false;
+    }
+    if (
+      typeof entry.canonical_name !== "string" ||
+      entry.canonical_name.length === 0
+    ) {
+      return false;
+    }
+    return requireRevisions
+      ? isRevisionInteger(entry.revision)
+      : !("revision" in entry);
+  });
+}
+
 export { isRevisionInteger } from "@42ch/spoke-operations";
 
 export function isValidRevisionSnapshot(
@@ -890,8 +1025,8 @@ function isValidRelationDeep(entity: Record<string, unknown>): boolean {
   );
 }
 
-/** Request context a caller must supply to validate a list/diff success. */
-export type HistorySuccessContext =
+/** Request context a caller must supply to validate a context-bearing success. */
+export type SuccessContext =
   | {
       readonly kind: "list";
       readonly binding: HistoryCursorBinding;
@@ -902,6 +1037,16 @@ export type HistorySuccessContext =
       readonly kind: "diff";
       readonly fromRevision: number;
       readonly toRevision: number;
+    }
+  | {
+      /**
+       * `assemble` (M3): when either composing capability
+       * (`spoke-assemble-exclusion` / `spoke-knowledge-view`) was negotiated,
+       * every served `AssembleEntry` must carry its injected `revision`;
+       * under neither capability the baseline packet carries none.
+       */
+      readonly kind: "assemble";
+      readonly requireRevisions: boolean;
     };
 
 /** Largest integral magnitude allowed inside a generic patch `value` (`2^53 - 1`). */
@@ -1268,7 +1413,7 @@ export function isValidHistoryDiffSuccess(
 function isValidHistorySuccessPayload(
   op: string,
   value: unknown,
-  context: HistorySuccessContext | undefined,
+  context: SuccessContext | undefined,
 ): boolean {
   if (op === "history.revisions.get") {
     return (
@@ -1399,7 +1544,7 @@ export function isValidAdoptSuccessPayload(value: unknown): boolean {
 export function isValidSuccessPayload(
   op: string,
   value: unknown,
-  historyContext?: HistorySuccessContext,
+  successContext?: SuccessContext,
 ): boolean {
   if (
     op === "history.revisions.get" ||
@@ -1407,7 +1552,13 @@ export function isValidSuccessPayload(
     op === "history.revisions.list" ||
     op === "history.revisions.diff"
   ) {
-    return isValidHistorySuccessPayload(op, value, historyContext);
+    return isValidHistorySuccessPayload(op, value, successContext);
+  }
+  if (op === "assemble") {
+    return isValidAssembleSuccessPayload(
+      value,
+      successContext?.kind === "assemble" && successContext.requireRevisions,
+    );
   }
   const shape = SUCCESS_SHAPES[op];
   if (shape === undefined) {

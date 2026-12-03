@@ -16,6 +16,7 @@ import {
   assertSupportedCognitionSelection,
   cognitionRecordsOfAuthorizedEntries,
 } from "../scope/match.js";
+import { isRevisionInteger } from "../wire-scalars.js";
 
 type AssembleEntry = AssemblePacket["entries"][number];
 
@@ -98,6 +99,16 @@ export function knowledgeEntryToAssembleEntry(
   return entry;
 }
 
+export type AssembleCapabilities = {
+  excludeInjected: boolean;
+  knowledgeView: boolean;
+};
+
+export type AssembleExclusionPair = {
+  entry_id: string;
+  revision: number;
+};
+
 export type BuildAssemblePacketInput = {
   packetId: string;
   knowledgeEntries: KnowledgeEntry[];
@@ -105,10 +116,17 @@ export type BuildAssemblePacketInput = {
   maxEntries?: number;
   cognitionSelection?: CognitionSelection;
   currentViewPolicy?: CurrentViewPolicy;
+  excludeInjected?: AssembleExclusionPair[];
+  capabilities: AssembleCapabilities;
 };
 
 /**
  * Build a wire-valid AssemblePacket from KnowledgeEntries (order-preserving truncate only).
+ *
+ * Order: validate the full authorized set (including capability-gated
+ * revisions) → compose entries with `revision` under either capability →
+ * cognition projection from the original authorized set → exact-pair
+ * exclusion → `maxEntries` truncation.
  */
 export function buildAssemblePacket(
   input: BuildAssemblePacketInput,
@@ -120,6 +138,8 @@ export function buildAssemblePacket(
     maxEntries,
     cognitionSelection,
     currentViewPolicy,
+    excludeInjected,
+    capabilities,
   } = input;
 
   if (typeof packetId !== "string" || packetId.trim().length === 0) {
@@ -131,10 +151,10 @@ export function buildAssemblePacket(
   }
 
   if (maxEntries !== undefined) {
-    if (!Number.isInteger(maxEntries) || maxEntries < 0) {
+    if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) {
       return spokeReject(
         SpokeRejectCode.INVALID_PACKET_INPUT,
-        "maxEntries must be a non-negative integer",
+        "maxEntries must be a safe integer >= 1",
         { maxEntries },
       );
     }
@@ -147,9 +167,39 @@ export function buildAssemblePacket(
     }
   }
 
-  const entries = knowledgeEntries.map(knowledgeEntryToAssembleEntry);
-  const truncatedEntries =
-    maxEntries === undefined ? entries : entries.slice(0, maxEntries);
+  const revisionCapability = capabilities.excludeInjected
+    ? "spoke-assemble-exclusion"
+    : "spoke-knowledge-view";
+  const composeRevision =
+    capabilities.excludeInjected || capabilities.knowledgeView;
+
+  // Fail closed on the full authorized set before cognition, exclusion and
+  // truncation: a capability-gated candidate must carry an exact integer
+  // revision in [0, 2^53] (never synthesized, never a wildcard, never
+  // silently omitted).
+  if (composeRevision) {
+    for (const knowledgeEntry of knowledgeEntries) {
+      if (!isRevisionInteger(knowledgeEntry.revision)) {
+        return spokeReject(
+          SpokeRejectCode.INVALID_PACKET_INPUT,
+          "Capability-gated assemble candidate must carry an exact integer revision in [0, 2^53]",
+          {
+            entry_id: knowledgeEntry.entry_id,
+            field: "revision",
+            capability: revisionCapability,
+          },
+        );
+      }
+    }
+  }
+
+  const entries = knowledgeEntries.map((knowledgeEntry) => {
+    const entry = knowledgeEntryToAssembleEntry(knowledgeEntry);
+    if (composeRevision) {
+      entry.revision = knowledgeEntry.revision;
+    }
+    return entry;
+  });
 
   let cognition: CognitionProjection | undefined;
   if (cognitionSelection !== undefined) {
@@ -177,10 +227,33 @@ export function buildAssemblePacket(
     cognition = projectionResult.value;
   }
 
+  // Exact-pair exclusion over the composed entries; stale, duplicate,
+  // unauthorized, nonexistent and out-of-scope pairs are no-ops.
+  const pairs = capabilities.excludeInjected ? (excludeInjected ?? []) : [];
+  const pairIndex = new Map<string, Set<number>>();
+  for (const pair of pairs) {
+    const revisions = pairIndex.get(pair.entry_id) ?? new Set<number>();
+    revisions.add(pair.revision);
+    pairIndex.set(pair.entry_id, revisions);
+  }
+  const survivingEntries =
+    pairIndex.size === 0
+      ? entries
+      : entries.filter(
+          (entry) =>
+            entry.revision === undefined ||
+            !pairIndex.get(entry.entry_id)?.has(entry.revision),
+        );
+  if (maxEntries !== undefined && maxEntries < survivingEntries.length) {
+    // Truncate in place: the survivor array is builder-owned, so applying the
+    // limit needs no copy.
+    survivingEntries.length = maxEntries;
+  }
+
   return spokeOk({
     schema_version: DEFAULT_SCHEMA_VERSION,
     packet_id: packetId,
-    entries: truncatedEntries,
+    entries: survivingEntries,
     extensions: extensions ?? {},
     ...(cognition === undefined ? {} : { cognition }),
   });

@@ -72,6 +72,35 @@ surviving entries. Composition `entry_members` includes the baseline `snippet`.
   so an unauthorized in-scope target remains observable even when its exact
   pair would otherwise remove it.
 
+## Parity harnesses
+
+Both stacks execute the corpus against their landed implementations and
+assert the frozen `expected` outcomes, so TypeScript and Rust sign the same
+canonical result per vector id:
+
+- `packages/spoke-operations/src/assemble/assemble-exclusion-vectors.test.ts`
+  and `crates/spoke-operations/src/adapter/orchestrate.rs`
+  (`assemble_exclusion_vectors` test module) run the 24 `assemble`-surface
+  vectors through `orchestrateAssemble` / `orchestrate_assemble`.
+- `packages/spoke-connect-ts/tests/remote/responder.test.ts` and
+  `crates/spoke-connect/tests/remote_loopback.rs` run the 11 Connect-surface
+  vectors through the responder; the `remote-adapter` vector runs through
+  each stack's `RemoteAdapter`.
+- `crates/spoke-connect/src/node.rs`
+  (`assemble_exclusion_connect_vectors_match_the_raw_node_gate`) runs the 7
+  `connect`-surface vectors through the Rust raw-node gate and asserts the
+  `rust.raw-node` call counts.
+
+The 17 vectors whose surface is the M4 knowledge-view delivery
+(`knowledge.get` / `knowledge.list`, plus `view.l2.assemble` and
+`composition.both-view-request`) are frozen contract data: no M3
+implementation serves them. The validator below owns the required-ID and
+structure checks for the whole corpus; each harness only guards its own
+executable surface — the operations harnesses assert the
+executable/M4-frozen/Connect partition, and the Connect harnesses assert
+their per-surface vector counts — so a surface reassignment fails loudly
+without duplicating the validator's missing-ID check.
+
 ## Scoped validation
 
 Run from the repository root:

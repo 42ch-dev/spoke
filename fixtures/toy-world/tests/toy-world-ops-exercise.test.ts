@@ -92,6 +92,7 @@ describe("fixtures/toy-world ops exercise", () => {
     const result = buildAssemblePacket({
       packetId: "pkt_tw_scope_built",
       knowledgeEntries: [mira(), harbor()],
+      capabilities: { excludeInjected: false, knowledgeView: false },
     });
 
     expect(result.ok).toBe(true);

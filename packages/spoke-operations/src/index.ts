@@ -25,6 +25,8 @@ export {
 export {
   buildAssemblePacket,
   knowledgeEntryToAssembleEntry,
+  type AssembleCapabilities,
+  type AssembleExclusionPair,
   type BuildAssemblePacketInput,
 } from "./assemble/builder.js";
 

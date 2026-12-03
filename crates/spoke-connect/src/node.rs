@@ -64,8 +64,9 @@
 use crate::cognition::{unsupported_cognition_requirement, WIRE_INVALID_INPUT};
 use crate::config::{ConnectConfig, InvokeHandler, InvokeHandlerV2};
 use crate::core::{
-    cognition_requirement_present, token_authorizes_op, verify_capability_token,
-    CapabilityTokenProof, CoreError, CoreInvokeError, InboundSequence, CAPABILITY_SPOKE_COGNITION,
+    assemble_exclusion_requirement_present, cognition_requirement_present, token_authorizes_op,
+    verify_capability_token, CapabilityTokenProof, CoreError, CoreInvokeError, InboundSequence,
+    CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION, CAPABILITY_SPOKE_COGNITION,
 };
 use crate::error::{ConnectError, InvokeError};
 use crate::gate::{gate_hello, is_allowlisted, NonceStore};
@@ -86,6 +87,7 @@ use libp2p::swarm::dial_opts::DialOpts;
 use libp2p::swarm::{ConnectionId, NetworkBehaviour, Swarm, SwarmEvent};
 use libp2p::SwarmBuilder;
 use libp2p::{identify, noise, tcp, yamux, Multiaddr, PeerId, StreamProtocol};
+use serde::Deserialize;
 use serde_json::{Map, Value};
 use spoke_schemas::connect::connect_auth_challenge::ConnectAuthChallenge;
 use spoke_schemas::connect::connect_auth_response::ConnectAuthResponse;
@@ -93,6 +95,9 @@ use spoke_schemas::connect::connect_hello::HostCapabilityManifest;
 use spoke_schemas::connect::connect_invoke_request::ConnectInvokeRequest;
 use spoke_schemas::connect::connect_invoke_response::{ConnectInvokeResponse, ErrorEnvelope};
 use spoke_schemas::connect::ConnectHello;
+use spoke_operations::{
+    validate_cognition_selection, SpokeReject, SpokeRejectCode, SpokeResult,
+};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -1109,6 +1114,22 @@ impl EventLoop {
                                 } else {
                                     CognitionGate::Allowed
                                 };
+                                // Full `assemble` request shape (M3 serving
+                                // order): after the op/token gates, before
+                                // the cognition and exclusion conjuncts, so
+                                // a malformed pair answers an input failure
+                                // even when the payload-dependent capability
+                                // is absent. The exclusion verdict is held
+                                // until after the cognition conjunct.
+                                let assemble = if negotiated_allowed && token_allowed {
+                                    assemble_exclusion_gate(
+                                        request.op.as_str(),
+                                        &request.payload,
+                                        &session.negotiated_capabilities,
+                                    )
+                                } else {
+                                    AssembleGate::default()
+                                };
                                 if !negotiated_allowed || !token_allowed {
                                     self.error_response(
                                         request,
@@ -1117,6 +1138,17 @@ impl EventLoop {
                                             "op {} requires a capability that is not granted in this session",
                                             request.op.as_str()
                                         ),
+                                    )
+                                } else if let Some(reject) = &assemble.reject {
+                                    // The malformed assemble request keeps
+                                    // its own ops spelling (`INVALID_INPUT`),
+                                    // not the generic cognition dispatch
+                                    // spelling used by the branch below.
+                                    self.error_response_with_details(
+                                        request,
+                                        reject.code.as_str(),
+                                        reject.message.clone(),
+                                        reject.details.clone().unwrap_or_default(),
                                     )
                                 } else if matches!(cognition, CognitionGate::CapabilityMissing) {
                                     self.error_response(
@@ -1136,6 +1168,15 @@ impl EventLoop {
                                         WIRE_INVALID_INPUT,
                                         message.to_owned(),
                                         details,
+                                    )
+                                } else if assemble.exclusion_capability_missing {
+                                    self.error_response(
+                                        request,
+                                        "capability_missing",
+                                        format!(
+                                            "op assemble requires capability {} for its declared exclude_injected",
+                                            CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION
+                                        ),
                                     )
                                 } else {
                                     // The handler runs synchronously on the
@@ -1753,6 +1794,239 @@ fn cognition_gate(op: &str, payload: &Value, negotiated: &[String]) -> Cognition
     }
 }
 
+/// The assemble-specific payload verdict of the inbound op dispatch gate
+/// (M3 frozen serving order): the full raw `AssembleRequest` shape is
+/// validated after the op/token gates and before the cognition and exclusion
+/// conjuncts, so a malformed request — including a malformed
+/// `exclude_injected` pair — answers `INVALID_INPUT` with zero handler calls
+/// even when a payload-dependent capability is absent. A shape-valid request
+/// additionally exposes whether the exclusion conjunct needs
+/// [`CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION`]; the exact ordering of those two
+/// denials stays with the caller (cognition first).
+#[derive(Default)]
+pub(crate) struct AssembleGate {
+    /// The decoded shape-valid request (present for `assemble` only).
+    pub(crate) request: Option<spoke_schemas::AssembleRequest>,
+    /// `INVALID_INPUT` verdict for a malformed raw request.
+    pub(crate) reject: Option<SpokeReject>,
+    /// Shape-valid non-empty exclusion without the negotiated capability.
+    pub(crate) exclusion_capability_missing: bool,
+}
+
+/// Top-level wire members of `assemble-request`.
+const ASSEMBLE_REQUEST_WIRE_KEYS: [&str; 4] =
+    ["scope", "max_entries", "exclude_injected", "extensions"];
+/// Closed pair members of `assemble-request.exclude_injected[]`.
+const ASSEMBLE_PAIR_WIRE_KEYS: [&str; 2] = ["entry_id", "revision"];
+
+fn assemble_invalid(detail: impl Into<String>) -> SpokeReject {
+    let mut details = Map::new();
+    details.insert("op".into(), Value::from("assemble"));
+    SpokeReject {
+        code: SpokeRejectCode::InvalidInput,
+        message: format!("invalid assemble payload: {}", detail.into()),
+        details: Some(details),
+    }
+}
+
+/// The exact non-negative integer identity of a JSON number, accepting the
+/// integral float spelling JavaScript emits for the same value.
+fn integral_u64(value: &Value) -> Option<u64> {
+    if let Some(integer) = value.as_u64() {
+        return Some(integer);
+    }
+    let float = value.as_f64()?;
+    (float.fract() == 0.0 && (0.0..=(1u64 << 53) as f64).contains(&float))
+        .then_some(float as u64)
+}
+
+/// `[0, 2^53]` exact-integer revision domain, accepting the integral float
+/// spelling JavaScript emits for the same identity.
+fn assemble_revision_in_domain(value: &Value) -> bool {
+    integral_u64(value).is_some_and(|revision| revision <= 1u64 << 53)
+}
+
+/// `max_entries`: a JSON-safe integer >= 1 (the generated carrier is an
+/// unbounded `NonZeroU64`, so the raw domain runs before the typed decode).
+fn assemble_max_entries_valid(value: &Value) -> bool {
+    const MAX_SAFE: u64 = (1u64 << 53) - 1;
+    integral_u64(value).is_some_and(|max_entries| (1..=MAX_SAFE).contains(&max_entries))
+}
+
+/// Replace a validated integral `max_entries` by its integer spelling before
+/// the typed decode: the generated `NonZeroU64` carrier rejects `1.0`, while
+/// the wire domain accepts it as the same integer. The exclusion pair
+/// revision needs no rewrite — its generated decoder already accepts the
+/// integral float spelling.
+fn normalize_assemble_integral_members(payload: &Value) -> Value {
+    let mut normalized = payload.clone();
+    let Some(object) = normalized.as_object_mut() else {
+        return normalized;
+    };
+    if let Some(max_entries) = object.get("max_entries").cloned() {
+        if let Some(integer) = integral_u64(&max_entries) {
+            object.insert("max_entries".into(), Value::from(integer));
+        }
+    }
+    normalized
+}
+
+/// Full raw `AssembleRequest` shape validation (M3). A present JSON `null`
+/// counts as malformed wherever the schema declares an object/array, and a
+/// `scope.cognition` selection must satisfy the closed grammar here — never
+/// deferred to the later capability verdict.
+fn decode_assemble_request(payload: &Value) -> Result<spoke_schemas::AssembleRequest, SpokeReject> {
+    let Some(object) = payload.as_object() else {
+        return Err(assemble_invalid("payload must be an object"));
+    };
+    for key in object.keys() {
+        if !ASSEMBLE_REQUEST_WIRE_KEYS.contains(&key.as_str()) {
+            return Err(assemble_invalid(format!("unknown property `{key}`")));
+        }
+    }
+    let Some(scope) = object.get("scope").and_then(Value::as_object) else {
+        return Err(assemble_invalid("scope must be an object"));
+    };
+    if let Some(viewpoint) = scope.get("viewpoint") {
+        if !matches!(viewpoint, Value::String(value) if !value.is_empty()) {
+            return Err(assemble_invalid(
+                "scope.viewpoint must be a non-empty string",
+            ));
+        }
+    }
+    // Non-nullable scope members: a present `null` (or wrong kind) is
+    // malformed even though the generated `Option<T>` would read it as
+    // absent. This mirrors the declared-Scope wire checks the knowledge ops
+    // apply on the same carrier.
+    if !matches!(scope.get("scope_id"), Some(Value::String(_))) {
+        return Err(assemble_invalid("scope.scope_id must be a string"));
+    }
+    for member in ["source_id", "timeline_scale"] {
+        if let Some(value) = scope.get(member) {
+            if !value.is_string() {
+                return Err(assemble_invalid(format!(
+                    "scope.{member} must be a string"
+                )));
+            }
+        }
+    }
+    if let Some(fork_id) = scope.get("fork_id") {
+        if !matches!(fork_id, Value::String(value) if !value.is_empty()) {
+            return Err(assemble_invalid(
+                "scope.fork_id must be a non-empty string",
+            ));
+        }
+    }
+    for member in ["entry_ids", "entry_types", "timeline_event_ids"] {
+        if let Some(value) = scope.get(member) {
+            let valid = value
+                .as_array()
+                .is_some_and(|items| items.iter().all(Value::is_string));
+            if !valid {
+                return Err(assemble_invalid(format!(
+                    "scope.{member} must be an array of strings"
+                )));
+            }
+        }
+    }
+    if let Some(extensions) = scope.get("extensions") {
+        if !extensions.is_object() {
+            return Err(assemble_invalid(
+                "scope.extensions must be an ExtensionMap object",
+            ));
+        }
+    }
+    // The generated `Option<CognitionSelection>` decodes a present null as
+    // "absent", which would let the capability verdict answer before the
+    // shape; the raw member must be an object.
+    if matches!(scope.get("cognition"), Some(Value::Null)) {
+        return Err(assemble_invalid("scope.cognition must be an object, not null"));
+    }
+    if let Some(cognition) = scope.get("cognition") {
+        if let SpokeResult::Reject(reject) = validate_cognition_selection(cognition) {
+            return Err(assemble_invalid(reject.message));
+        }
+    }
+    if let Some(max_entries) = object.get("max_entries") {
+        if !assemble_max_entries_valid(max_entries) {
+            return Err(assemble_invalid("max_entries must be an integer >= 1"));
+        }
+    }
+    if let Some(value) = object.get("exclude_injected") {
+        let Some(list) = value.as_array() else {
+            return Err(assemble_invalid("exclude_injected must be an array"));
+        };
+        for pair in list {
+            let Some(pair) = pair.as_object() else {
+                return Err(assemble_invalid(
+                    "exclude_injected entries must be objects",
+                ));
+            };
+            for key in pair.keys() {
+                if !ASSEMBLE_PAIR_WIRE_KEYS.contains(&key.as_str()) {
+                    return Err(assemble_invalid(format!(
+                        "unknown property `{key}` at exclude_injected entry"
+                    )));
+                }
+            }
+            if !matches!(pair.get("entry_id"), Some(Value::String(id)) if !id.is_empty()) {
+                return Err(assemble_invalid(
+                    "exclude_injected entry_id must be a non-empty string",
+                ));
+            }
+            if !pair
+                .get("revision")
+                .is_some_and(assemble_revision_in_domain)
+            {
+                return Err(assemble_invalid(
+                    "exclude_injected revision must be a non-negative integer within [0, 2^53]",
+                ));
+            }
+        }
+    }
+    // Only an integral float spelling of `max_entries` needs a rewrite before
+    // the typed decode; the ordinary integer path borrows the raw payload
+    // instead of deep-cloning the growing exclusion list.
+    let needs_rewrite = object
+        .get("max_entries")
+        .is_some_and(|value| value.is_f64() && integral_u64(value).is_some());
+    if needs_rewrite {
+        let normalized = normalize_assemble_integral_members(payload);
+        serde_json::from_value::<spoke_schemas::AssembleRequest>(normalized)
+            .map_err(|error| assemble_invalid(error.to_string()))
+    } else {
+        spoke_schemas::AssembleRequest::deserialize(payload)
+            .map_err(|error| assemble_invalid(error.to_string()))
+    }
+}
+
+/// The assemble conjunct verdict for one raw invoke: shape first (the
+/// `reject` verdict), then the declared-carrier capability requirement.
+/// Non-`assemble` ops get the empty verdict — this gate never touches them.
+pub(crate) fn assemble_exclusion_gate(
+    op: &str,
+    payload: &Value,
+    negotiated: &[String],
+) -> AssembleGate {
+    if op != "assemble" {
+        return AssembleGate::default();
+    }
+    match decode_assemble_request(payload) {
+        Ok(request) => AssembleGate {
+            request: Some(request),
+            reject: None,
+            exclusion_capability_missing: assemble_exclusion_requirement_present(op, payload)
+                && !negotiated
+                    .iter()
+                    .any(|cap| cap == CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION),
+        },
+        Err(reject) => AssembleGate {
+            reject: Some(reject),
+            ..AssembleGate::default()
+        },
+    }
+}
+
 /// A running connect node.
 ///
 /// `Send + Sync`: all shared state lives behind `Arc`; the libp2p swarm is
@@ -1953,7 +2227,10 @@ pub fn parse_multiaddr(addr: &str) -> Result<Multiaddr, ConnectError> {
 mod tests {
     use super::*;
     use crate::config::ConnectConfig;
-    use crate::core::{CAPABILITY_SPOKE_BASELINE, CAPABILITY_SPOKE_KNOWLEDGE};
+    use crate::core::{
+        CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION, CAPABILITY_SPOKE_BASELINE,
+        CAPABILITY_SPOKE_KNOWLEDGE,
+    };
     use libp2p::identity::Keypair;
 
     fn manifest(host_id: &str) -> HostCapabilityManifest {
@@ -2770,5 +3047,253 @@ mod tests {
         assert!(!pending_hello_capacity_available(
             MAX_PENDING_HELLOS_PER_PEER
         ));
+    }
+
+    /// Raw-node assemble conjuncts (M3 frozen serving order): the full
+    /// request shape runs after the op/token gates and before the cognition
+    /// and exclusion verdicts, cognition first, always before the configured
+    /// handler.
+    #[tokio::test]
+    async fn assemble_shape_and_exclusion_are_decided_before_the_node_handler() {
+        let selection = serde_json::json!({
+            "view": "current",
+            "filter": {},
+            "selection_policy": {"policy_id": "policy_t4", "policy_version": "v1"},
+        });
+        let baseline = vec![CAPABILITY_SPOKE_BASELINE.to_owned()];
+        let exclusion = vec![
+            CAPABILITY_SPOKE_BASELINE.to_owned(),
+            CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION.to_owned(),
+        ];
+        let cognition = vec![
+            CAPABILITY_SPOKE_BASELINE.to_owned(),
+            CAPABILITY_SPOKE_COGNITION.to_owned(),
+        ];
+
+        // A malformed pair answers an input failure even when neither
+        // payload-dependent capability is negotiated.
+        let (response, calls) = dispatch_cognition_op_request(
+            baseline.clone(),
+            "assemble",
+            serde_json::json!({
+                "scope": {"scope_id": "world_1", "cognition": selection},
+                "exclude_injected": [{"entry_id": "", "revision": 1}],
+            }),
+        );
+        let ConnectInvokeResponse::Variant1 { error, .. } = response else {
+            panic!("a malformed assemble request must be denied");
+        };
+        assert_eq!(error.code, "INVALID_INPUT", "{error:?}");
+        assert_eq!(calls, 0);
+
+        // A present null on a non-nullable scope scalar is malformed here
+        // too, before any capability verdict.
+        for (id, scope) in [
+            ("source_id", serde_json::json!({"scope_id": "world_1", "source_id": null})),
+            ("entry_ids", serde_json::json!({"scope_id": "world_1", "entry_ids": null})),
+            ("fork_id", serde_json::json!({"scope_id": "world_1", "fork_id": ""})),
+            ("scope_id", serde_json::json!({"scope_id": null})),
+        ] {
+            let (response, calls) = dispatch_cognition_op_request(
+                baseline.clone(),
+                "assemble",
+                serde_json::json!({ "scope": scope }),
+            );
+            let ConnectInvokeResponse::Variant1 { error, .. } = response else {
+                panic!("{id} null must be a shape failure");
+            };
+            assert_eq!(error.code, "INVALID_INPUT", "{id}: {error:?}");
+            assert_eq!(calls, 0, "{id}: the handler must not run");
+        }
+
+        // Shape-valid non-empty exclusion without the negotiated capability
+        // is the exclusion verdict.
+        let (response, calls) = dispatch_cognition_op_request(
+            baseline.clone(),
+            "assemble",
+            serde_json::json!({
+                "scope": {"scope_id": "world_1"},
+                "exclude_injected": [{"entry_id": "ke-a", "revision": 1}],
+            }),
+        );
+        let ConnectInvokeResponse::Variant1 { error, .. } = response else {
+            panic!("an unsupported exclusion must be denied");
+        };
+        assert_eq!(error.code, "capability_missing", "{error:?}");
+        assert_eq!(calls, 0);
+
+        // A shape-valid cognition selection without the family keeps the
+        // cognition verdict ahead of the exclusion one.
+        let (response, calls) = dispatch_cognition_op_request(
+            baseline,
+            "assemble",
+            serde_json::json!({
+                "scope": {"scope_id": "world_1", "cognition": selection},
+                "exclude_injected": [{"entry_id": "ke-a", "revision": 1}],
+            }),
+        );
+        let ConnectInvokeResponse::Variant1 { error, .. } = response else {
+            panic!("an unnegotiated cognition requirement must be denied");
+        };
+        assert_eq!(error.code, "capability_missing", "{error:?}");
+        assert_eq!(calls, 0);
+
+        // The negotiated exclusion flag serves a shape-valid request.
+        let (response, calls) = dispatch_cognition_op_request(
+            exclusion.clone(),
+            "assemble",
+            serde_json::json!({
+                "scope": {"scope_id": "world_1"},
+                "exclude_injected": [{"entry_id": "ke-a", "revision": 1}],
+            }),
+        );
+        assert!(
+            matches!(response, ConnectInvokeResponse::Variant0 { .. }),
+            "the negotiated exclusion must dispatch to the handler"
+        );
+        assert_eq!(calls, 1);
+
+        // Shape precedes a missing cognition family: a malformed pair keeps
+        // the input failure even under the negotiated cognition capability.
+        let (response, calls) = dispatch_cognition_op_request(
+            cognition.clone(),
+            "assemble",
+            serde_json::json!({
+                "scope": {"scope_id": "world_1", "cognition": selection},
+                "exclude_injected": [{"entry_id": "ke-a", "revision": 1.5}],
+            }),
+        );
+        let ConnectInvokeResponse::Variant1 { error, .. } = response else {
+            panic!("a malformed pair must outrank the capability verdicts");
+        };
+        assert_eq!(error.code, "INVALID_INPUT", "{error:?}");
+        assert_eq!(calls, 0);
+
+        // Integral float spellings of the integer members are normalized
+        // before the typed decode and still serve.
+        let (response, calls) = dispatch_cognition_op_request(
+            exclusion,
+            "assemble",
+            serde_json::json!({
+                "scope": {"scope_id": "world_1"},
+                "max_entries": 1.0,
+                "exclude_injected": [{"entry_id": "ke-a", "revision": 1.0}],
+            }),
+        );
+        assert!(
+            matches!(response, ConnectInvokeResponse::Variant0 { .. }),
+            "1.0 integral spellings must serve"
+        );
+        assert_eq!(calls, 1);
+
+        // The generic cognition denial keeps its dispatch-layer spelling.
+        let (response, calls) = dispatch_cognition_op_request(
+            cognition,
+            "assemble",
+            serde_json::json!({
+                "scope": {
+                    "scope_id": "world_1",
+                    "cognition": {"view": "recorded_at", "filter": {}},
+                },
+            }),
+        );
+        let ConnectInvokeResponse::Variant1 { error, .. } = response else {
+            panic!("the unavailable cognition view must be denied");
+        };
+        assert_eq!(error.code, "invalid_input", "{error:?}");
+        assert_eq!(calls, 0);
+    }
+
+    /// Shared parity harness: every `connect`-surface vector in
+    /// fixtures/knowledge-ops/assemble-exclusion-vectors.json runs through
+    /// the raw node dispatch and asserts the frozen `rust.raw-node` verdict
+    /// (wire code + handler call count), so the Rust raw node and the
+    /// TypeScript responder sign the same canonical result per vector id.
+    #[test]
+    fn assemble_exclusion_connect_vectors_match_the_raw_node_gate() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/knowledge-ops/assemble-exclusion-vectors.json"
+        )))
+        .expect("parse assemble-exclusion vectors");
+        let mut ran = 0usize;
+
+        for vector in fixture["vectors"].as_array().expect("vectors array") {
+            if vector["surface"].as_str() != Some("connect") {
+                continue;
+            }
+            ran += 1;
+            let id = vector["id"].as_str().expect("vector id");
+            let negotiated: Vec<String> = vector["input"]["capabilities"]
+                .as_array()
+                .expect("capabilities")
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .collect();
+            let (response, calls) = dispatch_cognition_op_request(
+                negotiated,
+                "assemble",
+                vector["input"]["request"].clone(),
+            );
+            let expected = &vector["expected"];
+            let raw_path = &expected["paths"]["rust.raw-node"];
+            assert_eq!(
+                calls,
+                raw_path["raw_handler_calls"]
+                    .as_u64()
+                    .expect("raw_handler_calls") as usize,
+                "{id}: raw handler calls"
+            );
+            assert_eq!(
+                raw_path["provider_calls"].as_u64(),
+                Some(0),
+                "{id}: the raw-node path has no provider face"
+            );
+            if expected["success"].as_bool().expect("success flag") {
+                assert!(
+                    matches!(response, ConnectInvokeResponse::Variant0 { .. }),
+                    "{id}: the negotiated gate must dispatch to the handler"
+                );
+            } else {
+                let ConnectInvokeResponse::Variant1 { error, .. } = response else {
+                    panic!("{id}: expected a refusal, got success");
+                };
+                assert_eq!(
+                    error.code,
+                    expected["error"]["code"].as_str().expect("error code"),
+                    "{id}: {error:?}"
+                );
+            }
+        }
+        assert_eq!(ran, 7, "every connect-surface vector ran");
+    }
+
+    /// The raw gate's `max_entries` bound, tested directly: the JCS wire layer
+    /// refuses integers past 2^53 before dispatch, so the gate's own upper
+    /// bound is exercised here rather than through a raw invoke.
+    #[test]
+    fn assemble_max_entries_stays_in_the_safe_integer_domain() {
+        for rejected in [
+            serde_json::json!(0),
+            serde_json::json!(-1),
+            serde_json::json!(1.5),
+            serde_json::json!(9007199254740992u64),
+        ] {
+            assert!(
+                !assemble_max_entries_valid(&rejected),
+                "must reject {rejected}"
+            );
+        }
+        for accepted in [
+            serde_json::json!(1),
+            serde_json::json!(9007199254740991u64),
+            serde_json::json!(1.0),
+        ] {
+            assert!(
+                assemble_max_entries_valid(&accepted),
+                "must accept {accepted}"
+            );
+        }
     }
 }

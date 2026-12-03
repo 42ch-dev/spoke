@@ -424,7 +424,12 @@ fn is_version_newtype(type_text: &str) -> bool {
                 .all(|ch| ch.is_ascii_alphanumeric() || ch == '_'))
 }
 
-fn bounded_field_path(owner: &str, name: &str, type_text: &str) -> Option<&'static str> {
+fn bounded_field_path(
+    owner: &str,
+    name: &str,
+    type_text: &str,
+    doc: &str,
+) -> Option<&'static str> {
     let judgment = JUDGMENT_OWNERS.contains(&owner);
     match (name, type_text) {
         // The diff response's `value` keeps an explicit `null` distinct from
@@ -454,6 +459,14 @@ fn bounded_field_path(owner: &str, name: &str, type_text: &str) -> Option<&'stat
         }
         (name, WIRE_U64) if REVISION_FIELDS.contains(&name) => {
             Some("crate::integers::deserialize_revision")
+        }
+        // `AssembleEntry.revision` is optional but not nullable: omission stays
+        // valid through the serde default, while an explicit `null` is refused
+        // like any other non-integer (spoke-ops assemble exclusion).
+        ("revision", WIRE_OPTION_U64)
+            if doc == "assemble-packet.schema.json" || doc == "assemble-response.schema.json" =>
+        {
+            Some("crate::integers::deserialize_strict_optional_revision")
         }
         (name, WIRE_OPTION_U64) if REVISION_FIELDS.contains(&name) => {
             Some("crate::integers::deserialize_optional_revision")
@@ -614,12 +627,13 @@ fn annotate_wire_chunk(
     owner: &str,
     chunk: &str,
     string_newtypes: &[String],
+    doc: &str,
 ) -> Result<Option<String>, String> {
     let rule = "bounded wire field";
     let Some((name, name_start, type_text)) = chunk_field(chunk) else {
         return Ok(None);
     };
-    let Some(path) = bounded_field_path(owner, name, type_text) else {
+    let Some(path) = bounded_field_path(owner, name, type_text, doc) else {
         if name == "schema_version" {
             if !is_version_newtype(type_text) {
                 return Err(format!(
@@ -691,6 +705,7 @@ fn annotate_wire_scope(
     owner: &str,
     body: &str,
     string_newtypes: &[String],
+    doc: &str,
 ) -> Result<(String, usize), String> {
     let mut out = String::with_capacity(body.len() + 64);
     let mut count = 0usize;
@@ -698,7 +713,7 @@ fn annotate_wire_scope(
         if index > 0 {
             out.push(',');
         }
-        match annotate_wire_chunk(owner, chunk, string_newtypes)? {
+        match annotate_wire_chunk(owner, chunk, string_newtypes, doc)? {
             Some(annotated) => {
                 out.push_str(&annotated);
                 count += 1;
@@ -711,7 +726,7 @@ fn annotate_wire_scope(
 
 /// Add `serde(deserialize_with = …)` to every bounded wire field, leaving the
 /// public field types untouched.
-fn enforce_bounded_wire_fields(rust: &str) -> Result<String, String> {
+fn enforce_bounded_wire_fields(rust: &str, doc: &str) -> Result<String, String> {
     let scopes = wire_field_scopes(rust);
     let string_newtypes = string_newtype_names(rust);
     let mut out = rust.to_string();
@@ -720,7 +735,7 @@ fn enforce_bounded_wire_fields(rust: &str) -> Result<String, String> {
         if start >= end {
             continue;
         }
-        let (body, count) = annotate_wire_scope(owner, &rust[*start..*end], &string_newtypes)?;
+        let (body, count) = annotate_wire_scope(owner, &rust[*start..*end], &string_newtypes, doc)?;
         out.replace_range(*start..*end, &body);
         expected += count;
     }
@@ -2444,7 +2459,11 @@ fn generate_schema_rust(
     };
     // Stored timestamps are already `StoredTimestamp` newtypes by this point, so
     // the direct-field scan only sees the fields that keep `DateTime<Utc>`.
-    let rust = enforce_bounded_wire_fields(&rust).map_err(|err| {
+    let schema_name = schema_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let rust = enforce_bounded_wire_fields(&rust, schema_name).map_err(|err| {
         format!(
             "bounded wire field rewrite failed for {}: {err}",
             schema_path.display()
@@ -3170,7 +3189,7 @@ mod tests {
     #[test]
     fn bounded_fields_get_strict_decoders_without_type_flips() {
         let source = bounded_module();
-        let output = enforce_bounded_wire_fields(&source).expect("annotates");
+        let output = enforce_bounded_wire_fields(&source, "test.schema.json").expect("annotates");
         for path in [
             "crate::integers::deserialize_schema_version",
             "crate::integers::deserialize_optional_revision",
@@ -3193,7 +3212,7 @@ mod tests {
     fn an_unrecognized_bounded_type_fails_loudly() {
         let source =
             "pub struct JudgmentEvidenceRef { pub revision : :: std :: num :: NonZeroU32 , }";
-        let error = enforce_bounded_wire_fields(source)
+        let error = enforce_bounded_wire_fields(source, "test.schema.json")
             .expect_err("unknown bounded type must fail generation");
         assert!(
             error.contains("JudgmentEvidenceRef::revision"),
@@ -3241,7 +3260,7 @@ mod tests {
         let source = format!(
             "{STRING_REVISION_NEWTYPE} pub struct SourceAnchorSourceSnapshot {{ pub revision : SourceAnchorSourceSnapshotRevision , }}"
         );
-        let output = enforce_bounded_wire_fields(&source).expect("string revision passes");
+        let output = enforce_bounded_wire_fields(&source, "test.schema.json").expect("string revision passes");
         assert!(
             output.contains("pub revision : SourceAnchorSourceSnapshotRevision ,"),
             "string revision field changed: {output}"
@@ -3257,7 +3276,7 @@ mod tests {
         let source = format!(
             "{STRING_REVISION_NEWTYPE} pub struct SourceAnchorSourceSnapshot {{ pub revision : SourceAnchorSourceSnapshotRevision , }} pub struct Relation {{ pub revision : u64 , }}"
         );
-        let output = enforce_bounded_wire_fields(&source).expect("annotates numeric revision");
+        let output = enforce_bounded_wire_fields(&source, "test.schema.json").expect("annotates numeric revision");
         assert_eq!(
             output.matches("crate::integers::deserialize_revision").count(),
             1,
@@ -3272,7 +3291,7 @@ mod tests {
     #[test]
     fn an_unrecognized_timestamp_type_fails_loudly() {
         let source = "pub struct X { pub opened_at : :: std :: option :: Option < :: std :: boxed :: Box < :: chrono :: DateTime < :: chrono :: offset :: Utc > > > , }";
-        let error = enforce_bounded_wire_fields(source)
+        let error = enforce_bounded_wire_fields(source, "test.schema.json")
             .expect_err("unrecognized timestamp shape must fail generation");
         assert!(error.contains("opened_at"), "unexpected error: {error}");
     }

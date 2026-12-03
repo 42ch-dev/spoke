@@ -328,10 +328,73 @@ pub(crate) fn baseline_scope_shape(op: &str, payload: &Value) -> Result<(), Spok
     validate_scope_declaration(op, &serde_json::json!({ "scope": baseline })).map(|_| ())
 }
 
+/// Pre-decode presence check for a served `assemble` success (M3): the
+/// generated `Option<T>` carriers erase an explicit JSON `null` into `None`,
+/// but the schema forbids `null` for these optional members. A present `null`
+/// is a transport fault in both stacks, so the dialer checks the authenticated
+/// raw payload before the typed decode can discard the distinction. Legal
+/// omission stays accepted; only a supplied `null` (or wrong kind) rejects.
+pub(crate) fn assemble_success_optional_members_valid(payload: &Value) -> bool {
+    let Some(response) = payload.as_object() else {
+        return true;
+    };
+    if let Some(extensions) = response.get("extensions") {
+        if !extensions.is_object() {
+            return false;
+        }
+    }
+    let Some(packet) = response.get("packet").and_then(Value::as_object) else {
+        return true;
+    };
+    if let Some(cognition) = packet.get("cognition") {
+        if !cognition.is_object() {
+            return false;
+        }
+    }
+    if let Some(entries) = packet.get("entries").and_then(Value::as_array) {
+        for entry in entries {
+            if let Some(snippet) = entry.get("snippet") {
+                if !snippet.is_string() {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Response-revision composition for a served `assemble` success (M3): when
+/// either composing capability (`spoke-assemble-exclusion` /
+/// `spoke-knowledge-view`) was negotiated, every returned `AssembleEntry`
+/// must carry its injected revision in the exact-integer domain; under
+/// neither capability no entry may carry one. A packet that disagrees with
+/// the session's negotiated set is a provider fault, never a servable
+/// success. Applied by the responder before signing and by the dialer after
+/// its typed decode.
+pub(crate) fn assemble_response_revisions_valid(
+    response: &spoke_schemas::AssembleResponse,
+    require_revisions: bool,
+) -> bool {
+    match response {
+        spoke_schemas::AssembleResponse::Variant0 { packet, .. } => {
+            packet.entries.iter().all(|entry| {
+                if require_revisions {
+                    entry
+                        .revision
+                        .is_some_and(|revision| revision <= crate::core::jcs::EXACT_INTEGER_BOUND)
+                } else {
+                    entry.revision.is_none()
+                }
+            })
+        }
+        spoke_schemas::AssembleResponse::Variant1 { .. } => false,
+    }
+}
+
 #[cfg(test)]
 mod capability_matrix {
     use super::{port_dispatch_allowed, port_op_requirement, select_peer_for_op, SelectablePeer};
-    use crate::core::{capability_satisfies, required_capability};
+    use crate::core::{assemble_exclusion_requirement_present, capability_satisfies, required_capability};
     use serde_json::{json, Value};
     use spoke_operations::SpokeResult;
 
@@ -446,6 +509,83 @@ mod capability_matrix {
                 ),
                 (false, SpokeResult::Reject(_)) => {}
             }
+        }
+    }
+
+    /// The payload-dependent `assemble` exclusion matrix: the denied-carrier
+    /// predicate, the router's selection verdict (static row + exclusion
+    /// conjunct), and the invariant that the static serve gate keeps
+    /// answering for the op row only.
+    #[test]
+    fn the_assemble_exclusion_cases_match_the_router_and_the_predicate() {
+        let matrix: serde_json::Value =
+            serde_json::from_str(FIXTURE).expect("capability matrix is valid JSON");
+        let cases = matrix["assemble_exclusion_cases"]
+            .as_array()
+            .expect("assemble_exclusion_cases is an array");
+        assert!(
+            !cases.is_empty(),
+            "the matrix must carry assemble exclusion cases"
+        );
+
+        for case in cases {
+            let name = case["name"].as_str().expect("name is a string");
+            let op = case["op"].as_str().expect("op is a string");
+            let payload = case["payload"].clone();
+            let negotiated: Vec<String> = case["negotiated"]
+                .as_array()
+                .expect("negotiated is an array")
+                .iter()
+                .map(|cap| cap.as_str().expect("capabilities are strings").to_owned())
+                .collect();
+            let expected = &case["expected"];
+
+            assert_eq!(
+                assemble_exclusion_requirement_present(op, &payload),
+                expected["requirement_present"]
+                    .as_bool()
+                    .expect("requirement_present is a boolean"),
+                "{name}: declared-carrier predicate"
+            );
+
+            let allowed = expected["allowed"]
+                .as_bool()
+                .expect("expected.allowed is a boolean");
+            match (allowed, select_peer_for_op(&[candidate(&negotiated)], op, &payload)) {
+                (true, SpokeResult::Ok(peer)) => assert_eq!(
+                    peer.peer_id, "peer-matrix",
+                    "{name}: router selected an unexpected peer"
+                ),
+                (true, SpokeResult::Reject(reject)) => panic!(
+                    "{name}: router rejected an allowed case for negotiated {negotiated:?}: {reject:?}"
+                ),
+                (false, SpokeResult::Ok(peer)) => panic!(
+                    "{name}: router selected {} for a denied case with negotiated {negotiated:?}",
+                    peer.peer_id
+                ),
+                (false, SpokeResult::Reject(reject)) => {
+                    assert_eq!(
+                        reject.details.as_ref().and_then(|details| details.get("wire_code")),
+                        Some(&serde_json::json!("no_capable_peer")),
+                        "{name}: {reject:?}"
+                    );
+                    if let Some(required) = expected["required"].as_str() {
+                        assert!(
+                            reject.message.contains(required),
+                            "{name}: the deny must name {required}: {}",
+                            reject.message
+                        );
+                    }
+                }
+            }
+
+            // The static serve gate answers for the op row only; the
+            // payload-dependent conjunct never moves into it.
+            assert_eq!(
+                port_dispatch_allowed(op, &negotiated),
+                capability_satisfies(&negotiated, "spoke-baseline"),
+                "{name}: static gate must stay op-only"
+            );
         }
     }
 
@@ -608,5 +748,63 @@ mod tests {
             parse_json_frame(br#"{"a":1}{"b":2}"#).is_err(),
             "a second document is malformed"
         );
+    }
+}
+
+#[cfg(test)]
+mod assemble_response_revisions {
+    use super::assemble_response_revisions_valid;
+    use serde_json::{json, Value};
+    use spoke_schemas::AssembleResponse;
+
+    fn response(entries: Vec<Value>) -> AssembleResponse {
+        serde_json::from_value(json!({
+            "packet": {
+                "schema_version": 1,
+                "packet_id": "assemble:scope-a",
+                "entries": entries,
+                "extensions": {},
+            },
+        }))
+        .expect("a shaped assemble success decodes")
+    }
+
+    fn entry(entry_id: &str, revision: Option<u64>) -> Value {
+        let mut entry = json!({
+            "entry_id": entry_id,
+            "entry_type": "note",
+            "canonical_name": entry_id,
+        });
+        if let Some(revision) = revision {
+            entry["revision"] = json!(revision);
+        }
+        entry
+    }
+
+    #[test]
+    fn requires_the_injected_revision_exactly_when_a_composing_capability_is_negotiated() {
+        assert!(assemble_response_revisions_valid(
+            &response(vec![entry("ke-a", Some(1)), entry("ke-b", Some(0))]),
+            true
+        ));
+        // A missing capability-gated revision is a provider fault.
+        assert!(!assemble_response_revisions_valid(
+            &response(vec![entry("ke-a", None)]),
+            true
+        ));
+        // Under neither capability an injected revision is equally invalid.
+        assert!(assemble_response_revisions_valid(
+            &response(vec![entry("ke-a", None)]),
+            false
+        ));
+        assert!(!assemble_response_revisions_valid(
+            &response(vec![entry("ke-a", Some(1))]),
+            false
+        ));
+        // The exact-integer domain is enforced on the composed value.
+        assert!(assemble_response_revisions_valid(
+            &response(vec![entry("ke-a", Some(1 << 53))]),
+            true
+        ));
     }
 }

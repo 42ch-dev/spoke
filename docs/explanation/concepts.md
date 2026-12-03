@@ -74,6 +74,7 @@ Core objects keep closed envelopes (`additionalProperties: false`), while core v
 ## Selectors and extension points
 
 - **Scope** — the shared ops selector for `check` / `assemble`: required opaque `scope_id` plus optional refinements (`entry_ids`, `entry_types`, `timeline_scale`, `fork_id`, `viewpoint`, `cognition`, …); `viewpoint` is the `ke-ownership` reader selector, and `cognition` is the `spoke-cognition` selection/projection carrier.
+- **Injected-entry exclusion** — `assemble`'s `exclude_injected` (`spoke-assemble-exclusion`) lets a caller drop entries it already injected by naming each exact `(entry_id, revision)` pair: an exact pair excludes, a stale pair matches nothing, and duplicates behave as one. Exclusion runs after authorization and the cognition projection and before `max_entries`, so the packet budget covers only surviving entries. Under either composing capability (`spoke-assemble-exclusion` or `spoke-knowledge-view`) every returned entry carries its current `revision` exactly once, so the caller never guesses; a capability-gated candidate without a revision fails the whole operation closed.
 - **Extensions** — `extensions.<namespace>` product bag on every durable object; adapters round-trip unknown namespaces verbatim.
 - **Modules** — the optional `modules.*` bag (capability-flagged `narrative-modules`) for cross-product functional dialects on KnowledgeEntry, AssemblePacket, and TimelineEvent.
 

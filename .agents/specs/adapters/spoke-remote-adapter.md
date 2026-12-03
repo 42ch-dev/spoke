@@ -492,6 +492,8 @@ The decision is recorded in [`2026-12-02-module-packs-manifest-discovery.md`](..
 
 The composed view is a **discovery summary, never a routing input**. An entry `(pack, version)` states that at least one connected peer's authenticated manifest lists it; it has the same standing as the `capabilities`, `roles` and `namespaces` unions. Every request is constrained by the selection rule below, and a consumer that needs a per-peer promise reads `listPeerHostCapabilityManifests`.
 
+**Integer domain.** An advertised `module_packs` value is an integer array with no interval constraint — `[0, 2]` is a well-formed advertisement. The shared schema-version gate `[1, 2^53-1]` applies to a stored `pack_version` and to a derived requirement pair, never to the advertised arrays, and composition collects every listed integer: an out-of-gate advertisement can never match a requirement but stays in the discovery union. Reading such an integer is a parser-level property, not a validator-level one: a JavaScript `number` is not guaranteed to represent an advertised integer exactly outside the safe integer range, and a 64-bit integer parser can preserve a literal only within its own representable range. The member contract is in [`spoke-data-model.md`](../protocol/spoke-data-model.md) §Module packs (optional).
+
 **Requirement source.** The selection payload's `entry` member, a `KnowledgeEntry`. `putKnowledgeEntry(entry, expectedBaseRevision)` builds the selection payload `{ entry }` for op `port.knowledge.put`; every other router method keeps its current selection payload. Read operations are not constrained: a host returns stored containers verbatim and needs to serve no Pack to return one.
 
 **Requirement derivation.** One pure function derives the requirement, the same in both languages, living beside the validator because it uses its inventory, its settled mental-field order and its recognition rule:
@@ -526,7 +528,7 @@ When the requirement is empty the filter is skipped and selection is byte-identi
 
 **Validation boundary.** The host adapter that serves `port.knowledge.put` obtains the validator context's `declared_packs` from its own manifest through `narrativePacksFromManifest` / `narrative_packs_from_manifest` and propagates the helper's reject; pure validation keeps receiving only the context ([`domain-profile-narrative-pack-validation.md`](../domain-profiles/domain-profile-narrative-pack-validation.md) §Host adapter duty). The hello path does not call the helper.
 
-**Shared vector contract.** `fixtures/narrative/module-packs-decision-vectors.json` is provider-neutral JSON shared by both language suites, which already load the sibling `pack-validation-vectors.json`. The file and its coverage guard are not yet present.
+**Shared vector contract.** `fixtures/narrative/module-packs-decision-vectors.json` is provider-neutral JSON shared by both language suites, which already load the sibling `pack-validation-vectors.json`. The file and its coverage guard exist; the router selection, the requirement derivation, the manifest helper and the test suites that consume the `routing`, `adapter` and `no_duplication` families are not implemented yet.
 
 Envelope: an object with `version: 1` and a `vectors` array. Every vector carries a unique `id`, a `family`, a non-empty `covers` list of branch keys and an `expect` object.
 
@@ -548,9 +550,9 @@ Required branches — the coverage guard asserts every key below is covered by a
 - `no_duplication`: `clean`, `restatement-rejected`, `module-packs-key-rejected`, `non-pack-shape-accepted`, `mixed-shape-accepted`, `empty-object-accepted`, `without-member-rejected`
 - `hello`: `no-member` (the existing golden `manifest`), `with-member` (a new golden top-level key `with_module_packs`)
 
-Coverage guard: `packages/spoke-operations/src/narrative/decision-vectors.test.ts`, a Vitest test co-located with `validate.test.ts`, asserting the envelope, unique ids, the family-specific member shapes and the full required-branch set above. Removing any required vector fails it; no `package.json` script changes.
+Coverage guard: `packages/spoke-operations/src/narrative/decision-vectors.test.ts`, a Vitest test co-located with `validate.test.ts`, asserting the envelope, unique ids, the family-specific member shapes and the full required-branch set above. It validates the fixture's shape and coverage and executes no router, derivation or helper code. Removing any required vector fails it; no `package.json` script changes.
 
-Consumers: the manifest helper tests consume `adapter`, `no_duplication` and the `requirement` of `routing`; both router suites consume `routing`; `older_peer.closed-schema-rejects-member` is consumed by the focused Ajv manifest-schema test (`tooling/codegen/test/host-capability-manifest-schema.test.mjs`) and by a Rust decode test beside the hello crypto tests; `older_peer.typescript-baseline-accepts-member` by a TypeScript hello characterization test; `hello` through the golden hello suites. The TypeScript baseline branch characterizes current behavior; it is not an endorsement.
+Consumers (not implemented yet): the manifest helper tests will consume `adapter`, `no_duplication` and the `requirement` of `routing`; both router suites will consume `routing`; `older_peer.closed-schema-rejects-member` will be consumed by a focused Ajv manifest-schema test at `tooling/codegen/test/host-capability-manifest-schema.test.mjs`, which does not exist yet, and by a Rust decode test beside the hello crypto tests; `older_peer.typescript-baseline-accepts-member` by a TypeScript hello characterization test. The `hello` vectors are consumed through the golden hello suites: each names a `golden` top-level key of `crates/spoke-connect/tests/fixtures/golden-hello.json` — `manifest` exists; `with_module_packs` is prospective, does not exist yet and will carry the with-member golden hello. The TypeScript baseline branch characterizes current behavior; it is not an endorsement.
 
 ### TS↔Rust parity
 
@@ -600,8 +602,8 @@ The TS and Rust RemoteAdapter/Transport are behaviorally aligned (loopback inter
 | FFI surface | `spoke-connect` cdylib (`ffi` + `remote-adapter` features) |
 | Connect wire, session-core, framing, dispatch gate | `.agents/specs/connect/spoke-connect.md` |
 | Port families, orchestration, `SpokeResult` | `.agents/specs/protocol/spoke-operations.md` |
-| Narrative Pack requirement derivation | `packages/spoke-operations/src/narrative/validate.ts`, `crates/spoke-operations/src/narrative/validate.rs` |
-| Module packs decision vectors (decided, not yet implemented) | `fixtures/narrative/module-packs-decision-vectors.json` (D18) |
+| Narrative Pack requirement derivation (decided, not yet implemented) | `packages/spoke-operations/src/narrative/validate.ts`, `crates/spoke-operations/src/narrative/validate.rs` |
+| Module packs decision vectors and coverage guard | `fixtures/narrative/module-packs-decision-vectors.json`, `packages/spoke-operations/src/narrative/decision-vectors.test.ts` (D18) |
 | Language-native client route decision (pure-TS primary, js-libp2p fallback) | `.agents/adr/implemented/architecture/2026-08-01-spoke-connect-ts-route.md` |
 | Memory port families and their op table | `.agents/specs/memory/spoke-memory.md` |
 | Reference responder (demo drives the public `connectResponder` factory) | `examples/connect-demo/server/src/transport/ws-server.ts` |

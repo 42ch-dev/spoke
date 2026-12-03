@@ -11,13 +11,23 @@ import type {
 import { describe, expect, it } from "vitest";
 
 import {
+  buildAssemblePacket,
   orchestrateAssemble,
+  projectKnowledgeViewEntry,
   spokeOk,
+  validateKnowledgeViewRequest,
   type AssembleCapabilities,
   type BaselinePorts,
+  type KnowledgeViewSection,
+  type KnowledgeViewSectionCatalog,
   type SpokeResult,
 } from "../index.js";
-import type { AssembleResponse } from "@42ch/spoke-schemas";
+import type {
+  AssembleResponse,
+  KnowledgeViewEntry,
+  KnowledgeViewLayer,
+  KnowledgeViewRequest,
+} from "@42ch/spoke-schemas";
 import { knowledgeEntryPassesScopeAuthorization } from "../scope/match.js";
 
 // Shared parity harness: every executable `assemble`-surface vector in
@@ -38,18 +48,35 @@ interface VectorExpectedEntry {
   revision?: number;
 }
 
+interface VectorSection {
+  section_id: string;
+  label: string;
+  text: string;
+  byte_size: number;
+  byte_range?: { start: number; end: number };
+  digest?: { algorithm: string; value: string };
+}
+
 interface AssembleVector {
   id: string;
   group: string;
   surface: string;
   input: {
     capabilities: string[];
-    candidate_ids: string[];
+    candidate_ids?: string[];
     authorized_entry_ids?: string[];
     scope_entry_ids?: string[];
     exclude_injected?: { entry_id: string; revision: number }[];
     max_entries?: number;
     cognition_projection?: { entry_ids: string[] };
+    request?: {
+      layers?: string[];
+      knowledge_view?: { layers: string[] };
+    };
+    catalog_id?: string;
+    section_id?: string;
+    knowledge_view_requested?: boolean;
+    view_layers?: string[];
   };
   expected: {
     success: boolean;
@@ -66,7 +93,26 @@ interface AssembleVector {
       disclosed: boolean;
     }[];
     cognition_projection?: { entry_ids: string[] };
+    bare_response?: boolean;
+    response?: KnowledgeViewEntry | KnowledgeViewEntry[];
+    outline_present?: boolean;
+    outline_from_catalog?: string;
+    handle_count?: number;
+    canonical_utf8_byte_length?: number;
+    byte_size?: number;
+    byte_range?: { start: number; end: number };
+    byte_range_present?: boolean;
+    digest?: { algorithm: string; value: string };
+    layers?: string[];
   };
+}
+
+interface VectorCatalog {
+  id: string;
+  entry_id: string;
+  revision: number;
+  canonical_utf8: string;
+  sections: VectorSection[];
 }
 
 const FIXTURE = JSON.parse(
@@ -79,16 +125,16 @@ const FIXTURE = JSON.parse(
   ),
 ) as {
   subjects: Record<string, VectorSubject>;
+  section_catalogs: VectorCatalog[];
   vectors: AssembleVector[];
 };
 
 /**
- * Frozen rows whose surface is the M4 knowledge-view delivery
- * (`knowledge.get` / `knowledge.list`, plus the two assemble-surface view
- * rows). No M3 implementation serves them; the fixture README validator pins
- * their structure until the view plan lands.
+ * Rows whose surface is the M4 knowledge-view delivery. The view suite below
+ * executes them; this assemble-orchestrator suite keeps them out of its run so
+ * each fixture row has exactly one owning surface.
  */
-const M4_FROZEN_IDS: readonly string[] = [
+const VIEW_SURFACE_IDS: readonly string[] = [
   "revision.present.view",
   "revision.absent.view",
   "view.get.l0",
@@ -115,7 +161,7 @@ const CONNECT_SURFACES: readonly string[] = [
 ];
 
 const EXECUTABLE = FIXTURE.vectors.filter(
-  (vector) => vector.surface === "assemble" && !M4_FROZEN_IDS.includes(vector.id),
+  (vector) => vector.surface === "assemble" && !VIEW_SURFACE_IDS.includes(vector.id),
 );
 
 const COGNITION_SELECTION: CognitionSelection = {
@@ -295,11 +341,11 @@ describe("assemble-exclusion shared vectors (TypeScript parity)", () => {
     const accounted = FIXTURE.vectors.filter(
       (vector) =>
         executableIds.has(vector.id) ||
-        M4_FROZEN_IDS.includes(vector.id) ||
+        VIEW_SURFACE_IDS.includes(vector.id) ||
         CONNECT_SURFACES.includes(vector.surface),
     );
     expect(accounted).toHaveLength(FIXTURE.vectors.length);
-    expect(EXECUTABLE.length + M4_FROZEN_IDS.length).toBeLessThanOrEqual(
+    expect(EXECUTABLE.length + VIEW_SURFACE_IDS.length).toBeLessThanOrEqual(
       FIXTURE.vectors.length,
     );
   });
@@ -433,4 +479,253 @@ describe("assemble-exclusion shared vectors (TypeScript parity)", () => {
       packet.cognition?.items.map((item) => item.selection?.selected_record_id),
     ).toEqual(["rec-entry-a"]);
   });
+});
+
+// ── M4 knowledge-view vectors (TypeScript parity) ────────────────────────────
+// The view surfaces (`knowledge.get` / `knowledge.list` plus the two
+// assemble-surface view rows) run through the same fixture. Vector error codes
+// are wire-lowercase for the M4 refusal; SpokeRejectCode values are uppercase,
+// so the comparison is case-insensitive and the details stay exact.
+
+const VIEW_VECTORS = FIXTURE.vectors.filter((vector) =>
+  VIEW_SURFACE_IDS.includes(vector.id),
+);
+
+function fixtureCatalog(catalogId: string): VectorCatalog {
+  const catalog = FIXTURE.section_catalogs.find((row) => row.id === catalogId);
+  if (catalog === undefined) {
+    throw new Error(`unknown section catalog ${catalogId}`);
+  }
+  return catalog;
+}
+
+function viewSections(catalog: VectorCatalog): KnowledgeViewSection[] {
+  return catalog.sections.map((section) => ({
+    section_id: section.section_id,
+    label: section.label,
+    text: section.text,
+    ...(section.byte_range === undefined ? {} : { byte_range: section.byte_range }),
+    ...(section.digest === undefined
+      ? {}
+      : { digest: section.digest as KnowledgeViewSection["digest"] }),
+  }));
+}
+
+function sectionCatalog(catalog: VectorCatalog): KnowledgeViewSectionCatalog {
+  return {
+    entry_id: catalog.entry_id,
+    revision: catalog.revision,
+    sections: viewSections(catalog),
+  };
+}
+
+function viewCatalogFor(vector: AssembleVector, entryId: string): KnowledgeViewSectionCatalog {
+  const catalogId = vector.expected.outline_from_catalog ?? vector.input.catalog_id;
+  if (catalogId !== undefined) {
+    return sectionCatalog(fixtureCatalog(catalogId));
+  }
+  const revision = FIXTURE.subjects[entryId]?.revision;
+  // A capability-gated candidate without a revision rejects before the
+  // catalog identity is compared, so this placeholder is never read.
+  return { entry_id: entryId, revision: revision ?? 0, sections: [] };
+}
+
+function expectViewReject(
+  vector: AssembleVector,
+  result: { ok: boolean; code?: string; details?: unknown },
+): void {
+  expect(result.ok, vector.id).toBe(false);
+  const expectedCode = vector.expected.error?.code;
+  if (expectedCode !== undefined) {
+    expect(result.code?.toUpperCase(), vector.id).toBe(expectedCode.toUpperCase());
+  }
+  if (vector.expected.error?.details !== undefined) {
+    expect(result.details, vector.id).toEqual(vector.expected.error.details);
+  }
+}
+
+function requestLayers(vector: AssembleVector): KnowledgeViewLayer[] {
+  if (vector.input.request?.layers !== undefined) {
+    return vector.input.request.layers as KnowledgeViewLayer[];
+  }
+  // Section-only vectors name a catalog and observe its handles: L1 includes L0.
+  return vector.input.catalog_id === undefined ? [] : ["l0", "l1"];
+}
+
+function projectVectorEntry(
+  vector: AssembleVector,
+  entryId: string,
+  request: { layers: ["l0"] | ["l0", "l1"] },
+): ReturnType<typeof projectKnowledgeViewEntry> {
+  return projectKnowledgeViewEntry(
+    seedEntry(vector, entryId),
+    request,
+    viewCatalogFor(vector, entryId),
+  );
+}
+
+describe("knowledge-view shared vectors (TypeScript parity)", () => {
+  it("executes every M4 view-surface vector", () => {
+    expect(VIEW_VECTORS.map((vector) => vector.id)).toEqual(VIEW_SURFACE_IDS);
+  });
+
+  for (const vector of VIEW_VECTORS) {
+    it(vector.id, () => {
+      if (vector.id === "view.l2.assemble") {
+        const validated = validateKnowledgeViewRequest({
+          layers: (vector.input.request?.knowledge_view?.layers ?? []) as KnowledgeViewLayer[],
+        } as KnowledgeViewRequest);
+        expectViewReject(vector, validated);
+        return;
+      }
+
+      if (vector.id === "composition.both-view-request") {
+        const view = validateKnowledgeViewRequest({
+          layers: (vector.input.view_layers ?? []) as KnowledgeViewLayer[],
+        } as KnowledgeViewRequest);
+        expect(view.ok, vector.id).toBe(true);
+        if (!view.ok) return;
+        const entry = seedEntry(vector, "entry-a");
+        const catalogs = new Map([
+          [
+            entry.entry_id,
+            new Map<number, KnowledgeViewSectionCatalog>([
+              [entry.revision!, { entry_id: entry.entry_id, revision: entry.revision!, sections: [] }],
+            ]),
+          ],
+        ]);
+        const built = buildAssemblePacket({
+          packetId: "vector",
+          knowledgeEntries: [entry],
+          knowledgeView: view.value,
+          sectionCatalogs: catalogs,
+          capabilities: { excludeInjected: true, knowledgeView: true },
+        });
+        expect(built.ok, vector.id).toBe(true);
+        if (!built.ok) return;
+        const packetEntry = built.value.entries[0]!;
+        const expected = vector.expected;
+        expect(packetEntry.snippet, vector.id).toBe(expected.snippet);
+        expect(packetEntry.revision, vector.id).toBe(entry.revision);
+        expect(packetEntry.layers, vector.id).toEqual(expected.layers);
+        expect(
+          built.value.entries.filter((row) => "revision" in row).length,
+          vector.id,
+        ).toBe(expected.revision_count);
+        expect(Object.keys(packetEntry).sort(), vector.id).toEqual(
+          [...(expected.entry_members ?? [])].sort(),
+        );
+        return;
+      }
+
+      const validated = validateKnowledgeViewRequest({
+        layers: requestLayers(vector),
+      } as KnowledgeViewRequest);
+
+      if (!vector.expected.success) {
+        if (validated.ok) {
+          const projected = projectVectorEntry(
+            vector,
+            vector.input.candidate_ids![0]!,
+            validated.value,
+          );
+          expectViewReject(vector, projected);
+        } else {
+          expectViewReject(vector, validated);
+        }
+        return;
+      }
+
+      expect(validated.ok, vector.id).toBe(true);
+      if (!validated.ok) return;
+
+      if (vector.input.catalog_id !== undefined) {
+        const catalog = fixtureCatalog(vector.input.catalog_id);
+        const catalogWire = sectionCatalog(catalog);
+        const projected = projectKnowledgeViewEntry(
+          seedEntry(vector, catalog.entry_id),
+          validated.value,
+          catalogWire,
+        );
+        expect(projected.ok, vector.id).toBe(true);
+        if (!projected.ok) return;
+        const handles = projected.value.outline ?? [];
+        if (vector.expected.handle_count !== undefined) {
+          expect(handles.length, vector.id).toBe(vector.expected.handle_count);
+        }
+        if (vector.expected.canonical_utf8_byte_length !== undefined) {
+          expect(Buffer.byteLength(catalog.canonical_utf8, "utf8"), vector.id).toBe(
+            vector.expected.canonical_utf8_byte_length,
+          );
+        }
+        if (vector.input.section_id !== undefined) {
+          const expectedSection = catalog.sections.find(
+            (section) => section.section_id === vector.input.section_id,
+          )!;
+          const handle = handles.find(
+            (row) => row.section_id === vector.input.section_id,
+          )!;
+          expect(handle.byte_size, vector.id).toBe(vector.expected.byte_size);
+          expect(handle.byte_size, vector.id).toBe(expectedSection.byte_size);
+          if (vector.expected.byte_range_present === false) {
+            expect("byte_range" in handle, vector.id).toBe(false);
+          } else {
+            expect(handle.byte_range, vector.id).toEqual(vector.expected.byte_range);
+          }
+          expect(handle.digest, vector.id).toEqual(vector.expected.digest);
+        }
+        return;
+      }
+
+      const candidateIds = vector.input.candidate_ids ?? [];
+      const projected = candidateIds.map((entryId) =>
+        projectVectorEntry(vector, entryId, validated.value),
+      );
+      for (const result of projected) {
+        expect(result.ok, vector.id).toBe(true);
+      }
+
+      if (vector.surface === "knowledge.list") {
+        expect(
+          projected.map((result) => (result.ok ? result.value : undefined)),
+          vector.id,
+        ).toEqual(vector.expected.response);
+        return;
+      }
+
+      const view = projected[0];
+      if (!view?.ok) return;
+      const expected = vector.expected.response as KnowledgeViewEntry;
+      for (const [key, value] of Object.entries(expected)) {
+        if (key === "outline") continue;
+        expect((view.value as Record<string, unknown>)[key], `${vector.id}: ${key}`).toEqual(
+          value,
+        );
+      }
+      if (vector.expected.outline_present === false) {
+        expect("outline" in view.value, vector.id).toBe(false);
+      } else if (vector.expected.outline_from_catalog !== undefined) {
+        const catalog = fixtureCatalog(vector.expected.outline_from_catalog);
+        expect(view.value.outline?.length, vector.id).toBe(catalog.sections.length);
+        expect(
+          view.value.outline?.map((handle) => ({
+            section_id: handle.section_id,
+            label: handle.label,
+            byte_size: handle.byte_size,
+            byte_range: handle.byte_range,
+            digest: handle.digest,
+          })),
+          vector.id,
+        ).toEqual(
+          catalog.sections.map((section) => ({
+            section_id: section.section_id,
+            label: section.label,
+            byte_size: section.byte_size,
+            byte_range: section.byte_range,
+            digest: section.digest,
+          })),
+        );
+      }
+    });
+  }
 });

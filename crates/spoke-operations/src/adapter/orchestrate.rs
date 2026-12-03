@@ -4661,11 +4661,11 @@ mod tests {
         use crate::scope::knowledge_entry_passes_scope_authorization;
         use std::path::Path;
 
-        /// Frozen rows whose surface is the M4 knowledge-view delivery
-        /// (`knowledge.get` / `knowledge.list`, plus the two assemble-surface
-        /// view rows). No M3 implementation serves them; the fixture README
-        /// validator pins their structure until the view plan lands.
-        const M4_FROZEN_IDS: &[&str] = &[
+        /// Rows whose surface is the M4 knowledge-view delivery. The
+        /// `knowledge_view_vectors_match_shared_expectations` test below
+        /// executes them; the assemble-orchestrator run keeps them out so each
+        /// fixture row has one owning surface.
+        const VIEW_SURFACE_IDS: &[&str] = &[
             "revision.present.view",
             "revision.absent.view",
             "view.get.l0",
@@ -4854,7 +4854,7 @@ mod tests {
                 .iter()
                 .filter(|vector| {
                     vector["surface"].as_str() == Some("assemble")
-                        && !M4_FROZEN_IDS.contains(&vector["id"].as_str().unwrap_or_default())
+                        && !VIEW_SURFACE_IDS.contains(&vector["id"].as_str().unwrap_or_default())
                 })
                 .cloned()
                 .collect()
@@ -4871,7 +4871,7 @@ mod tests {
                     let id = vector["id"].as_str().unwrap_or_default();
                     let surface = vector["surface"].as_str().unwrap_or_default();
                     executable.iter().any(|row| row["id"] == id)
-                        || M4_FROZEN_IDS.contains(&id)
+                        || VIEW_SURFACE_IDS.contains(&id)
                         || CONNECT_SURFACES.contains(&surface)
                 })
                 .count();
@@ -5210,6 +5210,351 @@ mod tests {
                 })
                 .collect();
             assert_eq!(selected, ["rec-entry-a"]);
+        }
+
+        // ── M4 knowledge-view vectors ────────────────────────────────────
+        use crate::knowledge_view::project_knowledge_view_entry;
+        use spoke_schemas::KnowledgeViewRequest;
+
+        fn fixture_catalog<'a>(fixture: &'a Value, catalog_id: &str) -> &'a Value {
+            fixture["section_catalogs"]
+                .as_array()
+                .expect("section_catalogs")
+                .iter()
+                .find(|catalog| catalog["id"].as_str() == Some(catalog_id))
+                .unwrap_or_else(|| panic!("unknown section catalog {catalog_id}"))
+        }
+
+        fn catalog_wire(catalog: &Value) -> KnowledgeViewSectionCatalog {
+            let sections = catalog["sections"]
+                .as_array()
+                .expect("catalog sections")
+                .iter()
+                .map(|section| crate::knowledge_view::KnowledgeViewSection {
+                    section_id: section["section_id"].as_str().expect("section_id").into(),
+                    label: section["label"].as_str().expect("label").into(),
+                    text: section["text"].as_str().expect("text").into(),
+                    byte_range: section.get("byte_range").map(|range| {
+                        crate::knowledge_view::KnowledgeViewSectionByteRange {
+                            start: range["start"].as_i64().expect("range start"),
+                            end: range["end"].as_i64().expect("range end"),
+                        }
+                    }),
+                    digest: section.get("digest").map(|digest| {
+                        crate::knowledge_view::KnowledgeViewSectionDigest {
+                            algorithm: digest["algorithm"].as_str().expect("algorithm").into(),
+                            value: digest["value"].as_str().expect("value").into(),
+                        }
+                    }),
+                })
+                .collect();
+            KnowledgeViewSectionCatalog {
+                entry_id: catalog["entry_id"].as_str().expect("entry_id").into(),
+                revision: catalog["revision"].as_u64().expect("revision"),
+                sections,
+            }
+        }
+
+        fn view_request_layers(vector: &Value) -> Value {
+            if let Some(layers) = vector["input"]["request"]["layers"].as_array() {
+                return Value::Array(layers.clone());
+            }
+            // Section-only vectors name a catalog and observe its handles: L1 includes L0.
+            if vector["input"]["catalog_id"].is_string() {
+                return json!(["l0", "l1"]);
+            }
+            json!([])
+        }
+
+        fn validate_view_request(layers: Value) -> SpokeResult<ValidatedKnowledgeViewRequest> {
+            match serde_json::from_value::<KnowledgeViewRequest>(json!({ "layers": layers })) {
+                Ok(request) => validate_knowledge_view_request(&request),
+                // The Rust schema enforces the layer enum at decode; an
+                // unknown layer is the same shape-level INVALID_INPUT.
+                Err(_) => spoke_reject(
+                    SpokeRejectCode::InvalidInput,
+                    "knowledge view layer is outside l0/l1/l2",
+                    None,
+                ),
+            }
+        }
+
+        fn view_catalog_for(
+            fixture: &Value,
+            vector: &Value,
+            entry_id: &str,
+        ) -> KnowledgeViewSectionCatalog {
+            if let Some(catalog_id) = vector["expected"]["outline_from_catalog"]
+                .as_str()
+                .or_else(|| vector["input"]["catalog_id"].as_str())
+            {
+                return catalog_wire(fixture_catalog(fixture, catalog_id));
+            }
+            // A capability-gated candidate without a revision rejects before
+            // the catalog identity is compared, so this placeholder is unused.
+            let revision = fixture["subjects"][entry_id]["revision"].as_u64().unwrap_or(0);
+            KnowledgeViewSectionCatalog {
+                entry_id: entry_id.into(),
+                revision,
+                sections: Vec::new(),
+            }
+        }
+
+        fn assert_view_reject<T: std::fmt::Debug>(
+            id: &str,
+            result: &SpokeResult<T>,
+            expected: &Value,
+        ) {
+            let SpokeResult::Reject(reject) = result else {
+                panic!("{id}: expected a reject, got {result:?}");
+            };
+            let expected_code = expected["error"]["code"].as_str().expect("error code");
+            assert!(
+                reject.code.as_str().eq_ignore_ascii_case(expected_code),
+                "{id}: {} vs {expected_code}",
+                reject.code.as_str()
+            );
+            if let Some(details) = expected["error"].get("details") {
+                assert_eq!(
+                    serde_json::to_value(reject.details.as_ref().expect("details"))
+                        .expect("details wire"),
+                    *details,
+                    "{id}: error details"
+                );
+            }
+        }
+
+        #[test]
+        fn knowledge_view_vectors_match_shared_expectations() {
+            let fixture = load_fixture();
+            let vectors = fixture["vectors"].as_array().expect("vectors array");
+            let mut executed = 0;
+            for vector in vectors {
+                let id = vector["id"].as_str().expect("vector id");
+                if !VIEW_SURFACE_IDS.contains(&id) {
+                    continue;
+                }
+                executed += 1;
+                let input = &vector["input"];
+                let expected = &vector["expected"];
+
+                if id == "view.l2.assemble" {
+                    let result = validate_view_request(
+                        input["request"]["knowledge_view"]["layers"].clone(),
+                    );
+                    assert_view_reject(id, &result, expected);
+                    continue;
+                }
+
+                if id == "composition.both-view-request" {
+                    let view = match validate_view_request(input["view_layers"].clone()) {
+                        SpokeResult::Ok(view) => view,
+                        SpokeResult::Reject(reject) => {
+                            panic!("{id}: view must validate: {reject:?}")
+                        }
+                    };
+                    let entry = seed_entry(&fixture, vector, "entry-a");
+                    let revision = entry.revision.expect("entry-a revision");
+                    let assembled = KnowledgeEntryForAssemble::from_entry(entry);
+                    let mut by_revision = HashMap::new();
+                    by_revision.insert(
+                        revision,
+                        KnowledgeViewSectionCatalog {
+                            entry_id: "entry-a".into(),
+                            revision,
+                            sections: Vec::new(),
+                        },
+                    );
+                    let mut catalogs = HashMap::new();
+                    catalogs.insert("entry-a".to_string(), by_revision);
+                    let built = build_assemble_packet(BuildAssemblePacketInput {
+                        packet_id: "vector",
+                        knowledge_entries: std::slice::from_ref(&assembled),
+                        extensions: None,
+                        max_entries: None,
+                        cognition_selection: None,
+                        current_view_policy: None,
+                        exclude_injected: None,
+                        knowledge_view: Some(&view),
+                        section_catalogs: Some(&catalogs),
+                        capabilities: AssembleCapabilities {
+                            exclude_injected: true,
+                            knowledge_view: true,
+                        },
+                    });
+                    let SpokeResult::Ok(packet) = built else {
+                        panic!("{id}: build must succeed: {built:?}");
+                    };
+                    let wire = serde_json::to_value(&packet.entries[0]).expect("entry wire");
+                    assert_eq!(wire["snippet"], expected["snippet"], "{id}: snippet");
+                    assert_eq!(wire["revision"], json!(revision), "{id}: revision");
+                    assert_eq!(wire["layers"], expected["layers"], "{id}: layers");
+                    let mut keys: Vec<&str> = wire
+                        .as_object()
+                        .expect("entry object")
+                        .keys()
+                        .map(String::as_str)
+                        .collect();
+                    keys.sort_unstable();
+                    let mut expected_keys: Vec<&str> = expected["entry_members"]
+                        .as_array()
+                        .expect("entry_members")
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect();
+                    expected_keys.sort_unstable();
+                    assert_eq!(keys, expected_keys, "{id}: entry members");
+                    continue;
+                }
+
+                let result = validate_view_request(view_request_layers(vector));
+                if expected["success"] != Value::Bool(true) {
+                    match &result {
+                        SpokeResult::Reject(_) => assert_view_reject(id, &result, expected),
+                        SpokeResult::Ok(view) => {
+                            let entry_id = input["candidate_ids"][0]
+                                .as_str()
+                                .expect("candidate id");
+                            let entry = seed_entry(&fixture, vector, entry_id);
+                            let catalog = view_catalog_for(&fixture, vector, entry_id);
+                            let projected =
+                                project_knowledge_view_entry(&entry, view, &catalog);
+                            assert_view_reject(id, &projected, expected);
+                        }
+                    }
+                    continue;
+                }
+                let view = match result {
+                    SpokeResult::Ok(view) => view,
+                    SpokeResult::Reject(reject) => {
+                        panic!("{id}: view request must validate: {reject:?}")
+                    }
+                };
+
+                if let Some(catalog_id) = input["catalog_id"].as_str() {
+                    let catalog_json = fixture_catalog(&fixture, catalog_id);
+                    let catalog = catalog_wire(catalog_json);
+                    let entry = seed_entry(&fixture, vector, &catalog.entry_id);
+                    let projected = match project_knowledge_view_entry(&entry, &view, &catalog)
+                    {
+                        SpokeResult::Ok(projected) => projected,
+                        SpokeResult::Reject(reject) => {
+                            panic!("{id}: section projection failed: {reject:?}")
+                        }
+                    };
+                    let outline = projected.outline.clone().unwrap_or_default();
+                    if let Some(count) = expected["handle_count"].as_u64() {
+                        assert_eq!(outline.len() as u64, count, "{id}: handle count");
+                    }
+                    if let Some(length) = expected["canonical_utf8_byte_length"].as_u64() {
+                        let bytes = catalog_json["canonical_utf8"]
+                            .as_str()
+                            .expect("canonical_utf8")
+                            .as_bytes()
+                            .len() as u64;
+                        assert_eq!(bytes, length, "{id}: canonical byte length");
+                    }
+                    if let Some(section_id) = input["section_id"].as_str() {
+                        let expected_section = catalog_json["sections"]
+                            .as_array()
+                            .expect("sections")
+                            .iter()
+                            .find(|section| section["section_id"].as_str() == Some(section_id))
+                            .expect("fixture section");
+                        let wanted = Value::String(section_id.to_string());
+                        let handle = outline
+                            .iter()
+                            .find(|handle| {
+                                serde_json::to_value(handle).expect("handle wire")["section_id"]
+                                    == wanted
+                            })
+                            .expect("projected handle");
+                        let wire = serde_json::to_value(handle).expect("handle wire");
+                        assert_eq!(wire["byte_size"], expected["byte_size"], "{id}: byte_size");
+                        assert_eq!(
+                            wire["byte_size"], expected_section["byte_size"],
+                            "{id}: fixture byte_size"
+                        );
+                        if expected["byte_range_present"] == Value::Bool(false) {
+                            assert!(wire.get("byte_range").is_none(), "{id}: rangeless handle");
+                        } else {
+                            assert_eq!(
+                                wire.get("byte_range"),
+                                expected.get("byte_range"),
+                                "{id}: byte_range"
+                            );
+                        }
+                        assert_eq!(wire.get("digest"), expected.get("digest"), "{id}: digest");
+                    }
+                    continue;
+                }
+
+                let candidate_ids: Vec<&str> = input["candidate_ids"]
+                    .as_array()
+                    .expect("candidate_ids")
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect();
+                let mut views = Vec::new();
+                for entry_id in candidate_ids {
+                    let entry = seed_entry(&fixture, vector, entry_id);
+                    let catalog = view_catalog_for(&fixture, vector, entry_id);
+                    match project_knowledge_view_entry(&entry, &view, &catalog) {
+                        SpokeResult::Ok(projected) => views.push(projected),
+                        SpokeResult::Reject(reject) => {
+                            panic!("{id}: projection failed: {reject:?}")
+                        }
+                    }
+                }
+
+                if vector["surface"].as_str() == Some("knowledge.list") {
+                    assert_eq!(
+                        serde_json::to_value(&views).expect("views wire"),
+                        expected["response"],
+                        "{id}: list response"
+                    );
+                    continue;
+                }
+
+                let wire = serde_json::to_value(&views[0]).expect("view wire");
+                for (key, value) in expected["response"].as_object().expect("response object")
+                {
+                    if key == "outline" {
+                        continue;
+                    }
+                    assert_eq!(&wire[key], value, "{id}: response member {key}");
+                }
+                if expected["outline_present"] == Value::Bool(false) {
+                    assert!(wire.get("outline").is_none(), "{id}: outline must be absent");
+                } else if let Some(catalog_id) = expected["outline_from_catalog"].as_str() {
+                    let catalog_json = fixture_catalog(&fixture, catalog_id);
+                    let outline = wire["outline"].as_array().expect("outline");
+                    let sections = catalog_json["sections"].as_array().expect("sections");
+                    assert_eq!(outline.len(), sections.len(), "{id}: outline length");
+                    for (handle, section) in outline.iter().zip(sections) {
+                        assert_eq!(
+                            handle["section_id"], section["section_id"],
+                            "{id}: section id"
+                        );
+                        assert_eq!(handle["label"], section["label"], "{id}: label");
+                        assert_eq!(
+                            handle["byte_size"], section["byte_size"],
+                            "{id}: byte_size"
+                        );
+                        assert_eq!(
+                            handle.get("byte_range"),
+                            section.get("byte_range"),
+                            "{id}: byte_range"
+                        );
+                        assert_eq!(
+                            handle.get("digest"),
+                            section.get("digest"),
+                            "{id}: digest"
+                        );
+                    }
+                }
+            }
+            assert_eq!(executed, VIEW_SURFACE_IDS.len(), "every view vector executed");
         }
     }
 

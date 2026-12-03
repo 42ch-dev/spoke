@@ -102,6 +102,29 @@ title: 数据模型参考
 
 每个精简条目携带 `entry_id`、`entry_type`、`canonical_name` 与可选的 `snippet`。在协商出 `spoke-assemble-exclusion` 或 `spoke-knowledge-view` 时，条目还恰好携带一次候选的当前 `revision` —— 能力门控、绝不合成，基线形状中缺省。
 
+### 知识视图（`spoke-knowledge-view`）
+
+在协商出 `spoke-knowledge-view` 且请求携带 `knowledge_view: { layers }` 时，受作用域约束的 get/list 读取以 `KnowledgeViewEntry` 取代完整条目，`assemble` packet 条目也增加相同的视图成员。`l0` 是浏览卡片，`l1` 增加由固定 hydration handle 组成的大纲（L1 包含 L0），`l2` 仅对独立的 hydration 表面模式合法，在此被拒绝。
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `entry_id`、`entry_type`、`canonical_name` | string | 身份卡片 |
+| `revision` | number | 必填的具体修订；`0` 是真实修订 |
+| `summary` | string，可选 | 存在时原样复制 `body.summary`；不裁剪，也不是 assemble 的 `snippet` |
+| `layers` | `["l0"]` 或 `["l0", "l1"]` | 规范层顺序，与请求顺序无关 |
+| `outline` | HydrationHandle[]，恰在 L1 时出现 | 无 section 的条目为 `[]` |
+
+| HydrationHandle 字段 | 类型 | 说明 |
+|----------------------|------|------|
+| `entry_id`、`revision` | string、number | 固定精确条目修订 |
+| `section_id` | string | 提供方定义；仅在一个 `(entry_id, revision)` 内稳定 |
+| `label` | string | 必填非空导航文本 |
+| `byte_size` | number | section 文本的精确 UTF-8 字节长度；零合法 |
+| `byte_range` | `{ start, end }`，可选 | 半开 UTF-8 范围；`end - start` 等于 `byte_size` |
+| `digest` | `{ algorithm: "sha256", value }`，可选 | 对精确 section 字节的 64 位小写十六进制；不认证任何提供方 |
+
+视图绝不携带 `body`、`status`、属性映射、section 文本或后代正文。handle 是数据而非凭据。畸形层集合为 `invalid_input`，未协商的视图在任何准入之前为 `capability_missing`，已协商的 L2 为 `invalid_input` 且 `details.reason = "unsupported_view_layer"`，已授权候选缺少具体修订时整个操作以 `INVALID_PACKET_INPUT` 失败。参见 [Ops 线上参考](/zh/reference/ops#知识视图-spoke-knowledge-view)。
+
 ## HostCapabilityManifest
 
 进程内协作的主机自描述。必填：`schema_version`、`host_id`、`roles`、`capabilities`、`namespaces`、`extensions`。

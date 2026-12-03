@@ -9,5 +9,6 @@ allowBuilds:
 
 overrides:
   brace-expansion: ">=5.0.8"
+  cross-spawn: "^7.1.0"
   esbuild: ">=0.28.1"
   vite: "^6.4.3"

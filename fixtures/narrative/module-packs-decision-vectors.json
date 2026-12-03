@@ -1,0 +1,1216 @@
+{
+  "version": 1,
+  "vectors": [
+    {
+      "id": "composition-zero-peers",
+      "family": "composition",
+      "peers": [],
+      "covers": ["zero-peers"],
+      "expect": { "module_packs": null }
+    },
+    {
+      "id": "composition-single-peer",
+      "family": "composition",
+      "peers": [
+        {
+          "peer_id": "peer_alpha",
+          "module_packs": { "participant": [1], "dyadic": [2], "shared": [2] }
+        }
+      ],
+      "covers": ["single-peer"],
+      "expect": { "module_packs": { "participant": [1], "dyadic": [2], "shared": [2] } }
+    },
+    {
+      "id": "composition-single-peer-without-member",
+      "family": "composition",
+      "peers": [{ "peer_id": "peer_alpha" }],
+      "covers": ["single-peer"],
+      "expect": { "module_packs": null }
+    },
+    {
+      "id": "composition-single-peer-all-opt-out",
+      "family": "composition",
+      "peers": [
+        { "peer_id": "peer_alpha", "module_packs": { "participant": [] } }
+      ],
+      "covers": ["single-peer", "empty-array-opt-out"],
+      "expect": { "module_packs": null }
+    },
+    {
+      "id": "composition-advertised-integer-domain",
+      "family": "composition",
+      "peers": [
+        {
+          "peer_id": "peer_alpha",
+          "module_packs": { "participant": [0, 2], "dyadic": [0] }
+        }
+      ],
+      "covers": ["single-peer"],
+      "expect": { "module_packs": { "participant": [0, 2], "dyadic": [0] } }
+    },
+    {
+      "id": "composition-peer-order-permutation",
+      "family": "composition",
+      "peers": [
+        { "peer_id": "peer_beta", "module_packs": { "participant": [2, 3] } },
+        { "peer_id": "peer_alpha", "module_packs": { "participant": [1, 2] } }
+      ],
+      "covers": ["overlapping-sets"],
+      "expect": { "module_packs": { "participant": [1, 2, 3] } }
+    },
+    {
+      "id": "composition-unsorted-duplicate-arrays",
+      "family": "composition",
+      "peers": [
+        {
+          "peer_id": "peer_alpha",
+          "module_packs": { "participant": [12, 2, 1, 2], "dyadic": [21, 3, 3], "shared": [] }
+        }
+      ],
+      "covers": ["unsorted-arrays"],
+      "expect": { "module_packs": { "participant": [1, 2, 12], "dyadic": [3, 21] } }
+    },
+    {
+      "id": "composition-identical-sets",
+      "family": "composition",
+      "peers": [
+        {
+          "peer_id": "peer_alpha",
+          "module_packs": { "participant": [1, 2], "dyadic": [1] }
+        },
+        {
+          "peer_id": "peer_beta",
+          "module_packs": { "participant": [1, 2], "dyadic": [1] }
+        }
+      ],
+      "covers": ["identical-sets"],
+      "expect": { "module_packs": { "participant": [1, 2], "dyadic": [1] } }
+    },
+    {
+      "id": "composition-overlapping-sets",
+      "family": "composition",
+      "peers": [
+        { "peer_id": "peer_alpha", "module_packs": { "participant": [1, 2] } },
+        { "peer_id": "peer_beta", "module_packs": { "participant": [2, 3] } }
+      ],
+      "covers": ["overlapping-sets"],
+      "expect": { "module_packs": { "participant": [1, 2, 3] } }
+    },
+    {
+      "id": "composition-disjoint-sets",
+      "family": "composition",
+      "peers": [
+        { "peer_id": "peer_alpha", "module_packs": { "participant": [1] } },
+        { "peer_id": "peer_beta", "module_packs": { "participant": [2] } }
+      ],
+      "covers": ["disjoint-sets"],
+      "expect": { "module_packs": { "participant": [1, 2] } }
+    },
+    {
+      "id": "composition-peer-omits-member",
+      "family": "composition",
+      "peers": [
+        { "peer_id": "peer_alpha", "module_packs": { "participant": [1] } },
+        { "peer_id": "peer_beta" },
+        { "peer_id": "peer_gamma", "module_packs": { "shared": [2] } }
+      ],
+      "covers": ["peer-omits-member"],
+      "expect": { "module_packs": { "participant": [1], "shared": [2] } }
+    },
+    {
+      "id": "composition-partial-pack",
+      "family": "composition",
+      "peers": [
+        { "peer_id": "peer_alpha", "module_packs": { "participant": [1] } },
+        { "peer_id": "peer_beta", "module_packs": { "dyadic": [2], "shared": [2] } }
+      ],
+      "covers": ["partial-pack"],
+      "expect": { "module_packs": { "participant": [1], "dyadic": [2], "shared": [2] } }
+    },
+    {
+      "id": "composition-empty-array-opt-out",
+      "family": "composition",
+      "peers": [
+        {
+          "peer_id": "peer_alpha",
+          "module_packs": { "participant": [], "dyadic": [2] }
+        },
+        {
+          "peer_id": "peer_beta",
+          "module_packs": { "participant": [1], "dyadic": [], "shared": [] }
+        }
+      ],
+      "covers": ["empty-array-opt-out"],
+      "expect": { "module_packs": { "participant": [1], "dyadic": [2] } }
+    },
+    {
+      "id": "routing-no-requirement",
+      "family": "routing",
+      "op": "port.knowledge.put",
+      "payload": {
+        "entry": {
+          "schema_version": 1,
+          "entry_id": "kb_plain",
+          "entry_type": "character",
+          "canonical_name": "Mira Vale",
+          "status": "confirmed",
+          "body": { "summary": "Protagonist; reluctant cartographer." }
+        }
+      },
+      "candidates": [
+        {
+          "peer_id": "12D3KooWAlpha",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_alpha",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {}
+          }
+        },
+        {
+          "peer_id": "12D3KooWBeta",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_beta",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "participant": [1] }
+          }
+        }
+      ],
+      "covers": ["no-requirement"],
+      "expect": { "requirement": [], "select": "12D3KooWAlpha" }
+    },
+    {
+      "id": "routing-unrecognized-container",
+      "family": "routing",
+      "op": "port.knowledge.put",
+      "payload": {
+        "entry": {
+          "schema_version": 1,
+          "entry_id": "kb_unrecognized",
+          "entry_type": "character",
+          "canonical_name": "Mira Vale",
+          "status": "confirmed",
+          "body": { "summary": "Protagonist; reluctant cartographer." },
+          "modules": {
+            "mental": {
+              "goals": {
+                "pack_version": 1,
+                "role.affection_style": "warm but guarded"
+              }
+            }
+          }
+        }
+      },
+      "candidates": [
+        {
+          "peer_id": "12D3KooWAlpha",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_alpha",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "shared": [2] }
+          }
+        },
+        {
+          "peer_id": "12D3KooWBeta",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_beta",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "participant": [1] }
+          }
+        }
+      ],
+      "covers": ["unrecognized-container"],
+      "expect": { "requirement": [], "select": "12D3KooWAlpha" }
+    },
+    {
+      "id": "routing-non-schema-version-pack-version",
+      "family": "routing",
+      "op": "port.knowledge.put",
+      "payload": {
+        "entry": {
+          "schema_version": 1,
+          "entry_id": "kb_out_of_gate",
+          "entry_type": "relation",
+          "canonical_name": "Mira Vale and Ilya",
+          "status": "confirmed",
+          "body": { "summary": "Slow-burn rivalry." },
+          "modules": {
+            "relational": {
+              "pack_version": 0,
+              "relationship.framework": "slow burn"
+            }
+          }
+        }
+      },
+      "candidates": [
+        {
+          "peer_id": "12D3KooWAlpha",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_alpha",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "participant": [1] }
+          }
+        },
+        {
+          "peer_id": "12D3KooWBeta",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_beta",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "dyadic": [2] }
+          }
+        }
+      ],
+      "covers": ["non-schema-version-pack-version"],
+      "expect": { "requirement": [], "select": "12D3KooWAlpha" }
+    },
+    {
+      "id": "routing-exact-version-match",
+      "family": "routing",
+      "op": "port.knowledge.put",
+      "payload": {
+        "entry": {
+          "schema_version": 1,
+          "entry_id": "kb_dyadic_v2",
+          "entry_type": "relation",
+          "canonical_name": "Mira Vale and Ilya",
+          "status": "confirmed",
+          "body": { "summary": "Slow-burn rivalry." },
+          "modules": {
+            "relational": {
+              "pack_version": 2,
+              "relationship.framework": "slow burn"
+            }
+          }
+        }
+      },
+      "candidates": [
+        {
+          "peer_id": "12D3KooWAlpha",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_alpha",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "dyadic": [1, 2] }
+          }
+        },
+        {
+          "peer_id": "12D3KooWBeta",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_beta",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "dyadic": [2] }
+          }
+        }
+      ],
+      "covers": ["exact-version-match"],
+      "expect": { "requirement": [["dyadic", 2]], "select": "12D3KooWAlpha" }
+    },
+    {
+      "id": "routing-version-mismatch-excluded",
+      "family": "routing",
+      "op": "port.knowledge.put",
+      "payload": {
+        "entry": {
+          "schema_version": 1,
+          "entry_id": "kb_dyadic_v2",
+          "entry_type": "relation",
+          "canonical_name": "Mira Vale and Ilya",
+          "status": "confirmed",
+          "body": { "summary": "Slow-burn rivalry." },
+          "modules": {
+            "relational": {
+              "pack_version": 2,
+              "relationship.framework": "slow burn"
+            }
+          }
+        }
+      },
+      "candidates": [
+        {
+          "peer_id": "12D3KooWAlpha",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_alpha",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "dyadic": [1] }
+          }
+        },
+        {
+          "peer_id": "12D3KooWBeta",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_beta",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "dyadic": [2] }
+          }
+        }
+      ],
+      "covers": ["version-mismatch-excluded"],
+      "expect": { "requirement": [["dyadic", 2]], "select": "12D3KooWBeta" }
+    },
+    {
+      "id": "routing-pack-omitted-excluded",
+      "family": "routing",
+      "op": "port.knowledge.put",
+      "payload": {
+        "entry": {
+          "schema_version": 1,
+          "entry_id": "kb_dyadic_v2",
+          "entry_type": "relation",
+          "canonical_name": "Mira Vale and Ilya",
+          "status": "confirmed",
+          "body": { "summary": "Slow-burn rivalry." },
+          "modules": {
+            "relational": {
+              "pack_version": 2,
+              "relationship.framework": "slow burn"
+            }
+          }
+        }
+      },
+      "candidates": [
+        {
+          "peer_id": "12D3KooWAlpha",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_alpha",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "participant": [1] }
+          }
+        },
+        {
+          "peer_id": "12D3KooWBeta",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_beta",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "dyadic": [2] }
+          }
+        }
+      ],
+      "covers": ["pack-omitted-excluded"],
+      "expect": { "requirement": [["dyadic", 2]], "select": "12D3KooWBeta" }
+    },
+    {
+      "id": "routing-peer-omits-member-excluded",
+      "family": "routing",
+      "op": "port.knowledge.put",
+      "payload": {
+        "entry": {
+          "schema_version": 1,
+          "entry_id": "kb_dyadic_v2",
+          "entry_type": "relation",
+          "canonical_name": "Mira Vale and Ilya",
+          "status": "confirmed",
+          "body": { "summary": "Slow-burn rivalry." },
+          "modules": {
+            "relational": {
+              "pack_version": 2,
+              "relationship.framework": "slow burn"
+            }
+          }
+        }
+      },
+      "candidates": [
+        {
+          "peer_id": "12D3KooWAlpha",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_alpha",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {}
+          }
+        },
+        {
+          "peer_id": "12D3KooWBeta",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_beta",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "dyadic": [2] }
+          }
+        }
+      ],
+      "covers": ["peer-omits-member-excluded"],
+      "expect": { "requirement": [["dyadic", 2]], "select": "12D3KooWBeta" }
+    },
+    {
+      "id": "routing-empty-array-excluded",
+      "family": "routing",
+      "op": "port.knowledge.put",
+      "payload": {
+        "entry": {
+          "schema_version": 1,
+          "entry_id": "kb_dyadic_v2",
+          "entry_type": "relation",
+          "canonical_name": "Mira Vale and Ilya",
+          "status": "confirmed",
+          "body": { "summary": "Slow-burn rivalry." },
+          "modules": {
+            "relational": {
+              "pack_version": 2,
+              "relationship.framework": "slow burn"
+            }
+          }
+        }
+      },
+      "candidates": [
+        {
+          "peer_id": "12D3KooWAlpha",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_alpha",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "dyadic": [] }
+          }
+        },
+        {
+          "peer_id": "12D3KooWBeta",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_beta",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "dyadic": [2] }
+          }
+        }
+      ],
+      "covers": ["empty-array-excluded"],
+      "expect": { "requirement": [["dyadic", 2]], "select": "12D3KooWBeta" }
+    },
+    {
+      "id": "routing-multi-container-requirement",
+      "family": "routing",
+      "op": "port.knowledge.put",
+      "payload": {
+        "entry": {
+          "schema_version": 1,
+          "entry_id": "kb_multi_pack",
+          "entry_type": "character",
+          "canonical_name": "Mira Vale",
+          "status": "confirmed",
+          "body": { "summary": "Protagonist; reluctant cartographer." },
+          "modules": {
+            "mental": {
+              "goals": {
+                "pack_version": 1,
+                "user.goal": "map the coast before the thaw"
+              }
+            },
+            "relational": {
+              "pack_version": 2,
+              "relationship.framework": "slow burn"
+            },
+            "shared": {
+              "pack_version": 2,
+              "storyworld.state": "the coast road is flooded"
+            }
+          }
+        }
+      },
+      "candidates": [
+        {
+          "peer_id": "12D3KooWAlpha",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_alpha",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "participant": [1], "dyadic": [2] }
+          }
+        },
+        {
+          "peer_id": "12D3KooWBeta",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_beta",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "participant": [1], "dyadic": [2], "shared": [2] }
+          }
+        }
+      ],
+      "covers": ["multi-container-requirement"],
+      "expect": {
+        "requirement": [["participant", 1], ["dyadic", 2], ["shared", 2]],
+        "select": "12D3KooWBeta"
+      }
+    },
+    {
+      "id": "routing-terminal-no-capable-peer",
+      "family": "routing",
+      "op": "port.knowledge.put",
+      "payload": {
+        "entry": {
+          "schema_version": 1,
+          "entry_id": "kb_multi_pack",
+          "entry_type": "character",
+          "canonical_name": "Mira Vale",
+          "status": "confirmed",
+          "body": { "summary": "Protagonist; reluctant cartographer." },
+          "modules": {
+            "mental": {
+              "goals": {
+                "pack_version": 1,
+                "user.goal": "map the coast before the thaw"
+              }
+            },
+            "relational": {
+              "pack_version": 2,
+              "relationship.framework": "slow burn"
+            }
+          }
+        }
+      },
+      "candidates": [
+        {
+          "peer_id": "12D3KooWAlpha",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_alpha",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "participant": [1] }
+          }
+        },
+        {
+          "peer_id": "12D3KooWBeta",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_beta",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "dyadic": [2] }
+          }
+        }
+      ],
+      "covers": ["terminal-no-capable-peer"],
+      "expect": {
+        "requirement": [["participant", 1], ["dyadic", 2]],
+        "reject": {
+          "code": "CAPABILITY_PORT_MISSING",
+          "wire_code": "no_capable_peer",
+          "kind": "no_capable_peer",
+          "op": "port.knowledge.put",
+          "message": "no capable peer for port.knowledge.put: no peer serves narrative Pack versions participant@1, dyadic@2"
+        }
+      }
+    },
+    {
+      "id": "routing-hard-filter-precedence",
+      "family": "routing",
+      "op": "port.knowledge.put",
+      "payload": {
+        "entry": {
+          "schema_version": 1,
+          "entry_id": "kb_participant_v1",
+          "entry_type": "character",
+          "canonical_name": "Mira Vale",
+          "status": "confirmed",
+          "body": { "summary": "Protagonist; reluctant cartographer." },
+          "modules": {
+            "mental": {
+              "goals": {
+                "pack_version": 1,
+                "user.goal": "map the coast before the thaw"
+              }
+            }
+          }
+        }
+      },
+      "candidates": [
+        {
+          "peer_id": "12D3KooWAlpha",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_alpha",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-baseline"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "participant": [2] }
+          }
+        },
+        {
+          "peer_id": "12D3KooWBeta",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_beta",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-baseline"],
+            "namespaces": ["toy_world"],
+            "extensions": {}
+          }
+        }
+      ],
+      "covers": ["hard-filter-precedence"],
+      "expect": {
+        "requirement": [["participant", 1]],
+        "reject": {
+          "code": "CAPABILITY_PORT_MISSING",
+          "wire_code": "no_capable_peer",
+          "kind": "no_capable_peer",
+          "op": "port.knowledge.put",
+          "message": "no capable peer for port.knowledge.put: no peer advertises capability \"spoke-knowledge\""
+        }
+      }
+    },
+    {
+      "id": "routing-role-preference-preserved",
+      "family": "routing",
+      "op": "check",
+      "payload": {},
+      "candidates": [
+        {
+          "peer_id": "12D3KooWAlpha",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_alpha",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-baseline"],
+            "namespaces": ["toy_world"],
+            "extensions": {}
+          }
+        },
+        {
+          "peer_id": "12D3KooWZulu",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_check_zulu",
+            "roles": ["checker"],
+            "capabilities": ["spoke-connect", "spoke-baseline"],
+            "namespaces": ["toy_world"],
+            "extensions": {}
+          }
+        }
+      ],
+      "covers": ["role-preference-preserved"],
+      "expect": { "requirement": [], "select": "12D3KooWZulu" }
+    },
+    {
+      "id": "routing-tie-break-preserved",
+      "family": "routing",
+      "op": "port.knowledge.put",
+      "payload": {
+        "entry": {
+          "schema_version": 1,
+          "entry_id": "kb_dyadic_v2",
+          "entry_type": "relation",
+          "canonical_name": "Mira Vale and Ilya",
+          "status": "confirmed",
+          "body": { "summary": "Slow-burn rivalry." },
+          "modules": {
+            "relational": {
+              "pack_version": 2,
+              "relationship.framework": "slow burn"
+            }
+          }
+        }
+      },
+      "candidates": [
+        {
+          "peer_id": "12D3KooWBeta",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_beta",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "dyadic": [2], "shared": [2] }
+          }
+        },
+        {
+          "peer_id": "12D3KooWAlpha",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_alpha",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "dyadic": [2] }
+          }
+        }
+      ],
+      "covers": ["tie-break-preserved"],
+      "expect": { "requirement": [["dyadic", 2]], "select": "12D3KooWAlpha" }
+    },
+    {
+      "id": "routing-out-of-gate-advertisement-match",
+      "family": "routing",
+      "op": "port.knowledge.put",
+      "payload": {
+        "entry": {
+          "schema_version": 1,
+          "entry_id": "kb_dyadic_v2",
+          "entry_type": "relation",
+          "canonical_name": "Mira Vale and Ilya",
+          "status": "confirmed",
+          "body": { "summary": "Slow-burn rivalry." },
+          "modules": {
+            "relational": {
+              "pack_version": 2,
+              "relationship.framework": "slow burn"
+            }
+          }
+        }
+      },
+      "candidates": [
+        {
+          "peer_id": "12D3KooWAlpha",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_alpha",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "dyadic": [0] }
+          }
+        },
+        {
+          "peer_id": "12D3KooWBeta",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_beta",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "dyadic": [0, 2] }
+          }
+        }
+      ],
+      "covers": ["exact-version-match"],
+      "expect": { "requirement": [["dyadic", 2]], "select": "12D3KooWBeta" }
+    },
+    {
+      "id": "routing-same-pack-multi-version",
+      "family": "routing",
+      "op": "port.knowledge.put",
+      "payload": {
+        "entry": {
+          "schema_version": 1,
+          "entry_id": "kb_participant_two_versions",
+          "entry_type": "character",
+          "canonical_name": "Mira Vale",
+          "status": "confirmed",
+          "body": { "summary": "Protagonist; reluctant cartographer." },
+          "modules": {
+            "mental": {
+              "goals": {
+                "pack_version": 2,
+                "user.goal": "map the coast before the thaw"
+              },
+              "intentions": {
+                "pack_version": 1,
+                "role.affection_style": "warm but guarded"
+              }
+            }
+          }
+        }
+      },
+      "candidates": [
+        {
+          "peer_id": "12D3KooWAlpha",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_alpha",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "participant": [1] }
+          }
+        },
+        {
+          "peer_id": "12D3KooWBeta",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_beta",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "participant": [1, 2] }
+          }
+        }
+      ],
+      "covers": ["multi-container-requirement"],
+      "expect": {
+        "requirement": [["participant", 1], ["participant", 2]],
+        "select": "12D3KooWBeta"
+      }
+    },
+    {
+      "id": "routing-non-object-entry",
+      "family": "routing",
+      "op": "port.knowledge.put",
+      "payload": { "entry": "kb_not_an_object" },
+      "candidates": [
+        {
+          "peer_id": "12D3KooWAlpha",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_alpha",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {}
+          }
+        },
+        {
+          "peer_id": "12D3KooWBeta",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_beta",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "participant": [1] }
+          }
+        }
+      ],
+      "covers": ["no-requirement"],
+      "expect": { "requirement": [], "select": "12D3KooWAlpha" }
+    },
+    {
+      "id": "routing-ke-ownership-precedence",
+      "family": "routing",
+      "op": "port.knowledge.put",
+      "payload": {
+        "entry": {
+          "schema_version": 1,
+          "entry_id": "kb_participant_v1",
+          "entry_type": "character",
+          "canonical_name": "Mira Vale",
+          "status": "confirmed",
+          "body": { "summary": "Protagonist; reluctant cartographer." },
+          "modules": {
+            "mental": {
+              "goals": {
+                "pack_version": 1,
+                "user.goal": "map the coast before the thaw"
+              }
+            }
+          }
+        },
+        "scope": { "viewpoint": "kb_tw_bo" }
+      },
+      "candidates": [
+        {
+          "peer_id": "12D3KooWAlpha",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_alpha",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge", "ke-ownership"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "participant": [2] }
+          }
+        },
+        {
+          "peer_id": "12D3KooWBeta",
+          "manifest": {
+            "schema_version": 1,
+            "host_id": "host_tw_beta",
+            "roles": ["data-store"],
+            "capabilities": ["spoke-connect", "spoke-knowledge"],
+            "namespaces": ["toy_world"],
+            "extensions": {},
+            "module_packs": { "participant": [1] }
+          }
+        }
+      ],
+      "covers": ["hard-filter-precedence"],
+      "expect": {
+        "requirement": [["participant", 1]],
+        "reject": {
+          "code": "CAPABILITY_PORT_MISSING",
+          "wire_code": "no_capable_peer",
+          "kind": "no_capable_peer",
+          "op": "port.knowledge.put",
+          "message": "no capable peer for port.knowledge.put: no peer serves narrative Pack versions participant@1"
+        }
+      }
+    },
+    {
+      "id": "older-peer-closed-schema-rejects-member",
+      "family": "older_peer",
+      "manifest": {
+        "schema_version": 1,
+        "host_id": "host_tw_alpha",
+        "roles": ["data-store"],
+        "capabilities": ["spoke-connect", "spoke-knowledge"],
+        "namespaces": ["toy_world"],
+        "extensions": {},
+        "module_packs": { "participant": [1], "dyadic": [2], "shared": [2] }
+      },
+      "covers": ["closed-schema-rejects-member"],
+      "expect": { "closed_schema_without_member": "reject" }
+    },
+    {
+      "id": "older-peer-typescript-baseline-accepts-member",
+      "family": "older_peer",
+      "manifest": {
+        "schema_version": 1,
+        "host_id": "host_tw_alpha",
+        "roles": ["data-store"],
+        "capabilities": ["spoke-connect", "spoke-knowledge"],
+        "namespaces": ["toy_world"],
+        "extensions": {},
+        "module_packs": { "participant": [1], "dyadic": [2], "shared": [2] }
+      },
+      "covers": ["typescript-baseline-accepts-member"],
+      "expect": { "typescript_baseline": "accepts-and-caches" }
+    },
+    {
+      "id": "older-peer-sender-preserved",
+      "family": "older_peer",
+      "manifest": {
+        "schema_version": 1,
+        "host_id": "host_tw_alpha",
+        "roles": ["data-store"],
+        "capabilities": ["spoke-connect", "spoke-knowledge"],
+        "namespaces": ["toy_world"],
+        "extensions": {}
+      },
+      "covers": ["older-sender-preserved"],
+      "expect": {
+        "declared_packs": { "participant": [], "dyadic": [], "shared": [] }
+      }
+    },
+    {
+      "id": "adapter-absent-member",
+      "family": "adapter",
+      "covers": ["absent-member"],
+      "expect": {
+        "declared_packs": { "participant": [], "dyadic": [], "shared": [] }
+      }
+    },
+    {
+      "id": "adapter-absent-pack",
+      "family": "adapter",
+      "module_packs": { "participant": [1] },
+      "covers": ["absent-pack"],
+      "expect": {
+        "declared_packs": { "participant": [1], "dyadic": [], "shared": [] }
+      }
+    },
+    {
+      "id": "adapter-empty-array",
+      "family": "adapter",
+      "module_packs": { "participant": [], "dyadic": [], "shared": [] },
+      "covers": ["empty-array"],
+      "expect": {
+        "declared_packs": { "participant": [], "dyadic": [], "shared": [] }
+      }
+    },
+    {
+      "id": "adapter-exact-integers",
+      "family": "adapter",
+      "module_packs": { "participant": [2, 2, 1], "dyadic": [2], "shared": [2] },
+      "covers": ["exact-integers"],
+      "expect": {
+        "declared_packs": { "participant": [2, 2, 1], "dyadic": [2], "shared": [2] }
+      }
+    },
+    {
+      "id": "adapter-advertised-integer-domain",
+      "family": "adapter",
+      "module_packs": { "participant": [0, 2], "dyadic": [0] },
+      "covers": ["exact-integers"],
+      "expect": {
+        "declared_packs": { "participant": [0, 2], "dyadic": [0], "shared": [] }
+      }
+    },
+    {
+      "id": "no-duplication-clean",
+      "family": "no_duplication",
+      "extensions": { "acme": { "deployment": "staging" } },
+      "module_packs": { "participant": [1] },
+      "covers": ["clean"],
+      "expect": { "ok": true }
+    },
+    {
+      "id": "no-duplication-restatement-rejected",
+      "family": "no_duplication",
+      "extensions": {
+        "acme": { "packs": { "participant": [1], "dyadic": [2] } }
+      },
+      "module_packs": { "shared": [2] },
+      "covers": ["restatement-rejected"],
+      "expect": {
+        "reject": {
+          "reason": "duplicate_module_packs",
+          "field": "extensions",
+          "namespace": "acme",
+          "key": "packs"
+        }
+      }
+    },
+    {
+      "id": "no-duplication-namespace-order",
+      "family": "no_duplication",
+      "extensions": {
+        "zeta": { "module_packs": { "shared": [2] } },
+        "acme": { "packs": { "participant": [1] } }
+      },
+      "covers": ["restatement-rejected"],
+      "expect": {
+        "reject": {
+          "reason": "duplicate_module_packs",
+          "field": "extensions",
+          "namespace": "acme",
+          "key": "packs"
+        }
+      }
+    },
+    {
+      "id": "no-duplication-member-key-order",
+      "family": "no_duplication",
+      "extensions": {
+        "acme": {
+          "\ud800\udc00": { "participant": [1] },
+          "\ue000": { "dyadic": [2] }
+        }
+      },
+      "covers": ["restatement-rejected"],
+      "expect": {
+        "reject": {
+          "reason": "duplicate_module_packs",
+          "field": "extensions",
+          "namespace": "acme",
+          "key": "\ue000"
+        }
+      }
+    },
+    {
+      "id": "no-duplication-module-packs-key-rejected",
+      "family": "no_duplication",
+      "extensions": { "acme": { "module_packs": { "shared": [2] } } },
+      "covers": ["module-packs-key-rejected"],
+      "expect": {
+        "reject": {
+          "reason": "duplicate_module_packs",
+          "field": "extensions",
+          "namespace": "acme",
+          "key": "module_packs"
+        }
+      }
+    },
+    {
+      "id": "no-duplication-non-pack-shape-accepted",
+      "family": "no_duplication",
+      "extensions": { "acme": { "packs": { "participant": "1" } } },
+      "covers": ["non-pack-shape-accepted"],
+      "expect": { "ok": true }
+    },
+    {
+      "id": "no-duplication-mixed-shape-accepted",
+      "family": "no_duplication",
+      "extensions": {
+        "acme": { "packs": { "participant": [1], "deployment": "staging" } }
+      },
+      "covers": ["mixed-shape-accepted"],
+      "expect": { "ok": true }
+    },
+    {
+      "id": "no-duplication-empty-object-accepted",
+      "family": "no_duplication",
+      "extensions": { "acme": { "packs": {} } },
+      "covers": ["empty-object-accepted"],
+      "expect": { "ok": true }
+    },
+    {
+      "id": "no-duplication-without-member-rejected",
+      "family": "no_duplication",
+      "extensions": { "acme": { "packs": { "dyadic": [2] } } },
+      "covers": ["without-member-rejected"],
+      "expect": {
+        "reject": {
+          "reason": "duplicate_module_packs",
+          "field": "extensions",
+          "namespace": "acme",
+          "key": "packs"
+        }
+      }
+    },
+    {
+      "id": "hello-no-member",
+      "family": "hello",
+      "golden": "manifest",
+      "covers": ["no-member"],
+      "expect": {}
+    },
+    {
+      "id": "hello-with-member",
+      "family": "hello",
+      "golden": "with_module_packs",
+      "covers": ["with-member"],
+      "expect": {}
+    }
+  ]
+}

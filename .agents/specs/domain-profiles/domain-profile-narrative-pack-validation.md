@@ -26,6 +26,14 @@ The validator receives:
 
 The context contains no manifest object, peer list, router, storage handle or I/O capability.
 
+### Host adapter duty (decided, not yet implemented)
+
+The helper this section names does not exist yet.
+
+`declared_packs` is built by the **host adapter**, never by the pure validator. The host adapter MUST obtain it from its own `HostCapabilityManifest` through `narrativePacksFromManifest(manifest)` (TypeScript, `packages/spoke-operations/src/narrative/manifest-packs.ts`, returning `SpokeResult<NarrativeValidationContext["declared_packs"]>`) or `narrative_packs_from_manifest(&manifest)` (Rust, `crates/spoke-operations/src/narrative/manifest_packs.rs`, returning `SpokeResult<NarrativeDeclaredPacks>`), both exported from the package / crate barrel, and MUST propagate the helper's reject: a manifest whose `extensions` restate `module_packs` rejects with `INVALID_INPUT`, `details.reason = "duplicate_module_packs"`, `details.field = "extensions"` and the first restatement's `details.namespace` / `details.key`. The helper checks the restatement first and maps only a manifest that passes: `participant`, `dyadic` and `shared` receive the member's arrays copied exactly — integers, order and duplicates preserved — and an absent Pack, or an absent member, maps to `[]`, so the context always carries all three keys. The restatement predicate is in [`spoke-data-model.md`](../protocol/spoke-data-model.md) §Module packs (optional).
+
+`validateNarrativeModule` / `validate_narrative_module` keep receiving only the context: they read no manifest and are unchanged.
+
 ### Types
 
 | TypeScript | Rust | Shape |
@@ -33,6 +41,7 @@ The context contains no manifest object, peer list, router, storage handle or I/
 | `NarrativeValidationContext` | `NarrativeValidationContext` | `holder_entry_id`, `module`, `declared_packs` |
 | `NarrativeContainerPartition` | `NarrativeContainerPartition` | `container`, `recognized`, optional `pack_version`, `known_slots`, `reserved_metadata`, `extension_slots` |
 | `NarrativeModulePartition` | `NarrativeModulePartition` | `module`, `pack`, `containers` |
+| `narrativePacksFromManifest` | `narrative_packs_from_manifest` | Host adapter helper (decided, not yet implemented): `HostCapabilityManifest` → `declared_packs`, or the restatement reject (§Host adapter duty) |
 
 ### API and argument order
 
@@ -137,6 +146,7 @@ These rules bind every narrative validator.
 ## Invariants
 
 - Validation is pure and offline: no reference resolution, storage access, manifest read or I/O.
+- Decided, not yet implemented (§Host adapter duty): the host adapter, never the pure validator, builds `declared_packs`; it MUST obtain it through `narrativePacksFromManifest` / `narrative_packs_from_manifest` and MUST propagate that helper's `duplicate_module_packs` reject. `validateNarrativeModule` / `validate_narrative_module` receive the context only.
 - A container with no known slot key is reported as `recognized: false` and preserved; partitions are reported for a recognized container whether or not the host declares its Pack.
 - On a declaring host, a recognized container whose `pack_version` fails the shared schema-version gate (`[1, 2^53-1]`) is refused as `invalid_pack_version`, distinct from `unsupported_pack_version`; the same container is preserved verbatim on an opted-out host.
 - All three Pack keys are present in a valid `declared_packs` context; an empty array is the explicit opt-out for that Pack, and omission is a malformed context rather than an opt-out. A Pack with an empty array is preserved without version, reserved-metadata or slot validation.
@@ -154,6 +164,7 @@ These rules bind every narrative validator.
 | Surface | Path |
 |---|---|
 | Module validator | `packages/spoke-operations/src/narrative/validate.ts`, `crates/spoke-operations/src/narrative/validate.rs` |
+| Manifest → `declared_packs` helper (decided, not yet implemented) | `packages/spoke-operations/src/narrative/manifest-packs.ts`, `crates/spoke-operations/src/narrative/manifest_packs.rs` |
 | Item validators it dispatches to | `packages/spoke-operations/src/narrative/slot-item.ts`, `crates/spoke-operations/src/narrative/slot_item.rs` |
 | Shared vectors | `fixtures/narrative/pack-validation-vectors.json`, `fixtures/narrative/slot-item-vectors.json`, `fixtures/narrative/pack-inventory-cases.json`, `fixtures/narrative/round-trip-cases.json` |
 | Pack carriers, schemas and inventory | [`narrative-pack-reference-bundle.md`](narrative-pack-reference-bundle.md) |

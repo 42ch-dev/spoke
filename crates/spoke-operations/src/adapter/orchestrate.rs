@@ -503,12 +503,32 @@ fn assemble_packet_response(
         SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
     };
 
+    // The wire hint is a JSON-safe integer >= 1. Check the u64 domain before
+    // narrowing so a 32-bit `usize` cannot wrap or truncate a larger value; a
+    // value that still exceeds `usize` is clamped, never wrapped.
+    let max_entries = match request.max_entries {
+        None => None,
+        Some(value) => {
+            let raw = value.get();
+            if raw > (1u64 << 53) - 1 {
+                let mut details = Map::new();
+                details.insert("maxEntries".into(), Value::from(raw));
+                return spoke_reject(
+                    SpokeRejectCode::InvalidInput,
+                    "maxEntries must be a safe integer >= 1",
+                    Some(details),
+                );
+            }
+            Some(usize::try_from(raw).unwrap_or(usize::MAX))
+        }
+    };
+
     let packet_id = format!("assemble:{}", scope.scope_id);
     let packet = match build_assemble_packet(BuildAssemblePacketInput {
         packet_id: &packet_id,
         knowledge_entries: &for_assemble,
         extensions: extensions.as_ref(),
-        max_entries: request.max_entries.map(|value| value.get() as usize),
+        max_entries,
         cognition_selection: scope.cognition.as_ref(),
         current_view_policy,
         exclude_injected: Some(&request.exclude_injected),

@@ -628,13 +628,20 @@ mod tests {
                     KnowledgeEntryCanonicalName::try_from("A".to_owned()).unwrap();
             },
         ))];
-        let too_large = (1u64 << 53) as usize;
-        for (max_entries, should_reject) in [
-            (0usize, true),
+        // Bounds are constructed in the u64 domain; a 32-bit `usize` cannot
+        // represent the ceiling, so such a case is skipped rather than
+        // subtracting on `usize`.
+        let max_safe = (1u64 << 53) - 1;
+        let too_large = 1u64 << 53;
+        for (raw, should_reject) in [
+            (0u64, true),
             (1, false),
-            ((1u64 << 53) as usize - 1, false),
+            (max_safe, false),
             (too_large, true),
         ] {
+            let Some(max_entries) = usize::try_from(raw).ok() else {
+                continue;
+            };
             let result = build_assemble_packet(BuildAssemblePacketInput {
                 packet_id: "pkt_bound",
                 knowledge_entries: &entries,
@@ -648,12 +655,12 @@ mod tests {
             if should_reject {
                 assert!(
                     result.is_reject(),
-                    "max_entries {max_entries} must reject: {result:?}"
+                    "max_entries {raw} must reject: {result:?}"
                 );
             } else {
                 assert!(
                     result.is_ok(),
-                    "max_entries {max_entries} must succeed: {result:?}"
+                    "max_entries {raw} must succeed: {result:?}"
                 );
             }
         }

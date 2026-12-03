@@ -244,15 +244,16 @@ export function buildAssemblePacket(
             entry.revision === undefined ||
             !pairIndex.get(entry.entry_id)?.has(entry.revision),
         );
-  const truncatedEntries =
-    maxEntries === undefined || maxEntries >= survivingEntries.length
-      ? survivingEntries
-      : survivingEntries.slice(0, maxEntries);
+  if (maxEntries !== undefined && maxEntries < survivingEntries.length) {
+    // Truncate in place: the survivor array is builder-owned, so applying the
+    // limit needs no copy.
+    survivingEntries.length = maxEntries;
+  }
 
   return spokeOk({
     schema_version: DEFAULT_SCHEMA_VERSION,
     packet_id: packetId,
-    entries: truncatedEntries,
+    entries: survivingEntries,
     extensions: extensions ?? {},
     ...(cognition === undefined ? {} : { cognition }),
   });

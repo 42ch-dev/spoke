@@ -435,7 +435,6 @@ export async function orchestrateAssemble(
   request: AssembleRequest,
   capabilities: AssembleCapabilities,
   currentViewPolicy?: CurrentViewPolicy,
-  deadlineMs?: number,
 ): Promise<SpokeResult<AssembleResponse>> {
   const cognition = assertSupportedCognitionSelection(
     request.scope.cognition,
@@ -458,17 +457,6 @@ export async function orchestrateAssemble(
   const entriesResult = await ports.listKnowledgeEntries(scope);
   if (!entriesResult.ok) {
     return entriesResult;
-  }
-
-  // A serve budget that expired during the knowledge read must not start the
-  // timeline read: the responder already answered the signed timeout, so the
-  // continuation stops here instead of issuing another provider call.
-  if (deadlineMs !== undefined && Date.now() >= deadlineMs) {
-    return spokeReject(
-      SpokeRejectCode.INTERNAL_ERROR,
-      "assemble serve wait exceeded the local budget",
-      { kind: "timeout" },
-    );
   }
 
   const eventsResult = await ports.listTimelineEvents(scope);

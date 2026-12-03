@@ -88,7 +88,7 @@ Whole-operation rows (shipped):
 |--------|------|-------------------|-------------------|---------------------|
 | `extract` | `extract` — a core op, **not** `port.*`, not a `PORT_OPS` catalogue member | `ExtractRequest` itself (`run_id`, `sources`, optional `entry_types` / `extensions`) — no `{ request }` wrapper | `ExtractResponse` success branch `{ candidates, run, extensions? }` — no `{ result }` wrapper | `ke-extraction` |
 
-Frozen M3 contract — pending implementation, **not shipped**:
+M3 whole-operation row — library surface landed (not a publication or release claim):
 
 | Method | `op` | Request `payload` | Success `payload` | Required capability |
 |--------|------|-------------------|-------------------|---------------------|

@@ -1578,6 +1578,7 @@ export class ConnectResponder {
     work: () => Promise<T>,
     expiryEnvelope?: SpokeReject,
     budgetMs: number = this.#invokeTimeoutMs,
+    onExpire?: () => void,
   ): Promise<T | SpokeReject> {
     const expiryReject = expiryEnvelope ?? this.#serveTimeoutReject();
     if (budgetMs === 0) {
@@ -1591,6 +1592,7 @@ export class ConnectResponder {
         rejectExpired = reject;
         const timer = setTimeout(() => {
           this.#serveDisarms.delete(cancel);
+          onExpire?.();
           reject(SERVE_BUDGET_EXPIRED);
           rejectExpired = undefined;
         }, budgetMs);
@@ -1600,6 +1602,7 @@ export class ConnectResponder {
         const cancel = (): void => {
           this.#serveDisarms.delete(cancel);
           disarmTimer();
+          onExpire?.();
           rejectExpired?.(SERVE_BUDGET_CLOSED);
           rejectExpired = undefined;
         };
@@ -1986,6 +1989,16 @@ export class ConnectResponder {
     const deadlineMs = Date.now() + this.#invokeTimeoutMs;
     const requestedScope = payload.scope as Scope;
     const admitted = face.admission(peerId, requestedScope.scope_id);
+    // An admission that consumed the budget answers the signed timeout, not
+    // an authorization verdict: the peer never sees NOT_AUTHORIZED because
+    // its admission merely outlived the local budget.
+    if (Date.now() >= deadlineMs) {
+      await this.#sendReverseErrorEnvelope(
+        doc,
+        toErrorEnvelope(this.#serveTimeoutReject()),
+      );
+      return;
+    }
     if (!admitted.ok || !scopeMatchesAdmission(requestedScope, admitted.value)) {
       await this.#sendReverseErrorEnvelope(doc, notAuthorized());
       return;
@@ -2012,20 +2025,41 @@ export class ConnectResponder {
       ...(payload as unknown as AssembleRequest),
       scope: effective,
     };
+    // A serve budget consumed by the knowledge read must not let a later
+    // continuation start the timeline read: the responder already answered
+    // the signed timeout, so the wrapped port refuses without a provider call.
+    let cancelled = false;
+    const budgetedPorts: BaselinePorts = {
+      ...baselinePorts,
+      listTimelineEvents: (scope) => {
+        if (cancelled) {
+          return Promise.resolve(
+            spokeReject(
+              SpokeRejectCode.INTERNAL_ERROR,
+              "assemble serve wait exceeded the local budget",
+              { kind: "timeout" },
+            ),
+          );
+        }
+        return baselinePorts.listTimelineEvents(scope);
+      },
+    };
     const remainingMs = Math.max(0, deadlineMs - Date.now());
     let result: SpokeResult<AssembleResponse>;
     try {
       result = await this.#withServeBudget(
         () =>
           orchestrateAssemble(
-            baselinePorts,
+            budgetedPorts,
             request,
             capabilities,
             this.#assembleViewPolicy,
-            deadlineMs,
           ),
         undefined,
         remainingMs,
+        () => {
+          cancelled = true;
+        },
       );
     } catch (error) {
       result = spokeReject(

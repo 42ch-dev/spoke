@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -4144,7 +4144,35 @@ describe("connectResponder assemble serving (M3)", () => {
     }
   }, 15000);
 
-  it("a knowledge read that resolves after the timeout does not start the timeline read", async () => {
+  it("an admission that outlives the serve budget answers the signed timeout, not NOT_AUTHORIZED", async () => {
+    let admissionRan = false;
+    const { responder, client } = await dialAssemble({
+      entries: [assembleEntry("entry-a", 4)],
+      capabilities: ["spoke-baseline"],
+      responderTimeoutMs: 1000,
+      onAdmission: () => {
+        admissionRan = true;
+      },
+    });
+    const nowSpy = vi.spyOn(Date, "now");
+    try {
+      const base = Date.now();
+      // Admission itself consumes the budget: the deadline check after it must
+      // answer the signed timeout rather than report the peer unauthorized.
+      nowSpy.mockImplementation(() => (admissionRan ? base + 2000 : base));
+      const result = await client.assemble({ scope: ADMITTED_SCOPE });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
+      expect(result.details?.kind).toBe("timeout");
+    } finally {
+      nowSpy.mockRestore();
+      client.close();
+      responder.close();
+    }
+  }, 15000);
+
+  it("a knowledge read released before the original deadline still cannot start the timeline read after the timeout", async () => {
     let resolveEntries:
       | ((value: SpokeResult<KnowledgeEntry[]>) => void)
       | undefined;
@@ -4170,7 +4198,13 @@ describe("connectResponder assemble serving (M3)", () => {
       responderManifest: assembleManifest("test-responder", ["spoke-baseline"]),
       responderTimeoutMs: 25,
     });
+    const nowSpy = vi.spyOn(Date, "now");
     try {
+      // Freeze wall time before the original deadline so the release looks
+      // like it happened in time; only the cancelled flag protects the
+      // timeline read.
+      const frozen = Date.now();
+      nowSpy.mockReturnValue(frozen);
       const resultPromise = client.assemble({ scope: ADMITTED_SCOPE });
       // The responder answers the signed timeout while the knowledge read is
       // still pending, so this resolves before the read is released.
@@ -4178,12 +4212,11 @@ describe("connectResponder assemble serving (M3)", () => {
       expect(result.ok).toBe(false);
       if (result.ok) return;
       expect(result.details?.kind).toBe("timeout");
-      // Releasing the read after the timeout must not start the timeline read:
-      // the continuation sees the expired deadline and stops.
       resolveEntries?.(spokeOk([assembleEntry("entry-a", 4)]));
       await delay(100);
       expect(timelineReads, "no post-timeout timeline read").toBe(0);
     } finally {
+      nowSpy.mockRestore();
       client.close();
       responder.close();
     }

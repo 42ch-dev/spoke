@@ -218,10 +218,48 @@ Returned KnowledgeEntry also sets `status: "confirmed"`. Other fields are shallo
 
 | Export | Purpose | Purity |
 |-------------------|---------|--------|
-| `knowledgeEntryToAssembleEntry(knowledgeEntry)` | Map `KnowledgeEntry` → slim `AssembleEntry` per rules below | Pure |
-| `buildAssemblePacket({ packetId, knowledgeEntries, extensions?, maxEntries? })` | Build valid `AssemblePacket`; `maxEntries` truncates **input order** only (no sort/rank) | Pure |
+| `knowledgeEntryToAssembleEntry(knowledgeEntry)` | Baseline-only map `KnowledgeEntry` → slim `AssembleEntry` per rules below; never adds `revision` | Pure |
+| `buildAssemblePacket(input)` | Build valid `AssemblePacket`; validates candidate revisions, composes `revision`, applies exact-pair exclusion, truncates the surviving input order (no sort/rank) | Pure |
 
-**`knowledgeEntryToAssembleEntry` mapping (normative):**
+**Capability input (normative).** `BuildAssemblePacketInput` gains required negotiated capabilities and optional exclusion pairs; the library never negotiates and never reads host cache state.
+
+```ts
+export type AssembleCapabilities = {
+  excludeInjected: boolean;
+  knowledgeView: boolean;
+};
+
+export type AssembleExclusionPair = {
+  entry_id: string;
+  revision: number;
+};
+
+export type BuildAssemblePacketInput = {
+  packetId: string;
+  knowledgeEntries: KnowledgeEntry[];
+  extensions?: ExtensionMap;
+  maxEntries?: number;
+  cognitionSelection?: CognitionSelection;
+  currentViewPolicy?: CurrentViewPolicy;
+  excludeInjected?: AssembleExclusionPair[];
+  capabilities: AssembleCapabilities;
+};
+```
+
+Rust mirrors the types as `AssembleCapabilities { exclude_injected, knowledge_view }` and `AssembleExclusionPair { entry_id, revision }`; `BuildAssemblePacketInput` gains `exclude_injected: Option<&'a [AssembleExclusionPair]>` and `capabilities: AssembleCapabilities`.
+
+**Builder order (normative):**
+
+1. Validate packet input and every authorized candidate.
+2. When either capability is true, require every candidate revision and reject the whole build with `INVALID_PACKET_INPUT` and `details = {entry_id, field: "revision", capability}` on the first absent value. Validation covers the full authorized set before cognition projection, exclusion and truncation. `capability` is `spoke-assemble-exclusion` whenever exclusion is active, otherwise `spoke-knowledge-view` when view is active; the attribution is fixed for cross-language parity and matches the exclusion-only and dual-flag vectors (vectors `revision.absent.exclusion`, `revision.absent.view`, `revision.absent.both`).
+3. Map entries and set `revision` exactly once when either capability is true; never synthesize revision `0` and never return an unversioned entry.
+4. Compute the cognition projection from the original authorized candidate set, never from the filtered or truncated packet entries.
+5. Apply exact `(entry_id, revision)` pair filtering only when `excludeInjected` is true; a stale pair is a no-op, repeated pairs are independent and duplicate identical pairs are idempotent.
+6. Truncate the surviving entries to `maxEntries` in input order.
+
+`knowledgeEntryToAssembleEntry` stays a baseline mapper; capability composition belongs to the builder so direct mapper callers do not silently gain `revision`.
+
+**`knowledgeEntryToAssembleEntry` mapping (baseline, normative):**
 
 | Output field | Source |
 |--------------|--------|
@@ -229,6 +267,7 @@ Returned KnowledgeEntry also sets `status: "confirmed"`. Other fields are shallo
 | `entry_type` | `knowledgeEntry.entry_type` |
 | `canonical_name` | `knowledgeEntry.canonical_name` |
 | `snippet` | See rule below — **omit key** when rule does not apply |
+| `revision` | Never emitted by this mapper; `buildAssemblePacket` adds it under the capability composition rule |
 
 **`snippet` from `body.summary`:**
 
@@ -238,11 +277,11 @@ Returned KnowledgeEntry also sets `status: "confirmed"`. Other fields are shallo
 
 Do **not** coerce non-strings, fall back to other `body` keys, or emit `snippet: ""`.
 
-**`buildAssemblePacket`:** maps each input KnowledgeEntry via `knowledgeEntryToAssembleEntry`; when `maxEntries` is a positive integer, keep the first *n* entries in input order; when omitted, include all. Reject invalid args via `INVALID_PACKET_INPUT`.
+**`buildAssemblePacket`:** maps each input KnowledgeEntry via `knowledgeEntryToAssembleEntry`; under either capability it requires each candidate's `revision` and emits `revision` exactly once; when `excludeInjected` is true it removes exactly matching `(entry_id, revision)` candidates after composition and before truncation; when `maxEntries` is a positive integer, it keeps the first *n* survivors in input order; when omitted, it includes all survivors. Reject invalid args or a missing capability-gated revision via `INVALID_PACKET_INPUT`. This truncation is the reference builder guarantee; the wire `max_entries` member stays an advisory hint under v0.1 conformance and the shared ordering vectors bind only this reference boundary.
 
-**Explicitly out:** scoring, embedding search, deduplication by relevance, token counting.
+**Explicitly out:** scoring, embedding search, deduplication by relevance, token counting, cache or snapshot state.
 
-**Tests must cover:** empty knowledge entry list, snippet present/absent/whitespace-only, non-string `body.summary`, `maxEntries` truncation preserves order, `extensions` passthrough.
+**Tests must cover:** empty knowledge entry list, snippet present/absent/whitespace-only, non-string `body.summary`, `maxEntries` truncation preserves order, `extensions` passthrough, revision emitted exactly once when either capability is true, dual-capability `details.capability` precedence, absent revision fails the whole build before truncation, exact exclusion versus stale/duplicate pairs, exclusion before `maxEntries`, and byte-identical baseline output when neither capability is negotiated.
 
 ---
 
@@ -880,11 +919,11 @@ The extraction callback is deliberately **asynchronous** — an extraction servi
 | promote | `export async function orchestratePromote(ports: BaselinePorts, request: PromoteRequest): Promise<SpokeResult<PromoteResponse>>` | `pub async fn orchestrate_promote(ports: &impl BaselinePorts, request: PromoteRequest) -> SpokeResult<PromoteResponse>` | `KnowledgeEntryPort` | Load stored entry; terminal and revision gates; call `validatePromoteRequest`; call `applyPromoteAcceptance`; call `putKnowledgeEntry(entry, expectedBaseRevision)` where `expectedBaseRevision` is `null`/`None` when absent and `stored.revision` (or `0`) when stored exists |
 | relate | `export async function orchestrateRelate(ports: BaselinePorts, request: RelateRequest): Promise<SpokeResult<RelateResponse>>` | `pub async fn orchestrate_relate(ports: &impl BaselinePorts, request: RelateRequest) -> SpokeResult<RelateResponse>` | `RelationPort` | Load stored via `getRelation` (RELATION_NOT_FOUND ⇒ create path); call `validateRelateRequest(request.relation, { stored })` (create: revision absent/0 ok; update: id match, revision present ≥ 0, `assertRevisionMatch`); call `putRelation(relation, expectedBaseRevision)` (`null`/`None` on create, stored.revision on update) |
 | check | `export async function orchestrateCheck(ports: BaselinePorts, request: CheckRequest, runChecker: (input: CheckRunInput) => SpokeResult<Finding[]>): Promise<SpokeResult<CheckResponse>>` | `pub async fn orchestrate_check(ports: &impl BaselinePorts, request: CheckRequest, run_checker: impl FnOnce(CheckRunInput) -> SpokeResult<Vec<Finding>>) -> SpokeResult<CheckResponse>` | `KnowledgeQueryPort`, `ScopeQueryPort`, `RuleQueryPort`, `FindingPort` | Resolve refs with `listRules`; query scoped entries/events via `KnowledgeQueryPort` / `ScopeQueryPort`; apply scope helpers; invoke `runChecker`; call `putFindings` |
-| assemble | `export async function orchestrateAssemble(ports: BaselinePorts, request: AssembleRequest): Promise<SpokeResult<AssembleResponse>>` | `pub async fn orchestrate_assemble(ports: &impl BaselinePorts, request: AssembleRequest) -> SpokeResult<AssembleResponse>` | `KnowledgeQueryPort`, `ScopeQueryPort` | Query scoped entries/events; apply scope helpers; call `buildAssemblePacket`; return packet |
+| assemble | `export async function orchestrateAssemble(ports: BaselinePorts, request: AssembleRequest, capabilities: AssembleCapabilities, currentViewPolicy?: CurrentViewPolicy): Promise<SpokeResult<AssembleResponse>>` | `pub async fn orchestrate_assemble(ports: &(impl BaselinePorts + ?Sized), request: AssembleRequest, capabilities: AssembleCapabilities, current_view_policy: Option<&dyn CurrentViewPolicy>) -> SpokeResult<AssembleResponse>` | `KnowledgeQueryPort`, `ScopeQueryPort` | Query scoped entries/events; apply scope helpers; pass negotiated `capabilities` and `request.exclude_injected` into `buildAssemblePacket`; return packet. Capabilities are caller-supplied; the library never negotiates. The Connect responder passes the peer-admitted effective scope as the request scope; the orchestrator never widens a caller-supplied scope. |
 | project | `export async function orchestrateProject(ports: ComputablePorts, request: ProjectRequest): Promise<SpokeResult<ProjectResponse>>` | `pub async fn orchestrate_project(ports: &impl ComputablePorts, request: ProjectRequest) -> SpokeResult<ProjectResponse>` | `ComputablePort` | Call `validateProjectRequest`; call `project` |
 | compute | `export async function orchestrateCompute(ports: ComputablePorts, request: ComputeRequest): Promise<SpokeResult<ComputeResponse>>` | `pub async fn orchestrate_compute(ports: &impl ComputablePorts, request: ComputeRequest) -> SpokeResult<ComputeResponse>` | `ComputablePort` | Call `validateComputeRequest`; call `compute`; any settled-state persistence is an explicit adapter step |
 | fork check | `export async function orchestrateForkCheck(ports: ForkPorts, request: CheckRequest, runChecker: (input: CheckRunInput) => SpokeResult<Finding[]>): Promise<SpokeResult<CheckResponse>>` | `pub async fn orchestrate_fork_check(ports: &impl ForkPorts, request: CheckRequest, run_checker: impl FnOnce(CheckRunInput) -> SpokeResult<Vec<Finding>>) -> SpokeResult<CheckResponse>` | `ForkTimelineQueryPort` plus baseline check ports | Validate `scope.fork_id`; load knowledge entries via `KnowledgeQueryPort.listKnowledgeEntries`; load timeline events via `ForkTimelineQueryPort.listForkTimelineEvents`; resolve rules; apply scope helpers; invoke `runChecker`; call `putFindings` |
-| fork assemble | `export async function orchestrateForkAssemble(ports: ForkPorts, request: AssembleRequest): Promise<SpokeResult<AssembleResponse>>` | `pub async fn orchestrate_fork_assemble(ports: &impl ForkPorts, request: AssembleRequest) -> SpokeResult<AssembleResponse>` | `ForkTimelineQueryPort` plus baseline assemble ports | Validate `scope.fork_id`; load knowledge entries via `KnowledgeQueryPort.listKnowledgeEntries`; load timeline events via `ForkTimelineQueryPort.listForkTimelineEvents`; apply scope helpers; call `buildAssemblePacket` |
+| fork assemble | `export async function orchestrateForkAssemble(ports: ForkPorts, request: AssembleRequest, capabilities: AssembleCapabilities, currentViewPolicy?: CurrentViewPolicy): Promise<SpokeResult<AssembleResponse>>` | `pub async fn orchestrate_fork_assemble(ports: &(impl ForkPorts + ?Sized), request: AssembleRequest, capabilities: AssembleCapabilities, current_view_policy: Option<&dyn CurrentViewPolicy>) -> SpokeResult<AssembleResponse>` | `ForkTimelineQueryPort` plus baseline assemble ports | Validate `scope.fork_id`; load knowledge entries via `KnowledgeQueryPort.listKnowledgeEntries`; load timeline events via `ForkTimelineQueryPort.listForkTimelineEvents`; apply scope helpers; pass negotiated `capabilities` and `request.exclude_injected` into `buildAssemblePacket` |
 | invoke tool | `export async function orchestrateInvokeTool(port: ToolInvokePort, request: ToolInvokeRequest): Promise<SpokeResult<ToolInvokeResponse>>` | `pub async fn orchestrate_invoke_tool(port: &dyn ToolInvokePort, request: ToolInvokeRequest) -> SpokeResult<ToolInvokeResponse>` | `ToolInvokePort` | Call `parseToolCapabilityId(request.capability_id)` — grammar reject `INVALID_INPUT`; TS runtime guard `typeof port.invokeTool === "function"` else `CAPABILITY_PORT_MISSING` with `details.capability = request.capability_id` (Rust: `&dyn ToolInvokePort` cannot be absent at the type level — the negative test uses a `MissingToolInvokePort` double whose `invoke_tool` returns the same reject, demonstrating code parity); call `port.invokeTool(request)` and return as-is |
 | extract | `export async function orchestrateExtract(ports: ExtractionPort, request: ExtractRequest, runExtractor: RunExtractor): Promise<SpokeResult<ExtractResponse>>` | `pub async fn orchestrate_extract<F, Fut>(ports: &dyn ExtractionPort, request: ExtractRequest, run_extractor: F) -> SpokeResult<ExtractResponse> where F: FnOnce(ExtractRunInput) -> Fut, Fut: Future<Output = SpokeResult<ExtractionResult>> + Send` | `ExtractionPort` | Reject an empty or non-string `run_id` and an empty or missing `sources` list at the library boundary (`INVALID_INPUT`) before any port call; guard the injected loading method at dynamic boundaries (`CAPABILITY_PORT_MISSING` with `details.capability = "ke-extraction"`); `loadExtractionInput(request)` rejection returned unchanged with the extractor not invoked; `runExtractor({ request, input })` awaited exactly once, rejection returned unchanged; check the candidate set before returning success — `merged` / `deleted` → `CANDIDATE_TERMINAL_STATUS`, any other non-`provisional` status → `CANDIDATE_NOT_PROVISIONAL` (whole-set rejection, no partial success, no status rewrite); return `candidates` plus `run` echoing the caller's exact `run_id` with optional `method` / `coverage_hint`. No persistence, no promote call, no revision bump, no manifest auto-fetch |
 

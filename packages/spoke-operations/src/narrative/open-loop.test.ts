@@ -248,6 +248,36 @@ describe("transitionOpenLoopStatus", () => {
     }
   });
 
+  it("refuses non-string runtime statuses without coercing or throwing", () => {
+    const arrayStatus = ["open"] as unknown as OpenLoop["status"];
+    const arrayResult = transitionOpenLoopStatus(
+      { ...openLoopRecord, status: arrayStatus },
+      "resolved",
+      "2026-12-03T00:00:00Z",
+    );
+    expect(arrayResult.ok).toBe(false);
+    if (!arrayResult.ok) {
+      expect(arrayResult.code).toBe(SpokeRejectCode.INVALID_STATUS);
+      expect(arrayResult.details?.status).toStrictEqual(["open"]);
+    }
+
+    const objectStatus = { toString: 0 } as unknown as OpenLoop["status"];
+    const objectResult = transitionOpenLoopStatus(
+      { ...openLoopRecord, status: objectStatus },
+      "resolved",
+      "2026-12-03T00:00:00Z",
+    );
+    expect(objectResult.ok).toBe(false);
+    if (!objectResult.ok) {
+      expect(objectResult.code).toBe(SpokeRejectCode.INVALID_STATUS);
+      expect(objectResult.details?.status).toStrictEqual({ toString: 0 });
+    }
+
+    expect(
+      isOpenLoopStatusTransition(["open"] as unknown as string, "resolved"),
+    ).toBe(false);
+  });
+
   it("applies every allowed edge without mutating the input", () => {
     for (const row of transitionFixture.matrix) {
       if (!row.predicate) {

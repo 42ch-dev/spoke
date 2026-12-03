@@ -255,8 +255,13 @@ const ALLOWED_OPEN_LOOP_TRANSITIONS: Record<
   invalidated: [],
 };
 
-function isOpenLoopStatusValue(status: string): status is OpenLoopStatus {
-  return OPEN_LOOP_STATUSES[status as OpenLoopStatus] === true;
+function isOpenLoopStatusValue(status: unknown): status is OpenLoopStatus {
+  // The typeof guard keeps the keyed lookup non-coercing: runtime values
+  // like ["open"] must not pass as the key "open".
+  return (
+    typeof status === "string" &&
+    OPEN_LOOP_STATUSES[status as OpenLoopStatus] === true
+  );
 }
 
 /**
@@ -302,9 +307,11 @@ export function transitionOpenLoopStatus<T extends OpenLoop | DyadicOpenLoop>(
     );
   }
   if (!isOpenLoopStatusValue(loop.status)) {
+    // Stable message plus the raw value in details: interpolating a
+    // malformed runtime status (e.g. { toString: 0 }) would throw.
     return spokeReject(
       SpokeRejectCode.INVALID_STATUS,
-      `Invalid current open loop status: ${loop.status}`,
+      "Invalid current open loop status",
       { status: loop.status },
     );
   }

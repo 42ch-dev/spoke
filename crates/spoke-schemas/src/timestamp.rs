@@ -287,6 +287,23 @@ mod tests {
     }
 
     #[test]
+    fn accepts_offset_crossings_beyond_the_utc_wire_year() {
+        // The wire accept-set is shared with TypeScript: an offset may push
+        // the normalized UTC instant outside the four-digit year. The typed
+        // conversion boundary (`set_closed` in spoke-operations) refuses such
+        // instants; the parser must keep accepting the spelling.
+        for value in ["9999-12-31T23:30:00-01:00", "0000-01-01T00:30:00+01:00"] {
+            assert!(parse_strict(value).is_ok(), "expected {value} to parse");
+        }
+    }
+
+    #[test]
+    fn normalizes_explicit_offsets_to_utc() {
+        let parsed = parse_strict("2026-07-23T09:00:00+08:00").expect("offset timestamp parses");
+        assert_eq!(parsed.to_rfc3339(), "2026-07-23T01:00:00+00:00");
+    }
+
+    #[test]
     fn refuses_values_outside_the_calendar_or_offset_range() {
         for value in [
             "2026-02-30T09:00:00Z",

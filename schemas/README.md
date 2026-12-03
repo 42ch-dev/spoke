@@ -26,10 +26,10 @@ schemas/
 │   ├── host-capability-manifest.schema.json  # host roles, capabilities, namespaces
 │   ├── tool-descriptor.schema.json     # declared tool ABI (tools.<ns>.<tool_id>)
 │   ├── revision-snapshot.schema.json   # spoke-history stored entity at one revision
-│   ├── narrative-slot-item.schema.json  # closed SlotItem / SlotItemProvenance envelope
-│   ├── narrative-participant-pack.schema.json  # holder-owned 25-slot mental Pack
-│   ├── narrative-dyadic-pack.schema.json       # 10-slot relational Pack + DyadicSlotItem
-│   ├── narrative-shared-pack.schema.json       # 5-slot group/world Pack
+│   ├── narrative-slot-item.schema.json  # closed SlotItem / SlotItemProvenance envelope + OpenLoop lifecycle record
+│   ├── narrative-participant-pack.schema.json  # holder-owned 25-slot mental Pack (current v1)
+│   ├── narrative-dyadic-pack.schema.json       # 10-slot relational Pack + DyadicSlotItem / DyadicOpenLoop (current v2)
+│   ├── narrative-shared-pack.schema.json       # 5-slot group/world Pack, current v2 (open_loop accepts OpenLoop from v2)
 │   ├── memory-space.schema.json
 │   ├── subject.schema.json
 │   ├── principal.schema.json
@@ -153,7 +153,7 @@ connect/
 └── connect-auth-response.schema.json  # method-specific proof
 ```
 
-**Total:** **133** hand-authored schema files (2 common + 27 data + 94 ops + 6 connect + 4 narrative data models). 81 `spoke-memory` schemas (13 data + 68 ops); 9 `spoke-history` schemas (1 data + 8 ops); 3 `spoke-knowledge-adoption` schemas (1 data + 2 ops). `check-request` / `assemble-request` `$ref` shared `Scope`; all ops responses use `oneOf` success | error envelope. Optional `project` / `compute` ops under `l2-computable`; optional `extract` op under `ke-extraction`; `cognition` and `mind-state` under the opt-in `spoke-cognition` capability; `judgment` under the opt-in `spoke-judgment` capability; connect envelopes under the opt-in `spoke-connect` capability; history ops under the opt-in `spoke-history` capability; `adoption-anchor` and the `knowledge.adopt` ops under the opt-in `spoke-knowledge-adoption` capability (with mandatory `spoke-knowledge` co-capability). See [`spoke-protocol.md`](../.agents/specs/protocol/spoke-protocol.md).
+**Total:** **133** hand-authored schema files (2 common + 27 data + 94 ops + 6 connect + 4 narrative data models). The four narrative data models carry the closed slot-item envelope, the `OpenLoop` / `DyadicOpenLoop` lifecycle records (one-way `open → resolved | cancelled | invalidated`) and the Participant / Dyadic / Shared Pack containers (current versions 1 / 2 / 2). 81 `spoke-memory` schemas (13 data + 68 ops); 9 `spoke-history` schemas (1 data + 8 ops); 3 `spoke-knowledge-adoption` schemas (1 data + 2 ops). `check-request` / `assemble-request` `$ref` shared `Scope`; all ops responses use `oneOf` success | error envelope. Optional `project` / `compute` ops under `l2-computable`; optional `extract` op under `ke-extraction`; `cognition` and `mind-state` under the opt-in `spoke-cognition` capability; `judgment` under the opt-in `spoke-judgment` capability; connect envelopes under the opt-in `spoke-connect` capability; history ops under the opt-in `spoke-history` capability; `adoption-anchor` and the `knowledge.adopt` ops under the opt-in `spoke-knowledge-adoption` capability (with mandatory `spoke-knowledge` co-capability). See [`spoke-protocol.md`](../.agents/specs/protocol/spoke-protocol.md).
 
 ## Naming conventions
 

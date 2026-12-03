@@ -1,0 +1,59 @@
+{
+  "statuses": ["open", "resolved", "cancelled", "invalidated"],
+  "matrix": [
+    { "from": "open", "to": "open", "predicate": false },
+    {
+      "from": "open",
+      "to": "resolved",
+      "predicate": true,
+      "result": { "status": "resolved", "closed_at": "2026-12-03T00:00:00Z" }
+    },
+    {
+      "from": "open",
+      "to": "cancelled",
+      "predicate": true,
+      "result": { "status": "cancelled", "closed_at": "2026-12-03T00:00:00Z" }
+    },
+    {
+      "from": "open",
+      "to": "invalidated",
+      "predicate": true,
+      "result": { "status": "invalidated", "closed_at": "2026-12-03T00:00:00Z" }
+    },
+    { "from": "resolved", "to": "open", "predicate": false },
+    { "from": "resolved", "to": "resolved", "predicate": false },
+    { "from": "resolved", "to": "cancelled", "predicate": false },
+    { "from": "resolved", "to": "invalidated", "predicate": false },
+    { "from": "cancelled", "to": "open", "predicate": false },
+    { "from": "cancelled", "to": "resolved", "predicate": false },
+    { "from": "cancelled", "to": "cancelled", "predicate": false },
+    { "from": "cancelled", "to": "invalidated", "predicate": false },
+    { "from": "invalidated", "to": "open", "predicate": false },
+    { "from": "invalidated", "to": "resolved", "predicate": false },
+    { "from": "invalidated", "to": "cancelled", "predicate": false },
+    { "from": "invalidated", "to": "invalidated", "predicate": false }
+  ],
+  "invalid_status": [
+    {
+      "from": "open",
+      "to": "pending",
+      "predicate": false,
+      "code": "INVALID_STATUS",
+      "details": { "status": "pending" }
+    },
+    {
+      "from": "archived",
+      "to": "resolved",
+      "predicate": false,
+      "code": "INVALID_STATUS",
+      "details": { "status": "archived" }
+    },
+    {
+      "from": "archived",
+      "to": "pending",
+      "predicate": false,
+      "code": "INVALID_STATUS",
+      "details": { "status": "pending" }
+    }
+  ]
+}

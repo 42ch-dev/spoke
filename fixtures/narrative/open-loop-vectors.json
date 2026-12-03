@@ -179,6 +179,32 @@
       }
     },
     {
+      "id": "resolved-offset-crossing-closed-at",
+      "kind": "item",
+      "scope": {
+        "holder_entry_id": "kb_grp",
+        "module": "shared",
+        "slot": "storyworld.open_loop"
+      },
+      "input": {
+        "item_key": "loop_6b",
+        "origin": "product:world",
+        "status": "resolved",
+        "scope_kind": {
+          "ns": "memory",
+          "id": "subject_1"
+        },
+        "statement": "The debt is settled.",
+        "closed_at": "9999-12-31T23:30:00-01:00",
+        "resolution": {
+          "text": "Paid in full."
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
       "id": "resolved-inline-empty-text",
       "kind": "item",
       "scope": {

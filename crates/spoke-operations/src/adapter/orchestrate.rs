@@ -4142,4 +4142,156 @@ mod tests {
             Some("spoke-assemble-exclusion")
         );
     }
+
+    #[test]
+    fn assemble_authorizes_before_the_revision_gate_and_exclusion() {
+        // Vector ordering.authorization-before-exclusion: a provider candidate
+        // the request scope cannot see is removed by authorization before the
+        // builder's full-set revision gate; a stale pair keeps the visible
+        // candidate.
+        let ports = MemoryBaselinePorts::with_entries(vec![
+            versioned_entry("kb_a", 4),
+            ke(json!({
+                "schema_version": 1,
+                "entry_id": "kb_hidden",
+                "entry_type": "character",
+                "canonical_name": "Hidden",
+                "status": "confirmed",
+                "body": {},
+                "extensions": {}
+            })),
+        ]);
+        let request = assemble_request(json!({
+            "scope": { "scope_id": "world_1", "entry_ids": ["kb_a"] },
+            "exclude_injected": [{ "entry_id": "kb_a", "revision": 3 }]
+        }));
+
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            exclusion_capabilities(),
+            None,
+        ));
+
+        let SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) = result else {
+            panic!("hidden candidate must not reach the revision gate: {result:?}");
+        };
+        assert_eq!(packet.entries.len(), 1);
+        assert_eq!(packet.entries[0].entry_id, "kb_a");
+        assert_eq!(packet.entries[0].revision, Some(4));
+    }
+
+    fn scoped_cognition_entry(entry_id: &str, record_id: &str, revision: u64) -> KnowledgeEntry {
+        ke(json!({
+            "schema_version": 1,
+            "entry_id": entry_id,
+            "entry_type": "character",
+            "canonical_name": entry_id,
+            "status": "confirmed",
+            "body": {},
+            "extensions": {},
+            "revision": revision,
+            "modules": {
+                "cognition": {
+                    "records": [{
+                        "kind": "belief",
+                        "record_id": record_id,
+                        "holder": {
+                            "kind": "knowledge_entry",
+                            "namespace": "world_a",
+                            "id": entry_id
+                        },
+                        "target": {
+                            "carrier": {
+                                "kind": "knowledge_entry",
+                                "namespace": "world_a",
+                                "id": "kb_box"
+                            },
+                            "target_id": "t_marble",
+                            "kind": "proposition",
+                            "text": "Mira hides the marble"
+                        },
+                        "assessor": {
+                            "kind": "principal",
+                            "namespace": "world_a",
+                            "id": "assessor_self"
+                        },
+                        "assessor_role": "holder_self_report",
+                        "basis": {
+                            "kind": "evidence",
+                            "evidence": [{
+                                "kind": "knowledge_entry",
+                                "namespace": "world_a",
+                                "id": "kb_box"
+                            }]
+                        },
+                        "assessment_context": {
+                            "context_id": "ctx_main",
+                            "fork_id": "fork_alpha"
+                        },
+                        "effective_at": "2026-07-23T09:00:00Z",
+                        "assessed_at": "2026-07-23T09:05:00Z",
+                        "view": "current",
+                        "order": 1,
+                        "q": {
+                            "value": 0.9,
+                            "assertion": "belief_attribution",
+                            "method": "direct_report",
+                            "calibration": "uncalibrated"
+                        },
+                        "extensions": {}
+                    }],
+                    "world_facts": [],
+                    "extensions": {}
+                }
+            }
+        }))
+    }
+
+    #[test]
+    fn assemble_keeps_cognition_on_the_authorized_set_when_pair_names_unauthorized_candidate() {
+        // Vector ordering.authorization-before-exclusion: the exact pair is a
+        // no-op and the projection covers the authorized set, never the hidden
+        // candidate.
+        let ports = MemoryBaselinePorts::with_entries(vec![
+            scoped_cognition_entry("kb_a", "rec_a", 4),
+            scoped_cognition_entry("kb_private", "rec_private", 7),
+        ]);
+        let request = assemble_request(json!({
+            "scope": {
+                "scope_id": "world_1",
+                "entry_ids": ["kb_a"],
+                "cognition": {
+                    "view": "current",
+                    "filter": {},
+                    "selection_policy": { "policy_id": "pol_first", "policy_version": "v1" }
+                }
+            },
+            "exclude_injected": [{ "entry_id": "kb_private", "revision": 7 }]
+        }));
+
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            exclusion_capabilities(),
+            Some(&FirstInputPolicy),
+        ));
+
+        let SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) = result else {
+            panic!("unauthorized pair must be a no-op: {result:?}");
+        };
+        assert_eq!(packet.entries.len(), 1);
+        assert_eq!(packet.entries[0].entry_id, "kb_a");
+        let projection = packet
+            .cognition
+            .expect("projection over the authorized set");
+        assert_eq!(projection.items.len(), 1);
+        assert_eq!(
+            projection.items[0]
+                .selection
+                .as_ref()
+                .map(|selection| selection.selected_record_id.as_str()),
+            Some("rec_a")
+        );
+    }
 }

@@ -16,6 +16,7 @@ import {
   assertSupportedCognitionSelection,
   cognitionRecordsOfAuthorizedEntries,
 } from "../scope/match.js";
+import { isRevisionInteger } from "../wire-scalars.js";
 
 type AssembleEntry = AssemblePacket["entries"][number];
 
@@ -173,14 +174,15 @@ export function buildAssemblePacket(
     capabilities.excludeInjected || capabilities.knowledgeView;
 
   // Fail closed on the full authorized set before cognition, exclusion and
-  // truncation: a capability-gated candidate without a revision rejects the
-  // whole build (never synthesized, never a wildcard, never silently omitted).
+  // truncation: a capability-gated candidate must carry an exact integer
+  // revision in [0, 2^53] (never synthesized, never a wildcard, never
+  // silently omitted).
   if (composeRevision) {
     for (const knowledgeEntry of knowledgeEntries) {
-      if (typeof knowledgeEntry.revision !== "number") {
+      if (!isRevisionInteger(knowledgeEntry.revision)) {
         return spokeReject(
           SpokeRejectCode.INVALID_PACKET_INPUT,
-          "Capability-gated assemble candidate must carry a revision",
+          "Capability-gated assemble candidate must carry an exact integer revision in [0, 2^53]",
           {
             entry_id: knowledgeEntry.entry_id,
             field: "revision",
@@ -228,16 +230,19 @@ export function buildAssemblePacket(
   // Exact-pair exclusion over the composed entries; stale, duplicate,
   // unauthorized, nonexistent and out-of-scope pairs are no-ops.
   const pairs = capabilities.excludeInjected ? (excludeInjected ?? []) : [];
+  const pairIndex = new Map<string, Set<number>>();
+  for (const pair of pairs) {
+    const revisions = pairIndex.get(pair.entry_id) ?? new Set<number>();
+    revisions.add(pair.revision);
+    pairIndex.set(pair.entry_id, revisions);
+  }
   const survivingEntries =
-    pairs.length === 0
+    pairIndex.size === 0
       ? entries
       : entries.filter(
           (entry) =>
-            !pairs.some(
-              (pair) =>
-                pair.entry_id === entry.entry_id &&
-                pair.revision === entry.revision,
-            ),
+            entry.revision === undefined ||
+            !pairIndex.get(entry.entry_id)?.has(entry.revision),
         );
   const truncatedEntries =
     maxEntries === undefined

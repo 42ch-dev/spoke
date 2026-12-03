@@ -24,6 +24,9 @@ fn default_schema_version() -> NonZeroU64 {
     NonZeroU64::new(1).expect("schema version 1 is non-zero")
 }
 
+/// Largest revision both stacks represent exactly (`2^53`).
+const MAX_REVISION: u64 = 1 << 53;
+
 /// KnowledgeEntry with preserved body wire JSON for dynamic field reads (e.g. `body.summary`).
 ///
 /// Integrators deserializing from wire JSON should use [`KnowledgeEntryForAssemble::from_wire_json`]
@@ -221,8 +224,9 @@ pub fn build_assemble_packet(
     }
 
     // Fail closed on the full authorized set before cognition, exclusion and
-    // truncation: a capability-gated candidate without a revision rejects the
-    // whole build (never synthesized, never a wildcard, never silently omitted).
+    // truncation: a capability-gated candidate must carry an exact integer
+    // revision in [0, 2^53] (never synthesized, never a wildcard, never
+    // silently omitted).
     let compose_revision = input.capabilities.exclude_injected || input.capabilities.knowledge_view;
     if compose_revision {
         let capability = if input.capabilities.exclude_injected {
@@ -231,7 +235,11 @@ pub fn build_assemble_packet(
             "spoke-knowledge-view"
         };
         for knowledge_entry in input.knowledge_entries {
-            if knowledge_entry.entry.revision.is_none() {
+            let revision_in_domain = knowledge_entry
+                .entry
+                .revision
+                .is_some_and(|revision| revision <= MAX_REVISION);
+            if !revision_in_domain {
                 let mut details = Map::new();
                 details.insert(
                     "entry_id".into(),
@@ -241,7 +249,7 @@ pub fn build_assemble_packet(
                 details.insert("capability".into(), Value::String(capability.into()));
                 return spoke_reject(
                     SpokeRejectCode::InvalidPacketInput,
-                    "Capability-gated assemble candidate must carry a revision",
+                    "Capability-gated assemble candidate must carry an exact integer revision in [0, 2^53]",
                     Some(details),
                 );
             }
@@ -309,14 +317,18 @@ pub fn build_assemble_packet(
     } else {
         &[]
     };
-    let surviving_entries: Vec<AssembleEntry> = if pairs.is_empty() {
+    let pair_index: std::collections::HashSet<(&str, u64)> = pairs
+        .iter()
+        .map(|pair| (pair.entry_id.as_str(), pair.revision))
+        .collect();
+    let surviving_entries: Vec<AssembleEntry> = if pair_index.is_empty() {
         entries
     } else {
         entries
             .into_iter()
             .filter(|entry| {
-                !pairs.iter().any(|pair| {
-                    pair.entry_id == entry.entry_id && Some(pair.revision) == entry.revision
+                !entry.revision.is_some_and(|revision| {
+                    pair_index.contains(&(entry.entry_id.as_str(), revision))
                 })
             })
             .collect()
@@ -981,6 +993,51 @@ mod tests {
         let result = build_with(&entries, exclusion_capabilities(), None, Some(1));
 
         assert!(result.is_reject());
+    }
+
+    #[test]
+    fn out_of_domain_revision_fails_closed() {
+        // 2^53 + 1: past the exact-integer wire ceiling (negative and
+        // fractional values are unrepresentable in `u64` and refused at decode).
+        let entries = [vector_entry(
+            "entry-bad",
+            "Bad",
+            Some(9_007_199_254_740_993),
+        )];
+        let result = build_with(&entries, exclusion_capabilities(), None, None);
+
+        let SpokeResult::Reject(reject) = result else {
+            panic!("out-of-domain revision must reject: {result:?}");
+        };
+        assert_eq!(reject.code, SpokeRejectCode::InvalidPacketInput);
+        let details = reject.details.expect("revision domain details");
+        assert_eq!(
+            details.get("entry_id").and_then(Value::as_str),
+            Some("entry-bad")
+        );
+        assert_eq!(
+            details.get("field").and_then(Value::as_str),
+            Some("revision")
+        );
+        assert_eq!(
+            details.get("capability").and_then(Value::as_str),
+            Some("spoke-assemble-exclusion")
+        );
+    }
+
+    #[test]
+    fn revision_zero_and_exact_ceiling_are_accepted() {
+        let entries = [
+            vector_entry("entry-zero", "Zero", Some(0)),
+            vector_entry("entry-max", "Max", Some(1 << 53)),
+        ];
+        let result = build_with(&entries, exclusion_capabilities(), None, None);
+
+        let SpokeResult::Ok(packet) = result else {
+            panic!("boundary revisions must succeed: {result:?}");
+        };
+        assert_eq!(packet.entries[0].revision, Some(0));
+        assert_eq!(packet.entries[1].revision, Some(1 << 53));
     }
 
     #[test]

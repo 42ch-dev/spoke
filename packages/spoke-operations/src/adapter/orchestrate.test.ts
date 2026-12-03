@@ -2063,4 +2063,67 @@ describe("orchestrateAssemble exclusion capability gate", () => {
       });
     }
   });
+
+  it("authorizes before the revision gate and exclusion (hidden candidate without revision)", async () => {
+    // Vector ordering.authorization-before-exclusion: a provider candidate the
+    // request scope cannot see is removed by authorization before the builder's
+    // full-set revision gate; a stale pair keeps the visible candidate.
+    const { ports } = recordingBaselinePorts([
+      makeKnowledgeEntry({ entry_id: "kb_a", revision: 4 }),
+      makeKnowledgeEntry({ entry_id: "kb_hidden" }),
+    ]);
+    const request: AssembleRequest = {
+      scope: { scope_id: "world_1", entry_ids: ["kb_a"] },
+      exclude_injected: [{ entry_id: "kb_a", revision: 3 }],
+    };
+
+    const result = await orchestrateAssemble(ports, request, EXCLUSION_CAPABILITIES);
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.packet.entries).toEqual([
+        expect.objectContaining({ entry_id: "kb_a", revision: 4 }),
+      ]);
+    }
+  });
+
+  it("keeps cognition on the authorized set when an exact pair names an unauthorized candidate", async () => {
+    // Vector ordering.authorization-before-exclusion: the exact pair is a no-op
+    // and the projection covers the authorized set, never the hidden candidate.
+    const { ports } = recordingBaselinePorts([
+      { ...cognitionEntryFor("kb_a", "rec_a"), revision: 4 },
+      { ...cognitionEntryFor("kb_private", "rec_private"), revision: 7 },
+    ]);
+    const request: AssembleRequest = {
+      scope: {
+        scope_id: "world_1",
+        entry_ids: ["kb_a"],
+        cognition: {
+          view: "current",
+          filter: {},
+          selection_policy: { policy_id: "pol_first", policy_version: "v1" },
+        },
+      },
+      exclude_injected: [{ entry_id: "kb_private", revision: 7 }],
+    };
+
+    const result = await orchestrateAssemble(
+      ports,
+      request,
+      EXCLUSION_CAPABILITIES,
+      assemblyPolicy,
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.packet.entries.map((entry) => entry.entry_id)).toEqual([
+        "kb_a",
+      ]);
+      expect(
+        result.value.packet.cognition?.items.map(
+          (item) => item.selection?.selected_record_id,
+        ),
+      ).toEqual(["rec_a"]);
+    }
+  });
 });

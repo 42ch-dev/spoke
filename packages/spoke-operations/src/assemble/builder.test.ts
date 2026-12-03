@@ -418,6 +418,49 @@ describe("buildAssemblePacket absent candidate revision (candidate-revision vect
       });
     }
   });
+
+  it.each([
+    ["fractional", 1.5],
+    ["negative", -1],
+    // 2^53 + 1 rounds to 2^53 in IEEE-754; 2^53 + 2 is the next
+    // representable value past the wire ceiling.
+    ["above 2^53", 2 ** 53 + 2],
+  ])("rejects a capability-gated candidate with a %s revision", (_label, revision) => {
+    const result = buildAssemblePacket({
+      packetId: "pkt_revision_domain",
+      knowledgeEntries: [vectorEntry("entry-bad", "Bad", revision)],
+      capabilities: EXCLUSION_CAPABILITIES,
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe(SpokeRejectCode.INVALID_PACKET_INPUT);
+      expect(result.details).toEqual({
+        entry_id: "entry-bad",
+        field: "revision",
+        capability: "spoke-assemble-exclusion",
+      });
+    }
+  });
+
+  it("accepts revision 0 and exactly 2^53 under a capability", () => {
+    const result = buildAssemblePacket({
+      packetId: "pkt_revision_bounds",
+      knowledgeEntries: [
+        vectorEntry("entry-zero", "Zero", 0),
+        vectorEntry("entry-max", "Max", 2 ** 53),
+      ],
+      capabilities: EXCLUSION_CAPABILITIES,
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.entries.map((entry) => entry.revision)).toEqual([
+        0,
+        2 ** 53,
+      ]);
+    }
+  });
 });
 
 describe("buildAssemblePacket exact-pair exclusion (exclusion-pairs/scope vectors)", () => {

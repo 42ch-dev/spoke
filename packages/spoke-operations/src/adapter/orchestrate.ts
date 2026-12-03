@@ -530,30 +530,6 @@ async function loadAssembleSectionCatalogs(
 }
 
 /**
- * L0 projection returns before reading sections, so a pinned empty catalog
- * serves it without a provider.
- */
-function emptyAssembleSectionCatalogs(
-  entries: readonly KnowledgeEntry[],
-): Map<string, Map<number, KnowledgeViewSectionCatalog>> {
-  const catalogs = new Map<string, Map<number, KnowledgeViewSectionCatalog>>();
-  for (const entry of entries) {
-    const revision = entry.revision;
-    if (revision === undefined) {
-      continue; // unreachable after validateAssembleCandidateRevisions
-    }
-    const byRevision = catalogs.get(entry.entry_id) ?? new Map();
-    byRevision.set(revision, {
-      entry_id: entry.entry_id,
-      revision,
-      sections: [],
-    });
-    catalogs.set(entry.entry_id, byRevision);
-  }
-  return catalogs;
-}
-
-/**
  * Query scoped KnowledgeEntries/events, apply scope helpers, build AssemblePacket.
  * A current cognition selection requires the injected product policy; it is
  * called only after authorization and its identity is traced in the packet.
@@ -653,9 +629,9 @@ export async function orchestrateAssemble(
       maxEntries: request.max_entries,
       capabilities,
     });
-    if (viewProvider === undefined) {
-      sectionCatalogs = emptyAssembleSectionCatalogs(survivors);
-    } else {
+    // L0 needs no caller catalog: the builder synthesizes the pinned empty
+    // one. Only L1 survivors reach the provider.
+    if (viewProvider !== undefined) {
       const catalogs = await loadAssembleSectionCatalogs(
         viewProvider,
         survivors,
@@ -940,9 +916,9 @@ export async function orchestrateForkAssemble(
       maxEntries: request.max_entries,
       capabilities,
     });
-    if (viewProvider === undefined) {
-      sectionCatalogs = emptyAssembleSectionCatalogs(survivors);
-    } else {
+    // L0 needs no caller catalog: the builder synthesizes the pinned empty
+    // one. Only L1 survivors reach the provider.
+    if (viewProvider !== undefined) {
       const catalogs = await loadAssembleSectionCatalogs(
         viewProvider,
         survivors,

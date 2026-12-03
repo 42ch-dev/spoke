@@ -386,11 +386,28 @@ pub fn build_assemble_packet(
                 if let Some(view) = input.knowledge_view {
                     // The revision gate above guarantees a concrete revision;
                     // an unversioned candidate never matches an authorized
-                    // catalog.
-                    let catalog = input.section_catalogs.and_then(|catalogs| {
-                        let revision = knowledge_entry.entry.revision?;
-                        catalogs.get(&knowledge_entry.entry.entry_id)?.get(&revision)
-                    });
+                    // catalog. L0 reads no sections, so an L0-only view ignores
+                    // caller catalogs and uses the pinned empty one.
+                    let revision = knowledge_entry.entry.revision;
+                    let l0_catalog = if view.layers.len() == 1 {
+                        revision.map(|revision| KnowledgeViewSectionCatalog {
+                            entry_id: knowledge_entry.entry.entry_id.clone(),
+                            revision,
+                            sections: Vec::new(),
+                        })
+                    } else {
+                        None
+                    };
+                    let catalog = if view.layers.len() == 1 {
+                        l0_catalog.as_ref()
+                    } else {
+                        input.section_catalogs.and_then(|catalogs| {
+                            let revision = revision?;
+                            catalogs
+                                .get(&knowledge_entry.entry.entry_id)?
+                                .get(&revision)
+                        })
+                    };
                     let Some(catalog) = catalog else {
                         let mut details = Map::new();
                         details.insert(
@@ -1541,10 +1558,9 @@ mod tests {
     }
 
     #[test]
-    fn view_l0_composes_verbatim_summary_with_baseline_snippet() {
+    fn view_l0_composes_verbatim_summary_without_a_caller_catalog() {
         let entry = view_entry();
         let view = view_validated(vec![spoke_schemas::KnowledgeViewLayer::L0]);
-        let catalogs = view_catalogs(vec![view_catalog("entry-view", 4, Vec::new())]);
         let result = build_assemble_packet(BuildAssemblePacketInput {
             packet_id: "pkt_view_l0",
             knowledge_entries: std::slice::from_ref(&entry),
@@ -1554,7 +1570,7 @@ mod tests {
             current_view_policy: None,
             exclude_injected: None,
             knowledge_view: Some(&view),
-            section_catalogs: Some(&catalogs),
+            section_catalogs: None,
             capabilities: view_capabilities(),
         });
 
@@ -1661,9 +1677,9 @@ mod tests {
     }
 
     #[test]
-    fn requested_view_without_a_catalog_rejects() {
+    fn requested_l1_view_without_a_catalog_rejects() {
         let entry = view_entry();
-        let view = view_validated(vec![spoke_schemas::KnowledgeViewLayer::L0]);
+        let view = view_validated(vec![spoke_schemas::KnowledgeViewLayer::L1]);
         let result = build_assemble_packet(BuildAssemblePacketInput {
             packet_id: "pkt_view_no_catalog",
             knowledge_entries: std::slice::from_ref(&entry),

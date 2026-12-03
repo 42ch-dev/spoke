@@ -17,9 +17,27 @@ export type CognitionReferenceKind =
  */
 export type AcquisitionPath =
   "Narration" | "Perception" | "Memory" | "Testimony" | "Inference" | "Imagination" | "Unknown";
+/**
+ * Lifecycle status of an OpenLoop record: open, or a terminal resolved/cancelled/invalidated state.
+ * @generated
+ */
+export type OpenLoopStatus = "open" | "resolved" | "cancelled" | "invalidated";
+/**
+ * Provenance-consistent resolution: a CognitionReference when provenance is present, inline text for an origin-only loop.
+ * @generated
+ */
+export type OpenLoopResolution =
+  | CognitionReference
+  | {
+      /**
+       * Inline resolution text for an origin-only loop. No added non-empty constraint.
+       * @generated
+       */
+      text: string;
+    };
 
 /**
- * Open container for one participant's narrative state toward one named counterpart, carried as the modules.relational value. Reserved metadata and the 10 known slots are typed; any other key is an extension slot preserved verbatim. Structured items use the closed DyadicSlotItem envelope, which adds the required counterparty_entry_id to SlotItem's members. relationship.open_loop is a bare-envelope slot in M1.
+ * Open container for one participant's narrative state toward one named counterpart, carried as the modules.relational value. Reserved metadata and the 10 known slots are typed; any other key is an extension slot preserved verbatim. Structured items use the closed DyadicSlotItem envelope, which adds the required counterparty_entry_id to SlotItem's members. relationship.open_loop has been a structured slot since Pack version 2 and accepts DyadicOpenLoop records.
  * @generated
  */
 export interface NarrativeDyadicPack {
@@ -37,7 +55,7 @@ export interface NarrativeDyadicPack {
   "relationship.significant_contribution"?: string | DyadicSlotItem | DyadicSlotItem[];
   "relationship.gift"?: string | DyadicSlotItem | DyadicSlotItem[];
   "relationship.emotional_residue"?: string | DyadicSlotItem | DyadicSlotItem[];
-  "relationship.open_loop"?: string | DyadicSlotItem | DyadicSlotItem[];
+  "relationship.open_loop"?: string | DyadicSlotItem | DyadicOpenLoop | (DyadicSlotItem | DyadicOpenLoop)[];
   [k: string]: unknown | undefined;
 }
 /**
@@ -121,4 +139,77 @@ export interface ExtensionMap {
 }
 export interface ExtensionValue {
   [k: string]: unknown | undefined;
+}
+/**
+ * Closed protocol envelope for a Dyadic open-loop record: OpenLoop's members plus the required counterparty_entry_id. Never composed with allOf, because draft-07 additionalProperties: false is not widened by a sibling allOf branch. Preserves the OpenLoop envelope exactly.
+ *
+ * This interface was referenced by `NarrativeDyadicPack`'s JSON-Schema
+ * via the `definition` "DyadicOpenLoop".
+ * @generated
+ */
+export interface DyadicOpenLoop {
+  /**
+   * Opaque item identity. No trimming and no grammar; uniqueness is scoped by (holder entry, module namespace, slot).
+   * @generated
+   */
+  item_key: string;
+  provenance?: SlotItemProvenance;
+  /**
+   * Declared origin label for an item whose provenance is not referenced.
+   * @generated
+   */
+  origin?: string;
+  extensions?: ExtensionMap1;
+  /**
+   * Non-empty and different from the holder entry id. Required on every structured Dyadic item and absent from Participant and Shared items.
+   * @generated
+   */
+  counterparty_entry_id: string;
+  /**
+   * Opaque item_key of the predecessor in the same (holder entry, module namespace, slot). Lineage is acyclic and never mutates the predecessor.
+   * @generated
+   */
+  supersedes_item_key?: string;
+  /**
+   * Optional start of this item's validity interval; must not be later than valid_until.
+   * @generated
+   */
+  valid_from?: string;
+  /**
+   * Optional end of this item's validity interval; must not be earlier than valid_from.
+   * @generated
+   */
+  valid_until?: string;
+  status: OpenLoopStatus;
+  scope_kind: OpenLoopScopeKind;
+  /**
+   * The commitment or uncertainty the loop records. No added non-empty constraint.
+   * @generated
+   */
+  statement: string;
+  resolution?: OpenLoopResolution;
+  /**
+   * Present on every terminal status, absent on open.
+   * @generated
+   */
+  closed_at?: string;
+}
+/**
+ * Product payload bag keyed by namespace. No core validator interprets payload content; adapters round-trip unknown namespaces verbatim.
+ * @generated
+ */
+export interface ExtensionMap1 {
+  [k: string]: ExtensionValue | undefined;
+}
+/**
+ * Optional namespaced kind metadata. Absence = kind unspecified. Never a closed enum; never authorization input.
+ * @generated
+ */
+export interface OpenLoopScopeKind {
+  /**
+   * Namespace key in ExtensionMap key form.
+   * @generated
+   */
+  ns: string;
+  id: string;
 }

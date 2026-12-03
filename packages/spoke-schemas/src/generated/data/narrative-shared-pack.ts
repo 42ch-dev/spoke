@@ -17,9 +17,33 @@ export type CognitionReferenceKind =
  */
 export type AcquisitionPath =
   "Narration" | "Perception" | "Memory" | "Testimony" | "Inference" | "Imagination" | "Unknown";
+/**
+ * Lifecycle status of an OpenLoop record: open, or a terminal resolved/cancelled/invalidated state.
+ *
+ * This interface was referenced by `SlotItem`'s JSON-Schema
+ * via the `definition` "OpenLoopStatus".
+ * @generated
+ */
+export type OpenLoopStatus = "open" | "resolved" | "cancelled" | "invalidated";
+/**
+ * Provenance-consistent resolution: a CognitionReference when provenance is present, inline text for an origin-only loop.
+ *
+ * This interface was referenced by `SlotItem`'s JSON-Schema
+ * via the `definition` "OpenLoopResolution".
+ * @generated
+ */
+export type OpenLoopResolution =
+  | CognitionReference
+  | {
+      /**
+       * Inline resolution text for an origin-only loop. No added non-empty constraint.
+       * @generated
+       */
+      text: string;
+    };
 
 /**
- * Open container for state held by a group or world entry, carried as the modules.shared value. Reserved metadata and the 5 known slots are typed; any other key is an extension slot preserved verbatim. Structured items use the closed SlotItem envelope. storyworld.open_loop is a bare-envelope slot in M1.
+ * Open container for state held by a group or world entry, carried as the modules.shared value. Reserved metadata and the 5 known slots are typed; any other key is an extension slot preserved verbatim. Structured items use the closed SlotItem envelope. storyworld.open_loop has accepted OpenLoop records since Pack version 2.
  * @generated
  */
 export interface NarrativeSharedPack {
@@ -32,7 +56,7 @@ export interface NarrativeSharedPack {
   "collective.relationship"?: string | SlotItem | SlotItem[];
   "storyworld.state"?: string | SlotItem | SlotItem[];
   "storyworld.history"?: string | SlotItem | SlotItem[];
-  "storyworld.open_loop"?: string | SlotItem | SlotItem[];
+  "storyworld.open_loop"?: string | SlotItem | OpenLoop | (SlotItem | OpenLoop)[];
   [k: string]: unknown | undefined;
 }
 /**
@@ -111,4 +135,75 @@ export interface ExtensionMap {
 }
 export interface ExtensionValue {
   [k: string]: unknown | undefined;
+}
+/**
+ * Optional namespaced kind metadata. Absence = kind unspecified. Never a closed enum; never authorization input.
+ *
+ * This interface was referenced by `SlotItem`'s JSON-Schema
+ * via the `definition` "OpenLoopScopeKind".
+ * @generated
+ */
+export interface OpenLoopScopeKind {
+  /**
+   * Namespace key in ExtensionMap key form.
+   * @generated
+   */
+  ns: string;
+  id: string;
+}
+/**
+ * Closed protocol envelope for a narrative open-loop record: SlotItem's members plus the lifecycle members. Never composed with allOf, because draft-07 additionalProperties: false is not widened by a sibling allOf branch. Preserves the SlotItem envelope exactly.
+ *
+ * This interface was referenced by `SlotItem`'s JSON-Schema
+ * via the `definition` "OpenLoop".
+ * @generated
+ */
+export interface OpenLoop {
+  /**
+   * Opaque item identity. No trimming and no grammar; uniqueness is scoped by (holder entry, module namespace, slot).
+   * @generated
+   */
+  item_key: string;
+  provenance?: SlotItemProvenance;
+  /**
+   * Declared origin label for an item whose provenance is not referenced.
+   * @generated
+   */
+  origin?: string;
+  extensions?: ExtensionMap1;
+  /**
+   * Opaque item_key of the predecessor in the same (holder entry, module namespace, slot). Lineage is acyclic and never mutates the predecessor.
+   * @generated
+   */
+  supersedes_item_key?: string;
+  /**
+   * Optional start of this item's validity interval; must not be later than valid_until.
+   * @generated
+   */
+  valid_from?: string;
+  /**
+   * Optional end of this item's validity interval; must not be earlier than valid_from.
+   * @generated
+   */
+  valid_until?: string;
+  status: OpenLoopStatus;
+  scope_kind: OpenLoopScopeKind;
+  /**
+   * The commitment or uncertainty the loop records. No added non-empty constraint.
+   * @generated
+   */
+  statement: string;
+  resolution?: OpenLoopResolution;
+  /**
+   * Present on every terminal status, absent on open.
+   * @generated
+   */
+  closed_at?: string;
+}
+/**
+ * Product payload bag keyed by namespace. No core validator interprets payload content; adapters round-trip unknown namespaces verbatim.
+ * @generated
+ */
+export interface ExtensionMap1 {
+  [k: string]: ExtensionValue | undefined;
 }

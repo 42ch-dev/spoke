@@ -10,28 +10,44 @@
         "velocity_tier"
       ],
       "mental_slots": {
-        "identity": ["avatar.identity", "role.identity", "user.self.view"],
+        "identity": [
+          "avatar.identity",
+          "role.identity",
+          "user.self.view"
+        ],
         "beliefs": [
           "user.history.significant",
           "user.psychology.pattern",
           "user.reality.context"
         ],
-        "attention": ["role.life_pattern", "user.preference.experience_focus"],
-        "goals": ["avatar.goal", "role.goal", "user.goal"],
+        "attention": [
+          "role.life_pattern",
+          "user.preference.experience_focus"
+        ],
+        "goals": [
+          "avatar.goal",
+          "role.goal",
+          "user.goal"
+        ],
         "intentions": [
           "role.affection_style",
           "role.expression_style",
           "user.preference.interaction",
           "user.support.pattern"
         ],
-        "emotions": ["role.inner_landscape", "user.preference.tension"],
+        "emotions": [
+          "role.inner_landscape",
+          "user.preference.tension"
+        ],
         "dispositions": [
           "role.competence",
           "user.preference.life",
           "user.preference.relationship",
           "user.preference.story"
         ],
-        "norms": ["role.values_principles"],
+        "norms": [
+          "role.values_principles"
+        ],
         "constraints": [
           "avatar.capability",
           "role.background",
@@ -42,8 +58,10 @@
     },
     "dyadic": {
       "schema": "narrative-dyadic-pack.schema.json",
-      "version": 1,
-      "reserved_metadata": ["pack_version"],
+      "version": 2,
+      "reserved_metadata": [
+        "pack_version"
+      ],
       "slots": [
         "relationship.emotional_residue",
         "relationship.framework",
@@ -57,12 +75,25 @@
         "relationship.turning_point"
       ],
       "slot_count": 10,
-      "item_definition": ["definitions", "DyadicSlotItem"]
+      "item_definition": [
+        "definitions",
+        "DyadicSlotItem"
+      ],
+      "open_loop": {
+        "slot": "relationship.open_loop",
+        "definition_schema": "narrative-dyadic-pack.schema.json",
+        "definition_path": [
+          "definitions",
+          "DyadicOpenLoop"
+        ]
+      }
     },
     "shared": {
       "schema": "narrative-shared-pack.schema.json",
-      "version": 1,
-      "reserved_metadata": ["pack_version"],
+      "version": 2,
+      "reserved_metadata": [
+        "pack_version"
+      ],
       "slots": [
         "collective.relationship",
         "memory.emotional_event",
@@ -70,7 +101,15 @@
         "storyworld.open_loop",
         "storyworld.state"
       ],
-      "slot_count": 5
+      "slot_count": 5,
+      "open_loop": {
+        "slot": "storyworld.open_loop",
+        "definition_schema": "narrative-slot-item.schema.json",
+        "definition_path": [
+          "definitions",
+          "OpenLoop"
+        ]
+      }
     }
   },
   "envelope": {

@@ -10,8 +10,8 @@
 
 use serde_json::{json, Value};
 use spoke_schemas::{
-    DyadicSlotItem, NarrativeDyadicPack, NarrativeParticipantPack, NarrativeSharedPack, SlotItem,
-    SlotItemProvenance,
+    DyadicOpenLoop, DyadicSlotItem, NarrativeDyadicPack, NarrativeParticipantPack,
+    NarrativeSharedPack, OpenLoop, SlotItem, SlotItemProvenance,
 };
 
 fn round_trip<Root>(value: &Value) -> Value
@@ -268,4 +268,111 @@ fn pack_roots_preserve_validity_wire_spelling() {
     dyadic_item["counterparty_entry_id"] = json!("entry_bob");
     let dyadic = json!({ "relationship.position": dyadic_item });
     assert_eq!(round_trip::<NarrativeDyadicPack>(&dyadic), dyadic);
+}
+
+fn open_loop_item(status: &str) -> Value {
+    json!({
+        "item_key": "loop_1",
+        "provenance": {
+            "references": [
+                { "kind": "principal", "namespace": "core", "id": "principal_1" },
+            ],
+        },
+        "status": status,
+        "scope_kind": { "ns": "game", "id": "quest" },
+        "statement": "Will the bridge hold?",
+    })
+}
+
+fn resolved_open_loop_item() -> Value {
+    let mut item = open_loop_item("resolved");
+    item["resolution"] = json!({ "text": "The bridge held." });
+    item["closed_at"] = json!("2026-12-03T00:00:00Z");
+    item
+}
+
+#[test]
+fn open_loop_contract_definitions_are_exported_from_crate_root() {
+    let open = open_loop_item("open");
+    let decoded: OpenLoop = serde_json::from_value(open.clone()).expect("OpenLoop decodes");
+    assert_eq!(serde_json::to_value(&decoded).expect("OpenLoop encodes"), open);
+
+    let resolved = resolved_open_loop_item();
+    let decoded: OpenLoop = serde_json::from_value(resolved.clone()).expect("resolved decodes");
+    assert_eq!(serde_json::to_value(&decoded).expect("encodes"), resolved);
+
+    let mut dyadic = resolved.clone();
+    dyadic["counterparty_entry_id"] = json!("entry_bob");
+    let decoded: DyadicOpenLoop =
+        serde_json::from_value(dyadic.clone()).expect("DyadicOpenLoop decodes");
+    assert_eq!(serde_json::to_value(&decoded).expect("encodes"), dyadic);
+}
+
+#[test]
+fn open_loop_resolution_round_trips_reference_and_inline_text() {
+    let mut reference = open_loop_item("resolved");
+    reference["resolution"] = json!({
+        "kind": "knowledge_entry",
+        "namespace": "core",
+        "id": "knowledge_1",
+    });
+    reference["closed_at"] = json!("2026-12-03T00:00:00Z");
+    assert_eq!(round_trip::<OpenLoop>(&reference), reference);
+
+    let inline = resolved_open_loop_item();
+    assert_eq!(round_trip::<OpenLoop>(&inline), inline);
+}
+
+#[test]
+fn open_loop_slots_round_trip_legacy_v2_and_mixed_arrays() {
+    let mut dyadic_v2 = resolved_open_loop_item();
+    dyadic_v2["counterparty_entry_id"] = json!("entry_bob");
+    let dyadic = json!({
+        "pack_version": 2,
+        "relationship.open_loop": [
+            { "item_key": "legacy_1", "counterparty_entry_id": "entry_bob" },
+            dyadic_v2,
+        ],
+    });
+    assert_eq!(round_trip::<NarrativeDyadicPack>(&dyadic), dyadic);
+
+    let shared = json!({
+        "pack_version": 2,
+        "storyworld.open_loop": [
+            { "item_key": "legacy_1" },
+            open_loop_item("open"),
+        ],
+    });
+    assert_eq!(round_trip::<NarrativeSharedPack>(&shared), shared);
+
+    let dyadic_v2_only = json!({
+        "pack_version": 2,
+        "relationship.open_loop": dyadic_v2,
+    });
+    assert_eq!(
+        round_trip::<NarrativeDyadicPack>(&dyadic_v2_only),
+        dyadic_v2_only
+    );
+
+    let shared_v2_only = json!({
+        "pack_version": 2,
+        "storyworld.open_loop": open_loop_item("open"),
+    });
+    assert_eq!(
+        round_trip::<NarrativeSharedPack>(&shared_v2_only),
+        shared_v2_only
+    );
+}
+
+#[test]
+fn open_loop_closed_at_is_presence_sensitive() {
+    let absent = open_loop_item("open");
+    assert_eq!(round_trip::<OpenLoop>(&absent), absent);
+
+    let mut null = open_loop_item("resolved");
+    null["closed_at"] = Value::Null;
+    rejects_null::<OpenLoop>(null);
+
+    let resolved = resolved_open_loop_item();
+    assert_eq!(round_trip::<OpenLoop>(&resolved), resolved);
 }

@@ -50,8 +50,11 @@ function readSchemaTitle(relSchema) {
 /** Contract definitions published beside their schema title. The generator owns
  * this list; exporting every titled `definitions` entry would leak auxiliary types. */
 const CONTRACT_DEFINITION_EXPORTS = new Map([
-  ["data/narrative-slot-item.schema.json", ["SlotItemProvenance"]],
-  ["data/narrative-dyadic-pack.schema.json", ["DyadicSlotItem"]],
+  [
+    "data/narrative-slot-item.schema.json",
+    ["SlotItemProvenance", "OpenLoopStatus", "OpenLoopScopeKind", "OpenLoopResolution", "OpenLoop"],
+  ],
+  ["data/narrative-dyadic-pack.schema.json", ["DyadicSlotItem", "DyadicOpenLoop"]],
 ]);
 
 function buildTypeScriptBarrelExport(relSchema, baseName) {

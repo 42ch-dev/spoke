@@ -376,3 +376,67 @@ fn open_loop_closed_at_is_presence_sensitive() {
     let resolved = resolved_open_loop_item();
     assert_eq!(round_trip::<OpenLoop>(&resolved), resolved);
 }
+
+#[test]
+fn open_loop_resolution_rejects_explicit_null() {
+    let mut open = resolved_open_loop_item();
+    open["resolution"] = Value::Null;
+    rejects_null::<OpenLoop>(open);
+
+    let mut dyadic_open = resolved_open_loop_item();
+    dyadic_open["counterparty_entry_id"] = json!("entry_bob");
+    dyadic_open["resolution"] = Value::Null;
+    rejects_null::<DyadicOpenLoop>(dyadic_open);
+
+    let mut dyadic_pack = resolved_open_loop_item();
+    dyadic_pack["counterparty_entry_id"] = json!("entry_bob");
+    dyadic_pack["resolution"] = Value::Null;
+    rejects_null::<NarrativeDyadicPack>(json!({ "relationship.open_loop": dyadic_pack }));
+
+    let mut shared_pack = resolved_open_loop_item();
+    shared_pack["resolution"] = Value::Null;
+    rejects_null::<NarrativeSharedPack>(json!({ "storyworld.open_loop": shared_pack }));
+
+    let reference = json!({
+        "kind": "principal",
+        "namespace": "core",
+        "id": "principal_1",
+    });
+    let mut open = resolved_open_loop_item();
+    open["resolution"] = reference;
+    assert_eq!(round_trip::<OpenLoop>(&open), open);
+
+    let inline = resolved_open_loop_item();
+    assert_eq!(round_trip::<OpenLoop>(&inline), inline);
+}
+
+#[test]
+fn participant_slot_variants_keep_their_public_names() {
+    use spoke_schemas::data::narrative_participant_pack::{
+        NarrativeParticipantPackAvatarCapability, NarrativeParticipantPackAvatarIdentity, Shared0,
+        Shared2,
+    };
+
+    let capability: NarrativeParticipantPackAvatarCapability =
+        serde_json::from_value(json!({ "item_key": "item_1" })).expect("capability decodes");
+    match capability {
+        NarrativeParticipantPackAvatarCapability::Shared2(Shared2 { .. }) => {}
+        other => panic!("unexpected avatar.capability variant: {other:?}"),
+    }
+
+    let capability_array: NarrativeParticipantPackAvatarCapability =
+        serde_json::from_value(json!([{ "item_key": "item_1" }])).expect("array decodes");
+    match capability_array {
+        NarrativeParticipantPackAvatarCapability::Array(items) => {
+            assert!(matches!(items.as_slice(), [Shared2 { .. }]));
+        }
+        other => panic!("unexpected avatar.capability array variant: {other:?}"),
+    }
+
+    let identity: NarrativeParticipantPackAvatarIdentity =
+        serde_json::from_value(json!({ "item_key": "item_1" })).expect("identity decodes");
+    match identity {
+        NarrativeParticipantPackAvatarIdentity::Shared0(Shared0 { .. }) => {}
+        other => panic!("unexpected avatar.identity variant: {other:?}"),
+    }
+}

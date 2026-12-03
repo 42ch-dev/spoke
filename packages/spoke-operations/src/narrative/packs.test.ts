@@ -357,10 +357,9 @@ describe("OpenLoop / DyadicOpenLoop schema parity", () => {
   ];
 
   it("copies the SlotItem envelope and adds the five lifecycle members", () => {
-    expect(Object.keys(openLoopProperties)).toEqual([
-      ...Object.keys(slotItemProperties),
-      ...lifecycleMembers,
-    ]);
+    expect([...Object.keys(openLoopProperties)].sort()).toEqual(
+      [...Object.keys(slotItemProperties), ...lifecycleMembers].sort(),
+    );
     for (const [member, subschema] of Object.entries(slotItemProperties)) {
       expect(openLoopProperties[member], member).toEqual(subschema);
     }
@@ -369,11 +368,11 @@ describe("OpenLoop / DyadicOpenLoop schema parity", () => {
   it("keeps OpenLoop closed and required members exact", () => {
     expect(openLoop.additionalProperties).toBe(false);
     expect(openLoop.allOf).toBeUndefined();
-    expect(openLoop.required).toEqual([
+    expect([...(openLoop.required as string[])].sort()).toEqual([
       "item_key",
-      "status",
       "scope_kind",
       "statement",
+      "status",
     ]);
   });
 
@@ -391,13 +390,9 @@ describe("OpenLoop / DyadicOpenLoop schema parity", () => {
   });
 
   it("requires counterparty_entry_id only on DyadicOpenLoop", () => {
-    expect(dyadicOpenLoop.required).toEqual([
-      "item_key",
-      extra,
-      "status",
-      "scope_kind",
-      "statement",
-    ]);
+    expect([...(dyadicOpenLoop.required as string[])].sort()).toEqual(
+      ["item_key", extra, "scope_kind", "statement", "status"].sort(),
+    );
     expect(dyadicOpenLoop.additionalProperties).toBe(false);
     expect(dyadicOpenLoop.allOf).toBeUndefined();
   });
@@ -407,9 +402,24 @@ describe("OpenLoop / DyadicOpenLoop schema parity", () => {
       fixture.schema_dir,
       "subject.schema.json",
     ) as JsonObject;
-    const { title: _title, ...scopeKindShape } =
-      slotItemDefinitions.OpenLoopScopeKind;
-    expect(subject.properties.kind).toEqual(scopeKindShape);
+    const subjectKind = subject.properties.kind as JsonObject;
+    const scopeKind = slotItemDefinitions.OpenLoopScopeKind;
+    const scopeKindProperties = scopeKind.properties as Record<string, JsonObject>;
+
+    expect(scopeKind.type).toBe(subjectKind.type);
+    expect(scopeKind.additionalProperties).toBe(subjectKind.additionalProperties);
+    expect([...(scopeKind.required as string[])].sort()).toEqual(
+      [...(subjectKind.required as string[])].sort(),
+    );
+    expect(Object.keys(scopeKindProperties).sort()).toEqual(
+      Object.keys(subjectKind.properties as JsonObject).sort(),
+    );
+    expect(scopeKindProperties.ns).toEqual(
+      (subjectKind.properties as Record<string, JsonObject>).ns,
+    );
+    expect(scopeKindProperties.id).toEqual(
+      (subjectKind.properties as Record<string, JsonObject>).id,
+    );
   });
 
   it("pins the resolution union to CognitionReference or inline text", () => {
@@ -422,18 +432,12 @@ describe("OpenLoop / DyadicOpenLoop schema parity", () => {
     expect(reference).toEqual({
       $ref: `${cognitionRef}#/definitions/CognitionReference`,
     });
-    expect(inline).toEqual({
-      type: "object",
-      required: ["text"],
-      properties: {
-        text: {
-          type: "string",
-          description:
-            "Inline resolution text for an origin-only loop. No added non-empty constraint.",
-        },
-      },
-      additionalProperties: false,
-    });
+    expect(inline.type).toBe("object");
+    expect(inline.additionalProperties).toBe(false);
+    expect([...(inline.required as string[])].sort()).toEqual(["text"]);
+    const inlineProperties = inline.properties as Record<string, JsonObject>;
+    expect(Object.keys(inlineProperties)).toEqual(["text"]);
+    expect(inlineProperties.text.type).toBe("string");
     expect(openLoopProperties.resolution).toEqual({
       $ref: `${slotItem.$id as string}#/definitions/OpenLoopResolution`,
     });

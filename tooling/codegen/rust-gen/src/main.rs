@@ -99,6 +99,10 @@ const NARRATIVE_VALIDITY_FIELDS: [&str; 2] = ["valid_from", "valid_until"];
 /// open-loop slot, so its absence from a Pack schema is expected.
 const NARRATIVE_CLOSED_AT_FIELD: &str = "closed_at";
 
+/// Optional resolution on OpenLoop records: an explicit `null` is outside the
+/// `anyOf`, so it must stay invalid instead of collapsing into absence.
+const NARRATIVE_RESOLUTION_FIELD: &str = "resolution";
+
 // Decoded members carry this attribute in a wire struct (`pub` field) and in
 // an enum's inline struct variant (private field); both decode from JSON, so
 // both get the presence-sensitive decoder.
@@ -1935,6 +1939,15 @@ fn normalize_narrative_wire_members(rust: &str) -> Result<String, String> {
         closed_at += out.matches(&from).count();
         out = out.replace(&from, &to);
     }
+    // The resolution enum is inlined under a generated name in Pack modules,
+    // so match the field prefix rather than a specific type.
+    let mut resolution = 0usize;
+    for owner in ["pub ", ""] {
+        let from = format!("{PLAIN_OPTION_ATTR}{owner}{NARRATIVE_RESOLUTION_FIELD} : ");
+        let to = format!("{PRESENT_OPTION_ATTR}{owner}{NARRATIVE_RESOLUTION_FIELD} : ");
+        resolution += out.matches(&from).count();
+        out = out.replace(&from, &to);
+    }
     // Builder struct fields and setter bounds share the same optional inner
     // type inside `mod builder`; nothing else in these modules is a `DateTime`
     // field by this point.
@@ -1951,7 +1964,7 @@ fn normalize_narrative_wire_members(rust: &str) -> Result<String, String> {
     out.push_str(PRESENCE_OPTION_HELPER);
     out.push_str(WIRE_TIMESTAMP_IMPL);
     eprintln!(
-        "{rule}s: {supersedes} supersedes field(s), {validity} validity field(s), {closed_at} closed_at field(s), {builder} builder type(s)"
+        "{rule}s: {supersedes} supersedes field(s), {validity} validity field(s), {closed_at} closed_at field(s), {resolution} resolution field(s), {builder} builder type(s)"
     );
     Ok(out)
 }

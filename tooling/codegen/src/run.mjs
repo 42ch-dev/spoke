@@ -223,6 +223,99 @@ async function buildLocalizedSchemaTree() {
   return schemaPaths;
 }
 
+/**
+ * ref-parser inlines a referenced document wholesale, including definitions its
+ * root cannot reach, and hoistDeepRefs then turns those into `SharedN` entries.
+ * Those extra entries shift typify's numbering for the definitions that are
+ * reachable, changing the generated public API of unrelated Pack modules.
+ *
+ * Prune unreferenced definitions inside inlined copies before hoisting, using
+ * true reachability from refs outside each copy. This is limited to the Pack
+ * schemas whose public slot variants must stay stable; other modules keep their
+ * existing bundled output.
+ */
+const PRUNE_EMBEDDED_DEFINITIONS_SCHEMAS = new Set([
+  "data/narrative-participant-pack.schema.json",
+]);
+
+function pruneEmbeddedDocumentDefinitions(bundle) {
+  const pointerKey = (key) => key.replace(/~/g, "~0").replace(/\//g, "~1");
+  const pointerParts = (pointer) =>
+    pointer
+      .split("/")
+      .filter(Boolean)
+      .map((part) => decodeURIComponent(part).replace(/~1/g, "/").replace(/~0/g, "~"));
+  const resolveIn = (node, parts) =>
+    parts.reduce((current, key) => {
+      if (current === null || typeof current !== "object" || !(key in current)) {
+        throw new Error(`definition pointer "${parts.join("/")}" does not resolve`);
+      }
+      return current[key];
+    }, node);
+
+  const maps = [];
+  const seen = new WeakSet();
+  const collectMaps = (node, pointer, isRoot) => {
+    if (Array.isArray(node)) {
+      node.forEach((child, index) => collectMaps(child, `${pointer}/${index}`, false));
+      return;
+    }
+    if (node === null || typeof node !== "object" || seen.has(node)) return;
+    seen.add(node);
+    const definitions = node.definitions;
+    if (!isRoot && definitions !== null && typeof definitions === "object") {
+      maps.push({ definitions, prefix: `#${pointer}/definitions/` });
+    }
+    for (const [key, child] of Object.entries(node)) {
+      collectMaps(child, `${pointer}/${pointerKey(key)}`, false);
+    }
+  };
+  collectMaps(bundle, "", true);
+
+  for (const { definitions, prefix } of maps) {
+    const reachable = new Set();
+    const pending = [];
+    const subpathRefs = [];
+    const scan = (node, skip) => {
+      if (Array.isArray(node)) return node.forEach((child) => scan(child, skip));
+      if (node === null || typeof node !== "object" || node === skip) return;
+      if (typeof node.$ref === "string" && node.$ref.startsWith(prefix)) {
+        const [name, ...remainder] = node.$ref.slice(prefix.length).split("/");
+        if (remainder.length === 0) {
+          if (
+            Object.prototype.hasOwnProperty.call(definitions, name) &&
+            !reachable.has(name)
+          ) {
+            reachable.add(name);
+            pending.push(definitions[name]);
+          }
+        } else {
+          subpathRefs.push({ node, name, remainder });
+        }
+        return;
+      }
+      Object.values(node).forEach((child) => scan(child, skip));
+    };
+    scan(bundle, definitions);
+    while (pending.length > 0) scan(pending.pop(), null);
+
+    for (const { node, name, remainder } of subpathRefs) {
+      if (reachable.has(name)) continue;
+      // Keep only exact-definition refs alive; a subpath ref must not retain an
+      // otherwise unreachable definition that hoisting would then name.
+      const target = resolveIn(definitions[name], pointerParts(remainder.join("/")));
+      const clone = structuredClone(target);
+      for (const key of Object.keys(node)) delete node[key];
+      Object.assign(node, clone);
+    }
+
+    for (const name of Object.keys(definitions)) {
+      if (!reachable.has(name)) delete definitions[name];
+    }
+  }
+  return bundle;
+}
+
 async function buildDereferencedSchemaTree(schemaPaths) {
   // typify resolves intra-document $refs (and dedups shared definitions into a
   // single type per $ref target), but not cross-document ones. Full dereferencing
@@ -233,6 +326,9 @@ async function buildDereferencedSchemaTree(schemaPaths) {
   for (const relSchema of schemaPaths) {
     const input = path.join(LOCAL_SCHEMAS_DIR, relSchema);
     const bundled = await $RefParser.bundle(input);
+    if (PRUNE_EMBEDDED_DEFINITIONS_SCHEMAS.has(relSchema)) {
+      pruneEmbeddedDocumentDefinitions(bundled);
+    }
     try {
       hoistDeepRefs(bundled);
     } catch (err) {

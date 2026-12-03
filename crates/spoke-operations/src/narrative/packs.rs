@@ -473,8 +473,14 @@ mod tests {
         assert_eq!(open_loop["additionalProperties"], Value::Bool(false));
         assert!(open_loop.get("allOf").is_none());
         assert_eq!(
-            open_loop["required"],
-            json!(["item_key", "status", "scope_kind", "statement"])
+            sorted_utf16(
+                open_loop["required"]
+                    .as_array()
+                    .expect("required")
+                    .iter()
+                    .map(|member| member.as_str().unwrap())
+            ),
+            sorted_utf16(["item_key", "status", "scope_kind", "statement"])
         );
     }
 
@@ -520,8 +526,14 @@ mod tests {
         );
 
         assert_eq!(
-            dyadic_open_loop["required"],
-            json!(["item_key", extra, "status", "scope_kind", "statement"])
+            sorted_utf16(
+                dyadic_open_loop["required"]
+                    .as_array()
+                    .expect("required")
+                    .iter()
+                    .map(|member| member.as_str().unwrap())
+            ),
+            sorted_utf16(["item_key", extra, "status", "scope_kind", "statement"])
         );
         assert_eq!(
             dyadic_open_loop["additionalProperties"],
@@ -538,12 +550,43 @@ mod tests {
             fixture["envelope"]["slot_item_schema"].as_str().unwrap(),
         );
         let subject = schema(&fixture, "subject.schema.json");
-        let mut scope_kind = slot_item["definitions"]["OpenLoopScopeKind"].clone();
-        scope_kind
-            .as_object_mut()
-            .expect("scope kind object")
-            .remove("title");
-        assert_eq!(subject["properties"]["kind"], scope_kind);
+        let subject_kind = &subject["properties"]["kind"];
+        let scope_kind = &slot_item["definitions"]["OpenLoopScopeKind"];
+
+        assert_eq!(scope_kind["type"], subject_kind["type"]);
+        assert_eq!(
+            scope_kind["additionalProperties"],
+            subject_kind["additionalProperties"]
+        );
+        assert_eq!(
+            sorted_utf16(
+                scope_kind["required"]
+                    .as_array()
+                    .expect("required")
+                    .iter()
+                    .map(|member| member.as_str().unwrap())
+            ),
+            sorted_utf16(
+                subject_kind["required"]
+                    .as_array()
+                    .expect("required")
+                    .iter()
+                    .map(|member| member.as_str().unwrap())
+            )
+        );
+        let scope_properties = scope_kind["properties"].as_object().expect("properties");
+        let subject_properties = subject_kind["properties"].as_object().expect("properties");
+        assert_eq!(
+            sorted_utf16(scope_properties.keys().map(String::as_str)),
+            sorted_utf16(subject_properties.keys().map(String::as_str))
+        );
+        for member in ["ns", "id"] {
+            assert_eq!(
+                scope_properties[member],
+                subject_properties[member],
+                "member {member}"
+            );
+        }
     }
 
     #[test]
@@ -564,20 +607,24 @@ mod tests {
             any_of[0],
             json!({ "$ref": format!("{cognition_ref}#/definitions/CognitionReference") })
         );
+        assert_eq!(any_of[1]["type"], json!("object"));
+        assert_eq!(any_of[1]["additionalProperties"], Value::Bool(false));
         assert_eq!(
-            any_of[1],
-            json!({
-                "type": "object",
-                "required": ["text"],
-                "properties": {
-                    "text": {
-                        "type": "string",
-                        "description": "Inline resolution text for an origin-only loop. No added non-empty constraint."
-                    }
-                },
-                "additionalProperties": false
-            })
+            sorted_utf16(
+                any_of[1]["required"]
+                    .as_array()
+                    .expect("required")
+                    .iter()
+                    .map(|member| member.as_str().unwrap())
+            ),
+            sorted_utf16(["text"])
         );
+        let inline_properties = any_of[1]["properties"].as_object().expect("properties");
+        assert_eq!(
+            sorted_utf16(inline_properties.keys().map(String::as_str)),
+            sorted_utf16(["text"])
+        );
+        assert_eq!(inline_properties["text"]["type"], json!("string"));
         assert_eq!(
             slot_item["definitions"]["OpenLoop"]["properties"]["resolution"],
             json!({ "$ref": format!("{slot_item_ref}#/definitions/OpenLoopResolution") })

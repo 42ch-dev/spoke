@@ -487,6 +487,14 @@ fn bounded_field_path(
         (name, WIRE_OPTION_U64) if REVISION_FIELDS.contains(&name) => {
             Some("crate::integers::deserialize_optional_revision")
         }
+        // `HostCapabilityManifest.module_packs` is an optional object, not a
+        // nullable one: absence stays `None`, but a present `null` is outside
+        // the schema domain (`type: object`) (spoke-data-model §Narrative
+        // module packs). The generic presence decoder is the same strict
+        // optional shape used by other non-nullable members.
+        ("module_packs", ":: std :: option :: Option < HostCapabilityManifestModulePacks >") => {
+            Some("crate::presence::deserialize_present_option")
+        }
         (_, WIRE_DATETIME) => Some("crate::timestamp::deserialize_strict"),
         (_, WIRE_OPTION_DATETIME) => Some("crate::timestamp::deserialize_optional_strict"),
         _ => None,
@@ -3877,6 +3885,21 @@ mod tests {
         assert!(
             error.contains("JudgmentEvidenceRef::revision"),
             "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn module_packs_member_is_not_nullable() {
+        let source = "pub struct HostCapabilityManifest { # [serde (skip_serializing_if = \"::std::option::Option::is_none\")] pub module_packs : :: std :: option :: Option < HostCapabilityManifestModulePacks > , }";
+        let output = enforce_bounded_wire_fields(source, "host-capability-manifest.schema.json")
+            .expect("annotates the optional object");
+        assert!(
+            output.contains(
+                "deserialize_with = \"crate::presence::deserialize_present_option\""
+            ) && output.contains(
+                "pub module_packs : :: std :: option :: Option < HostCapabilityManifestModulePacks >"
+            ),
+            "absent module_packs must stay optional while a present null is refused: {output}"
         );
     }
 

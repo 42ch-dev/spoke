@@ -1,6 +1,6 @@
 # ADR: OpenLoop as a portable record with a pure one-way status transition helper
 
-Status: proposed — the record shape, scope kind and transition helper are designed; no module slot, validator or `spoke-operations` helper implements them
+Status: accepted. Implemented by the OpenLoop record and transition domain profiles; the wire shapes, validation and helper contracts are normative in those specs.
 Date: 2026-12-02
 
 ## Problem
@@ -9,7 +9,7 @@ An open loop is a narrative commitment that is not yet discharged: a question a 
 
 On the wire the lifecycle cannot be expressed at all. The nine `modules.mental` fields have no status (`.agents/specs/domain-profiles/domain-profile-mental-state.md` lines 39–49), `KnowledgeEntry.status` is the status of the whole entry, and `Finding.status` is a checker-output lifecycle whose transition table serves a different object (`.agents/specs/protocol/spoke-operations.md` § Finding lifecycle). Products therefore encode "resolved" in free text, and no other host can tell an open commitment from a closed one.
 
-## Proposal
+## Decision
 
 **Record.** An `OpenLoop` is a structured slot item (`2026-12-02-mental-slot-item-identity.md`) held on the holder's module in the taxonomy's two open-loop slots (`2026-12-02-narrative-mental-state-packs.md`): `relationship.open_loop` on `modules.relational`, where the loop binds this holder and one counterpart (`2026-12-02-relational-state-carrier.md`), and `storyworld.open_loop` on `modules.shared`, where a group or world holds it. The Participant Pack has no open-loop slot; a participant's own unanswered question is a Dyadic or Shared loop whose `scope_kind` names it. It adds to the slot-item members:
 

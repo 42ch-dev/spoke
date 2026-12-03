@@ -2207,12 +2207,34 @@ fn view_scope_shape_reject(op: &str, payload: &Value) -> Option<String> {
             return Some("scope.viewpoint must be a non-empty string".to_owned());
         }
     }
-    if matches!(scope_object.get("cognition"), Some(Value::Null)) {
+    let required_scope = op == "port.scope.list_knowledge_entries";
+    // Optional-scope get: an explicit null cognition is malformed shape,
+    // exactly like the responder's A2-D3 rule.
+    if !required_scope && matches!(scope_object.get("cognition"), Some(Value::Null)) {
         return Some("scope.cognition must be an object, not null".to_owned());
     }
-    serde_json::from_value::<Scope>(scope.clone())
-        .err()
-        .map(|error| error.to_string())
+    match serde_json::from_value::<Scope>(scope.clone()) {
+        Ok(_) => None,
+        Err(error) => {
+            // Required-scope list: a failure caused only by the cognition
+            // subtree is deferred to the raw cognition gate (capability
+            // first, then the §2.2 diagnosis), matching the responder.
+            if required_scope
+                && cognition_requirement_present(op, payload)
+                && scope_without_cognition_decodes(scope_object)
+            {
+                None
+            } else {
+                Some(error.to_string())
+            }
+        }
+    }
+}
+
+fn scope_without_cognition_decodes(scope: &serde_json::Map<String, Value>) -> bool {
+    let mut baseline = scope.clone();
+    baseline.remove("cognition");
+    serde_json::from_value::<Scope>(Value::Object(baseline)).is_ok()
 }
 
 /// A running connect node.
@@ -3563,6 +3585,91 @@ mod tests {
             "a served view dispatches to the handler"
         );
         assert_eq!(calls, 1);
+    }
+
+    /// Raw-node list cognition parity with the responder: a required-scope
+    /// list whose only scope failure is the cognition subtree stays a
+    /// cognition-gate verdict (capability first, then the §2.2 diagnosis),
+    /// while the optional-scope get keeps its explicit-null scope refusal.
+    #[tokio::test]
+    async fn knowledge_view_list_cognition_matches_the_responder_gate() {
+        let view_only = vec![
+            CAPABILITY_SPOKE_KNOWLEDGE.to_owned(),
+            CAPABILITY_SPOKE_KNOWLEDGE_VIEW.to_owned(),
+        ];
+        let with_cognition = {
+            let mut caps = view_only.clone();
+            caps.push(CAPABILITY_SPOKE_COGNITION.to_owned());
+            caps
+        };
+        let list = |cognition: serde_json::Value| {
+            serde_json::json!({
+                "scope": {
+                    "scope_id": "scope-a",
+                    "cognition": cognition,
+                },
+                "knowledge_view": {"layers": ["l0"]},
+            })
+        };
+
+        // Null cognition without the family is the capability verdict, not a
+        // generic scope shape error.
+        let (response, calls) = dispatch_cognition_op_request(
+            view_only.clone(),
+            "port.scope.list_knowledge_entries",
+            list(serde_json::Value::Null),
+        );
+        let ConnectInvokeResponse::Variant1 { error, .. } = response else {
+            panic!("null cognition must be denied");
+        };
+        assert_eq!(error.code, "capability_missing", "{error:?}");
+        assert_eq!(calls, 0);
+
+        // With the family, null cognition is the §2.2 diagnosis.
+        let (response, calls) = dispatch_cognition_op_request(
+            with_cognition.clone(),
+            "port.scope.list_knowledge_entries",
+            list(serde_json::Value::Null),
+        );
+        let ConnectInvokeResponse::Variant1 { error, .. } = response else {
+            panic!("null cognition must be denied");
+        };
+        assert_eq!(error.code, "invalid_input", "{error:?}");
+        assert_eq!(calls, 0);
+
+        // A malformed cognition object follows the same capability-first
+        // path, not the generic scope error.
+        let malformed = serde_json::json!({ "view": "current" });
+        let (response, calls) = dispatch_cognition_op_request(
+            with_cognition,
+            "port.scope.list_knowledge_entries",
+            list(malformed),
+        );
+        let ConnectInvokeResponse::Variant1 { error, .. } = response else {
+            panic!("malformed cognition must be denied");
+        };
+        assert_eq!(error.code, "invalid_input", "{error:?}");
+        assert_eq!(calls, 0);
+
+        // Optional-scope get keeps its explicit-null scope refusal.
+        let (response, calls) = dispatch_cognition_op_request(
+            view_only,
+            "port.knowledge.get",
+            serde_json::json!({
+                "entry_id": "ke-a",
+                "scope": {"scope_id": "scope-a", "cognition": null},
+                "knowledge_view": {"layers": ["l0"]},
+            }),
+        );
+        let ConnectInvokeResponse::Variant1 { error, .. } = response else {
+            panic!("null cognition on get must be denied");
+        };
+        assert_eq!(error.code, "INVALID_INPUT", "{error:?}");
+        assert!(
+            error.message.contains("scope.cognition must be an object, not null"),
+            "{error:?}"
+        );
+        assert_eq!(calls, 0);
     }
 
     /// Raw-node view get/list scope shape: the list requires a Scope and a

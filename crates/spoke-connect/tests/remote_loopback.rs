@@ -12261,3 +12261,129 @@ async fn assemble_client_rejects_present_null_view_members_before_typed_decode()
     client.close();
     host.close();
 }
+
+#[tokio::test]
+async fn assemble_client_checks_impossible_view_before_entry_members() {
+    let capabilities = ["spoke-baseline", "spoke-knowledge", "spoke-knowledge-view"];
+    let (client, host) = dial(
+        ToyWorldAdapter::with_committed_fixtures(),
+        DialOptions {
+            host_manifest: Some(manifest("test-host", &capabilities)),
+            client_manifest: Some(manifest("test-client", &capabilities)),
+            host_response_override: Some(Box::new(|request| {
+                (request.op.as_str() == "assemble").then(|| {
+                    json!({
+                        "session_id": request.session_id,
+                        "sequence": request.sequence,
+                        "request_id": request.request_id,
+                        "payload": {
+                            "packet": {
+                                "schema_version": 1,
+                                "packet_id": "assemble:impossible-view-malformed-entry",
+                                "entries": [{
+                                    "entry_id": "ke-a",
+                                    "entry_type": "note",
+                                    "canonical_name": "A",
+                                    "revision": 4,
+                                    "layers": ["l0"],
+                                    "summary": null,
+                                }],
+                                "extensions": {},
+                            },
+                        },
+                        "extensions": {},
+                    })
+                })
+            })),
+            ..DialOptions::default()
+        },
+    )
+    .await;
+
+    let request: AssembleRequest = serde_json::from_value(json!({
+        "scope": { "scope_id": "toy-scope-001" },
+        "knowledge_view": { "layers": ["l2"] },
+    }))
+    .expect("valid assemble request");
+    match client.assemble(request).await {
+        SpokeResult::Reject(reject) => {
+            assert_eq!(reject.code, SpokeRejectCode::InternalError, "{reject:?}");
+            assert!(
+                reject.message.contains("cannot satisfy an invalid or unsupported"),
+                "the request-view refusal must precede entry rejection: {reject:?}"
+            );
+            assert!(
+                !reject.message.contains("present null"),
+                "entry validation must not answer first: {reject:?}"
+            );
+            assert_eq!(
+                reject
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.get("kind"))
+                    .and_then(Value::as_str),
+                Some("transport"),
+                "{reject:?}"
+            );
+        }
+        SpokeResult::Ok(other) => {
+            panic!("an impossible view accepted a malformed entry: {other:?}")
+        }
+    }
+    client.close();
+    host.close();
+}
+
+#[tokio::test]
+async fn view_deadline_spent_before_the_accessor_makes_zero_view_calls() {
+    let store = Arc::new(ScopedKnowledgeStore::default());
+    let scope = scope_of("toy-scope-001");
+    store.seed(&scope, versioned_entry("entry-a", "Alpha", 4));
+    // Admission consumes the whole 10 ms budget on the blocking pool, so the
+    // accessor boundary is already past the absolute deadline.
+    let admitted = scope.clone();
+    let face = knowledge_face(Arc::clone(&store), move |_| {
+        std::thread::sleep(Duration::from_millis(60));
+        spoke_ok(admitted.clone())
+    });
+    let calls = Arc::new(AtomicUsize::new(0));
+    let ports: Arc<dyn RemoteServePorts + Send + Sync> = Arc::new(AccessorViewPorts {
+        face,
+        provider: Arc::new(RecordingViewProvider::default()),
+        stall: Duration::ZERO,
+        panic: false,
+        calls: Arc::clone(&calls),
+    });
+    let capabilities = ["spoke-knowledge", "spoke-knowledge-view"];
+    let (responder, pair, seed) =
+        start_raw_ke_responder_with_budget(ports, &capabilities, Some(10)).await;
+    let session =
+        raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &capabilities)).await;
+
+    let response = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "view-expired-before-accessor",
+        "port.knowledge.get",
+        json!({
+            "entry_id": "entry-a",
+            "knowledge_view": { "layers": ["l0"] },
+        }),
+    )
+    .await;
+    assert_eq!(response["error"]["code"], "INTERNAL_ERROR", "{response}");
+    assert_eq!(response["error"]["details"]["kind"], "timeout", "{response}");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "no accessor call may start after the deadline: {response}"
+    );
+    assert!(
+        store.calls().is_empty(),
+        "no store read may start after the deadline: {response}"
+    );
+
+    responder.close();
+}

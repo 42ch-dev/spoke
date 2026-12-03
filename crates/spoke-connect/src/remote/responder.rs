@@ -2937,6 +2937,14 @@ impl ConnectResponder {
         // store read. Baseline get/list never probe the accessor.
         let mut provider = None;
         if view.is_some() {
+            // A budget already exhausted at this boundary answers the signed
+            // timeout before the host accessor runs, so no accessor, store or
+            // catalog call starts after the advertised deadline.
+            if std::time::Instant::now() >= deadline {
+                return Ok(Some(SpokeResult::Reject(serve_timeout_reject(
+                    self.invoke_timeout,
+                ))));
+            }
             match resolve_view_provider(ports) {
                 Ok(resolved) => provider = resolved,
                 Err(reject) => return Ok(Some(SpokeResult::Reject(reject))),

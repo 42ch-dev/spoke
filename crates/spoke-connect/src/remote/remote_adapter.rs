@@ -1514,6 +1514,24 @@ impl RemoteAdapter {
         let response: AssembleResponse = match self.invoke_op("assemble", json!(request)).await
         {
             Ok(ConnectInvokeResponse::Variant0 { payload, .. }) => {
+                // The request-side invariant runs before any success-member
+                // inspection: a present invalid/L2/unnegotiated view can
+                // never be satisfied, so no entry or packet shape (including
+                // an empty one) may turn it into a success.
+                if requested_view {
+                    if !self.negotiates(CAPABILITY_SPOKE_KNOWLEDGE_VIEW) {
+                        return internal_error(
+                            "transport",
+                            "assemble response cannot satisfy an unnegotiated knowledge view",
+                        );
+                    }
+                    if view_layers.is_none() {
+                        return internal_error(
+                            "transport",
+                            "assemble response cannot satisfy an invalid or unsupported knowledge view",
+                        );
+                    }
+                }
                 if !crate::remote::assemble_success_optional_members_valid(&payload) {
                     return internal_error(
                         "transport",
@@ -1535,40 +1553,14 @@ impl RemoteAdapter {
             }
             Err(error) => return internal_error(error.kind.as_str(), error.message),
         };
-        if requested_view {
-            // A present request view that is L2/invalid, or a view the
-            // session never negotiated, can never be a servable success —
-            // including an empty packet. This is distinct from baseline.
-            if !self.negotiates(CAPABILITY_SPOKE_KNOWLEDGE_VIEW) {
-                return internal_error(
-                    "transport",
-                    "assemble response cannot satisfy an unnegotiated knowledge view",
-                );
-            }
-            let Some(layers) = view_layers.as_deref() else {
-                return internal_error(
-                    "transport",
-                    "assemble response cannot satisfy an invalid or unsupported knowledge view",
-                );
-            };
-            if !crate::remote::assemble_response_valid(
-                &response,
-                require_revisions,
-                Some(layers),
-            ) {
-                return internal_error(
-                    "transport",
-                    "assemble response revisions or view fields do not match the request",
-                );
-            }
-        } else if !crate::remote::assemble_response_valid(
+        if !crate::remote::assemble_response_valid(
             &response,
             require_revisions,
-            None,
+            view_layers.as_deref(),
         ) {
             return internal_error(
                 "transport",
-                "assemble response revisions do not match the negotiated capabilities",
+                "assemble response revisions or view fields do not match the request",
             );
         }
         spoke_ok(response)

@@ -2125,7 +2125,15 @@ export class ConnectResponder {
     }
     const knowledgeView = resolveKnowledgeViewRequest(doc.op, payload);
     if (!knowledgeView.ok) {
-      await this.#sendReverseErrorEnvelope(doc, toErrorEnvelope(knowledgeView));
+      const envelope = toErrorEnvelope(knowledgeView);
+      await this.#sendReverseErrorEnvelope(doc, {
+        ...envelope,
+        code:
+          knowledgeView.code === SpokeRejectCode.INVALID_INPUT &&
+          knowledgeView.details?.reason === "unsupported_view_layer"
+            ? WIRE_INVALID_INPUT
+            : envelope.code,
+      });
       return;
     }
     const viewRequest = knowledgeView.value;
@@ -2394,7 +2402,15 @@ export class ConnectResponder {
       isJsonObject(payload) ? payload : {},
     );
     if (!knowledgeView.ok) {
-      await this.#sendReverseErrorEnvelope(doc, toErrorEnvelope(knowledgeView));
+      const envelope = toErrorEnvelope(knowledgeView);
+      await this.#sendReverseErrorEnvelope(doc, {
+        ...envelope,
+        code:
+          knowledgeView.code === SpokeRejectCode.INVALID_INPUT &&
+          knowledgeView.details?.reason === "unsupported_view_layer"
+            ? WIRE_INVALID_INPUT
+            : envelope.code,
+      });
       return;
     }
     const viewRequest = knowledgeView.value;

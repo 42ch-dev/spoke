@@ -292,6 +292,25 @@ function decodeEnvelope(bytes: EnvelopeBytes): unknown {
   return decodeJsonMessage(bytes);
 }
 
+function recordWireResponses(): {
+  transport: (end: Transport) => Transport;
+  responses: unknown[];
+} {
+  const responses: unknown[] = [];
+  return {
+    responses,
+    transport: (end) => ({
+      send: (bytes) => end.send(bytes),
+      recv: async () => {
+        const bytes = await end.recv();
+        responses.push(decodeEnvelope(bytes));
+        return bytes;
+      },
+      close: () => end.close?.(),
+    }),
+  };
+}
+
 async function startRawResponder(options: {
   ports?: BaselinePorts | null;
   manifest?: HostCapabilityManifest;
@@ -3533,6 +3552,7 @@ describe("connectResponder assemble serving (M3)", () => {
     onAdmission?: () => void;
     knowledgeView?: KnowledgeViewPort;
     knowledgeViewAccessor?: () => KnowledgeViewPort | undefined;
+    clientTransport?: DialResponderOptions["clientTransport"];
   }): Promise<{
     responder: ConnectResponder;
     client: RemoteAdapter;
@@ -3546,6 +3566,7 @@ describe("connectResponder assemble serving (M3)", () => {
       responderTimeoutMs: options.responderTimeoutMs,
       knowledgeView: options.knowledgeView,
       knowledgeViewAccessor: options.knowledgeViewAccessor,
+      clientTransport: options.clientTransport,
       clientManifest: assembleManifest("test-client", options.capabilities),
       responderManifest: assembleManifest("test-responder", options.capabilities),
     });
@@ -4236,9 +4257,11 @@ describe("connectResponder assemble serving (M3)", () => {
     });
 
     it("refuses a negotiated L2 view with unsupported_view_layer and zero reads", async () => {
+      const wire = recordWireResponses();
       const { responder, client, stub } = await dialAssemble({
         entries: [assembleEntry("entry-a", 4)],
         capabilities: ["spoke-baseline", VIEW],
+        clientTransport: wire.transport,
       });
       try {
         const result = await client.assemble({
@@ -4249,6 +4272,12 @@ describe("connectResponder assemble serving (M3)", () => {
         if (result.ok) return;
         expect(result.code).toBe(SpokeRejectCode.INVALID_INPUT);
         expect(result.details?.reason).toBe("unsupported_view_layer");
+        expect(wire.responses.at(-1)).toMatchObject({
+          error: {
+            code: "invalid_input",
+            details: { reason: "unsupported_view_layer", layer: "l2" },
+          },
+        });
         expectZeroPortReads(stub);
       } finally {
         client.close();
@@ -4678,6 +4707,7 @@ describe("connectResponder knowledge view serving (M4)", () => {
     onAdmission?: () => void;
     admittedScope?: Scope;
     responderTimeoutMs?: number;
+    clientTransport?: DialResponderOptions["clientTransport"];
   }) {
     const stub = viewStub(options.entries, options.catalogs ?? {});
     const { responder, client } = await dialWithResponder({
@@ -4693,6 +4723,7 @@ describe("connectResponder knowledge view serving (M4)", () => {
         ? () => spokeReject(SpokeRejectCode.NOT_AUTHORIZED, "denied")
         : undefined,
       responderTimeoutMs: options.responderTimeoutMs,
+      clientTransport: options.clientTransport,
       clientManifest: viewManifest("view-client", options.capabilities),
       responderManifest: viewManifest("view-responder", options.capabilities),
     });
@@ -4781,31 +4812,47 @@ describe("connectResponder knowledge view serving (M4)", () => {
     }
   });
 
-  it("refuses a negotiated L2 request with unsupported_view_layer and zero reads", async () => {
-    let admissions = 0;
-    const { responder, client, stub } = await dialView({
-      entries: [viewEntry("entry-a", 4)],
-      capabilities: ["spoke-knowledge", VIEW],
-      onAdmission: () => {
-        admissions += 1;
-      },
-    });
-    try {
-      const result = await client.getKnowledgeEntryView(
-        "entry-a",
-        { layers: ["l2"] } as unknown as KnowledgeViewRequest,
-      );
-      expect(result.ok).toBe(false);
-      if (result.ok) return;
-      expect(result.code).toBe(SpokeRejectCode.INVALID_INPUT);
-      expect(result.details?.reason).toBe("unsupported_view_layer");
-      expect(result.details?.layer).toBe("l2");
-      expect(admissions).toBe(0);
-      expect(stub.reads).toEqual([]);
-      expect(stub.providerCalls).toEqual([]);
-    } finally {
-      client.close();
-      responder.close();
+  it("sends negotiated L2 get/list refusals as invalid_input with zero reads", async () => {
+    for (const op of ["get", "list"] as const) {
+      const wire = recordWireResponses();
+      let admissions = 0;
+      const { responder, client, stub } = await dialView({
+        entries: [viewEntry("entry-a", 4)],
+        capabilities: ["spoke-knowledge", VIEW],
+        onAdmission: () => {
+          admissions += 1;
+        },
+        clientTransport: wire.transport,
+      });
+      try {
+        const result =
+          op === "get"
+            ? await client.getKnowledgeEntryView(
+                "entry-a",
+                { layers: ["l2"] } as unknown as KnowledgeViewRequest,
+              )
+            : await client.listKnowledgeEntriesView(ADMITTED_SCOPE, {
+                layers: ["l2"],
+              } as unknown as KnowledgeViewRequest);
+        expect(result.ok).toBe(false);
+        if (result.ok) return;
+        expect(result.code).toBe(SpokeRejectCode.INVALID_INPUT);
+        expect(result.details?.reason).toBe("unsupported_view_layer");
+        expect(result.details?.layer).toBe("l2");
+        expect(wire.responses.at(-1)).toMatchObject({
+          error: {
+            code: "invalid_input",
+            details: { reason: "unsupported_view_layer", layer: "l2" },
+          },
+        });
+        expect(admissions).toBe(0);
+        expect(stub.reads).toEqual([]);
+        expect(stub.lists).toEqual([]);
+        expect(stub.providerCalls).toEqual([]);
+      } finally {
+        client.close();
+        responder.close();
+      }
     }
   });
 

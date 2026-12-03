@@ -108,19 +108,29 @@ function isPackId(value: unknown): value is PackId {
   );
 }
 
-function isIntegerArray(value: unknown): value is number[] {
-  return Array.isArray(value) && value.every((item) => Number.isInteger(item));
-}
-
 /** The shared schema-version gate, unchanged from validation (D18 step 4). */
 const MAX_SCHEMA_VERSION = 2 ** 53 - 1;
 
+/** The stored/requirement gate: schema versions start at 1. */
 function isSchemaVersion(value: unknown): value is number {
   return (
     Number.isInteger(value) &&
     (value as number) >= 1 &&
     (value as number) <= MAX_SCHEMA_VERSION
   );
+}
+
+/** An advertisement is an exact integer in the closed `[0, MAX]` domain. */
+function isAdvertisedInteger(value: unknown): value is number {
+  return (
+    Number.isInteger(value) &&
+    (value as number) >= 0 &&
+    (value as number) <= MAX_SCHEMA_VERSION
+  );
+}
+
+function isAdvertisedIntegerArray(value: unknown): value is number[] {
+  return Array.isArray(value) && value.every(isAdvertisedInteger);
 }
 
 /** The hello golden SSOT key for each frozen hello branch. */
@@ -134,7 +144,7 @@ function isPackMap(value: unknown): value is Record<string, number[]> {
   return (
     isPlainObject(value) &&
     Object.entries(value).every(
-      ([key, versions]) => isPackId(key) && isIntegerArray(versions),
+      ([key, versions]) => isPackId(key) && isAdvertisedIntegerArray(versions),
     )
   );
 }
@@ -160,7 +170,7 @@ function isDeclaredPacks(value: unknown): boolean {
   }
   return (
     Object.keys(value).length === PACK_IDS.length &&
-    PACK_IDS.every((id) => id in value && isIntegerArray(value[id]))
+    PACK_IDS.every((id) => id in value && isAdvertisedIntegerArray(value[id]))
   );
 }
 
@@ -384,8 +394,8 @@ describe("module-packs decision vectors", () => {
             );
           }
         }
-        // An advertisement is an unrestricted integer array; the
-        // schema-version gate applies only to requirement pairs below.
+        // An advertisement is any exact integer in [0, MAX_SCHEMA_VERSION];
+        // the [1, MAX_SCHEMA_VERSION] gate applies only to requirement pairs.
         if (
           "module_packs" in candidate.manifest &&
           !isPackMap(candidate.manifest.module_packs)

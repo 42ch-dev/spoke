@@ -1,3 +1,7 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
 import type {
@@ -41,6 +45,52 @@ import {
 
 const FAKE_ENTRY = { entry_id: "e1" } as KnowledgeEntry;
 const FAKE_RELATION = { relation_id: "r1" } as Relation;
+
+type ModulePacksMember = HostCapabilityManifest["module_packs"];
+
+type ModulePacksVector = {
+  id: string;
+  family: string;
+  peers?: Array<{ peer_id: string; module_packs?: ModulePacksMember }>;
+  op?: string;
+  payload?: Record<string, unknown>;
+  candidates?: Array<{ peer_id: string; manifest: HostCapabilityManifest }>;
+  expect: {
+    module_packs?: ModulePacksMember | null;
+    select?: string;
+    reject?: {
+      code: SpokeRejectCode;
+      wire_code: string;
+      kind: string;
+      op: string;
+      message: string;
+    };
+  };
+};
+
+const MODULE_PACK_VECTORS = JSON.parse(
+  readFileSync(
+    join(
+      dirname(fileURLToPath(import.meta.url)),
+      "../../../../fixtures/narrative/module-packs-decision-vectors.json",
+    ),
+    "utf8",
+  ),
+) as { vectors: ModulePacksVector[] };
+
+const COMPOSITION_VECTORS = MODULE_PACK_VECTORS.vectors.filter(
+  (vector) => vector.family === "composition",
+);
+const ROUTING_VECTORS = MODULE_PACK_VECTORS.vectors.filter(
+  (vector) => vector.family === "routing",
+);
+
+function routingCandidates(vector: ModulePacksVector): SelectablePeer[] {
+  return (vector.candidates ?? []).map((candidate) => ({
+    peerId: candidate.peer_id,
+    manifest: candidate.manifest,
+  }));
+}
 
 const ADD_DESCRIPTOR: ToolDescriptor = {
   schema_version: 1,
@@ -152,6 +202,10 @@ class FakePeer implements RoutedRemoteAdapter {
   readonly remoteManifest: HostCapabilityManifest;
   state: RemoteAdapterState;
   readonly calls: string[] = [];
+  readonly puts: Array<{
+    entry: KnowledgeEntry;
+    expectedBaseRevision: number | null;
+  }> = [];
   downReject: SpokeReject | null = null;
 
   constructor(
@@ -174,9 +228,10 @@ class FakePeer implements RoutedRemoteAdapter {
   }
 
   async putKnowledgeEntry(
-    _entry: KnowledgeEntry,
-    _expectedBaseRevision: number | null,
+    entry: KnowledgeEntry,
+    expectedBaseRevision: number | null,
   ): Promise<SpokeResult<KnowledgeEntry>> {
+    this.puts.push({ entry, expectedBaseRevision });
     return this.#recordAndFail("putKnowledgeEntry") ?? spokeOk(FAKE_ENTRY);
   }
 
@@ -733,6 +788,70 @@ describe("selectPeerForOp tie-break byte order (§4)", () => {
   });
 });
 
+describe("selectPeerForOp narrative Pack eligibility (module_packs D18)", () => {
+  it("selects or rejects exactly as each routing vector expects", () => {
+    expect(ROUTING_VECTORS.length).toBeGreaterThan(0);
+    for (const vector of ROUTING_VECTORS) {
+      const result = selectPeerForOp(
+        routingCandidates(vector),
+        vector.op ?? "",
+        vector.payload ?? {},
+      );
+
+      if (vector.expect.select !== undefined) {
+        expect(result.ok, vector.id).toBe(true);
+        if (result.ok) {
+          expect(result.value.peerId, vector.id).toBe(vector.expect.select);
+        }
+        continue;
+      }
+
+      const reject = vector.expect.reject;
+      expect(result.ok, vector.id).toBe(false);
+      if (!result.ok && reject !== undefined) {
+        expect(result.code, vector.id).toBe(reject.code);
+        expect(result.message, vector.id).toBe(reject.message);
+        expect(result.details, vector.id).toEqual({
+          wire_code: reject.wire_code,
+          kind: reject.kind,
+          op: reject.op,
+        });
+      }
+    }
+  });
+
+  it("ships the entry and expected base revision as putKnowledgeEntry's selection payload", async () => {
+    const vector = ROUTING_VECTORS.find(
+      (candidate) => candidate.id === "routing-version-mismatch-excluded",
+    );
+    expect(vector).toBeDefined();
+    if (vector === undefined) {
+      return;
+    }
+    const entry = vector.payload?.["entry"] as KnowledgeEntry;
+    const router = connectMultiPeerRouter();
+    const peers = routingCandidates(vector).map(
+      (candidate) => new FakePeer(candidate.peerId, candidate.manifest),
+    );
+    for (const peer of peers) {
+      router.registerPeer(peer);
+    }
+
+    const result = await router.putKnowledgeEntry(entry, 7);
+
+    expect(result.ok).toBe(true);
+    const selectedPeerId = vector.expect.select;
+    expect(selectedPeerId).toBeDefined();
+    for (const peer of peers) {
+      if (peer.remotePeerId === selectedPeerId) {
+        expect(peer.puts).toEqual([{ entry, expectedBaseRevision: 7 }]);
+      } else {
+        expect(peer.calls, peer.remotePeerId).toEqual([]);
+      }
+    }
+  });
+});
+
 describe("failure policy (§7.2)", () => {
   it("returns the selected peer's underlying reject as-is — no automatic alternate-retry", async () => {
     const router = connectMultiPeerRouter();
@@ -956,6 +1075,35 @@ describe("HostManifest aggregation (§6)", () => {
         "tools.echo.echo",
         "tools.math.add",
       ]);
+    }
+  });
+
+  it("composes the per-Pack, per-version union advertised by connected peers (module_packs vectors)", async () => {
+    expect(COMPOSITION_VECTORS.length).toBeGreaterThan(0);
+    for (const vector of COMPOSITION_VECTORS) {
+      const router = connectMultiPeerRouter();
+      for (const peer of vector.peers ?? []) {
+        router.registerPeer(
+          new FakePeer(
+            peer.peer_id,
+            manifest({
+              host_id: peer.peer_id,
+              ...(peer.module_packs === undefined
+                ? {}
+                : { module_packs: peer.module_packs }),
+            }),
+          ),
+        );
+      }
+
+      const result = await router.getHostCapabilityManifest();
+
+      expect(result.ok, vector.id).toBe(true);
+      if (result.ok) {
+        expect(result.value.module_packs ?? null, vector.id).toEqual(
+          vector.expect.module_packs,
+        );
+      }
     }
   });
 });

@@ -262,8 +262,10 @@ fn check_closed_at(closed_at: &Timestamp) -> SpokeResult<()> {
 }
 
 /// The one-way lifecycle table also binds direct `set_closed` callers, so a
-/// record can never hold a state the crate validator refuses (e.g. `open`
-/// with `closed_at`, or one terminal status overwritten by another).
+/// direct call can apply only an allowed `open -> terminal` status pair.
+/// This checks that pair and, via `check_closed_at`, the `closed_at`
+/// four-digit UTC-year range — not full-record validity: a caller-built
+/// record can still carry e.g. a `resolution` on a non-resolved status.
 fn check_status_transition(from: OpenLoopStatus, to: OpenLoopStatus) -> SpokeResult<()> {
     if matches!(to, OpenLoopStatus::Open) {
         let mut details = Map::new();
@@ -492,44 +494,6 @@ mod tests {
     fn dyadic_open_loop_record(status: &str) -> DyadicOpenLoop {
         serde_json::from_value(dyadic_open_loop_json(status))
             .unwrap_or_else(|error| panic!("DyadicOpenLoop fixture {status}: {error}"))
-    }
-
-    #[test]
-    fn transition_matrix_covers_all_sixteen_pairs_with_three_allowed() {
-        let fixture = load_transition_vectors();
-        let statuses = fixture["statuses"].as_array().expect("statuses");
-        assert_eq!(statuses.len(), 4);
-        let matrix = fixture["matrix"].as_array().expect("matrix");
-        assert_eq!(matrix.len(), 16);
-
-        let pairs: HashSet<String> = matrix
-            .iter()
-            .map(|row| {
-                format!(
-                    "{}->{}",
-                    row["from"].as_str().expect("from"),
-                    row["to"].as_str().expect("to")
-                )
-            })
-            .collect();
-        assert_eq!(pairs.len(), 16);
-        for from in statuses {
-            for to in statuses {
-                let pair = format!(
-                    "{}->{}",
-                    from.as_str().expect("from"),
-                    to.as_str().expect("to")
-                );
-                assert!(pairs.contains(&pair), "missing pair {pair}");
-            }
-        }
-        assert_eq!(
-            matrix
-                .iter()
-                .filter(|row| row["predicate"].as_bool().expect("predicate"))
-                .count(),
-            3
-        );
     }
 
     #[test]

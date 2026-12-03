@@ -100,7 +100,7 @@ fn order3_belief_record() -> Value {
         "assessment_context": { "context_id": "ctx_default" },
         "effective_at": "2026-07-23T09:00:00Z",
         "assessed_at": "2026-07-23T09:05:00Z",
-        "view": "current",
+        "view": "recorded_at",
         "order": 3,
         "q": {
             "value": 0.9,
@@ -133,7 +133,7 @@ fn perception_record_with_unknown_access() -> Value {
         "assessment_context": { "context_id": "ctx_default" },
         "effective_at": "2026-07-23T09:00:00Z",
         "assessed_at": "2026-07-23T09:05:00Z",
-        "view": "current",
+        "view": "recorded_at",
         "episode": { "kind": "timeline_event", "namespace": "system_a", "id": "evt_1" },
         "content": { "saw": "a figure" },
         "access": access_with_unknown_keys(),

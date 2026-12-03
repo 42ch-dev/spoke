@@ -20,6 +20,7 @@ import {
   isRevisionInteger,
   isStrictTimestamp,
   isValidSourceAnchor,
+  validateCognitionProjection,
   type HistoryCursorBinding,
 } from "@42ch/spoke-operations";
 
@@ -708,6 +709,17 @@ function isValidAssembleSuccessPayload(
     return false;
   }
   if ("modules" in packet && !isValidModulesMap(packet.modules)) {
+    return false;
+  }
+  // A served cognition projection must satisfy the full projection
+  // contract (required `view` / `items` / `extensions` and per-item
+  // shape), not merely be an object — an empty or partial projection is a
+  // provider fault.
+  if (
+    "cognition" in packet &&
+    packet.cognition !== undefined &&
+    !validateCognitionProjection(packet.cognition)
+  ) {
     return false;
   }
   const entries = packet.entries;

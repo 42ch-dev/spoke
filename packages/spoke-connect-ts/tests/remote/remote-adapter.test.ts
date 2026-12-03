@@ -2214,6 +2214,8 @@ describe("assemble remote (M3)", () => {
       { packet: { ...wellFormedPacket, extensions: null } },
       // Packet modules must be a ModuleMap when present.
       { packet: { ...wellFormedPacket, modules: { BAD: {} } } },
+      // A served cognition projection must carry its required members.
+      { packet: { ...wellFormedPacket, cognition: {} } },
       // canonical_name is minLength 1 on the wire.
       { packet: { ...wellFormedPacket, entries: [{ ...wellFormedEntry, canonical_name: "" }] } },
       // Entries are closed: an unknown member is a provider fault.
@@ -2433,6 +2435,21 @@ describe("assemble remote (M3)", () => {
         packet: { ...packet, cognition: null },
       }),
     ).toBe(false);
+    // A served cognition projection must satisfy the full projection
+    // contract — required view/items/extensions — not merely be an object.
+    expect(
+      isValidSuccessPayload("assemble", {
+        packet: { ...packet, cognition: {} },
+      }),
+    ).toBe(false);
+    expect(
+      isValidSuccessPayload("assemble", {
+        packet: {
+          ...packet,
+          cognition: { view: "current", items: [], extensions: {} },
+        },
+      }),
+    ).toBe(true);
     // canonical_name is minLength 1 and entries are closed.
     expect(
       isValidSuccessPayload("assemble", {

@@ -268,9 +268,9 @@ mod tests {
     }
 
     #[test]
-    fn out_of_domain_advertisements_reject() {
+    fn out_of_domain_advertisements_fail_at_the_decode_boundary() {
         for invalid in [-1_i64, SCHEMA_VERSION_MAX as i64 + 1] {
-            let manifest: HostCapabilityManifest = serde_json::from_value(json!({
+            let decoded = serde_json::from_value::<HostCapabilityManifest>(json!({
                 "schema_version": 1,
                 "host_id": "host_manifest_helper",
                 "roles": ["data-store"],
@@ -278,8 +278,34 @@ mod tests {
                 "namespaces": ["acme"],
                 "extensions": {},
                 "module_packs": { "participant": [invalid] },
+            }));
+            assert!(
+                decoded.is_err(),
+                "advertisement {invalid} must fail the decode boundary"
+            );
+        }
+    }
+
+    #[test]
+    fn programmatic_out_of_domain_advertisements_reject() {
+        for invalid in [-1_i64, SCHEMA_VERSION_MAX as i64 + 1] {
+            let mut manifest: HostCapabilityManifest = serde_json::from_value(json!({
+                "schema_version": 1,
+                "host_id": "host_manifest_helper",
+                "roles": ["data-store"],
+                "capabilities": ["spoke-knowledge"],
+                "namespaces": ["acme"],
+                "extensions": {},
+                "module_packs": { "participant": [1] },
             }))
-            .expect("manifest decodes");
+            .expect("valid manifest decodes");
+            // Programmatic callers can bypass `serde`: the helper must still
+            // refuse an out-of-domain advertisement it receives typed.
+            manifest
+                .module_packs
+                .as_mut()
+                .expect("member present")
+                .participant = Some(vec![invalid]);
             let SpokeResult::Reject(reject) = narrative_packs_from_manifest(&manifest) else {
                 panic!("advertisement {invalid} must reject");
             };

@@ -4099,6 +4099,40 @@ describe("connectResponder assemble serving (M3)", () => {
       }
     });
 
+    it("refuses before baseline reads when the accessor consumes the deadline", async () => {
+      const { responder, client, stub } = await dialAssemble({
+        entries: [],
+        capabilities: ["spoke-baseline", "spoke-knowledge", VIEW],
+        responderTimeoutMs: 5,
+        knowledgeViewAccessor: () => {
+          const end = Date.now() + 40;
+          while (Date.now() < end) {
+            // Synchronous stall: the serve budget is consumed before the
+            // first baseline read may start.
+          }
+          return {
+            getKnowledgeViewSectionCatalog: async (entryId, revision) =>
+              spokeOk({ entry_id: entryId, revision, sections: [] }),
+          };
+        },
+      });
+      try {
+        const result = await client.assemble({
+          scope: ADMITTED_SCOPE,
+          knowledge_view: { layers: ["l0"] } as KnowledgeViewRequest,
+        });
+        expect(result.ok).toBe(false);
+        if (result.ok) return;
+        expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
+        expect(result.details?.kind).toBe("timeout");
+        expect(stub.listedScopes).toEqual([]);
+        expect(stub.eventScopes).toEqual([]);
+      } finally {
+        client.close();
+        responder.close();
+      }
+    });
+
     it("maps a throwing view accessor to a signed INTERNAL_ERROR", async () => {
       const { responder, client } = await dialAssemble({
         entries: [],

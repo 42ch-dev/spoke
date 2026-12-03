@@ -2197,62 +2197,66 @@ export class ConnectResponder {
     // call. The ports are forwarded explicitly (not spread) so a class
     // instance's prototype methods stay reachable with their receiver.
     let cancelled = false;
-    const queryPorts = {
-      listKnowledgeEntries: (scope: Scope) =>
-        baselinePorts.listKnowledgeEntries(scope),
-      listTimelineEvents: (scope: Scope) => {
-        if (cancelled || Date.now() >= deadlineMs) {
-          return Promise.resolve(
-            spokeReject(
-              SpokeRejectCode.INTERNAL_ERROR,
-              "assemble serve wait exceeded the local budget",
-              { kind: "timeout" },
-            ),
-          );
-        }
-        return baselinePorts.listTimelineEvents(scope);
-      },
-      // Resolved only for a request that actually carries a negotiated
-      // knowledge_view, inside the serve budget/try-catch, and before any
-      // baseline read (orchestrate calls this first). A baseline assemble
-      // never touches the optional accessor, and an absent provider stays
-      // absent so orchestrate answers the port-missing refusal instead of a
-      // facade masking it.
-      asKnowledgeView: () => {
-        if (viewRequest === undefined) {
-          return undefined;
-        }
-        const provider = this.#ports?.asKnowledgeView?.();
-        if (provider === undefined) {
-          return undefined;
-        }
-        return {
-          getKnowledgeViewSectionCatalog: (entryId: string, revision: number) => {
-            if (cancelled || Date.now() >= deadlineMs) {
-              return Promise.resolve(
-                spokeReject(
-                  SpokeRejectCode.INTERNAL_ERROR,
-                  "assemble serve wait exceeded the local budget",
-                  { kind: "timeout" },
-                ),
-              );
-            }
-            return provider.getKnowledgeViewSectionCatalog(entryId, revision);
-          },
-        };
-      },
-    };
     const remainingMs = Math.max(0, deadlineMs - Date.now());
     let result: SpokeResult<AssembleResponse>;
     try {
       result = await this.#withServeBudget(
-        () =>
-          orchestrateAssemble(
+        async (): Promise<SpokeResult<AssembleResponse>> => {
+          // A negotiated view resolves its real provider exactly once here,
+          // before any baseline read and inside the signed-error boundary.
+          // A baseline request never touches the accessor, and an absent
+          // provider stays absent so orchestrate refuses before its reads.
+          let viewProvider: KnowledgeViewPort | undefined;
+          if (viewRequest !== undefined) {
+            viewProvider = this.#ports?.asKnowledgeView?.();
+            if (cancelled || Date.now() >= deadlineMs) {
+              return this.#serveTimeoutReject();
+            }
+          }
+          const queryPorts = {
+            listKnowledgeEntries: (scope: Scope) =>
+              baselinePorts.listKnowledgeEntries(scope),
+            listTimelineEvents: (scope: Scope) => {
+              if (cancelled || Date.now() >= deadlineMs) {
+                return Promise.resolve(
+                  spokeReject(
+                    SpokeRejectCode.INTERNAL_ERROR,
+                    "assemble serve wait exceeded the local budget",
+                    { kind: "timeout" },
+                  ),
+                );
+              }
+              return baselinePorts.listTimelineEvents(scope);
+            },
+            asKnowledgeView: () =>
+              viewProvider === undefined
+                ? undefined
+                : {
+                    getKnowledgeViewSectionCatalog: (
+                      entryId: string,
+                      revision: number,
+                    ) =>
+                      cancelled || Date.now() >= deadlineMs
+                        ? Promise.resolve(
+                            spokeReject(
+                              SpokeRejectCode.INTERNAL_ERROR,
+                              "assemble serve wait exceeded the local budget",
+                              { kind: "timeout" },
+                            ),
+                          )
+                        : viewProvider.getKnowledgeViewSectionCatalog(
+                            entryId,
+                            revision,
+                          ),
+                  },
+          };
+          return orchestrateAssemble(
             queryPorts,
             request,
             capabilities,
             this.#assembleViewPolicy,
-          ),
+          );
+        },
         undefined,
         remainingMs,
         () => {

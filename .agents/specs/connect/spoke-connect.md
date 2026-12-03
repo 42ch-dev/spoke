@@ -841,7 +841,7 @@ The Rust reference maps these envelopes onto rust-libp2p: **noise** for authenti
 
 ## Invariants
 
-- A hello whose embedded manifest carries a member the receiver's closed manifest schema does not define is rejected fail-closed and no session is established; `module_packs` follows this rule once implemented, enforced by the Rust decoder and schema validation only. The sender never trims its manifest, and a responder's declaration MUST NOT depend on the initiator's manifest.
+- A hello whose embedded manifest carries a member the receiver's closed manifest schema does not define is rejected fail-closed and no session is established whenever the receiver validates that schema; `module_packs` follows this rule once implemented, enforced by the Rust decoder and schema validation only. The baseline TypeScript hello path performs no manifest schema validation, so it accepts such a hello and caches the manifest with the member, where the baseline router never reads it — that asymmetry is deliberate and unchanged. The sender never trims its manifest, and a responder's declaration MUST NOT depend on the initiator's manifest.
 - Six envelopes only, all `type: object` with `additionalProperties: false` and required `extensions`; hello embeds `HostCapabilityManifest` by `$ref` and failure reuses `ErrorEnvelope` — connect never forks or extends the data or ops schemas.
 - Receivers authorize on `peer_id` plus a verified signature. `host_id` stays an advisory label, and top-level hello `extensions` are unsigned and MUST NOT influence authorization or trust.
 - Wire `peer_id` is base58btc of the identity multihash (`0x00`) over the protobuf `PublicKey` bytes — no multibase prefix, no CIDv1, never sha2-256 over the raw 32-byte key.

@@ -139,6 +139,20 @@ function isPackMap(value: unknown): value is Record<string, number[]> {
   );
 }
 
+/**
+ * The frozen Pack order with each present Pack's versions sorted ascending, so
+ * semantically equal composed members compare equal regardless of key order.
+ */
+function canonicalComposed(value: unknown): unknown {
+  if (!isPackMap(value)) {
+    return value;
+  }
+  return PACK_IDS.map((pack) => [
+    pack,
+    pack in value ? [...value[pack]].sort((a, b) => a - b) : null,
+  ]);
+}
+
 /** The adapter/validator context shape: all three Pack keys, always present. */
 function isDeclaredPacks(value: unknown): boolean {
   if (!isPlainObject(value)) {
@@ -327,8 +341,8 @@ describe("module-packs decision vectors", () => {
       const [first, ...rest] = group;
       for (const vector of rest) {
         if (
-          JSON.stringify(vector.expect.module_packs) !==
-          JSON.stringify(first.expect.module_packs)
+          JSON.stringify(canonicalComposed(vector.expect.module_packs)) !==
+          JSON.stringify(canonicalComposed(first.expect.module_packs))
         ) {
           problems.push(
             `${vector.id}: peer-order permutation of ${first.id} disagrees`,

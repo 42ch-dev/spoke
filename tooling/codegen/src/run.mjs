@@ -338,7 +338,7 @@ function relocateTitledDefinitions(bundle) {
   return bundle;
 }
 
-function pruneEmbeddedDocumentDefinitions(bundle) {
+export function pruneEmbeddedDocumentDefinitions(bundle) {
   const pointerKey = (key) => key.replace(/~/g, "~0").replace(/\//g, "~1");
   const pointerParts = (pointer) =>
     pointer
@@ -396,6 +396,23 @@ function pruneEmbeddedDocumentDefinitions(bundle) {
       }
       Object.values(node).forEach((child) => scan(child, skip));
     };
+    const scanRetained = (node) => {
+      if (Array.isArray(node)) return node.forEach(scanRetained);
+      if (node === null || typeof node !== "object") return;
+      if (typeof node.$ref === "string" && node.$ref.startsWith(prefix)) {
+        const [name] = node.$ref.slice(prefix.length).split("/");
+        if (
+          Object.prototype.hasOwnProperty.call(definitions, name) &&
+          !reachable.has(name)
+        ) {
+          reachable.add(name);
+          pending.push(definitions[name]);
+        }
+        return;
+      }
+      Object.values(node).forEach(scanRetained);
+    };
+
     scan(bundle, definitions);
     while (pending.length > 0) scan(pending.pop(), null);
 
@@ -407,6 +424,10 @@ function pruneEmbeddedDocumentDefinitions(bundle) {
       const clone = structuredClone(target);
       for (const key of Object.keys(node)) delete node[key];
       Object.assign(node, clone);
+      // The inlined target can reference other definitions in the same map;
+      // retain those targets before the prune below, including nested subpaths.
+      scanRetained(node);
+      while (pending.length > 0) scanRetained(pending.pop());
     }
 
     for (const name of Object.keys(definitions)) {

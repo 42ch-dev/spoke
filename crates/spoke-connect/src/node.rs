@@ -1139,9 +1139,13 @@ impl EventLoop {
                                         ),
                                     )
                                 } else if let Some(reject) = &assemble.reject {
+                                    // The malformed assemble request keeps
+                                    // its own ops spelling (`INVALID_INPUT`),
+                                    // not the generic cognition dispatch
+                                    // spelling used by the branch below.
                                     self.error_response_with_details(
                                         request,
-                                        WIRE_INVALID_INPUT,
+                                        reject.code.as_str(),
                                         reject.message.clone(),
                                         reject.details.clone().unwrap_or_default(),
                                     )
@@ -1824,29 +1828,60 @@ fn assemble_invalid(detail: impl Into<String>) -> SpokeReject {
     }
 }
 
+/// The exact non-negative integer identity of a JSON number, accepting the
+/// integral float spelling JavaScript emits for the same value.
+fn integral_u64(value: &Value) -> Option<u64> {
+    if let Some(integer) = value.as_u64() {
+        return Some(integer);
+    }
+    let float = value.as_f64()?;
+    (float.fract() == 0.0 && (0.0..=(1u64 << 53) as f64).contains(&float))
+        .then_some(float as u64)
+}
+
 /// `[0, 2^53]` exact-integer revision domain, accepting the integral float
 /// spelling JavaScript emits for the same identity.
 fn assemble_revision_in_domain(value: &Value) -> bool {
-    if let Some(revision) = value.as_u64() {
-        return revision <= (1u64 << 53);
-    }
-    let Some(float) = value.as_f64() else {
-        return false;
-    };
-    float.fract() == 0.0 && (0.0..=(1u64 << 53) as f64).contains(&float)
+    integral_u64(value).is_some_and(|revision| revision <= 1u64 << 53)
 }
 
 /// `max_entries`: a JSON-safe integer >= 1 (the generated carrier is an
 /// unbounded `NonZeroU64`, so the raw domain runs before the typed decode).
 fn assemble_max_entries_valid(value: &Value) -> bool {
     const MAX_SAFE: u64 = (1u64 << 53) - 1;
-    if let Some(max_entries) = value.as_u64() {
-        return (1..=MAX_SAFE).contains(&max_entries);
-    }
-    let Some(float) = value.as_f64() else {
-        return false;
+    integral_u64(value).is_some_and(|max_entries| (1..=MAX_SAFE).contains(&max_entries))
+}
+
+/// Replace every validated integral float in an integer-typed member by its
+/// integer spelling before the typed decode: serde's `NonZeroU64` and
+/// revision decoders reject `1.0`, while the wire domain accepts it as the
+/// same integer. Only members this validator already accepted are touched.
+fn normalize_assemble_integral_members(payload: &Value) -> Value {
+    let mut normalized = payload.clone();
+    let Some(object) = normalized.as_object_mut() else {
+        return normalized;
     };
-    float.fract() == 0.0 && (1.0..=MAX_SAFE as f64).contains(&float)
+    if let Some(max_entries) = object.get("max_entries").cloned() {
+        if let Some(integer) = integral_u64(&max_entries) {
+            object.insert("max_entries".into(), Value::from(integer));
+        }
+    }
+    if let Some(list) = object
+        .get_mut("exclude_injected")
+        .and_then(Value::as_array_mut)
+    {
+        for pair in list.iter_mut() {
+            let Some(pair) = pair.as_object_mut() else {
+                continue;
+            };
+            if let Some(revision) = pair.get("revision").cloned() {
+                if let Some(integer) = integral_u64(&revision) {
+                    pair.insert("revision".into(), Value::from(integer));
+                }
+            }
+        }
+    }
+    normalized
 }
 
 /// Full raw `AssembleRequest` shape validation (M3). A present JSON `null`
@@ -1869,6 +1904,48 @@ fn decode_assemble_request(payload: &Value) -> Result<spoke_schemas::AssembleReq
         if !matches!(viewpoint, Value::String(value) if !value.is_empty()) {
             return Err(assemble_invalid(
                 "scope.viewpoint must be a non-empty string",
+            ));
+        }
+    }
+    // Non-nullable scope members: a present `null` (or wrong kind) is
+    // malformed even though the generated `Option<T>` would read it as
+    // absent. This mirrors the declared-Scope wire checks the knowledge ops
+    // apply on the same carrier.
+    if !matches!(scope.get("scope_id"), Some(Value::String(_))) {
+        return Err(assemble_invalid("scope.scope_id must be a string"));
+    }
+    for member in ["source_id", "timeline_scale"] {
+        if let Some(value) = scope.get(member) {
+            if !value.is_string() {
+                return Err(assemble_invalid(format!(
+                    "scope.{member} must be a string"
+                )));
+            }
+        }
+    }
+    if let Some(fork_id) = scope.get("fork_id") {
+        if !matches!(fork_id, Value::String(value) if !value.is_empty()) {
+            return Err(assemble_invalid(
+                "scope.fork_id must be a non-empty string",
+            ));
+        }
+    }
+    for member in ["entry_ids", "entry_types", "timeline_event_ids"] {
+        if let Some(value) = scope.get(member) {
+            let valid = value
+                .as_array()
+                .is_some_and(|items| items.iter().all(Value::is_string));
+            if !valid {
+                return Err(assemble_invalid(format!(
+                    "scope.{member} must be an array of strings"
+                )));
+            }
+        }
+    }
+    if let Some(extensions) = scope.get("extensions") {
+        if !extensions.is_object() {
+            return Err(assemble_invalid(
+                "scope.extensions must be an ExtensionMap object",
             ));
         }
     }
@@ -1920,7 +1997,8 @@ fn decode_assemble_request(payload: &Value) -> Result<spoke_schemas::AssembleReq
             }
         }
     }
-    serde_json::from_value::<spoke_schemas::AssembleRequest>(payload.clone())
+    let normalized = normalize_assemble_integral_members(payload);
+    serde_json::from_value::<spoke_schemas::AssembleRequest>(normalized)
         .map_err(|error| assemble_invalid(error.to_string()))
 }
 
@@ -3007,8 +3085,28 @@ mod tests {
         let ConnectInvokeResponse::Variant1 { error, .. } = response else {
             panic!("a malformed assemble request must be denied");
         };
-        assert_eq!(error.code, "invalid_input", "{error:?}");
+        assert_eq!(error.code, "INVALID_INPUT", "{error:?}");
         assert_eq!(calls, 0);
+
+        // A present null on a non-nullable scope scalar is malformed here
+        // too, before any capability verdict.
+        for (id, scope) in [
+            ("source_id", serde_json::json!({"scope_id": "world_1", "source_id": null})),
+            ("entry_ids", serde_json::json!({"scope_id": "world_1", "entry_ids": null})),
+            ("fork_id", serde_json::json!({"scope_id": "world_1", "fork_id": ""})),
+            ("scope_id", serde_json::json!({"scope_id": null})),
+        ] {
+            let (response, calls) = dispatch_cognition_op_request(
+                baseline.clone(),
+                "assemble",
+                serde_json::json!({ "scope": scope }),
+            );
+            let ConnectInvokeResponse::Variant1 { error, .. } = response else {
+                panic!("{id} null must be a shape failure");
+            };
+            assert_eq!(error.code, "INVALID_INPUT", "{id}: {error:?}");
+            assert_eq!(calls, 0, "{id}: the handler must not run");
+        }
 
         // Shape-valid non-empty exclusion without the negotiated capability
         // is the exclusion verdict.
@@ -3060,7 +3158,7 @@ mod tests {
         // Shape precedes a missing cognition family: a malformed pair keeps
         // the input failure even under the negotiated cognition capability.
         let (response, calls) = dispatch_cognition_op_request(
-            cognition,
+            cognition.clone(),
             "assemble",
             serde_json::json!({
                 "scope": {"scope_id": "world_1", "cognition": selection},
@@ -3069,6 +3167,40 @@ mod tests {
         );
         let ConnectInvokeResponse::Variant1 { error, .. } = response else {
             panic!("a malformed pair must outrank the capability verdicts");
+        };
+        assert_eq!(error.code, "INVALID_INPUT", "{error:?}");
+        assert_eq!(calls, 0);
+
+        // Integral float spellings of the integer members are normalized
+        // before the typed decode and still serve.
+        let (response, calls) = dispatch_cognition_op_request(
+            exclusion,
+            "assemble",
+            serde_json::json!({
+                "scope": {"scope_id": "world_1"},
+                "max_entries": 1.0,
+                "exclude_injected": [{"entry_id": "ke-a", "revision": 1.0}],
+            }),
+        );
+        assert!(
+            matches!(response, ConnectInvokeResponse::Variant0 { .. }),
+            "1.0 integral spellings must serve"
+        );
+        assert_eq!(calls, 1);
+
+        // The generic cognition denial keeps its dispatch-layer spelling.
+        let (response, calls) = dispatch_cognition_op_request(
+            cognition,
+            "assemble",
+            serde_json::json!({
+                "scope": {
+                    "scope_id": "world_1",
+                    "cognition": {"view": "recorded_at", "filter": {}},
+                },
+            }),
+        );
+        let ConnectInvokeResponse::Variant1 { error, .. } = response else {
+            panic!("the unavailable cognition view must be denied");
         };
         assert_eq!(error.code, "invalid_input", "{error:?}");
         assert_eq!(calls, 0);

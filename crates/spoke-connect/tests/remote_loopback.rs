@@ -10233,6 +10233,15 @@ async fn assemble_shape_errors_answer_invalid_input_with_zero_provider_calls() {
             "scope": { "scope_id": "toy-scope-001", "cognition": null },
         }),
         json!({
+            "scope": { "scope_id": "toy-scope-001", "source_id": null },
+        }),
+        json!({
+            "scope": { "scope_id": "toy-scope-001", "entry_ids": null },
+        }),
+        json!({
+            "scope": { "scope_id": "toy-scope-001", "fork_id": "" },
+        }),
+        json!({
             "scope": {
                 "scope_id": "toy-scope-001",
                 "cognition": { "view": "current" },
@@ -10575,4 +10584,110 @@ async fn remote_adapter_assemble_maps_the_exclusion_deny_to_capability_port_miss
         other => panic!("an unsupported exclusion must deny: {other:?}"),
     }
     responder.close();
+}
+
+#[tokio::test]
+async fn assemble_accepts_integral_float_spellings() {
+    let recording = Arc::new(RecordingScopePorts::new());
+    let ports = assemble_ports(&recording, default_admitted_scope());
+    let capabilities = ["spoke-assemble-exclusion"];
+    let (responder, pair, seed) = start_raw_ke_responder(ports, &capabilities).await;
+    let session =
+        raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &capabilities)).await;
+
+    // `1.0` is the same wire integer identity as `1`: the signed request is
+    // accepted, normalized before the typed decode, and served.
+    let response = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "assemble-integral-float",
+        "assemble",
+        json!({
+            "scope": {
+                "scope_id": "toy-scope-001",
+                "entry_ids": ["kb_tw_mira", "kb_tw_harbor"],
+            },
+            "max_entries": 1.0,
+            "exclude_injected": [{ "entry_id": "kb_tw_mira", "revision": 1.0 }],
+        }),
+    )
+    .await;
+    assert!(response.get("error").is_none(), "{response}");
+    let entries = response["payload"]["packet"]["entries"]
+        .as_array()
+        .expect("packet entries");
+    assert_eq!(entries.len(), 1, "{response}");
+    assert_eq!(entries[0]["entry_id"], json!("kb_tw_harbor"));
+    assert_eq!(entries[0]["revision"], json!(1));
+
+    responder.close();
+}
+
+#[tokio::test]
+async fn remote_adapter_rejects_a_signed_assemble_success_missing_the_negotiated_revision() {
+    let capabilities = [
+        "spoke-baseline",
+        "spoke-knowledge",
+        "spoke-assemble-exclusion",
+    ];
+    let (client, host) = dial(
+        ToyWorldAdapter::with_committed_fixtures(),
+        DialOptions {
+            host_manifest: Some(manifest("test-host", &capabilities)),
+            client_manifest: Some(manifest("test-client", &capabilities)),
+            // The host signs an otherwise-valid assemble success whose entry
+            // lacks the revision the negotiated exclusion flag requires.
+            host_response_override: Some(Box::new(|request| {
+                (request.op.as_str() == "assemble").then(|| {
+                    json!({
+                        "session_id": request.session_id,
+                        "sequence": request.sequence,
+                        "request_id": request.request_id,
+                        "payload": {
+                            "packet": {
+                                "schema_version": 1,
+                                "packet_id": "assemble:test",
+                                "entries": [{
+                                    "entry_id": "kb_tw_mira",
+                                    "entry_type": "character",
+                                    "canonical_name": "Mira Vale",
+                                }],
+                                "extensions": {},
+                            },
+                        },
+                        "extensions": {},
+                    })
+                })
+            })),
+            ..DialOptions::default()
+        },
+    )
+    .await;
+
+    let request: AssembleRequest = serde_json::from_value(json!({
+        "scope": { "scope_id": "toy-scope-001", "entry_ids": ["kb_tw_mira"] },
+    }))
+    .expect("valid assemble request");
+    match client.assemble(request).await {
+        SpokeResult::Reject(reject) => {
+            assert_eq!(reject.code, SpokeRejectCode::InternalError, "{reject:?}");
+            assert_eq!(
+                reject
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.get("kind"))
+                    .and_then(Value::as_str),
+                Some("transport"),
+                "{reject:?}"
+            );
+        }
+        SpokeResult::Ok(other) => panic!(
+            "a capability-gated packet without revisions is a transport fault, not a success: {other:?}"
+        ),
+    }
+
+    client.close();
+    host.close();
 }

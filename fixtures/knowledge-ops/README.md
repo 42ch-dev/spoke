@@ -20,15 +20,15 @@ surviving entries. Composition `entry_members` includes the baseline `snippet`.
 
 | Vector group | Frozen decision | Sources |
 | --- | --- | --- |
-| `candidate-revision` | Q1 | Compass D9/D14; assemble-exclusion ADR § Proposal and § Acceptance criteria; knowledge-view ADR § Wire shape; `I-000211` (1); `I-000212` |
-| `exclusion-pairs` | Q1/Q4 | Compass D9/D10; assemble-exclusion ADR § Proposal and § Acceptance criteria; `I-000211` (1)/(4); `I-000212` |
-| `exclusion-scope` | Q4 | Compass D10; assemble-exclusion ADR § Scope and authorization unchanged and § Acceptance criteria; `I-000211` (4); `I-000212` |
+| `candidate-revision` | Q1 | Compass D9/D14; assemble-exclusion ADR § Decision and § Verified behavior; knowledge-view ADR § Wire shape; `I-000211` (1); `I-000212` |
+| `exclusion-pairs` | Q1/Q4 | Compass D9/D10; assemble-exclusion ADR § Decision and § Verified behavior; `I-000211` (1)/(4); `I-000212` |
+| `exclusion-scope` | Q4 | Compass D10; assemble-exclusion ADR § Decision and § Verified behavior; `I-000211` (4); `I-000212` |
 | `view-shape` | Q3 | Compass D12; knowledge-view ADR § Wire shape, § Section-less entries, and § Two refusals, two envelopes; `I-000211` (3) |
 | `section-handles` | Q2 | Compass D11; knowledge-view ADR § Wire shape, § Handle identity, and § Section-less entries; `I-000211` (2) |
-| `ordering` | Q1/Q4 | Compass D9/D10/D14; assemble-exclusion ADR § Proposal and § Scope and authorization unchanged; `I-000211` (1)/(4); `I-000212` |
-| `capability-composition` | Q1/Q3 | Compass D9/D12/D14; both proposed ADRs' composition tables; `I-000211` (1)/(3); `I-000212` |
-| `connect-capability-gate` | Q4 | Compass D10/D13; assemble-exclusion ADR § Dispatch rule and § Acceptance criteria; `I-000211` (4); `I-000212` |
-| `connect-scope-admission` | Q4 | Compass D10/D13; assemble-exclusion ADR § Dispatch rule, § Ordering and § Acceptance criteria; `I-000211` (4); `I-000212` |
+| `ordering` | Q1/Q4 | Compass D9/D10/D14; assemble-exclusion ADR § Decision; `I-000211` (1)/(4); `I-000212` |
+| `capability-composition` | Q1/Q3 | Compass D9/D12/D14; the assemble-exclusion and knowledge-view composition tables; `I-000211` (1)/(3); `I-000212` |
+| `connect-capability-gate` | Q4 | Compass D10/D13; assemble-exclusion ADR § Decision and § Verified behavior; `I-000211` (4); `I-000212` |
+| `connect-scope-admission` | Q4 | Compass D10/D13; assemble-exclusion ADR § Decision and § Verified behavior; `I-000211` (4); `I-000212` |
 
 ## Determinism rules
 
@@ -44,14 +44,15 @@ surviving entries. Composition `entry_members` includes the baseline `snippet`.
 - Connect vectors use valid scoped requests. `expected.paths` records provider
   calls for the responder path and raw-handler calls for the Rust raw-node
   path; a capability refusal records zero calls on both paths.
-- Shape validation of the full raw request precedes both payload-dependent
-  conjuncts on both Connect paths; cognition runs before exclusion and both run
-  before admission or handler activity. A malformed pair or field is
-  `INVALID_INPUT` with zero provider and raw-handler calls even when an exclusion
-  or cognition capability is absent (`connect.exclusion.invalid-input-cognition`);
-  a shape-valid cognition selection without `spoke-cognition` is
-  `capability_missing` with zero calls (`connect.cognition.capability-missing`).
-  Shape-first is an `assemble` rule; other ops keep their own serving order.
+- Shape validation of the full raw request precedes every payload-dependent
+  conjunct on both Connect paths; ownership runs before cognition, cognition
+  before exclusion, and all of them run before admission or handler activity. A
+  malformed pair or field is `INVALID_INPUT` with zero provider and raw-handler
+  calls even when an exclusion or cognition capability is absent
+  (`connect.exclusion.invalid-input-cognition`); a shape-valid cognition
+  selection without `spoke-cognition` is `capability_missing` with zero calls
+  (`connect.cognition.capability-missing`). Shape-first is an `assemble` rule;
+  other ops keep their own serving order.
 - `details.capability` is `spoke-assemble-exclusion` whenever exclusion is
   active, otherwise `spoke-knowledge-view` when view is active. The attribution
   is fixed so both language stacks sign the same detail.

@@ -566,18 +566,20 @@ describe("buildAssemblePacket exact-pair exclusion (exclusion-pairs/scope vector
     }
   });
 
-  it("pairs are ignored when the exclusion capability is not active", () => {
+  it("rejects non-empty pairs when the exclusion capability is not active", () => {
     const result = buildAssemblePacket({
       packetId: "pkt_exclusion_inactive",
       knowledgeEntries: [ENTRY_A],
       excludeInjected: [{ entry_id: "entry-a", revision: 4 }],
       capabilities: BASELINE_CAPABILITIES,
     });
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.value.entries.map((entry) => entry.entry_id)).toEqual(["entry-a"]);
-      expect(result.value.entries[0]).not.toHaveProperty("revision");
-    }
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe(SpokeRejectCode.INVALID_PACKET_INPUT);
+    expect(result.details).toMatchObject({
+      field: "exclude_injected",
+      capability: "spoke-assemble-exclusion",
+    });
   });
 });
 

@@ -648,7 +648,7 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
    * Core `assemble` op (M3): context assembly served by the responder's
    * baseline face. The request passes through verbatim — capability
    * authority (the static `spoke-baseline` row, the payload-dependent
-   * cognition/exclusion conjuncts, and scope admission) lives on the
+   * ownership/cognition/exclusion conjuncts, and scope admission) lives on the
    * responder, and its deny codes map through the D7 rows
    * (`capability_missing` → `CAPABILITY_PORT_MISSING` with
    * `details.wire_code` preserved). After decode, every served entry must

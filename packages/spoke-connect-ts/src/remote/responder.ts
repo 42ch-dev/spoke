@@ -241,12 +241,16 @@ function optionalScopeOp(op: string): boolean {
  * declared viewpoint: the optional-scope knowledge ops still reach this
  * probe (their input failure is answered after the ports presence check), so
  * the read is structural, never a member access on a scalar/`null`.
+ *
+ * `assemble` declares a required `Scope` too, but it is not an optional-scope
+ * knowledge op, so it is named here rather than joining `SCOPE_BEARING_OPS`
+ * (which drives the `spoke-knowledge-scoped` marker).
  */
 export function scopeOpRequiresOwnershipCapability(
   op: string,
   payload: Record<string, unknown>,
 ): boolean {
-  if (!SCOPE_BEARING_OPS.has(op) || !isJsonObject(payload)) {
+  if (!(SCOPE_BEARING_OPS.has(op) || op === "assemble") || !isJsonObject(payload)) {
     return false;
   }
   const scope = payload.scope;
@@ -1918,22 +1922,25 @@ export class ConnectResponder {
    * `spoke-connect.md` §Op dispatch gate — first refusal wins):
    *
    * 1. Full raw `AssembleRequest` shape validation → `INVALID_INPUT`.
-   * 2. The payload-dependent `spoke-cognition` conjunct on the shape-valid
+   * 2. The payload-dependent `ke-ownership` conjunct on a declared
+   *    `scope.viewpoint`: absent from the negotiated set, the request
+   *    answers `op_unsupported` before admission or any provider call.
+   * 3. The payload-dependent `spoke-cognition` conjunct on the shape-valid
    *    request.
-   * 3. The payload-dependent `spoke-assemble-exclusion` conjunct: a
+   * 4. The payload-dependent `spoke-assemble-exclusion` conjunct: a
    *    shape-valid non-empty `exclude_injected` without the negotiated
    *    capability answers `capability_missing` before any provider side
    *    effect.
-   * 4. Knowledge-face admission of the authenticated peer for the declared
+   * 5. Knowledge-face admission of the authenticated peer for the declared
    *    `scope.scope_id`; an out-of-admission request — or an absent
    *    admission face — answers `NOT_AUTHORIZED` with zero port reads.
-   * 5. Admitted-scope equality, then narrowing to the effective scope
+   * 6. Admitted-scope equality, then narrowing to the effective scope
    *    through the same admission helpers the knowledge ops use (never the
    *    baseline face).
-   * 6. `orchestrateAssemble` on the existing baseline face under the
+   * 7. `orchestrateAssemble` on the existing baseline face under the
    *    effective scope with the `AssembleCapabilities` derived from the
    *    signed negotiated set and the host-local `CurrentViewPolicy`.
-   * 7. Response validation before signing: a malformed packet is a
+   * 8. Response validation before signing: a malformed packet is a
    *    provider fault (`INTERNAL_ERROR`, transport kind), never a signed
    *    success.
    */
@@ -1949,6 +1956,19 @@ export class ConnectResponder {
       return;
     }
     const payload = doc.payload as Record<string, unknown>;
+    // The frozen deny matrix fixes the ownership conjunct to
+    // `op_unsupported`, before admission or any provider call.
+    if (
+      scopeOpRequiresOwnershipCapability(doc.op, payload) &&
+      !negotiated.includes(CAPABILITY_KE_OWNERSHIP)
+    ) {
+      await this.#sendReverseErrorEnvelope(doc, {
+        code: "op_unsupported",
+        message: `op assemble requires capability ${CAPABILITY_KE_OWNERSHIP} for its declared viewpoint`,
+        extensions: {},
+      });
+      return;
+    }
     if (!(await this.#cognitionGate(doc, payload, negotiated))) {
       return;
     }

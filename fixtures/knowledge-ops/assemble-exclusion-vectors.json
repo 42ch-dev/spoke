@@ -7,8 +7,8 @@
       "compass": ["D9", "D14"],
       "adrs": [
         {
-          "path": ".agents/adr/proposed/architecture/2026-12-02-assemble-injected-entry-exclusion.md",
-          "sections": ["Proposal", "Acceptance criteria"]
+          "path": ".agents/adr/implemented/architecture/2026-12-02-assemble-injected-entry-exclusion.md",
+          "sections": ["Decision", "Verified behavior"]
         },
         {
           "path": ".agents/adr/proposed/architecture/2026-12-02-knowledge-view-levels-and-hydration.md",
@@ -41,8 +41,8 @@
       "compass": ["D10", "D13"],
       "adrs": [
         {
-          "path": ".agents/adr/proposed/architecture/2026-12-02-assemble-injected-entry-exclusion.md",
-          "sections": ["Proposal", "Scope and authorization unchanged", "Acceptance criteria"]
+          "path": ".agents/adr/implemented/architecture/2026-12-02-assemble-injected-entry-exclusion.md",
+          "sections": ["Decision", "Verified behavior"]
         }
       ],
       "issues": ["I-000211 (4)", "I-000212"]

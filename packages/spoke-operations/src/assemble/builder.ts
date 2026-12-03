@@ -167,6 +167,20 @@ export function buildAssemblePacket(
     }
   }
 
+  // Fail closed: a non-empty exclusion list without the negotiated capability
+  // is never silently dropped (the orchestrator rejects the same input).
+  if (
+    !capabilities.excludeInjected &&
+    excludeInjected !== undefined &&
+    excludeInjected.length > 0
+  ) {
+    return spokeReject(
+      SpokeRejectCode.INVALID_PACKET_INPUT,
+      "exclude_injected requires the negotiated spoke-assemble-exclusion capability",
+      { field: "exclude_injected", capability: "spoke-assemble-exclusion" },
+    );
+  }
+
   const revisionCapability = capabilities.excludeInjected
     ? "spoke-assemble-exclusion"
     : "spoke-knowledge-view";

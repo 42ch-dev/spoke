@@ -229,15 +229,20 @@ pub(crate) fn optional_scope_op(op: &str) -> bool {
     SCOPE_BEARING_OPS.contains(&op) && !REQUIRED_SCOPE_OPS.contains(&op)
 }
 
-/// Whether a request targets one of [`SCOPE_BEARING_OPS`] **and** declares a
-/// non-empty string viewpoint at `payload.scope.viewpoint`.
+/// Whether a request targets one of [`SCOPE_BEARING_OPS`] or the served
+/// `assemble` op **and** declares a non-empty string viewpoint at
+/// `payload.scope.viewpoint`.
+///
+/// `assemble` carries a required `Scope` too, but it is not an optional-scope
+/// knowledge op: it is named here instead of joining the sets above so the
+/// `spoke-knowledge-scoped` marker keeps its get/put-only semantics.
 ///
 /// Declared-location predicate only — no trimming, normalization, holder
 /// lookup, owner comparison or recursive search, and no audience expansion.
 /// Whichever value it carries, `viewpoint` is a reader context, never a
 /// credential.
 pub(crate) fn requires_ownership_capability(op: &str, payload: &Value) -> bool {
-    if !SCOPE_BEARING_OPS.contains(&op) {
+    if !(SCOPE_BEARING_OPS.contains(&op) || op == "assemble") {
         return false;
     }
     matches!(

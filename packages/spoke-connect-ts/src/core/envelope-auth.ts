@@ -188,6 +188,7 @@ const EXACT_INTEGER_BOUND = 2 ** 53;
 const NO_REVISION_PATHS: readonly RevisionPath[] = [];
 
 const REQUEST_REVISION_PATHS: Readonly<Record<string, readonly RevisionPath[]>> = {
+  assemble: [["payload", "exclude_injected", "revision"]],
   "history.revisions.get": [["payload", "revision"]],
   "history.revisions.diff": [
     ["payload", "from_revision"],
@@ -236,6 +237,7 @@ const REQUEST_REVISION_PATHS: Readonly<Record<string, readonly RevisionPath[]>> 
 };
 
 const RESPONSE_REVISION_PATHS: Readonly<Record<string, readonly RevisionPath[]>> = {
+  assemble: [["payload", "packet", "entries", "revision"]],
   extract: [
     ["payload", "candidates", "adoption_anchor", "source_revision"],
     ["payload", "candidates", "revision"],

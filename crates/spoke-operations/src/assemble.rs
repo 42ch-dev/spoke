@@ -232,6 +232,27 @@ pub fn build_assemble_packet(
         }
     }
 
+    // Fail closed: a non-empty exclusion list without the negotiated
+    // capability is never silently dropped (the orchestrator rejects the same
+    // input).
+    if !input.capabilities.exclude_injected
+        && input
+            .exclude_injected
+            .is_some_and(|pairs| !pairs.is_empty())
+    {
+        let mut details = Map::new();
+        details.insert("field".into(), Value::String("exclude_injected".into()));
+        details.insert(
+            "capability".into(),
+            Value::String("spoke-assemble-exclusion".into()),
+        );
+        return spoke_reject(
+            SpokeRejectCode::InvalidPacketInput,
+            "exclude_injected requires the negotiated spoke-assemble-exclusion capability",
+            Some(details),
+        );
+    }
+
     // Fail closed on the full authorized set before cognition, exclusion and
     // truncation: a capability-gated candidate must carry an exact integer
     // revision in [0, 2^53] (never synthesized, never a wildcard, never
@@ -1132,6 +1153,32 @@ mod tests {
     }
 
     #[test]
+    fn exclusion_pairs_without_capability_fail_closed() {
+        let entries = [vector_entry("entry-a", "A", Some(4))];
+        let pairs = [pair("entry-a", 4)];
+        let result = build_with(
+            &entries,
+            AssembleCapabilities::default(),
+            Some(&pairs),
+            None,
+        );
+
+        let SpokeResult::Reject(reject) = result else {
+            panic!("non-empty exclusion without capability must reject: {result:?}");
+        };
+        assert_eq!(reject.code, SpokeRejectCode::InvalidPacketInput);
+        let details = reject.details.expect("exclusion capability details");
+        assert_eq!(
+            details.get("field").and_then(Value::as_str),
+            Some("exclude_injected")
+        );
+        assert_eq!(
+            details.get("capability").and_then(Value::as_str),
+            Some("spoke-assemble-exclusion")
+        );
+    }
+
+    #[test]
     fn revision_zero_and_exact_ceiling_are_accepted() {
         let entries = [
             vector_entry("entry-zero", "Zero", Some(0)),
@@ -1222,24 +1269,6 @@ mod tests {
             assert_eq!(packet.entries.len(), 1);
             assert_eq!(packet.entries[0].entry_id, "entry-a");
         }
-    }
-
-    #[test]
-    fn pairs_are_ignored_without_the_exclusion_capability() {
-        let entries = [vector_entry("entry-a", "A", Some(4))];
-        let pairs = [pair("entry-a", 4)];
-        let result = build_with(
-            &entries,
-            AssembleCapabilities::default(),
-            Some(&pairs),
-            None,
-        );
-
-        let SpokeResult::Ok(packet) = result else {
-            panic!("baseline build must succeed: {result:?}");
-        };
-        assert_eq!(packet.entries.len(), 1);
-        assert_eq!(packet.entries[0].revision, None);
     }
 
     #[test]

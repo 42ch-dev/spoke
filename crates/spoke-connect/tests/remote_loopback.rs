@@ -10506,6 +10506,89 @@ async fn assemble_cross_scope_is_not_authorized_with_zero_provider_calls() {
 }
 
 #[tokio::test]
+async fn assemble_viewpoint_without_ke_ownership_is_refused_before_admission() {
+    let recording = Arc::new(RecordingScopePorts::new());
+    // A refusing admission face makes the verdict unambiguous: the reject is
+    // the ownership gate, not an admission `NOT_AUTHORIZED`.
+    let ports = assemble_ports_with_rejecting_admission(&recording);
+    let (responder, pair, seed) = start_raw_ke_responder(ports, &[]).await;
+    let session = raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &[])).await;
+
+    let refused = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "assemble-viewpoint-missing",
+        "assemble",
+        json!({
+            "scope": { "scope_id": "toy-scope-001", "viewpoint": "reader-x" },
+        }),
+    )
+    .await;
+    assert_eq!(
+        refused["error"]["code"].as_str(),
+        Some("op_unsupported"),
+        "{refused}"
+    );
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("ke-ownership"),
+        "{refused}"
+    );
+    assert!(
+        recording.scopes().is_empty(),
+        "an unnegotiated viewpoint must not reach admission or the provider"
+    );
+
+    responder.close();
+}
+
+#[tokio::test]
+async fn assemble_viewpoint_with_ke_ownership_serves_under_the_admitted_viewpoint() {
+    let recording = Arc::new(RecordingScopePorts::new());
+    let admitted: Scope = serde_json::from_value(
+        json!({ "scope_id": "toy-scope-001", "viewpoint": "reader-x" }),
+    )
+    .expect("valid Scope");
+    let ports = assemble_ports(&recording, admitted);
+    let capabilities = ["ke-ownership"];
+    let (responder, pair, seed) = start_raw_ke_responder(ports, &capabilities).await;
+    let session =
+        raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &capabilities)).await;
+
+    let response = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "assemble-viewpoint-owned",
+        "assemble",
+        json!({
+            "scope": { "scope_id": "toy-scope-001", "viewpoint": "reader-x" },
+        }),
+    )
+    .await;
+    assert!(response.get("error").is_none(), "{response}");
+    let entries = response["payload"]["packet"]["entries"]
+        .as_array()
+        .expect("packet entries");
+    assert!(!entries.is_empty(), "{response}");
+    let scopes = recording.scopes();
+    assert!(!scopes.is_empty(), "a served assemble reads the baseline");
+    assert!(
+        scopes
+            .iter()
+            .all(|scope| scope["viewpoint"] == json!("reader-x")),
+        "the declared viewpoint reaches the baseline scope: {scopes:?}"
+    );
+
+    responder.close();
+}
+
+#[tokio::test]
 async fn assemble_narrows_the_request_scope_to_the_admission() {
     let recording = Arc::new(RecordingScopePorts::new());
     // The admission grants two entry ids; the request names one absent id on

@@ -3596,6 +3596,59 @@ describe("connectResponder assemble serving (M3)", () => {
     }
   });
 
+  it("refuses a declared viewpoint without ke-ownership, before admission or any port read", async () => {
+    let admissions = 0;
+    const { responder, client, stub } = await dialAssemble({
+      entries: [assembleEntry("entry-a", 4)],
+      capabilities: ["spoke-baseline"],
+      onAdmission: () => {
+        admissions += 1;
+      },
+    });
+    try {
+      const result = await client.assemble({
+        scope: { ...ADMITTED_SCOPE, viewpoint: "reader-x" },
+      });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.CAPABILITY_PORT_MISSING);
+      expect(result.details?.wire_code).toBe("op_unsupported");
+      expect(admissions).toBe(0);
+      expectZeroPortReads(stub);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("serves a declared viewpoint under negotiated ke-ownership", async () => {
+    const admittedScope: Scope = {
+      ...ADMITTED_SCOPE,
+      viewpoint: "reader-x",
+    };
+    const { responder, client, stub } = await dialAssemble({
+      entries: [assembleEntry("entry-a", 4)],
+      capabilities: ["spoke-baseline", "ke-ownership"],
+      admittedScope,
+    });
+    try {
+      const result = await client.assemble({
+        scope: { ...ADMITTED_SCOPE, viewpoint: "reader-x" },
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const response = result.value;
+      if (!("packet" in response)) throw new Error("expected a packet success");
+      expect(response.packet.entries.map((entry) => entry.entry_id)).toEqual([
+        "entry-a",
+      ]);
+      expect(stub.listedScopes[0]?.viewpoint).toBe("reader-x");
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
   it("answers INVALID_INPUT for malformed exclude_injected pairs with zero port reads, capability or not", async () => {
     // Note: a revision above 2^53 never reaches the responder from a TS
     // client — the signing layer's exact-integer domain refuses it first —

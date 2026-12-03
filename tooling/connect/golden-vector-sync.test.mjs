@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createPrivateKey, sign } from "node:crypto";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 
-import { canonicalManifestJson, checkHelloSsot } from "./golden-vector-sync.mjs";
+import {
+  canonicalHelloJson,
+  canonicalManifestJson,
+  checkHelloSsot,
+} from "./golden-vector-sync.mjs";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -55,6 +60,47 @@ function runSync(dir, ...args) {
 
 function readJson(path) {
   return JSON.parse(readFileSync(path, "utf8"));
+}
+
+/** PKCS8 prefix for a raw 32-byte Ed25519 seed. */
+const ED25519_PKCS8_PREFIX = "302e020100300506032b657004220420";
+
+/** Re-pin the with-member vector by re-signing its raw manifest (test only). */
+function repinWithMember(ssot) {
+  const key = createPrivateKey({
+    key: Buffer.concat([
+      Buffer.from(ED25519_PKCS8_PREFIX, "hex"),
+      Buffer.from(ssot.seed_hex, "hex"),
+    ]),
+    format: "der",
+    type: "pkcs8",
+  });
+  const bytes = Buffer.from(
+    canonicalHelloJson(ssot.peer_id, ssot.nonce, ssot.with_module_packs.manifest),
+    "utf8",
+  );
+  ssot.with_module_packs.jcs_hex = bytes.toString("hex");
+  ssot.with_module_packs.signature_b64u = sign(null, bytes, key).toString(
+    "base64url",
+  );
+}
+
+/** Assert check mode and --write both refuse, leaving every fixture intact. */
+function assertRefusedWithoutWrites(dir, ssotPath, pattern) {
+  const ssotBefore = readFileSync(ssotPath, "utf8");
+  const copiesBefore = new Map(
+    HELLO_COPIES.map((rel) => [rel, readFileSync(join(dir, rel), "utf8")]),
+  );
+  const check = runSync(dir);
+  assert.notEqual(check.status, 0);
+  assert.match(check.stderr, pattern);
+  const write = runSync(dir, "--write");
+  assert.notEqual(write.status, 0);
+  assert.match(write.stderr, /--write aborted/);
+  assert.equal(readFileSync(ssotPath, "utf8"), ssotBefore);
+  for (const [rel, before] of copiesBefore) {
+    assert.equal(readFileSync(join(dir, rel), "utf8"), before);
+  }
 }
 
 describe("with_module_packs structural gate (F2)", () => {
@@ -106,20 +152,63 @@ describe("with_module_packs structural gate (F2)", () => {
     );
     assert.deepEqual(refreshable, []);
   });
+
+  it("requires all three non-empty Pack arrays in the full golden case", () => {
+    const missing = readJson(join(REPO_ROOT, SSOT_REL));
+    delete missing.with_module_packs.manifest.module_packs.shared;
+    const missingProblems = [];
+    checkHelloSsot(missing, missingProblems, []);
+    assert.ok(
+      missingProblems.some((p) =>
+        p.includes(
+          "with_module_packs.manifest.module_packs.shared: expected a non-empty array",
+        ),
+      ),
+    );
+
+    const empty = readJson(join(REPO_ROOT, SSOT_REL));
+    empty.with_module_packs.manifest.module_packs = {};
+    const emptyProblems = [];
+    checkHelloSsot(empty, emptyProblems, []);
+    assert.equal(
+      emptyProblems.filter((p) =>
+        p.includes("with_module_packs.manifest.module_packs.")
+          && p.includes("expected a non-empty array"),
+      ).length,
+      3,
+    );
+  });
+
+  it("refuses a member without shared and writes nothing", () => {
+    const dir = stageRepo();
+    try {
+      const ssotPath = join(dir, SSOT_REL);
+      const ssot = readJson(ssotPath);
+      delete ssot.with_module_packs.manifest.module_packs.shared;
+      writeFileSync(ssotPath, JSON.stringify(ssot, null, 2) + "\n");
+      assertRefusedWithoutWrites(
+        dir,
+        ssotPath,
+        /with_module_packs\.manifest\.module_packs\.shared: expected a non-empty array/,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("derived manifest_json refresh (F3)", () => {
-  it("fails check mode on stale derived JSON and --write refreshes only it", () => {
+  it("accepts a real re-pin and --write refreshes only the derived JSON", () => {
     const dir = stageRepo();
     try {
       const ssotPath = join(dir, SSOT_REL);
       const ssot = readJson(ssotPath);
       const member = ssot.with_module_packs;
       member.manifest.module_packs.participant = [2];
-      // Pins move with the raw manifest (a real re-pin); --write must keep
+      // Pins move with the raw manifest (a genuine re-pin); --write must keep
       // them byte-identical instead of regenerating cryptographic fields.
-      member.jcs_hex = "ab".repeat(325);
-      member.signature_b64u = "A".repeat(86);
+      repinWithMember(ssot);
+      const staleManifestJson = member.manifest_json;
       // manifest_json is deliberately left stale.
       writeFileSync(ssotPath, JSON.stringify(ssot, null, 2) + "\n");
 
@@ -129,6 +218,7 @@ describe("derived manifest_json refresh (F3)", () => {
         check.stderr,
         /with_module_packs\.manifest_json: not the canonical serde serialization/,
       );
+      assert.doesNotMatch(check.stderr, /with_module_packs\.(jcs_hex|signature_b64u)/);
 
       const write = runSync(dir, "--write");
       assert.equal(write.status, 0, write.stderr);
@@ -140,7 +230,7 @@ describe("derived manifest_json refresh (F3)", () => {
       );
       assert.notEqual(
         refreshed.with_module_packs.manifest_json,
-        member.manifest_json,
+        staleManifestJson,
       );
       assert.deepEqual(
         refreshed.with_module_packs.manifest.module_packs.participant,
@@ -160,6 +250,62 @@ describe("derived manifest_json refresh (F3)", () => {
       for (const rel of HELLO_COPIES) {
         assert.equal(readFileSync(join(dir, rel), "utf8"), ssotText);
       }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a well-formed JCS pin that does not match the raw manifest", () => {
+    const dir = stageRepo();
+    try {
+      const ssotPath = join(dir, SSOT_REL);
+      const ssot = readJson(ssotPath);
+      const member = ssot.with_module_packs;
+      member.manifest.module_packs.shared = [3];
+      // Keep the derived JSON fresh so only the pin mismatch can fire.
+      member.manifest_json = canonicalManifestJson(member.manifest);
+      writeFileSync(ssotPath, JSON.stringify(ssot, null, 2) + "\n");
+      assertRefusedWithoutWrites(
+        dir,
+        ssotPath,
+        /with_module_packs\.jcs_hex: not the canonical JCS bytes/,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a well-formed signature that does not verify", () => {
+    const dir = stageRepo();
+    try {
+      const ssotPath = join(dir, SSOT_REL);
+      const ssot = readJson(ssotPath);
+      const member = ssot.with_module_packs;
+      member.manifest.module_packs.shared = [3];
+      member.manifest_json = canonicalManifestJson(member.manifest);
+      // Bytes match; the signature is over different data.
+      member.jcs_hex = Buffer.from(
+        canonicalHelloJson(ssot.peer_id, ssot.nonce, member.manifest),
+        "utf8",
+      ).toString("hex");
+      member.signature_b64u = sign(
+        null,
+        Buffer.from("not the pinned bytes", "utf8"),
+        createPrivateKey({
+          key: Buffer.concat([
+            Buffer.from(ED25519_PKCS8_PREFIX, "hex"),
+            Buffer.from(ssot.seed_hex, "hex"),
+          ]),
+          format: "der",
+          type: "pkcs8",
+        }),
+      ).toString("base64url");
+      writeFileSync(ssotPath, JSON.stringify(ssot, null, 2) + "\n");
+      assertRefusedWithoutWrites(
+        dir,
+        ssotPath,
+        /with_module_packs\.signature_b64u: does not verify/,
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

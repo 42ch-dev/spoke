@@ -52,11 +52,14 @@ export interface NarrativeModulePartition {
   containers: NarrativeContainerPartition[];
 }
 
-const MODULE_PACKS: Record<NarrativeModule, NarrativePackId> = {
+// `as const` keeps each value's literal type so indexing with a narrowed
+// module key yields `dyadic | shared` (the known-slot inventory of those
+// Packs) rather than the full `NarrativePackId` union.
+const MODULE_PACKS = {
   mental: "participant",
   relational: "dyadic",
   shared: "shared",
-};
+} as const satisfies Record<NarrativeModule, NarrativePackId>;
 
 const RESERVED_METADATA: Record<NarrativePackId, readonly string[]> = {
   participant: PARTICIPANT_RESERVED_METADATA,

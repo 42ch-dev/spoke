@@ -60,11 +60,18 @@
  * CI runs verify; `--write` is a maintainer refresh only.
  */
 
+import { createPublicKey, verify as verifyEd25519 } from "node:crypto";
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+/** Core hello protocol version (mirrors `PROTOCOL_VERSION` in both languages). */
+const PROTOCOL_VERSION = 1;
+
+/** DER prefix of a raw Ed25519 public key wrapped as SPKI. */
+const ED25519_SPKI_PREFIX = "302a300506032b6570032100";
 
 /** The only keys the generated Rust Pack type accepts. */
 const MODULE_PACK_KEYS = ["participant", "dyadic", "shared"];
@@ -140,6 +147,71 @@ function deepEqual(a, b) {
 }
 
 /**
+ * RFC 8785 JCS serialization of a JSON value. Sufficient for the fixture
+ * shapes (keys sorted by code unit, no `-0`/exponent numbers); mirrors the
+ * canonicalization the consumers run.
+ */
+function jcsCanonicalize(value) {
+  if (Array.isArray(value)) {
+    return `[${value.map(jcsCanonicalize).join(",")}]`;
+  }
+  if (typeof value === "object" && value !== null) {
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${jcsCanonicalize(value[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/**
+ * Canonical (RFC 8785) JSON of an initiator hello's signed object —
+ * `{protocol_version, peer_id, nonce, host}` — the bytes the pin covers.
+ */
+export function canonicalHelloJson(peerId, nonce, host) {
+  return jcsCanonicalize({
+    protocol_version: PROTOCOL_VERSION,
+    peer_id: peerId,
+    nonce,
+    host,
+  });
+}
+
+/**
+ * Verify a pinned JCS/signature pair against a raw manifest. Problems are
+ * structural: a mismatch must fail check mode AND block `--write` before any
+ * fixture changes.
+ */
+function checkHelloPins(ssot, host, jcsHex, signatureB64u, label, problems) {
+  const canonical = Buffer.from(
+    canonicalHelloJson(ssot.peer_id, ssot.nonce, host),
+    "utf8",
+  );
+  if (canonical.toString("hex") !== jcsHex) {
+    problems.push(`${label}.jcs_hex: not the canonical JCS bytes of the raw manifest`);
+  }
+  let publicKey;
+  try {
+    publicKey = createPublicKey({
+      key: Buffer.concat([
+        Buffer.from(ED25519_SPKI_PREFIX, "hex"),
+        Buffer.from(ssot.pubkey_hex, "hex"),
+      ]),
+      format: "der",
+      type: "spki",
+    });
+  } catch (e) {
+    problems.push(`${label}.signature_b64u: cannot load golden public key (${e.message})`);
+    return;
+  }
+  if (!verifyEd25519(null, canonical, publicKey, Buffer.from(signatureB64u, "base64url"))) {
+    problems.push(
+      `${label}.signature_b64u: does not verify over the canonical JCS bytes of the raw manifest`,
+    );
+  }
+}
+
+/**
  * Structural check on a `module_packs` member; appends problems and returns
  * whether the shape is usable for canonical derivation.
  *
@@ -148,9 +220,10 @@ function deepEqual(a, b) {
  * let `--write` propagate a manifest the consumer rejects). Non-empty arrays
  * are a FIXTURE constraint, not a narrowing of the wire schema's empty-array
  * opt-out: serde skips empty Vecs, so an empty Pack array cannot be pinned
- * byte-identically in both languages.
+ * byte-identically in both languages. The dedicated `with_module_packs`
+ * golden is the full member case, so it requires all three arrays.
  */
-function checkModulePacksShape(modulePacks, label, problems) {
+function checkModulePacksShape(modulePacks, label, problems, requireAll = false) {
   if (
     typeof modulePacks !== "object" ||
     modulePacks === null ||
@@ -171,6 +244,10 @@ function checkModulePacksShape(modulePacks, label, problems) {
   for (const pack of MODULE_PACK_KEYS) {
     const versions = modulePacks[pack];
     if (versions === undefined) {
+      if (requireAll) {
+        problems.push(`${label}.${pack}: expected a non-empty array`);
+        ok = false;
+      }
       continue;
     }
     if (!Array.isArray(versions) || versions.length < 1) {
@@ -296,6 +373,7 @@ export function checkHelloSsot(ssot, problems, refreshable) {
     memberManifest.module_packs,
     "with_module_packs.manifest.module_packs",
     problems,
+    true,
   );
   const { module_packs: _member, ...baseManifest } = memberManifest;
   if (!deepEqual(baseManifest, manifest)) {
@@ -333,6 +411,27 @@ export function checkHelloSsot(ssot, problems, refreshable) {
   } else if (withModulePacks.signature_b64u === ssot.signature_b64u) {
     problems.push(
       "with_module_packs.signature_b64u: must differ from the absent-member signature",
+    );
+  }
+  // The pins must correspond to the raw with-member manifest, not merely be
+  // well-formed: `--write` never regenerates them, so a mismatch would
+  // propagate an unverifiable fixture. Only checkable once the shapes above
+  // are sound — otherwise the canonical bytes are meaningless.
+  if (
+    memberPacksOk &&
+    typeof withModulePacks.jcs_hex === "string" &&
+    HEX_EVEN.test(withModulePacks.jcs_hex) &&
+    typeof withModulePacks.signature_b64u === "string" &&
+    B64U86.test(withModulePacks.signature_b64u) &&
+    HEX64.test(ssot.pubkey_hex)
+  ) {
+    checkHelloPins(
+      ssot,
+      memberManifest,
+      withModulePacks.jcs_hex,
+      withModulePacks.signature_b64u,
+      "with_module_packs",
+      problems,
     );
   }
 

@@ -97,6 +97,7 @@ export {
   transitionOpenLoopStatus,
   validateOpenLoop,
   validateOpenLoopItems,
+  type TransitionedOpenLoop,
 } from "./narrative/open-loop.js";
 export type { OpenLoopStatus } from "@42ch/spoke-schemas";
 export {

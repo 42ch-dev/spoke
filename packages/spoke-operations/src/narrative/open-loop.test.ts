@@ -4,7 +4,11 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import type { DyadicOpenLoop, OpenLoop } from "@42ch/spoke-schemas";
+import type {
+  DyadicOpenLoop,
+  OpenLoop,
+  OpenLoopStatus,
+} from "@42ch/spoke-schemas";
 
 import { SpokeRejectCode, type SpokeResult } from "../result.js";
 import {
@@ -12,6 +16,7 @@ import {
   transitionOpenLoopStatus,
   validateOpenLoop,
   validateOpenLoopItems,
+  type TransitionedOpenLoop,
 } from "./open-loop.js";
 import type { SlotItemScope } from "./slot-item.js";
 
@@ -245,26 +250,27 @@ describe("transitionOpenLoopStatus", () => {
 
   it("applies every allowed edge without mutating the input", () => {
     for (const row of transitionFixture.matrix) {
-      if (!row.predicate || row.result === undefined) {
+      if (!row.predicate) {
+        continue;
+      }
+      expect(row.result, `${row.from}->${row.to}`).toBeDefined();
+      if (row.result === undefined) {
         continue;
       }
       for (const [name, record] of variants) {
         const label = `${name} ${row.from}->${row.to}`;
         const input = withStatus(record, row.from);
         const snapshot = structuredClone(input);
-        const typed: SpokeResult<typeof input> = transitionOpenLoopStatus(
-          input,
-          row.to,
-          row.result.closed_at,
-        );
+        const typed: SpokeResult<TransitionedOpenLoop<typeof input>> =
+          transitionOpenLoopStatus(input, row.to, row.result.closed_at);
 
         expect(input, label).toStrictEqual(snapshot);
         expect(typed.ok, label).toBe(true);
         if (!typed.ok) {
           continue;
         }
-        const value = typed.value as Record<string, unknown>;
-        const before = snapshot as Record<string, unknown>;
+        const value: Record<string, unknown> = { ...typed.value };
+        const before: Record<string, unknown> = { ...snapshot };
         expect(value.status, label).toBe(row.result.status);
         expect(value.closed_at, label).toBe(row.result.closed_at);
         // Every member other than status/closed_at is preserved verbatim,
@@ -319,6 +325,27 @@ describe("transitionOpenLoopStatus", () => {
     if (result.ok) {
       expect(result.value.counterparty_entry_id).toBe("entry_bob");
     }
+  });
+
+  it("widens a narrowed input status in the result type", () => {
+    const narrowed: OpenLoop & { status: "open" } = {
+      ...openLoopRecord,
+      status: "open",
+    };
+    const result = transitionOpenLoopStatus(
+      narrowed,
+      "resolved",
+      "2026-12-03T00:00:00Z",
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+    const status: OpenLoopStatus = result.value.status;
+    expect(status).toBe("resolved");
+    // @ts-expect-error the result status is OpenLoopStatus, not the narrowed "open"
+    const stillOpen: "open" = result.value.status;
+    expect(stillOpen).toBe("resolved");
   });
 
   it("copies closedAt verbatim without validating it", () => {

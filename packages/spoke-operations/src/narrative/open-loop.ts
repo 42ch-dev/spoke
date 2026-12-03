@@ -271,6 +271,19 @@ export function isOpenLoopStatusTransition(from: string, to: string): boolean {
 }
 
 /**
+ * Result record of a successful transition: the concrete variant with
+ * `status` and `closed_at` overwritten, so a narrowed input status does not
+ * leak into the result type.
+ */
+export type TransitionedOpenLoop<T extends OpenLoop | DyadicOpenLoop> =
+  T extends unknown
+    ? Omit<T, "status" | "closed_at"> & {
+        status: OpenLoopStatus;
+        closed_at: Timestamp;
+      }
+    : never;
+
+/**
  * Applies an OpenLoop status transition to either record variant, returning
  * a new record with only `status` and `closed_at` changed. The input is
  * never mutated and `closedAt` is copied verbatim; the helper does not
@@ -280,7 +293,7 @@ export function transitionOpenLoopStatus<T extends OpenLoop | DyadicOpenLoop>(
   loop: T,
   to: string,
   closedAt: Timestamp,
-): SpokeResult<T> {
+): SpokeResult<TransitionedOpenLoop<T>> {
   if (!isOpenLoopStatusValue(to)) {
     return spokeReject(
       SpokeRejectCode.INVALID_STATUS,
@@ -302,5 +315,11 @@ export function transitionOpenLoopStatus<T extends OpenLoop | DyadicOpenLoop>(
       { from: loop.status, to },
     );
   }
-  return spokeOk({ ...loop, status: to, closed_at: closedAt });
+  // The spread keeps every other member of the concrete variant; only the
+  // two overwritten keys change, which the cast records for the generic T.
+  return spokeOk({
+    ...loop,
+    status: to,
+    closed_at: closedAt,
+  } as TransitionedOpenLoop<T>);
 }

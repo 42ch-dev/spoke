@@ -2554,6 +2554,7 @@ describe("assemble remote (M3)", () => {
       section_id: "intro",
       label: "Intro",
       byte_size: 5,
+      digest: { algorithm: "sha256", value: "a".repeat(64) },
     };
     const viewEntry = {
       ...baseEntry,
@@ -2586,6 +2587,28 @@ describe("assemble remote (M3)", () => {
               {
                 ...viewEntry,
                 outline: [viewOutline, { ...viewOutline, section_id: "intro" }],
+              },
+            ],
+          },
+        },
+        viewContext,
+      ),
+    ).toBe(false);
+    expect(
+      isValidSuccessPayload(
+        "assemble",
+        {
+          packet: {
+            ...packet,
+            entries: [
+              {
+                ...viewEntry,
+                outline: [
+                  {
+                    ...viewOutline,
+                    digest: { ...viewOutline.digest, extra: "x" },
+                  },
+                ],
               },
             ],
           },

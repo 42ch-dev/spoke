@@ -132,6 +132,11 @@ export interface AssembleRequest {
    * @generated
    */
   max_entries?: number;
+  /**
+   * Optional exact (entry_id, revision) exclusion pairs (spoke-assemble-exclusion); capability-gated. Absent or empty preserves baseline behavior; a non-empty list without the negotiated capability answers capability_missing. Duplicates and repeated entry ids are allowed; a stale revision matches nothing.
+   * @generated
+   */
+  exclude_injected?: AssembleExclusionPair[];
   extensions?: ExtensionMap1;
 }
 /**
@@ -269,6 +274,23 @@ export interface ExtensionMap {
 }
 export interface ExtensionValue {
   [k: string]: unknown | undefined;
+}
+/**
+ * This interface was referenced by `AssembleRequest`'s JSON-Schema
+ * via the `definition` "AssembleExclusionPair".
+ * @generated
+ */
+export interface AssembleExclusionPair {
+  /**
+   * KnowledgeEntry id to exclude; matched exactly with revision.
+   * @generated
+   */
+  entry_id: string;
+  /**
+   * Exact candidate revision; revision 0 is a real revision and a stale value matches nothing.
+   * @generated
+   */
+  revision: number;
 }
 /**
  * Optional transport metadata.

@@ -15,10 +15,38 @@
       "minimum": 1,
       "description": "Optional entry limit hint (not enforced by protocol)."
     },
+    "exclude_injected": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/AssembleExclusionPair"
+      },
+      "description": "Optional exact (entry_id, revision) exclusion pairs (spoke-assemble-exclusion); capability-gated. Absent or empty preserves baseline behavior; a non-empty list without the negotiated capability answers capability_missing. Duplicates and repeated entry ids are allowed; a stale revision matches nothing."
+    },
     "extensions": {
       "$ref": "https://spoke42.invalid/schemas/common/common.schema.json#/definitions/ExtensionMap",
       "description": "Optional transport metadata."
     }
   },
-  "additionalProperties": false
+  "additionalProperties": false,
+  "definitions": {
+    "AssembleExclusionPair": {
+      "type": "object",
+      "required": ["entry_id", "revision"],
+      "properties": {
+        "entry_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "KnowledgeEntry id to exclude; matched exactly with revision."
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "maximum": 9007199254740992,
+          "description": "Exact candidate revision; revision 0 is a real revision and a stale value matches nothing."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
 }

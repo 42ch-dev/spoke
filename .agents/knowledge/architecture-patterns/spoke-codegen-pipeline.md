@@ -14,6 +14,8 @@ tags:
   - presence-sensitive-maps
   - contract-exports
   - self-references
+  - legacy-api-stability
+  - definition-pruning
 ---
 
 # SPOKE codegen pipeline
@@ -107,6 +109,18 @@ Regenerating binding trees changes the **interface downstream host code must imp
 - The ripple lands **outside** the generated trees, so a committed regeneration can leave channels unbuildable when their handlers were not updated in the same change.
 - Per-task diff review cannot see this class: each diff looks correct in isolation, and the breakage appears only when the generated tree and its consumers compile together.
 - Handle it deliberately: land the generated ABI and the downstream handler updates as **one task**, or make the regenerating task's acceptance include "the consuming smoke/host sources still compile". Compiling the generated trees says nothing about downstream handler sources.
+
+## Shared-schema additions and legacy nominal API stability
+
+Adding titled definitions to a shared schema can change the order or identity of typify's inlined auxiliary types in every schema that references the shared root. A new definition can push a legacy inline `CognitionReference` behind a `SharedN` pointer or renumber an unrelated slot enum, breaking existing Rust consumers even though the wire JSON is unchanged.
+
+Current mitigation in `tooling/codegen/src/run.mjs` for the four narrative schemas:
+
+- `relocateTitledDefinitions` gives repeated titled definitions (`CognitionReference`, `OpenLoop*`) one named top-level definition and points dedup sites at it.
+- `pruneEmbeddedDocumentDefinitions` drops definitions inside inlined document copies that no reachable `$ref` targets.
+- Consumer compile regressions in `crates/spoke-schemas/tests/narrative_pack_wire.rs` pin legacy provenance construction and an unrelated Shared slot variant.
+
+The relocation and prune lists are explicit allowlists; a future shared-schema addition needs the same audit. A green wire round-trip does not prove generated nominal compatibility.
 
 ## What not to do
 

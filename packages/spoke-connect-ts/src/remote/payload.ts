@@ -787,23 +787,29 @@ function isValidAssembleSuccessPayload(
     ) {
       return false;
     }
-    if (requireRevisions ? !isRevisionInteger(entry.revision) : "revision" in entry) {
+    if (
+      requireRevisions || viewLayers !== undefined
+        ? !isRevisionInteger(entry.revision)
+        : "revision" in entry
+    ) {
       return false;
     }
     if (viewLayers === undefined) {
       return !("summary" in entry) && !("layers" in entry) && !("outline" in entry);
     }
-    if (
-      !Array.isArray(entry.layers) ||
-      entry.layers.length !== viewLayers.length ||
-      entry.layers.some((layer, index) => layer !== viewLayers[index])
-    ) {
+    if (!sameLayers(entry.layers, viewLayers)) {
       return false;
     }
     if (viewLayers.length === 2) {
       return (
         Array.isArray(entry.outline) &&
-        entry.outline.every(isValidHydrationHandle)
+        entry.outline.every((handle) =>
+          isValidHydrationHandle(
+            handle,
+            entry.entry_id as string,
+            entry.revision as number,
+          ),
+        )
       );
     }
     return !("outline" in entry);
@@ -1127,7 +1133,11 @@ function isCanonicalViewLayers(value: unknown): value is ["l0"] | ["l0", "l1"] {
   );
 }
 
-function isValidHydrationHandle(value: unknown): boolean {
+function isValidHydrationHandle(
+  value: unknown,
+  parentEntryId: string,
+  parentRevision: number,
+): boolean {
   if (
     !isRecord(value) ||
     !Object.keys(value).every((key) => HYDRATION_HANDLE_WIRE_KEYS[key] === true) ||
@@ -1141,9 +1151,25 @@ function isValidHydrationHandle(value: unknown): boolean {
   ) {
     return false;
   }
+  // A handle is pinned to its containing entry/revision (ADR identity).
+  if (
+    value.entry_id !== parentEntryId ||
+    value.revision !== parentRevision
+  ) {
+    return false;
+  }
   if ("byte_range" in value) {
-    const range = value.byte_range as Record<string, unknown>;
-    if ((range.start as number) > (range.end as number)) {
+    const range = value.byte_range;
+    if (!isRecord(range) || !("start" in range) || !("end" in range)) {
+      return false;
+    }
+    if (
+      Object.keys(range).length !== 2 ||
+      !isRevisionInteger(range.start) ||
+      !isRevisionInteger(range.end) ||
+      (range.start as number) > (range.end as number) ||
+      (range.end as number) - (range.start as number) !== value.byte_size
+    ) {
       return false;
     }
   }
@@ -1160,12 +1186,28 @@ function isValidHydrationHandle(value: unknown): boolean {
   return true;
 }
 
+function sameLayers(
+  value: unknown,
+  expected: readonly ("l0" | "l1")[],
+): boolean {
+  return (
+    isCanonicalViewLayers(value) &&
+    value.length === expected.length &&
+    value.every((layer, index) => layer === expected[index])
+  );
+}
+
 /**
  * Served bare `KnowledgeViewEntry` (knowledge-view schema; closed member
- * set). `layers` is canonical and `outline` is present exactly when L1 is
- * carried — a bare entry is never wrapper-shaped.
+ * set), bound to the request's canonical layers and, for a bare get, its
+ * entry selector. `outline` is present exactly when L1 is carried and each
+ * handle must pin this entry/revision.
  */
-export function isValidKnowledgeViewEntry(value: unknown): boolean {
+export function isValidKnowledgeViewEntry(
+  value: unknown,
+  layers: readonly ("l0" | "l1")[],
+  entryId?: string,
+): boolean {
   if (
     !isRecord(value) ||
     !Object.keys(value).every(
@@ -1178,12 +1220,21 @@ export function isValidKnowledgeViewEntry(value: unknown): boolean {
   if ((value.canonical_name as string).length === 0) {
     return false;
   }
-  const layers = value.layers;
-  if (!isCanonicalViewLayers(layers)) {
+  if (entryId !== undefined && value.entry_id !== entryId) {
+    return false;
+  }
+  if (!sameLayers(value.layers, layers)) {
     return false;
   }
   return layers.length === 2
-    ? Array.isArray(value.outline) && value.outline.every(isValidHydrationHandle)
+    ? Array.isArray(value.outline) &&
+        value.outline.every((handle) =>
+          isValidHydrationHandle(
+            handle,
+            value.entry_id as string,
+            value.revision as number,
+          ),
+        )
     : !("outline" in value);
 }
 
@@ -1215,11 +1266,18 @@ export type SuccessContext =
        * carries these canonical `layers`, `outline` exactly when L1 is
        * requested, and an optional verbatim `summary`.
        */
-      readonly knowledgeView?: { readonly layers: ["l0"] | ["l0", "l1"] };
+      readonly knowledgeView?: { readonly layers: readonly ("l0" | "l1")[] };
     }
   | {
-      /** Bare `KnowledgeViewEntry` / `KnowledgeViewEntry[]` success shape. */
+      /**
+       * Bare `KnowledgeViewEntry` / `KnowledgeViewEntry[]` success shape,
+       * bound to the request's canonical layers and (bare get) entry
+       * selector. An empty layer list marks an invalid request, so no
+       * success can satisfy it.
+       */
       readonly kind: "knowledgeView";
+      readonly layers: readonly ("l0" | "l1")[];
+      readonly entryId?: string;
     };
 
 /** Largest integral magnitude allowed inside a generic patch `value` (`2^53 - 1`). */
@@ -1737,10 +1795,20 @@ export function isValidSuccessPayload(
   }
   if (successContext?.kind === "knowledgeView") {
     if (op === "port.scope.list_knowledge_entries") {
-      return Array.isArray(value) && value.every(isValidKnowledgeViewEntry);
+      return (
+        Array.isArray(value) &&
+        value.every((entry) =>
+          isValidKnowledgeViewEntry(entry, successContext.layers),
+        )
+      );
     }
     return (
-      op === "port.knowledge.get" && isValidKnowledgeViewEntry(value)
+      op === "port.knowledge.get" &&
+      isValidKnowledgeViewEntry(
+        value,
+        successContext.layers,
+        successContext.entryId,
+      )
     );
   }
   const shape = SUCCESS_SHAPES[op];

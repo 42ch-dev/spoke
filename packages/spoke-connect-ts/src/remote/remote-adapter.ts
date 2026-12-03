@@ -608,10 +608,15 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
     if (!payload.ok) {
       return payload;
     }
+    const validated = validateKnowledgeViewRequest(knowledgeView);
     return this.#invokeMapped<KnowledgeViewEntry>(
       PORT_OPS.getKnowledgeEntry,
       payload.value,
-      { kind: "knowledgeView" },
+      {
+        kind: "knowledgeView",
+        layers: validated.ok ? validated.value.layers : [],
+        entryId,
+      },
     );
   }
 
@@ -620,10 +625,14 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
     scope: Scope,
     knowledgeView: KnowledgeViewRequest,
   ): Promise<SpokeResult<KnowledgeViewEntry[]>> {
+    const validated = validateKnowledgeViewRequest(knowledgeView);
     return this.#invokeMapped<KnowledgeViewEntry[]>(
       PORT_OPS.listKnowledgeEntries,
       { scope, knowledge_view: knowledgeView },
-      { kind: "knowledgeView" },
+      {
+        kind: "knowledgeView",
+        layers: validated.ok ? validated.value.layers : [],
+      },
     );
   }
 
@@ -711,7 +720,11 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
         requireRevisions:
           negotiated.includes(CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION) ||
           negotiated.includes(CAPABILITY_SPOKE_KNOWLEDGE_VIEW),
-        ...(view?.ok === true ? { knowledgeView: view.value } : {}),
+        ...(view?.ok === true
+          ? { knowledgeView: { layers: view.value.layers } }
+          : view !== undefined
+            ? { knowledgeView: { layers: [] as ("l0" | "l1")[] } }
+            : {}),
       },
     );
   }

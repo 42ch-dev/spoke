@@ -2583,23 +2583,24 @@ describe("knowledge view remote (M4)", () => {
     };
   }
 
-  it("validates the bare view success shape behind the client methods", () => {
+  it("validates and binds the bare view success shape to the request", () => {
+    const viewContext = {
+      kind: "knowledgeView" as const,
+      layers: ["l0", "l1"] as ("l0" | "l1")[],
+      entryId: "ke-view",
+    };
     expect(
-      isValidSuccessPayload("port.knowledge.get", viewPayload(), {
-        kind: "knowledgeView",
-      }),
+      isValidSuccessPayload("port.knowledge.get", viewPayload(), viewContext),
     ).toBe(true);
     expect(
       isValidSuccessPayload(
         "port.scope.list_knowledge_entries",
         [viewPayload("a"), viewPayload("b")],
-        { kind: "knowledgeView" },
+        { kind: "knowledgeView", layers: ["l0", "l1"] },
       ),
     ).toBe(true);
     expect(
-      isValidSuccessPayload("port.knowledge.get", [viewPayload()], {
-        kind: "knowledgeView",
-      }),
+      isValidSuccessPayload("port.knowledge.get", [viewPayload()], viewContext),
     ).toBe(false);
 
     for (const malformed of [
@@ -2607,6 +2608,8 @@ describe("knowledge view remote (M4)", () => {
       { ...viewPayload(), revision: undefined },
       // non-canonical layer list
       { ...viewPayload(), layers: ["l1"] },
+      // response layers disagree with the requested set
+      { ...viewPayload(), layers: ["l0"] },
       // L1 without its outline
       { ...viewPayload(), outline: undefined },
       // closed member set
@@ -2624,20 +2627,177 @@ describe("knowledge view remote (M4)", () => {
           },
         ],
       },
+      // incomplete range
+      {
+        ...viewPayload(),
+        outline: [
+          {
+            entry_id: "ke-view",
+            revision: 3,
+            section_id: "intro",
+            label: "Intro",
+            byte_size: 5,
+            byte_range: { start: 0 },
+          },
+        ],
+      },
+      // range width disagrees with byte_size
+      {
+        ...viewPayload(),
+        outline: [
+          {
+            entry_id: "ke-view",
+            revision: 3,
+            section_id: "intro",
+            label: "Intro",
+            byte_size: 5,
+            byte_range: { start: 0, end: 9 },
+          },
+        ],
+      },
+      // handle pinned to another entry
+      {
+        ...viewPayload(),
+        outline: [
+          {
+            entry_id: "other-entry",
+            revision: 3,
+            section_id: "intro",
+            label: "Intro",
+            byte_size: 5,
+          },
+        ],
+      },
+      // handle pinned to another revision
+      {
+        ...viewPayload(),
+        outline: [
+          {
+            entry_id: "ke-view",
+            revision: 4,
+            section_id: "intro",
+            label: "Intro",
+            byte_size: 5,
+          },
+        ],
+      },
     ]) {
       expect(
-        isValidSuccessPayload("port.knowledge.get", malformed, {
-          kind: "knowledgeView",
-        }),
+        isValidSuccessPayload("port.knowledge.get", malformed, viewContext),
       ).toBe(false);
     }
     expect(
       isValidSuccessPayload(
         "port.scope.list_knowledge_entries",
         [viewPayload(), { ...viewPayload(), revision: 1.5 }],
-        { kind: "knowledgeView" },
+        { kind: "knowledgeView", layers: ["l0", "l1"] },
       ),
     ).toBe(false);
+    // An entry selector swap is never a success for the requested read.
+    expect(
+      isValidSuccessPayload("port.knowledge.get", viewPayload("other"), viewContext),
+    ).toBe(false);
+    // L0 requested: an L1 outline is not accepted.
+    expect(
+      isValidSuccessPayload("port.knowledge.get", viewPayload(), {
+        kind: "knowledgeView",
+        layers: ["l0"],
+        entryId: "ke-view",
+      }),
+    ).toBe(false);
+    // An invalid (L2/unsupported) request binds to an empty layer list, so
+    // even a revision-bearing baseline full entry is refused.
+    expect(
+      isValidSuccessPayload(
+        "port.knowledge.get",
+        freshEntry("ke-view", "View"),
+        { kind: "knowledgeView", layers: [], entryId: "ke-view" },
+      ),
+    ).toBe(false);
+  });
+
+  async function viewResultWithOverride(
+    payload: unknown,
+    request: { layers: ["l0"] | ["l0", "l1"] | ["l2"] },
+    entryId = "ke-view",
+  ) {
+    const dialed = await dial(new ToyWorldAdapter(), {
+      clientManifest: viewManifest("view-client-binding"),
+      hostManifest: viewManifest("view-host-binding"),
+      hostResponseOverride: (req) => ({
+        session_id: req.session_id,
+        sequence: req.sequence,
+        request_id: req.request_id,
+        payload,
+      }),
+    });
+    try {
+      return await dialed.client.getKnowledgeEntryView(entryId, request);
+    } finally {
+      dialed.client.close();
+      dialed.host.close();
+      dialed.pair.client.close();
+      dialed.pair.server.close();
+    }
+  }
+
+  function expectTransportReject(result: Awaited<ReturnType<typeof viewResultWithOverride>>): void {
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
+    expect(result.details?.kind).toBe("transport");
+  }
+
+  it("rejects a baseline full-entry success for a view request", async () => {
+    expectTransportReject(
+      await viewResultWithOverride(freshEntry("ke-view", "View"), {
+        layers: ["l0"],
+      }),
+    );
+  });
+
+  it("rejects success whose layers or selector disagree with the request", async () => {
+    // L1 requested, L0 card served.
+    const l0Card = { ...viewPayload(), layers: ["l0"], outline: undefined };
+    expectTransportReject(
+      await viewResultWithOverride(l0Card, { layers: ["l0", "l1"] }),
+    );
+    // One entry requested, another entry's card served.
+    expectTransportReject(
+      await viewResultWithOverride(viewPayload("other-entry"), {
+        layers: ["l0", "l1"],
+      }),
+    );
+    // Negotiated L2: a revision-bearing baseline full entry is not success.
+    expectTransportReject(
+      await viewResultWithOverride(freshEntry("ke-view", "View"), {
+        layers: ["l2"],
+      }),
+    );
+  });
+
+  it("rejects malformed outline ranges and cross-entry pins at the client boundary", async () => {
+    const baseHandle = {
+      entry_id: "ke-view",
+      revision: 3,
+      section_id: "intro",
+      label: "Intro",
+      byte_size: 5,
+    };
+    for (const outline of [
+      [{ ...baseHandle, byte_range: { start: 0 } }],
+      [{ ...baseHandle, byte_range: { start: 0, end: 9 } }],
+      [{ ...baseHandle, byte_range: { start: 4, end: 2 } }],
+      [{ ...baseHandle, entry_id: "other-entry" }],
+      [{ ...baseHandle, revision: 4 }],
+    ]) {
+      expectTransportReject(
+        await viewResultWithOverride(
+          { ...viewPayload(), outline },
+          { layers: ["l0", "l1"] },
+        ),
+      );
+    }
   });
 
   it("maps a malformed capability-gated get success to INTERNAL_ERROR transport", async () => {

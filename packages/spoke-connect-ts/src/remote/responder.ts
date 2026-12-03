@@ -1052,31 +1052,51 @@ function probeOptionalPortMethod(
 }
 
 /**
+ * The frozen missing-revision refusal for a view candidate: absence rejects
+ * the whole operation with `{entry_id, field: "revision", capability}`.
+ */
+function missingViewRevision(entry: KnowledgeEntry): SpokeReject | null {
+  if (isRevisionInteger(entry.revision)) {
+    return null;
+  }
+  return spokeReject(
+    SpokeRejectCode.INVALID_PACKET_INPUT,
+    "knowledge view candidate requires a concrete revision",
+    {
+      entry_id: entry.entry_id,
+      field: "revision",
+      capability: KNOWLEDGE_VIEW_CAPABILITY,
+    },
+  );
+}
+
+/**
  * Project one authorized full entry into its bare view through the
  * provider's pinned section catalog. Runs only after admission and the
  * authorized store read; a missing revision fails closed before the catalog
- * fetch, and a malformed catalog is the projector's `INVALID_PACKET_INPUT`.
+ * fetch, a consumed serve budget starts no new catalog read, and a
+ * malformed catalog is the projector's `INVALID_PACKET_INPUT`.
  */
 async function projectEntryView(
   entry: KnowledgeEntry,
   request: ValidatedKnowledgeViewRequest,
   provider: KnowledgeViewPort,
+  deadlineMs: number,
 ): Promise<SpokeResult<KnowledgeViewEntry>> {
-  const revision = entry.revision;
-  if (!isRevisionInteger(revision)) {
+  if (Date.now() >= deadlineMs) {
     return spokeReject(
-      SpokeRejectCode.INVALID_PACKET_INPUT,
-      "knowledge view candidate requires a concrete revision",
-      {
-        entry_id: entry.entry_id,
-        field: "revision",
-        capability: KNOWLEDGE_VIEW_CAPABILITY,
-      },
+      SpokeRejectCode.INTERNAL_ERROR,
+      "knowledge view serve wait exceeded the local budget",
+      { kind: "timeout" },
     );
+  }
+  const missing = missingViewRevision(entry);
+  if (missing !== null) {
+    return missing;
   }
   const catalog = await provider.getKnowledgeViewSectionCatalog(
     entry.entry_id,
-    revision,
+    entry.revision as number,
   );
   if (!catalog.ok) {
     return catalog;
@@ -2176,6 +2196,7 @@ export class ConnectResponder {
     // call. The ports are forwarded explicitly (not spread) so a class
     // instance's prototype methods stay reachable with their receiver.
     let cancelled = false;
+    const viewProvider = this.#ports?.asKnowledgeView?.();
     const queryPorts = {
       listKnowledgeEntries: (scope: Scope) =>
         baselinePorts.listKnowledgeEntries(scope),
@@ -2191,7 +2212,26 @@ export class ConnectResponder {
         }
         return baselinePorts.listTimelineEvents(scope);
       },
-      asKnowledgeView: () => this.#ports?.asKnowledgeView?.(),
+      // The forwarded catalog port gets the same guard: a timeline read
+      // started before expiry must not begin a new catalog read after it.
+      asKnowledgeView: () =>
+        viewProvider === undefined
+          ? undefined
+          : {
+              getKnowledgeViewSectionCatalog: (entryId: string, revision: number) =>
+                cancelled || Date.now() >= deadlineMs
+                  ? Promise.resolve(
+                      spokeReject(
+                        SpokeRejectCode.INTERNAL_ERROR,
+                        "assemble serve wait exceeded the local budget",
+                        { kind: "timeout" },
+                      ),
+                    )
+                  : viewProvider.getKnowledgeViewSectionCatalog(
+                      entryId,
+                      revision,
+                    ),
+            },
     };
     const remainingMs = Math.max(0, deadlineMs - Date.now());
     let result: SpokeResult<AssembleResponse>;
@@ -2265,6 +2305,20 @@ export class ConnectResponder {
       await this.#sendReverseErrorEnvelope(doc, toErrorEnvelope(viewShapeReject));
       return;
     }
+    const viewDeclared = knowledgeViewRequirementPresent(doc.op, payload);
+    const knowledgePayloadReject = KNOWLEDGE_OPS[doc.op]
+      ? validateKnowledgeOpPayload(doc.op, payload)
+      : null;
+    // A declared view decodes completely (entry selector included) before
+    // its capability/L2 verdict or any admission/provider work. A non-view
+    // request keeps its existing baseline precedence below.
+    if (viewDeclared && knowledgePayloadReject !== null) {
+      await this.#sendReverseErrorEnvelope(
+        doc,
+        toErrorEnvelope(knowledgePayloadReject),
+      );
+      return;
+    }
     if (
       optionalScopeOp(doc.op) &&
       isJsonObject(payload) &&
@@ -2302,12 +2356,12 @@ export class ConnectResponder {
     ) {
       return;
     }
-    // The `knowledge_view` layer shape was validated with the raw request
-    // (above, before the marker/ownership/cognition gates). Its capability
-    // gate runs here — capability first, then the L2 named refusal — before
-    // the ports probe, admission or any provider call.
+    // The `knowledge_view` layer shape and entry selector were validated
+    // with the raw request (above). Its capability gate runs here —
+    // capability first, then the L2 named refusal — before the ports probe,
+    // admission or any provider call.
     if (
-      knowledgeViewRequirementPresent(doc.op, payload) &&
+      viewDeclared &&
       !negotiated.includes(CAPABILITY_SPOKE_KNOWLEDGE_VIEW)
     ) {
       await this.#sendReverseErrorEnvelope(doc, {
@@ -2327,9 +2381,6 @@ export class ConnectResponder {
     }
     const viewRequest = knowledgeView.value;
     const declaresScope = isJsonObject(payload) && "scope" in payload;
-    const knowledgePayloadReject = KNOWLEDGE_OPS[doc.op]
-      ? validateKnowledgeOpPayload(doc.op, payload)
-      : null;
     if (declaresScope && knowledgePayloadReject !== null) {
       await this.#sendReverseErrorEnvelope(doc, toErrorEnvelope(knowledgePayloadReject));
       return;
@@ -2444,7 +2495,12 @@ export class ConnectResponder {
                   ) {
                     return read;
                   }
-                  return projectEntryView(read.value, viewRequest, viewProvider);
+                  return projectEntryView(
+                    read.value,
+                    viewRequest,
+                    viewProvider,
+                    deadlineMs,
+                  );
                 })();
               case "port.knowledge.put":
                 return (async (): Promise<SpokeResult<unknown>> => {
@@ -2520,12 +2576,22 @@ export class ConnectResponder {
                   ) {
                     return listed;
                   }
+                  // Whole-list preflight: the frozen missing-revision refusal
+                  // wins over any earlier catalog error, so no catalog read
+                  // starts before every candidate is pinned.
+                  for (const entry of listed.value) {
+                    const missing = missingViewRevision(entry);
+                    if (missing !== null) {
+                      return missing;
+                    }
+                  }
                   const views: KnowledgeViewEntry[] = [];
                   for (const entry of listed.value) {
                     const projected = await projectEntryView(
                       entry,
                       viewRequest,
                       viewProvider,
+                      deadlineMs,
                     );
                     if (!projected.ok) {
                       return projected;

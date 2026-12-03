@@ -1359,6 +1359,16 @@ describe("knowledge-view handle numeric paths (M4)", () => {
           byte_size: ENDPOINT,
           byte_range: { start: 0, end: ENDPOINT },
         },
+        {
+          entry_id: "ke-view",
+          revision: ENDPOINT,
+          section_id: "s2",
+          label: "Tail",
+          byte_size: 0,
+          // Zero-length range at the endpoint: detects a missing
+          // `byte_range.start` path, which a `start: 0` range cannot.
+          byte_range: { start: ENDPOINT, end: ENDPOINT },
+        },
       ],
     };
   }

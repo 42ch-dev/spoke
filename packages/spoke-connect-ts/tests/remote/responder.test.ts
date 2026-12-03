@@ -4570,6 +4570,7 @@ describe("connectResponder knowledge view serving (M4)", () => {
     catalogs?: Record<string, KnowledgeViewSectionCatalog>;
     capabilities: string[];
     knowledgeView?: boolean;
+    provider?: KnowledgeViewPort;
     onAdmission?: () => void;
     admittedScope?: Scope;
   }) {
@@ -4578,7 +4579,10 @@ describe("connectResponder knowledge view serving (M4)", () => {
       ports: stub.ports,
       admittedScope: options.admittedScope,
       onAdmission: options.onAdmission,
-      knowledgeView: options.knowledgeView === false ? undefined : stub.provider,
+      knowledgeView:
+        options.knowledgeView === false
+          ? undefined
+          : options.provider ?? stub.provider,
       clientManifest: viewManifest("view-client", options.capabilities),
       responderManifest: viewManifest("view-responder", options.capabilities),
     });
@@ -4782,6 +4786,204 @@ describe("connectResponder knowledge view serving (M4)", () => {
       expect(result.code).toBe(SpokeRejectCode.NOT_AUTHORIZED);
       expect(stub.reads).toEqual([]);
       expect(stub.providerCalls).toEqual([]);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("decodes the get selector before the view capability and L2 verdicts", async () => {
+    const cases = [
+      { capabilities: ["spoke-knowledge"], layers: ["l0"] },
+      { capabilities: ["spoke-knowledge", VIEW], layers: ["l2"] },
+    ] as const;
+    for (const row of cases) {
+      let admissions = 0;
+      const { responder, client, stub } = await dialView({
+        entries: [viewEntry("entry-a", 4)],
+        capabilities: [...row.capabilities],
+        onAdmission: () => {
+          admissions += 1;
+        },
+      });
+      try {
+        const result = await client.getKnowledgeEntryView(
+          "",
+          { layers: row.layers } as unknown as KnowledgeViewRequest,
+        );
+        expect(result.ok).toBe(false);
+        if (result.ok) return;
+        expect(result.code).toBe(SpokeRejectCode.INVALID_INPUT);
+        expect(result.message).toContain("entry_id");
+        expect(result.details?.op).toBe("port.knowledge.get");
+        expect(admissions).toBe(0);
+        expect(stub.reads).toEqual([]);
+        expect(stub.providerCalls).toEqual([]);
+      } finally {
+        client.close();
+        responder.close();
+      }
+    }
+  });
+
+  it("preflights every list revision before any catalog read", async () => {
+    const versioned = viewEntry("entry-a", 4);
+    const unversioned = viewEntry("entry-b");
+    const stub = viewStub([versioned, unversioned], {});
+    // A catalog read for the versioned entry would fail; the frozen
+    // missing-revision refusal must win without ever reading it.
+    const provider: KnowledgeViewPort = {
+      getKnowledgeViewSectionCatalog: async () => {
+        throw new Error("catalog must not be read before the revision preflight");
+      },
+    };
+    const { responder, client } = await dialWithResponder({
+      ports: stub.ports,
+      knowledgeView: provider,
+      clientManifest: viewManifest("preflight-client", ["spoke-knowledge", VIEW]),
+      responderManifest: viewManifest("preflight-responder", [
+        "spoke-knowledge",
+        VIEW,
+      ]),
+    });
+    try {
+      const result = await client.listKnowledgeEntriesView(
+        ADMITTED_SCOPE,
+        { layers: ["l0"] } as KnowledgeViewRequest,
+      );
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INVALID_PACKET_INPUT);
+      expect(result.details).toEqual({
+        entry_id: "entry-b",
+        field: "revision",
+        capability: VIEW,
+      });
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("starts no get catalog read after the serve budget expires", async () => {
+    const entry = viewEntry("entry-a", 4);
+    const stub = viewStub([entry], {});
+    const ports: BaselinePorts = {
+      ...stub.ports,
+      getKnowledgeEntry: async () => {
+        await delay(60);
+        return spokeOk(entry);
+      },
+    };
+    const { responder, client } = await dialWithResponder({
+      ports,
+      responderTimeoutMs: 10,
+      knowledgeView: stub.provider,
+      clientManifest: viewManifest("slow-get-client", ["spoke-knowledge", VIEW]),
+      responderManifest: viewManifest("slow-get-responder", [
+        "spoke-knowledge",
+        VIEW,
+      ]),
+    });
+    try {
+      const result = await client.getKnowledgeEntryView(
+        "entry-a",
+        { layers: ["l0"] } as KnowledgeViewRequest,
+      );
+      expect(result.ok).toBe(false);
+      await delay(90);
+      expect(stub.providerCalls).toEqual([]);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("starts no further list catalog read after the serve budget expires", async () => {
+    const stub = viewStub(
+      [viewEntry("entry-a", 4), viewEntry("entry-b", 2)],
+      {},
+    );
+    let first = true;
+    const provider: KnowledgeViewPort = {
+      getKnowledgeViewSectionCatalog: async (entryId, revision) => {
+        stub.providerCalls.push({ entryId, revision });
+        if (first) {
+          first = false;
+          await delay(60);
+        }
+        return spokeOk({ entry_id: entryId, revision, sections: [] });
+      },
+    };
+    const { responder, client } = await dialWithResponder({
+      ports: stub.ports,
+      responderTimeoutMs: 10,
+      knowledgeView: provider,
+      clientManifest: viewManifest("slow-list-client", [
+        "spoke-knowledge",
+        VIEW,
+      ]),
+      responderManifest: viewManifest("slow-list-responder", [
+        "spoke-knowledge",
+        VIEW,
+      ]),
+    });
+    try {
+      const result = await client.listKnowledgeEntriesView(
+        ADMITTED_SCOPE,
+        { layers: ["l0"] } as KnowledgeViewRequest,
+      );
+      expect(result.ok).toBe(false);
+      await delay(90);
+      expect(stub.providerCalls).toEqual([{ entryId: "entry-a", revision: 4 }]);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("starts no further assemble catalog read after the serve budget expires", async () => {
+    const stub = viewStub(
+      [viewEntry("entry-a", 4), viewEntry("entry-b", 2)],
+      {},
+    );
+    let first = true;
+    const provider: KnowledgeViewPort = {
+      getKnowledgeViewSectionCatalog: async (entryId, revision) => {
+        stub.providerCalls.push({ entryId, revision });
+        if (first) {
+          first = false;
+          await delay(60);
+        }
+        return spokeOk({ entry_id: entryId, revision, sections: [] });
+      },
+    };
+    const { responder, client } = await dialWithResponder({
+      ports: {
+        ...stub.ports,
+        listTimelineEvents: () => Promise.resolve(spokeOk([])),
+      },
+      responderTimeoutMs: 10,
+      knowledgeView: provider,
+      clientManifest: viewManifest("slow-assemble-client", [
+        "spoke-baseline",
+        "spoke-knowledge",
+        VIEW,
+      ]),
+      responderManifest: viewManifest("slow-assemble-responder", [
+        "spoke-baseline",
+        "spoke-knowledge",
+        VIEW,
+      ]),
+    });
+    try {
+      const result = await client.assemble({
+        scope: ADMITTED_SCOPE,
+        knowledge_view: { layers: ["l0", "l1"] } as KnowledgeViewRequest,
+      });
+      expect(result.ok).toBe(false);
+      await delay(90);
+      expect(stub.providerCalls).toEqual([{ entryId: "entry-a", revision: 4 }]);
     } finally {
       client.close();
       responder.close();

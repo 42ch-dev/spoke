@@ -112,6 +112,23 @@ function isIntegerArray(value: unknown): value is number[] {
   return Array.isArray(value) && value.every((item) => Number.isInteger(item));
 }
 
+/** The shared schema-version gate, unchanged from validation (D18 step 4). */
+const MAX_SCHEMA_VERSION = 2 ** 53 - 1;
+
+function isSchemaVersion(value: unknown): value is number {
+  return (
+    Number.isInteger(value) &&
+    (value as number) >= 1 &&
+    (value as number) <= MAX_SCHEMA_VERSION
+  );
+}
+
+/** The hello golden SSOT key for each frozen hello branch. */
+const HELLO_GOLDEN_BRANCHES: Readonly<Record<string, string>> = {
+  manifest: "no-member",
+  with_module_packs: "with-member",
+};
+
 /** An object whose only keys are Pack ids, each mapped to an integer array. */
 function isPackMap(value: unknown): value is Record<string, number[]> {
   return (
@@ -173,7 +190,7 @@ function requirementProblems(vector: Vector): string[] {
       continue;
     }
     const [pack, version] = pair;
-    if (!isPackId(pack) || !Number.isInteger(version)) {
+    if (!isPackId(pack) || !isSchemaVersion(version)) {
       problems.push(`${vector.id}: expect.requirement[${index}]`);
       continue;
     }
@@ -269,6 +286,9 @@ describe("module-packs decision vectors", () => {
         continue;
       }
       for (const [pack, versions] of Object.entries(composed)) {
+        if (versions.length === 0) {
+          problems.push(`${vector.id}: composed ${pack} must not be empty`);
+        }
         if (versions.some((value, index) => index > 0 && versions[index - 1] >= value)) {
           problems.push(
             `${vector.id}: composed ${pack} is not deduplicated and sorted ascending`,
@@ -309,6 +329,18 @@ describe("module-packs decision vectors", () => {
               `${vector.id}: candidates[${index}].manifest.${member}`,
             );
           }
+        }
+        const declared = candidate.manifest.module_packs;
+        if (
+          declared !== undefined &&
+          (!isPackMap(declared) ||
+            Object.values(declared).some(
+              (versions) => !versions.every(isSchemaVersion),
+            ))
+        ) {
+          problems.push(
+            `${vector.id}: candidates[${index}].manifest.module_packs`,
+          );
         }
       });
       problems.push(...requirementProblems(vector));
@@ -421,8 +453,15 @@ describe("module-packs decision vectors", () => {
     expect(family.length).toBeGreaterThan(0);
     const problems: string[] = [];
     for (const vector of family) {
-      if (typeof vector.golden !== "string" || vector.golden.length === 0) {
-        problems.push(`${vector.id}: golden`);
+      const branch = HELLO_GOLDEN_BRANCHES[String(vector.golden)];
+      if (typeof vector.golden !== "string" || branch === undefined) {
+        problems.push(`${vector.id}: golden ${String(vector.golden)}`);
+      } else if (vector.covers.length !== 1 || vector.covers[0] !== branch) {
+        problems.push(`${vector.id}: golden ${vector.golden} must cover ${branch}`);
+      }
+      if (!isPlainObject(vector.expect)) {
+        problems.push(`${vector.id}: expect must be an object`);
+        continue;
       }
       if (Object.keys(vector.expect).length !== 0) {
         problems.push(`${vector.id}: expect duplicates the golden SSOT`);

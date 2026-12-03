@@ -28,6 +28,15 @@
       "expect": { "module_packs": null }
     },
     {
+      "id": "composition-single-peer-all-opt-out",
+      "family": "composition",
+      "peers": [
+        { "peer_id": "peer_alpha", "module_packs": { "participant": [] } }
+      ],
+      "covers": ["single-peer", "empty-array-opt-out"],
+      "expect": { "module_packs": null }
+    },
+    {
       "id": "composition-unsorted-duplicate-arrays",
       "family": "composition",
       "peers": [
@@ -135,8 +144,7 @@
             "roles": ["data-store"],
             "capabilities": ["spoke-connect", "spoke-knowledge"],
             "namespaces": ["toy_world"],
-            "extensions": {},
-            "module_packs": { "dyadic": [2] }
+            "extensions": {}
           }
         },
         {
@@ -593,7 +601,7 @@
             "capabilities": ["spoke-connect", "spoke-knowledge"],
             "namespaces": ["toy_world"],
             "extensions": {},
-            "module_packs": { "participant": [2] }
+            "module_packs": { "participant": [1] }
           }
         },
         {
@@ -653,7 +661,7 @@
             "capabilities": ["spoke-connect", "spoke-baseline"],
             "namespaces": ["toy_world"],
             "extensions": {},
-            "module_packs": { "participant": [1] }
+            "module_packs": { "participant": [2] }
           }
         },
         {
@@ -664,8 +672,7 @@
             "roles": ["data-store"],
             "capabilities": ["spoke-connect", "spoke-baseline"],
             "namespaces": ["toy_world"],
-            "extensions": {},
-            "module_packs": { "participant": [2] }
+            "extensions": {}
           }
         }
       ],
@@ -840,6 +847,7 @@
       "extensions": {
         "acme": { "packs": { "participant": [1], "dyadic": [2] } }
       },
+      "module_packs": { "shared": [2] },
       "covers": ["restatement-rejected"],
       "expect": {
         "reject": {

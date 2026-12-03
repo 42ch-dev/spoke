@@ -101,7 +101,7 @@ use spoke_operations::{
     validate_cognition_selection, validate_knowledge_view_layers,
     validate_knowledge_view_request, SpokeReject, SpokeRejectCode, SpokeResult,
 };
-use spoke_schemas::KnowledgeViewRequest;
+use spoke_schemas::{KnowledgeViewRequest, Scope};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -2162,6 +2162,15 @@ pub(crate) fn knowledge_view_gate(
             ..KnowledgeViewGate::default()
         };
     }
+    // The scoped get/list Scope rules the responder applies before its gates:
+    // a list requires the member and a present member must be a well-formed
+    // `Scope`; `null` viewpoint/cognition are malformed, never absent.
+    if let Some(detail) = view_scope_shape_reject(op, payload) {
+        return KnowledgeViewGate {
+            shape_reject: Some(invalid(detail)),
+            ..KnowledgeViewGate::default()
+        };
+    }
     if !negotiated
         .iter()
         .any(|cap| cap == CAPABILITY_SPOKE_KNOWLEDGE_VIEW)
@@ -2178,6 +2187,32 @@ pub(crate) fn knowledge_view_gate(
             ..KnowledgeViewGate::default()
         },
     }
+}
+
+/// The scoped get/list `Scope` shape rules, mirrored from the responder's
+/// `validate_scope_declaration` without the feature-gated remote module: a
+/// list requires `scope`; a present member must be an object whose
+/// `viewpoint` is a non-empty string and whose `cognition` is not `null`, and
+/// the generated `Scope` decode must accept it.
+fn view_scope_shape_reject(op: &str, payload: &Value) -> Option<String> {
+    let Some(scope) = payload.get("scope") else {
+        return (op == "port.scope.list_knowledge_entries")
+            .then(|| "missing scope".to_owned());
+    };
+    let Some(scope_object) = scope.as_object() else {
+        return Some("scope must be an object".to_owned());
+    };
+    if let Some(viewpoint) = scope_object.get("viewpoint") {
+        if !matches!(viewpoint, Value::String(value) if !value.is_empty()) {
+            return Some("scope.viewpoint must be a non-empty string".to_owned());
+        }
+    }
+    if matches!(scope_object.get("cognition"), Some(Value::Null)) {
+        return Some("scope.cognition must be an object, not null".to_owned());
+    }
+    serde_json::from_value::<Scope>(scope.clone())
+        .err()
+        .map(|error| error.to_string())
 }
 
 /// A running connect node.
@@ -3528,5 +3563,61 @@ mod tests {
             "a served view dispatches to the handler"
         );
         assert_eq!(calls, 1);
+    }
+
+    /// Raw-node view get/list scope shape: the list requires a Scope and a
+    /// present Scope must be a well-formed object before capability/L2 —
+    /// malformed declarations never reach the handler, even unnegotiated.
+    #[tokio::test]
+    async fn knowledge_view_scope_shape_precedes_raw_node_view_verdicts() {
+        let view = vec![
+            CAPABILITY_SPOKE_KNOWLEDGE.to_owned(),
+            CAPABILITY_SPOKE_KNOWLEDGE_VIEW.to_owned(),
+        ];
+        let knowledge = vec![CAPABILITY_SPOKE_KNOWLEDGE.to_owned()];
+
+        // list: missing required Scope, even with a negotiated valid view.
+        let (response, calls) = dispatch_cognition_op_request(
+            view.clone(),
+            "port.scope.list_knowledge_entries",
+            serde_json::json!({ "knowledge_view": {"layers": ["l0"]} }),
+        );
+        let ConnectInvokeResponse::Variant1 { error, .. } = response else {
+            panic!("a list without scope must be denied");
+        };
+        assert_eq!(error.code, "INVALID_INPUT", "{error:?}");
+        assert!(error.message.contains("missing scope"), "{error:?}");
+        assert_eq!(calls, 0, "the handler must not run");
+
+        // get: a present non-object Scope is malformed before the capability
+        // deny (view not negotiated here).
+        let (response, calls) = dispatch_cognition_op_request(
+            knowledge.clone(),
+            "port.knowledge.get",
+            serde_json::json!({
+                "entry_id": "ke-a",
+                "scope": "not-an-object",
+                "knowledge_view": {"layers": ["l0"]},
+            }),
+        );
+        let ConnectInvokeResponse::Variant1 { error, .. } = response else {
+            panic!("a non-object scope must be denied");
+        };
+        assert_eq!(error.code, "INVALID_INPUT", "{error:?}");
+        assert!(error.message.contains("scope must be an object"), "{error:?}");
+        assert_eq!(calls, 0, "the handler must not run");
+
+        // Shape wins over L2 as well.
+        let (response, calls) = dispatch_cognition_op_request(
+            view,
+            "port.scope.list_knowledge_entries",
+            serde_json::json!({ "knowledge_view": {"layers": ["l2"]} }),
+        );
+        let ConnectInvokeResponse::Variant1 { error, .. } = response else {
+            panic!("a list without scope must be denied");
+        };
+        assert_eq!(error.code, "INVALID_INPUT", "{error:?}");
+        assert!(error.message.contains("missing scope"), "{error:?}");
+        assert_eq!(calls, 0, "the handler must not run");
     }
 }

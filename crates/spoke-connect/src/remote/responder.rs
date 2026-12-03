@@ -38,7 +38,7 @@ use crate::core::{
 use crate::hello::generate_nonce;
 use crate::remote::remote_adapter::{
     connect_manifest, internal_error, is_connect_invoke_request, map_error_envelope,
-    wire_response_correlation, RemoteError as ResponderError,
+    panic_payload_message, wire_response_correlation, RemoteError as ResponderError,
     RemoteErrorKind as ResponderErrorKind, RemoteIdentity, ToolHandler,
 };
 use crate::remote::serve_ports::{
@@ -301,6 +301,32 @@ fn view_port_missing_reject() -> SpokeReject {
         code: SpokeRejectCode::CapabilityPortMissing,
         message: "Optional port method missing: getKnowledgeViewSectionCatalog".into(),
         details: Some(details),
+    }
+}
+
+fn view_accessor_panic_reject(payload: Box<dyn std::any::Any + Send>) -> SpokeReject {
+    let mut details = Map::new();
+    details.insert("kind".into(), Value::String("panic".into()));
+    SpokeReject {
+        code: SpokeRejectCode::InternalError,
+        message: format!(
+            "knowledge view accessor failed: {}",
+            panic_payload_message(payload)
+        ),
+        details: Some(details),
+    }
+}
+
+/// Resolve the host-supplied view provider once, containing any panic as a
+/// signed `INTERNAL_ERROR` instead of letting it escape the serve loop.
+fn resolve_view_provider<'a>(
+    ports: &'a (dyn RemoteServePorts + Send + Sync),
+) -> Result<Option<&'a (dyn KnowledgeViewPort + Send + Sync)>, SpokeReject> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        ports.as_knowledge_view()
+    })) {
+        Ok(provider) => Ok(provider),
+        Err(payload) => Err(view_accessor_panic_reject(payload)),
     }
 }
 
@@ -2900,31 +2926,35 @@ impl ConnectResponder {
         };
         // An absent scope keeps the admitted one (the `0.18.1` get/put path).
         let store_scope = served_scope.as_ref().unwrap_or(&admitted);
-        // The store call runs under what is left of the same deadline. A budget
-        // already spent on admission answers the signed timeout without
-        // reaching the store, so a caller that timed out cannot still mutate.
+        // Only a put mutates: an expiry after the store was invoked may have
+        // applied it, so that expiry reports an unknown outcome. Reads have no
+        // store effect to be uncertain about and keep the plain timeout.
+        let mutates = matches!(&call, KnowledgeCall::PutKnowledgeEntry(..));
+        // Resolve the view provider once, after admission and before the
+        // store read. The synchronous accessor may consume the whole budget,
+        // so the absolute deadline is re-checked immediately after it — even
+        // when it yields no provider — and the real remainder bounds the
+        // store read. Baseline get/list never probe the accessor.
+        let mut provider = None;
+        if view.is_some() {
+            match resolve_view_provider(ports) {
+                Ok(resolved) => provider = resolved,
+                Err(reject) => return Ok(Some(SpokeResult::Reject(reject))),
+            }
+        }
+        // The store call runs under what is left of the same deadline. A
+        // budget already spent on admission or the accessor answers the
+        // signed timeout without reaching the store, so a caller that timed
+        // out cannot still mutate.
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         if remaining.is_zero() {
             return Ok(Some(SpokeResult::Reject(serve_timeout_reject(
                 self.invoke_timeout,
             ))));
         }
-        // Only a put mutates: an expiry after the store was invoked may have
-        // applied it, so that expiry reports an unknown outcome. Reads have no
-        // store effect to be uncertain about and keep the plain timeout.
-        let mutates = matches!(&call, KnowledgeCall::PutKnowledgeEntry(..));
-        // Resolve the view provider once, after admission and before the
-        // store read; a requested negotiated view without one is the frozen
-        // port-missing refusal. Baseline get/list never probe it.
-        let provider = match view {
-            Some(_) => match ports.as_knowledge_view() {
-                Some(provider) => Some(provider),
-                None => {
-                    return Ok(Some(SpokeResult::Reject(view_port_missing_reject())));
-                }
-            },
-            None => None,
-        };
+        if view.is_some() && provider.is_none() {
+            return Ok(Some(SpokeResult::Reject(view_port_missing_reject())));
+        }
         let result = match tokio::time::timeout(
             remaining,
             call_knowledge_op(call, store.as_ref(), store_scope, view, provider, deadline),
@@ -3167,7 +3197,10 @@ impl ConnectResponder {
                 // and an absent provider stays absent so orchestrate refuses
                 // before its reads.
                 let view_provider = if view_request.is_some() {
-                    let provider = ports.as_knowledge_view();
+                    let provider = match resolve_view_provider(&*ports) {
+                        Ok(provider) => provider,
+                        Err(reject) => return SpokeResult::Reject(reject),
+                    };
                     if std::time::Instant::now() >= deadline {
                         return SpokeResult::Reject(serve_timeout_reject(self.invoke_timeout));
                     }

@@ -363,6 +363,9 @@ pub(crate) fn assemble_success_optional_members_valid(payload: &Value) -> bool {
                     return false;
                 }
             }
+            if !knowledge_view_entry_raw_valid(entry) {
+                return false;
+            }
         }
     }
     true
@@ -1051,6 +1054,75 @@ mod tests {
             "a second document is malformed"
         );
     }
+}
+
+/// Raw pre-decode check for a bare/assemble view entry: a present `null`
+/// on the optional members (`summary`, `layers`, `outline`) or on a nested
+/// handle member (`byte_range`, `digest`, range/digest fields) is malformed,
+/// even though the generated `Option<T>` decoders collapse it to absent.
+/// Legal omission stays accepted.
+pub(crate) fn knowledge_view_entry_raw_valid(value: &Value) -> bool {
+    let Some(entry) = value.as_object() else {
+        return false;
+    };
+    view_entry_raw_valid(entry)
+}
+
+fn view_entry_raw_valid(entry: &serde_json::Map<String, Value>) -> bool {
+    for member in ["summary", "layers", "outline"] {
+        if entry.get(member).is_some_and(Value::is_null) {
+            return false;
+        }
+    }
+    if let Some(outline) = entry.get("outline") {
+        let Some(handles) = outline.as_array() else {
+            return false;
+        };
+        if !handles.iter().all(handle_raw_valid) {
+            return false;
+        }
+    }
+    true
+}
+
+fn handle_raw_valid(handle: &Value) -> bool {
+    let Some(handle) = handle.as_object() else {
+        return false;
+    };
+    for member in ["byte_range", "digest", "byte_size", "section_id", "label", "entry_id", "revision"] {
+        if handle.get(member).is_some_and(Value::is_null) {
+            return false;
+        }
+    }
+    if let Some(range) = handle.get("byte_range") {
+        let Some(range) = range.as_object() else {
+            return false;
+        };
+        if range
+            .iter()
+            .any(|(member, value)| matches!(member.as_str(), "start" | "end") && value.is_null())
+        {
+            return false;
+        }
+    }
+    if let Some(digest) = handle.get("digest") {
+        let Some(digest) = digest.as_object() else {
+            return false;
+        };
+        if digest.iter().any(|(member, value)| {
+            matches!(member.as_str(), "algorithm" | "value") && value.is_null()
+        }) {
+            return false;
+        }
+    }
+    true
+}
+
+/// List counterpart: every element is a bare view entry.
+pub(crate) fn knowledge_view_list_raw_valid(value: &Value) -> bool {
+    value
+        .as_array()
+        .is_some_and(|entries| entries.iter().all(knowledge_view_entry_raw_valid))
 }
 
 #[cfg(test)]

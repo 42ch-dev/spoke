@@ -1499,6 +1499,7 @@ impl RemoteAdapter {
         // carriers erase a present JSON `null` into `None`, so the presence
         // check must run before the typed decode can discard it (TS parity —
         // `isValidAssembleSuccessPayload` rejects the same wire values).
+        let requested_view = request.knowledge_view.is_some();
         let view_layers = request.knowledge_view.as_ref().and_then(|view| {
             let data = serde_json::to_value(view)
                 .ok()
@@ -1534,14 +1535,40 @@ impl RemoteAdapter {
             }
             Err(error) => return internal_error(error.kind.as_str(), error.message),
         };
-        if !crate::remote::assemble_response_valid(
+        if requested_view {
+            // A present request view that is L2/invalid, or a view the
+            // session never negotiated, can never be a servable success —
+            // including an empty packet. This is distinct from baseline.
+            if !self.negotiates(CAPABILITY_SPOKE_KNOWLEDGE_VIEW) {
+                return internal_error(
+                    "transport",
+                    "assemble response cannot satisfy an unnegotiated knowledge view",
+                );
+            }
+            let Some(layers) = view_layers.as_deref() else {
+                return internal_error(
+                    "transport",
+                    "assemble response cannot satisfy an invalid or unsupported knowledge view",
+                );
+            };
+            if !crate::remote::assemble_response_valid(
+                &response,
+                require_revisions,
+                Some(layers),
+            ) {
+                return internal_error(
+                    "transport",
+                    "assemble response revisions or view fields do not match the request",
+                );
+            }
+        } else if !crate::remote::assemble_response_valid(
             &response,
             require_revisions,
-            view_layers.as_deref(),
+            None,
         ) {
             return internal_error(
                 "transport",
-                "assemble response revisions or view fields do not match the request",
+                "assemble response revisions do not match the negotiated capabilities",
             );
         }
         spoke_ok(response)
@@ -1644,6 +1671,12 @@ impl RemoteAdapter {
         let negotiated = self.negotiates(crate::core::CAPABILITY_SPOKE_KNOWLEDGE_VIEW);
         match self.invoke_op(op, payload).await {
             Ok(ConnectInvokeResponse::Variant0 { payload, .. }) => {
+                if !crate::remote::knowledge_view_entry_raw_valid(&payload) {
+                    return internal_error(
+                        "transport",
+                        "response payload carries a present null where the view schema forbids it",
+                    );
+                }
                 match serde_json::from_value::<KnowledgeViewEntry>(payload) {
                     Ok(entry)
                         if negotiated
@@ -1678,6 +1711,12 @@ impl RemoteAdapter {
         let negotiated = self.negotiates(crate::core::CAPABILITY_SPOKE_KNOWLEDGE_VIEW);
         match self.invoke_op(op, payload).await {
             Ok(ConnectInvokeResponse::Variant0 { payload, .. }) => {
+                if !crate::remote::knowledge_view_list_raw_valid(&payload) {
+                    return internal_error(
+                        "transport",
+                        "response payload carries a present null where the view schema forbids it",
+                    );
+                }
                 match serde_json::from_value::<Vec<KnowledgeViewEntry>>(payload) {
                     Ok(entries)
                         if negotiated

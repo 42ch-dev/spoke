@@ -1283,26 +1283,41 @@ mod tests {
             "byte_size": ENDPOINT,
             "byte_range": {"start": 0, "end": ENDPOINT},
         });
+        // Zero-length range at the endpoint: only the `start` path admits it,
+        // so deleting that path would leave this case red.
+        let zero_length = json!({
+            "revision": ENDPOINT,
+            "byte_size": 0,
+            "byte_range": {"start": ENDPOINT, "end": ENDPOINT},
+        });
         // Assemble composes one handle per section on each served entry.
         assert!(signed(
             &json!({
                 "payload": {"packet": {"entries": [
-                    {"revision": 1, "outline": [handle.clone()]},
+                    {"revision": 1, "outline": [handle.clone(), zero_length.clone()]},
                 ]}},
             }),
             Some("assemble"),
         )
         .is_ok());
-        // Bare get/list views own the same members at the payload root.
-        for op in ["port.knowledge.get", "port.scope.list_knowledge_entries"] {
-            assert!(signed(
-                &json!({
-                    "payload": {"revision": 1, "outline": [handle.clone()]},
-                }),
-                Some(op),
-            )
-            .is_ok(), "{op}: outline accounting members must canonicalize");
-        }
+        // Bare get/list views own the same members at the payload root; a
+        // list response is a bare array.
+        assert!(signed(
+            &json!({
+                "payload": [
+                    {"revision": 1, "outline": [handle.clone(), zero_length.clone()]},
+                ],
+            }),
+            Some("port.scope.list_knowledge_entries"),
+        )
+        .is_ok());
+        assert!(signed(
+            &json!({
+                "payload": {"revision": 1, "outline": [zero_length.clone()]},
+            }),
+            Some("port.knowledge.get"),
+        )
+        .is_ok());
         // Outside the outline path the endpoint still refuses.
         assert!(signed(
             &json!({

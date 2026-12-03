@@ -11873,3 +11873,391 @@ async fn remote_adapter_rejects_a_signed_view_success_that_disagrees_with_the_re
     client.close();
     host.close();
 }
+
+/// Responder ports whose knowledge view accessor can stall or panic, so the
+/// serve boundary's deadline re-check and panic containment are observable.
+struct AccessorViewPorts {
+    face: Arc<RemoteKnowledgeFace>,
+    provider: Arc<RecordingViewProvider>,
+    stall: Duration,
+    panic: bool,
+    calls: Arc<AtomicUsize>,
+}
+
+impl RemoteServePorts for AccessorViewPorts {
+    fn as_knowledge(&self) -> Option<Arc<RemoteKnowledgeFace>> {
+        Some(Arc::clone(&self.face))
+    }
+
+    fn as_knowledge_view(&self) -> Option<&(dyn KnowledgeViewPort + Send + Sync)> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if self.panic {
+            panic!("view accessor boom");
+        }
+        if !self.stall.is_zero() {
+            std::thread::sleep(self.stall);
+        }
+        Some(self.provider.as_ref() as &(dyn KnowledgeViewPort + Send + Sync))
+    }
+}
+
+#[tokio::test]
+async fn assemble_client_rejects_every_success_for_an_unsatisfiable_view() {
+    let entry = json!({
+        "entry_id": "ke-a",
+        "entry_type": "note",
+        "canonical_name": "A",
+        "revision": 4,
+        "layers": ["l0"],
+    });
+    let cases = [
+        (
+            "unnegotiated-empty",
+            vec!["spoke-baseline"],
+            json!(["l0"]),
+            json!([]),
+        ),
+        (
+            "l2-empty",
+            vec!["spoke-baseline", "spoke-knowledge", "spoke-knowledge-view"],
+            json!(["l2"]),
+            json!([]),
+        ),
+        (
+            "malformed-empty",
+            vec!["spoke-baseline", "spoke-knowledge", "spoke-knowledge-view"],
+            json!([]),
+            json!([]),
+        ),
+        (
+            "unnegotiated-nonempty",
+            vec!["spoke-baseline"],
+            json!(["l0"]),
+            json!([entry.clone()]),
+        ),
+        (
+            "l2-nonempty",
+            vec!["spoke-baseline", "spoke-knowledge", "spoke-knowledge-view"],
+            json!(["l2"]),
+            json!([entry]),
+        ),
+    ];
+    for (id, capabilities, layers, entries) in cases {
+        let (client, host) = dial(
+            ToyWorldAdapter::with_committed_fixtures(),
+            DialOptions {
+                host_manifest: Some(manifest("test-host", &capabilities)),
+                client_manifest: Some(manifest("test-client", &capabilities)),
+                host_response_override: Some(Box::new(move |request| {
+                    (request.op.as_str() == "assemble").then(|| {
+                        json!({
+                            "session_id": request.session_id,
+                            "sequence": request.sequence,
+                            "request_id": request.request_id,
+                            "payload": {
+                                "packet": {
+                                    "schema_version": 1,
+                                    "packet_id": "assemble:unsatisfiable-view",
+                                    "entries": entries.clone(),
+                                    "extensions": {},
+                                },
+                            },
+                            "extensions": {},
+                        })
+                    })
+                })),
+                ..DialOptions::default()
+            },
+        )
+        .await;
+
+        let request: AssembleRequest = serde_json::from_value(json!({
+            "scope": { "scope_id": "toy-scope-001" },
+            "knowledge_view": { "layers": layers },
+        }))
+        .expect("valid assemble request");
+        match client.assemble(request).await {
+            SpokeResult::Reject(reject) => {
+                assert_eq!(reject.code, SpokeRejectCode::InternalError, "{id}: {reject:?}");
+                assert_eq!(
+                    reject
+                        .details
+                        .as_ref()
+                        .and_then(|details| details.get("kind"))
+                        .and_then(Value::as_str),
+                    Some("transport"),
+                    "{id}: {reject:?}"
+                );
+            }
+            SpokeResult::Ok(other) => {
+                panic!("{id}: an unsatisfiable view accepted an empty packet: {other:?}")
+            }
+        }
+        client.close();
+        host.close();
+    }
+}
+
+#[tokio::test]
+async fn view_client_rejects_present_null_optional_members_before_typed_decode() {
+    let cases = [
+        (
+            "summary",
+            json!({
+                "entry_id": "ke-a",
+                "entry_type": "note",
+                "canonical_name": "A",
+                "revision": 4,
+                "layers": ["l0"],
+                "summary": null,
+            }),
+            json!(["l0"]),
+        ),
+        (
+            "byte_range",
+            json!({
+                "entry_id": "ke-a",
+                "entry_type": "note",
+                "canonical_name": "A",
+                "revision": 4,
+                "layers": ["l0", "l1"],
+                "outline": [{
+                    "entry_id": "ke-a", "revision": 4, "section_id": "intro",
+                    "label": "Intro", "byte_size": 0, "byte_range": null,
+                }],
+            }),
+            json!(["l0", "l1"]),
+        ),
+        (
+            "digest",
+            json!({
+                "entry_id": "ke-a",
+                "entry_type": "note",
+                "canonical_name": "A",
+                "revision": 4,
+                "layers": ["l0", "l1"],
+                "outline": [{
+                    "entry_id": "ke-a", "revision": 4, "section_id": "intro",
+                    "label": "Intro", "byte_size": 0, "digest": null,
+                }],
+            }),
+            json!(["l0", "l1"]),
+        ),
+    ];
+    for (id, payload, layers) in cases {
+        let capabilities = ["spoke-knowledge", "spoke-knowledge-view"];
+        let (client, host) = dial(
+            ToyWorldAdapter::with_committed_fixtures(),
+            DialOptions {
+                host_manifest: Some(manifest("test-host", &capabilities)),
+                client_manifest: Some(manifest("test-client", &capabilities)),
+                host_response_override: Some(Box::new(move |request| {
+                    (request.op.as_str() == "port.knowledge.get").then(|| {
+                        json!({
+                            "session_id": request.session_id,
+                            "sequence": request.sequence,
+                            "request_id": request.request_id,
+                            "payload": payload.clone(),
+                            "extensions": {},
+                        })
+                    })
+                })),
+                ..DialOptions::default()
+            },
+        )
+        .await;
+
+        let view: KnowledgeViewRequest = serde_json::from_value(json!({ "layers": layers }))
+            .expect("valid view request");
+        match client.get_knowledge_entry_view("ke-a", view, None).await {
+            SpokeResult::Reject(reject) => {
+                assert_eq!(reject.code, SpokeRejectCode::InternalError, "{id}: {reject:?}");
+                assert_eq!(
+                    reject
+                        .details
+                        .as_ref()
+                        .and_then(|details| details.get("kind"))
+                        .and_then(Value::as_str),
+                    Some("transport"),
+                    "{id}: {reject:?}"
+                );
+            }
+            SpokeResult::Ok(other) => {
+                panic!("{id}: an explicit null decoded as absent: {other:?}")
+            }
+        }
+        client.close();
+        host.close();
+    }
+}
+
+#[tokio::test]
+async fn view_accessor_that_consumes_the_budget_starts_no_store_read() {
+    let store = Arc::new(ScopedKnowledgeStore::default());
+    let scope = scope_of("toy-scope-001");
+    store.seed(&scope, versioned_entry("entry-a", "Alpha", 4));
+    let admitted = scope.clone();
+    let face = knowledge_face(Arc::clone(&store), move |_| spoke_ok(admitted.clone()));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let ports: Arc<dyn RemoteServePorts + Send + Sync> = Arc::new(AccessorViewPorts {
+        face,
+        provider: Arc::new(RecordingViewProvider::default()),
+        stall: Duration::from_millis(200),
+        panic: false,
+        calls: Arc::clone(&calls),
+    });
+    let capabilities = ["spoke-knowledge", "spoke-knowledge-view"];
+    let (responder, pair, seed) =
+        start_raw_ke_responder_with_budget(ports, &capabilities, Some(50)).await;
+    let session =
+        raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &capabilities)).await;
+
+    let response = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "view-slow-accessor",
+        "port.knowledge.get",
+        json!({
+            "entry_id": "entry-a",
+            "knowledge_view": { "layers": ["l0"] },
+        }),
+    )
+    .await;
+    assert_eq!(response["error"]["code"], "INTERNAL_ERROR", "{response}");
+    assert_eq!(response["error"]["details"]["kind"], "timeout", "{response}");
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "the accessor ran once");
+    assert!(
+        store.calls().is_empty(),
+        "no store read may start after the accessor consumed the budget: {response}"
+    );
+
+    responder.close();
+}
+
+#[tokio::test]
+async fn view_accessor_panic_answers_signed_internal_error_and_keeps_serving() {
+    let store = Arc::new(ScopedKnowledgeStore::default());
+    let scope = scope_of("toy-scope-001");
+    store.seed(&scope, versioned_entry("entry-a", "Alpha", 4));
+    let admitted = scope.clone();
+    let face = knowledge_face(Arc::clone(&store), move |_| spoke_ok(admitted.clone()));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let ports: Arc<dyn RemoteServePorts + Send + Sync> = Arc::new(AccessorViewPorts {
+        face,
+        provider: Arc::new(RecordingViewProvider::default()),
+        stall: Duration::ZERO,
+        panic: true,
+        calls: Arc::clone(&calls),
+    });
+    let capabilities = ["spoke-knowledge", "spoke-knowledge-view"];
+    let (responder, pair, seed) = start_raw_ke_responder(ports, &capabilities).await;
+    let session =
+        raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &capabilities)).await;
+
+    let response = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "view-panicking-accessor",
+        "port.knowledge.get",
+        json!({
+            "entry_id": "entry-a",
+            "knowledge_view": { "layers": ["l0"] },
+        }),
+    )
+    .await;
+    assert_eq!(response["error"]["code"], "INTERNAL_ERROR", "{response}");
+    assert!(
+        response["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("view accessor boom")),
+        "{response}"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    // The responder is still alive and baseline reads never touch the
+    // panicking accessor.
+    let baseline = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        1,
+        "baseline-after-panic",
+        "port.knowledge.get",
+        json!({ "entry_id": "entry-a" }),
+    )
+    .await;
+    assert!(baseline.get("error").is_none(), "{baseline}");
+    assert_eq!(baseline["payload"]["entry_id"], "entry-a");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(store.calls(), vec!["get"]);
+
+    responder.close();
+}
+
+#[tokio::test]
+async fn assemble_client_rejects_present_null_view_members_before_typed_decode() {
+    let capabilities = ["spoke-baseline", "spoke-knowledge", "spoke-knowledge-view"];
+    let (client, host) = dial(
+        ToyWorldAdapter::with_committed_fixtures(),
+        DialOptions {
+            host_manifest: Some(manifest("test-host", &capabilities)),
+            client_manifest: Some(manifest("test-client", &capabilities)),
+            host_response_override: Some(Box::new(|request| {
+                (request.op.as_str() == "assemble").then(|| {
+                    json!({
+                        "session_id": request.session_id,
+                        "sequence": request.sequence,
+                        "request_id": request.request_id,
+                        "payload": {
+                            "packet": {
+                                "schema_version": 1,
+                                "packet_id": "assemble:null-view-member",
+                                "entries": [{
+                                    "entry_id": "ke-a",
+                                    "entry_type": "note",
+                                    "canonical_name": "A",
+                                    "revision": 4,
+                                    "layers": ["l0"],
+                                    "summary": null,
+                                }],
+                                "extensions": {},
+                            },
+                        },
+                        "extensions": {},
+                    })
+                })
+            })),
+            ..DialOptions::default()
+        },
+    )
+    .await;
+
+    let request: AssembleRequest = serde_json::from_value(json!({
+        "scope": { "scope_id": "toy-scope-001" },
+        "knowledge_view": { "layers": ["l0"] },
+    }))
+    .expect("valid assemble request");
+    match client.assemble(request).await {
+        SpokeResult::Reject(reject) => {
+            assert_eq!(reject.code, SpokeRejectCode::InternalError, "{reject:?}");
+            assert_eq!(
+                reject
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.get("kind"))
+                    .and_then(Value::as_str),
+                Some("transport"),
+                "{reject:?}"
+            );
+        }
+        SpokeResult::Ok(other) => {
+            panic!("an explicit null view member decoded as absent: {other:?}")
+        }
+    }
+    client.close();
+    host.close();
+}

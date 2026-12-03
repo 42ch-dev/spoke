@@ -147,6 +147,7 @@ fn map_to_assemble_entry(
         canonical_name,
         entry_id: knowledge_entry.entry_id.clone(),
         entry_type: knowledge_entry.entry_type.clone(),
+        revision: None,
         snippet: None,
     };
 
@@ -168,6 +169,20 @@ pub fn knowledge_entry_to_assemble_entry(
     map_to_assemble_entry(&knowledge_entry.entry, &knowledge_entry.body_wire)
 }
 
+/// Negotiated capabilities supplied by the caller; the library never negotiates.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AssembleCapabilities {
+    pub exclude_injected: bool,
+    pub knowledge_view: bool,
+}
+
+/// Exact `(entry_id, revision)` exclusion pair stated by the caller.
+#[derive(Clone, Debug)]
+pub struct AssembleExclusionPair {
+    pub entry_id: String,
+    pub revision: u64,
+}
+
 /// Input for `build_assemble_packet`.
 pub struct BuildAssemblePacketInput<'a> {
     pub packet_id: &'a str,
@@ -179,6 +194,10 @@ pub struct BuildAssemblePacketInput<'a> {
     pub cognition_selection: Option<&'a spoke_schemas::CognitionSelection>,
     /// Required exactly for a current assessed projection; never a built-in policy.
     pub current_view_policy: Option<&'a dyn CurrentViewPolicy>,
+    /// Exact pairs to exclude when the exclusion capability is active.
+    pub exclude_injected: Option<&'a [AssembleExclusionPair]>,
+    /// Negotiated capabilities; revision composition and exclusion gate on these.
+    pub capabilities: AssembleCapabilities,
 }
 
 /// Build a wire-valid `AssemblePacket` from KnowledgeEntries (order-preserving truncate only).
@@ -201,22 +220,50 @@ pub fn build_assemble_packet(
         }
     }
 
+    // Fail closed on the full authorized set before cognition, exclusion and
+    // truncation: a capability-gated candidate without a revision rejects the
+    // whole build (never synthesized, never a wildcard, never silently omitted).
+    let compose_revision = input.capabilities.exclude_injected || input.capabilities.knowledge_view;
+    if compose_revision {
+        let capability = if input.capabilities.exclude_injected {
+            "spoke-assemble-exclusion"
+        } else {
+            "spoke-knowledge-view"
+        };
+        for knowledge_entry in input.knowledge_entries {
+            if knowledge_entry.entry.revision.is_none() {
+                let mut details = Map::new();
+                details.insert(
+                    "entry_id".into(),
+                    Value::String(knowledge_entry.entry.entry_id.clone()),
+                );
+                details.insert("field".into(), Value::String("revision".into()));
+                details.insert("capability".into(), Value::String(capability.into()));
+                return spoke_reject(
+                    SpokeRejectCode::InvalidPacketInput,
+                    "Capability-gated assemble candidate must carry a revision",
+                    Some(details),
+                );
+            }
+        }
+    }
+
     let mut entries = Vec::with_capacity(input.knowledge_entries.len());
     for knowledge_entry in input.knowledge_entries {
         match map_to_assemble_entry(&knowledge_entry.entry, &knowledge_entry.body_wire) {
-            SpokeResult::Ok(entry) => entries.push(entry),
+            SpokeResult::Ok(mut entry) => {
+                if compose_revision {
+                    entry.revision = knowledge_entry.entry.revision;
+                }
+                entries.push(entry);
+            }
             SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
         }
     }
 
-    let truncated_entries = match input.max_entries {
-        Some(max) => entries.into_iter().take(max).collect(),
-        None => entries,
-    };
-
     // Optional derivative cognitive projection over the authorized source set.
-    // Computed before `max_entries` truncation: the limit narrows the slim
-    // context entries, never which authorized cognition was requested.
+    // Computed before exclusion and `max_entries` truncation: neither narrows
+    // which authorized cognition was requested.
     let cognition: Option<PacketedCognitionProjection> = match input.cognition_selection {
         None => None,
         Some(selection) => {
@@ -253,6 +300,30 @@ pub fn build_assemble_packet(
                 SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
             }
         }
+    };
+
+    // Exact-pair exclusion over the composed entries; stale, duplicate,
+    // unauthorized, nonexistent and out-of-scope pairs are no-ops.
+    let pairs: &[AssembleExclusionPair] = if input.capabilities.exclude_injected {
+        input.exclude_injected.unwrap_or(&[])
+    } else {
+        &[]
+    };
+    let surviving_entries: Vec<AssembleEntry> = if pairs.is_empty() {
+        entries
+    } else {
+        entries
+            .into_iter()
+            .filter(|entry| {
+                !pairs.iter().any(|pair| {
+                    pair.entry_id == entry.entry_id && Some(pair.revision) == entry.revision
+                })
+            })
+            .collect()
+    };
+    let truncated_entries = match input.max_entries {
+        Some(max) => surviving_entries.into_iter().take(max).collect(),
+        None => surviving_entries,
     };
 
     let extensions = match extension_map_to_packet(input.extensions.unwrap_or(&HashMap::new())) {
@@ -376,6 +447,8 @@ mod tests {
             max_entries: None,
             cognition_selection: None,
             current_view_policy: None,
+            exclude_injected: None,
+            capabilities: AssembleCapabilities::default(),
         });
 
         assert!(result.is_ok());
@@ -399,6 +472,8 @@ mod tests {
             max_entries: None,
             cognition_selection: None,
             current_view_policy: None,
+            exclude_injected: None,
+            capabilities: AssembleCapabilities::default(),
         });
 
         assert!(result.is_reject());
@@ -472,6 +547,8 @@ mod tests {
             max_entries: None,
             cognition_selection: None,
             current_view_policy: None,
+            exclude_injected: None,
+            capabilities: AssembleCapabilities::default(),
         });
 
         assert!(result.is_ok());
@@ -510,6 +587,8 @@ mod tests {
             max_entries: Some(2),
             cognition_selection: None,
             current_view_policy: None,
+            exclude_injected: None,
+            capabilities: AssembleCapabilities::default(),
         });
 
         assert!(result.is_ok());
@@ -534,6 +613,8 @@ mod tests {
             max_entries: None,
             cognition_selection: None,
             current_view_policy: None,
+            exclude_injected: None,
+            capabilities: AssembleCapabilities::default(),
         });
 
         assert!(result.is_ok());
@@ -561,6 +642,8 @@ mod tests {
             max_entries: None,
             cognition_selection: None,
             current_view_policy: None,
+            exclude_injected: None,
+            capabilities: AssembleCapabilities::default(),
         });
 
         assert!(result.is_reject());
@@ -578,6 +661,8 @@ mod tests {
             max_entries: None,
             cognition_selection: None,
             current_view_policy: None,
+            exclude_injected: None,
+            capabilities: AssembleCapabilities::default(),
         });
 
         assert!(result.is_reject());
@@ -677,6 +762,8 @@ mod tests {
             max_entries: None,
             cognition_selection: Some(&selection),
             current_view_policy: None,
+            exclude_injected: None,
+            capabilities: AssembleCapabilities::default(),
         });
 
         match result {
@@ -712,6 +799,8 @@ mod tests {
             max_entries: Some(1),
             cognition_selection: Some(&selection),
             current_view_policy: Some(&policy),
+            exclude_injected: None,
+            capabilities: AssembleCapabilities::default(),
         });
 
         let SpokeResult::Ok(packet) = result else {
@@ -734,5 +823,327 @@ mod tests {
                 .map(|selection| selection.selected_record_id.as_str()),
             Some("rec_b")
         );
+    }
+
+    // Frozen vectors (fixtures/knowledge-ops/assemble-exclusion-vectors.json):
+    // subjects entry-a rev 4, entry-b rev 5, entry-c rev 6, entry-zero rev 0,
+    // entry-missing-revision (absent).
+    fn vector_entry(
+        entry_id: &str,
+        name: &str,
+        revision: Option<u64>,
+    ) -> KnowledgeEntryForAssemble {
+        KnowledgeEntryForAssemble::from_entry(make_knowledge_entry(|entry| {
+            entry.entry_id = entry_id.into();
+            entry.canonical_name = KnowledgeEntryCanonicalName::try_from(name.to_owned()).unwrap();
+            entry.revision = revision;
+        }))
+    }
+
+    fn exclusion_capabilities() -> AssembleCapabilities {
+        AssembleCapabilities {
+            exclude_injected: true,
+            knowledge_view: false,
+        }
+    }
+
+    fn build_with(
+        entries: &[KnowledgeEntryForAssemble],
+        capabilities: AssembleCapabilities,
+        exclude_injected: Option<&[AssembleExclusionPair]>,
+        max_entries: Option<usize>,
+    ) -> SpokeResult<AssemblePacket> {
+        build_assemble_packet(BuildAssemblePacketInput {
+            packet_id: "pkt_vector",
+            knowledge_entries: entries,
+            extensions: None,
+            max_entries,
+            cognition_selection: None,
+            current_view_policy: None,
+            exclude_injected,
+            capabilities,
+        })
+    }
+
+    fn pair(entry_id: &str, revision: u64) -> AssembleExclusionPair {
+        AssembleExclusionPair {
+            entry_id: entry_id.into(),
+            revision,
+        }
+    }
+
+    #[test]
+    fn composition_neither_emits_no_revision_member() {
+        let entries = [vector_entry("entry-a", "A", Some(4))];
+        let result = build_with(&entries, AssembleCapabilities::default(), None, None);
+
+        let SpokeResult::Ok(packet) = result else {
+            panic!("baseline build must succeed: {result:?}");
+        };
+        assert_eq!(packet.entries.len(), 1);
+        assert_eq!(packet.entries[0].revision, None);
+        let wire = serde_json::to_value(&packet.entries[0]).expect("entry wire");
+        assert!(wire.get("revision").is_none());
+    }
+
+    #[test]
+    fn composition_either_capability_emits_revision_exactly_once() {
+        for capabilities in [
+            exclusion_capabilities(),
+            AssembleCapabilities {
+                exclude_injected: false,
+                knowledge_view: true,
+            },
+            AssembleCapabilities {
+                exclude_injected: true,
+                knowledge_view: true,
+            },
+        ] {
+            let entries = [vector_entry("entry-a", "A", Some(4))];
+            let result = build_with(&entries, capabilities, None, None);
+
+            let SpokeResult::Ok(packet) = result else {
+                panic!("capability build must succeed: {result:?}");
+            };
+            assert_eq!(packet.entries[0].revision, Some(4));
+            let wire = serde_json::to_value(&packet.entries[0]).expect("entry wire");
+            assert_eq!(wire.get("revision"), Some(&json!(4)));
+        }
+    }
+
+    #[test]
+    fn absent_revision_baseline_keeps_unversioned_candidate() {
+        let entries = [vector_entry(
+            "entry-missing-revision",
+            "Missing revision",
+            None,
+        )];
+        let result = build_with(&entries, AssembleCapabilities::default(), None, None);
+
+        let SpokeResult::Ok(packet) = result else {
+            panic!("baseline build must succeed: {result:?}");
+        };
+        assert_eq!(packet.entries.len(), 1);
+        assert_eq!(packet.entries[0].revision, None);
+    }
+
+    #[test]
+    fn absent_revision_fails_closed_with_fixed_capability_attribution() {
+        for (capabilities, capability) in [
+            (exclusion_capabilities(), "spoke-assemble-exclusion"),
+            (
+                AssembleCapabilities {
+                    exclude_injected: false,
+                    knowledge_view: true,
+                },
+                "spoke-knowledge-view",
+            ),
+            (
+                AssembleCapabilities {
+                    exclude_injected: true,
+                    knowledge_view: true,
+                },
+                "spoke-assemble-exclusion",
+            ),
+        ] {
+            let entries = [
+                vector_entry("entry-a", "A", Some(4)),
+                vector_entry("entry-missing-revision", "Missing revision", None),
+            ];
+            let result = build_with(&entries, capabilities, None, None);
+
+            let SpokeResult::Reject(reject) = result else {
+                panic!("absent revision must reject: {result:?}");
+            };
+            assert_eq!(reject.code, SpokeRejectCode::InvalidPacketInput);
+            let details = reject.details.expect("absent revision details");
+            assert_eq!(
+                details.get("entry_id").and_then(Value::as_str),
+                Some("entry-missing-revision")
+            );
+            assert_eq!(
+                details.get("field").and_then(Value::as_str),
+                Some("revision")
+            );
+            assert_eq!(
+                details.get("capability").and_then(Value::as_str),
+                Some(capability)
+            );
+        }
+    }
+
+    #[test]
+    fn absent_revision_rejects_before_max_entries_truncation() {
+        let entries = [
+            vector_entry("entry-a", "A", Some(4)),
+            vector_entry("entry-missing-revision", "Missing revision", None),
+        ];
+        let result = build_with(&entries, exclusion_capabilities(), None, Some(1));
+
+        assert!(result.is_reject());
+    }
+
+    #[test]
+    fn exact_pair_excludes_and_revision_zero_matches_only_zero() {
+        let entries = [vector_entry("entry-a", "A", Some(4))];
+        let pairs = [pair("entry-a", 4)];
+        let result = build_with(&entries, exclusion_capabilities(), Some(&pairs), None);
+        let SpokeResult::Ok(packet) = result else {
+            panic!("exact exclusion must succeed: {result:?}");
+        };
+        assert!(packet.entries.is_empty());
+
+        let zero = [vector_entry("entry-zero", "Zero", Some(0))];
+        let zero_pairs = [pair("entry-zero", 0)];
+        let result = build_with(&zero, exclusion_capabilities(), Some(&zero_pairs), None);
+        let SpokeResult::Ok(packet) = result else {
+            panic!("revision zero exclusion must succeed: {result:?}");
+        };
+        assert!(packet.entries.is_empty());
+    }
+
+    #[test]
+    fn stale_pairs_are_no_ops() {
+        for (entry_id, name, actual, stale) in [("entry-b", "B", 5, 4), ("entry-a", "A", 4, 5)] {
+            let entries = [vector_entry(entry_id, name, Some(actual))];
+            let pairs = [pair(entry_id, stale)];
+            let result = build_with(&entries, exclusion_capabilities(), Some(&pairs), None);
+            let SpokeResult::Ok(packet) = result else {
+                panic!("stale pair must succeed: {result:?}");
+            };
+            assert_eq!(packet.entries.len(), 1);
+            assert_eq!(packet.entries[0].entry_id, entry_id);
+            assert_eq!(packet.entries[0].revision, Some(actual));
+        }
+    }
+
+    #[test]
+    fn duplicate_and_mixed_pairs_follow_exact_matching() {
+        let entries = [vector_entry("entry-a", "A", Some(4))];
+        let duplicates = [pair("entry-a", 4), pair("entry-a", 4)];
+        let result = build_with(&entries, exclusion_capabilities(), Some(&duplicates), None);
+        let SpokeResult::Ok(packet) = result else {
+            panic!("duplicate pairs must succeed: {result:?}");
+        };
+        assert!(packet.entries.is_empty());
+
+        let mixed = [pair("entry-a", 3), pair("entry-a", 4)];
+        let result = build_with(&entries, exclusion_capabilities(), Some(&mixed), None);
+        let SpokeResult::Ok(packet) = result else {
+            panic!("mixed pairs must succeed: {result:?}");
+        };
+        assert!(packet.entries.is_empty());
+
+        let entries_b = [vector_entry("entry-b", "B", Some(5))];
+        let all_stale = [pair("entry-b", 3), pair("entry-b", 4)];
+        let result = build_with(&entries_b, exclusion_capabilities(), Some(&all_stale), None);
+        let SpokeResult::Ok(packet) = result else {
+            panic!("all-stale pairs must succeed: {result:?}");
+        };
+        assert_eq!(packet.entries.len(), 1);
+    }
+
+    #[test]
+    fn unauthorized_nonexistent_and_out_of_scope_pairs_are_no_ops() {
+        let entries = [vector_entry("entry-a", "A", Some(4))];
+        for (entry_id, revision) in [
+            ("entry-private", 7),
+            ("entry-ghost", 1),
+            ("entry-outside", 8),
+        ] {
+            let pairs = [pair(entry_id, revision)];
+            let result = build_with(&entries, exclusion_capabilities(), Some(&pairs), None);
+            let SpokeResult::Ok(packet) = result else {
+                panic!("out-of-set pair must succeed: {result:?}");
+            };
+            assert_eq!(packet.entries.len(), 1);
+            assert_eq!(packet.entries[0].entry_id, "entry-a");
+        }
+    }
+
+    #[test]
+    fn pairs_are_ignored_without_the_exclusion_capability() {
+        let entries = [vector_entry("entry-a", "A", Some(4))];
+        let pairs = [pair("entry-a", 4)];
+        let result = build_with(
+            &entries,
+            AssembleCapabilities::default(),
+            Some(&pairs),
+            None,
+        );
+
+        let SpokeResult::Ok(packet) = result else {
+            panic!("baseline build must succeed: {result:?}");
+        };
+        assert_eq!(packet.entries.len(), 1);
+        assert_eq!(packet.entries[0].revision, None);
+    }
+
+    #[test]
+    fn exclusion_runs_before_max_entries_and_keeps_cognition_on_source_set() {
+        let entries = [
+            vector_entry("entry-a", "A", Some(4)),
+            vector_entry("entry-b", "B", Some(5)),
+            vector_entry("entry-c", "C", Some(6)),
+        ];
+        let pairs = [pair("entry-a", 4)];
+        let result = build_with(&entries, exclusion_capabilities(), Some(&pairs), Some(2));
+        let SpokeResult::Ok(packet) = result else {
+            panic!("ordered build must succeed: {result:?}");
+        };
+        let ids: Vec<_> = packet
+            .entries
+            .iter()
+            .map(|entry| entry.entry_id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["entry-b", "entry-c"]);
+
+        let selection = cognition_selection("current");
+        let policy = FirstInputPolicy;
+        let cognition_entries = [
+            cognition_entry("entry-a", "rec_a"),
+            cognition_entry("entry-b", "rec_b"),
+        ];
+        let with_revisions: Vec<KnowledgeEntryForAssemble> = cognition_entries
+            .into_iter()
+            .map(|mut entry| {
+                entry.entry.revision = Some(4);
+                entry
+            })
+            .collect();
+        let baseline = build_assemble_packet(BuildAssemblePacketInput {
+            packet_id: "pkt_cog_baseline",
+            knowledge_entries: &with_revisions,
+            extensions: None,
+            max_entries: None,
+            cognition_selection: Some(&selection),
+            current_view_policy: Some(&policy),
+            exclude_injected: None,
+            capabilities: exclusion_capabilities(),
+        });
+        let excluded = build_assemble_packet(BuildAssemblePacketInput {
+            packet_id: "pkt_cog_excluded",
+            knowledge_entries: &with_revisions,
+            extensions: None,
+            max_entries: None,
+            cognition_selection: Some(&selection),
+            current_view_policy: Some(&policy),
+            exclude_injected: Some(&pairs[..1]),
+            capabilities: exclusion_capabilities(),
+        });
+
+        let (SpokeResult::Ok(baseline), SpokeResult::Ok(excluded)) = (baseline, excluded) else {
+            panic!("cognition builds must succeed");
+        };
+        assert_eq!(
+            serde_json::to_value(&baseline.cognition).expect("baseline cognition wire"),
+            serde_json::to_value(&excluded.cognition).expect("excluded cognition wire"),
+        );
+        let excluded_ids: Vec<_> = excluded
+            .entries
+            .iter()
+            .map(|entry| entry.entry_id.as_str())
+            .collect();
+        assert_eq!(excluded_ids, vec!["entry-b"]);
     }
 }

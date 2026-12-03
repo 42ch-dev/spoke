@@ -98,6 +98,16 @@ export function knowledgeEntryToAssembleEntry(
   return entry;
 }
 
+export type AssembleCapabilities = {
+  excludeInjected: boolean;
+  knowledgeView: boolean;
+};
+
+export type AssembleExclusionPair = {
+  entry_id: string;
+  revision: number;
+};
+
 export type BuildAssemblePacketInput = {
   packetId: string;
   knowledgeEntries: KnowledgeEntry[];
@@ -105,10 +115,17 @@ export type BuildAssemblePacketInput = {
   maxEntries?: number;
   cognitionSelection?: CognitionSelection;
   currentViewPolicy?: CurrentViewPolicy;
+  excludeInjected?: AssembleExclusionPair[];
+  capabilities: AssembleCapabilities;
 };
 
 /**
  * Build a wire-valid AssemblePacket from KnowledgeEntries (order-preserving truncate only).
+ *
+ * Order: validate the full authorized set (including capability-gated
+ * revisions) → compose entries with `revision` under either capability →
+ * cognition projection from the original authorized set → exact-pair
+ * exclusion → `maxEntries` truncation.
  */
 export function buildAssemblePacket(
   input: BuildAssemblePacketInput,
@@ -120,6 +137,8 @@ export function buildAssemblePacket(
     maxEntries,
     cognitionSelection,
     currentViewPolicy,
+    excludeInjected,
+    capabilities,
   } = input;
 
   if (typeof packetId !== "string" || packetId.trim().length === 0) {
@@ -147,9 +166,38 @@ export function buildAssemblePacket(
     }
   }
 
-  const entries = knowledgeEntries.map(knowledgeEntryToAssembleEntry);
-  const truncatedEntries =
-    maxEntries === undefined ? entries : entries.slice(0, maxEntries);
+  const revisionCapability = capabilities.excludeInjected
+    ? "spoke-assemble-exclusion"
+    : "spoke-knowledge-view";
+  const composeRevision =
+    capabilities.excludeInjected || capabilities.knowledgeView;
+
+  // Fail closed on the full authorized set before cognition, exclusion and
+  // truncation: a capability-gated candidate without a revision rejects the
+  // whole build (never synthesized, never a wildcard, never silently omitted).
+  if (composeRevision) {
+    for (const knowledgeEntry of knowledgeEntries) {
+      if (typeof knowledgeEntry.revision !== "number") {
+        return spokeReject(
+          SpokeRejectCode.INVALID_PACKET_INPUT,
+          "Capability-gated assemble candidate must carry a revision",
+          {
+            entry_id: knowledgeEntry.entry_id,
+            field: "revision",
+            capability: revisionCapability,
+          },
+        );
+      }
+    }
+  }
+
+  const entries = knowledgeEntries.map((knowledgeEntry) => {
+    const entry = knowledgeEntryToAssembleEntry(knowledgeEntry);
+    if (composeRevision) {
+      entry.revision = knowledgeEntry.revision;
+    }
+    return entry;
+  });
 
   let cognition: CognitionProjection | undefined;
   if (cognitionSelection !== undefined) {
@@ -176,6 +224,25 @@ export function buildAssemblePacket(
     }
     cognition = projectionResult.value;
   }
+
+  // Exact-pair exclusion over the composed entries; stale, duplicate,
+  // unauthorized, nonexistent and out-of-scope pairs are no-ops.
+  const pairs = capabilities.excludeInjected ? (excludeInjected ?? []) : [];
+  const survivingEntries =
+    pairs.length === 0
+      ? entries
+      : entries.filter(
+          (entry) =>
+            !pairs.some(
+              (pair) =>
+                pair.entry_id === entry.entry_id &&
+                pair.revision === entry.revision,
+            ),
+        );
+  const truncatedEntries =
+    maxEntries === undefined
+      ? survivingEntries
+      : survivingEntries.slice(0, maxEntries);
 
   return spokeOk({
     schema_version: DEFAULT_SCHEMA_VERSION,

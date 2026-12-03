@@ -5,7 +5,10 @@ use crate::adapter::ports::{
     KnowledgeEntryPort, RelationPort,
 };
 use crate::adoption::assert_adoption_anchor_preserved;
-use crate::assemble::{build_assemble_packet, BuildAssemblePacketInput, KnowledgeEntryForAssemble};
+use crate::assemble::{
+    build_assemble_packet, AssembleCapabilities, AssembleExclusionPair, BuildAssemblePacketInput,
+    KnowledgeEntryForAssemble,
+};
 use crate::cognition::CurrentViewPolicy;
 use crate::computable::{validate_compute_request, validate_project_request};
 use crate::extensions::ExtensionMap;
@@ -486,6 +489,7 @@ fn assemble_packet_response(
     scope: &Scope,
     entries: &[KnowledgeEntry],
     request: &AssembleRequest,
+    capabilities: AssembleCapabilities,
     current_view_policy: Option<&dyn CurrentViewPolicy>,
 ) -> SpokeResult<AssembleResponse> {
     let for_assemble: Vec<KnowledgeEntryForAssemble> = entries
@@ -499,6 +503,15 @@ fn assemble_packet_response(
         SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
     };
 
+    let exclusion_pairs: Vec<AssembleExclusionPair> = request
+        .exclude_injected
+        .iter()
+        .map(|pair| AssembleExclusionPair {
+            entry_id: pair.entry_id.to_string(),
+            revision: pair.revision,
+        })
+        .collect();
+
     let packet_id = format!("assemble:{}", scope.scope_id);
     let packet = match build_assemble_packet(BuildAssemblePacketInput {
         packet_id: &packet_id,
@@ -507,6 +520,8 @@ fn assemble_packet_response(
         max_entries: request.max_entries.map(|value| value.get() as usize),
         cognition_selection: scope.cognition.as_ref(),
         current_view_policy,
+        exclude_injected: Some(&exclusion_pairs),
+        capabilities,
     }) {
         SpokeResult::Ok(packet) => packet,
         SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
@@ -515,12 +530,38 @@ fn assemble_packet_response(
     success_response(json!({ "packet": packet }))
 }
 
+/// Payload-dependent gate: a non-empty `exclude_injected` requires the
+/// caller-supplied exclusion capability; absent or empty lists are baseline.
+fn assert_assemble_exclusion_capability(
+    request: &AssembleRequest,
+    capabilities: AssembleCapabilities,
+) -> SpokeResult<()> {
+    if !capabilities.exclude_injected && !request.exclude_injected.is_empty() {
+        let mut details = Map::new();
+        details.insert("field".into(), Value::String("exclude_injected".into()));
+        details.insert(
+            "capability".into(),
+            Value::String("spoke-assemble-exclusion".into()),
+        );
+        return spoke_reject(
+            SpokeRejectCode::InvalidInput,
+            "exclude_injected requires the negotiated spoke-assemble-exclusion capability",
+            Some(details),
+        );
+    }
+    spoke_ok_unit()
+}
+
 /// Query scoped KnowledgeEntries/events, apply scope helpers, build AssemblePacket.
 /// A current cognition selection requires the injected product policy; it is
 /// called only after authorization and its identity is traced in the packet.
+/// Capabilities are caller-supplied negotiated flags; the library never
+/// negotiates. A non-empty `exclude_injected` without the exclusion capability
+/// rejects before any port I/O.
 pub async fn orchestrate_assemble(
-    ports: &impl BaselinePorts,
+    ports: &(impl BaselinePorts + ?Sized),
     request: AssembleRequest,
+    capabilities: AssembleCapabilities,
     current_view_policy: Option<&dyn CurrentViewPolicy>,
 ) -> SpokeResult<AssembleResponse> {
     let scope = match scope_from_assemble_request(&request.scope) {
@@ -529,6 +570,11 @@ pub async fn orchestrate_assemble(
     };
     if let SpokeResult::Reject(reject) =
         assert_supported_cognition_selection(scope.cognition.as_ref(), "scope.cognition")
+    {
+        return SpokeResult::Reject(reject);
+    }
+    if let SpokeResult::Reject(reject) =
+        assert_assemble_exclusion_capability(&request, capabilities)
     {
         return SpokeResult::Reject(reject);
     }
@@ -553,7 +599,13 @@ pub async fn orchestrate_assemble(
             .cloned()
             .collect();
 
-    assemble_packet_response(&scope, &entries, &request, current_view_policy)
+    assemble_packet_response(
+        &scope,
+        &entries,
+        &request,
+        capabilities,
+        current_view_policy,
+    )
 }
 
 /// Project Session computable view via ComputablePort after request validation.
@@ -702,9 +754,13 @@ where
 }
 
 /// Fork-aware assemble: KE via ScopeQueryPort; timeline via ForkTimelineQueryPort.
+/// Capabilities are caller-supplied negotiated flags; the library never
+/// negotiates. A non-empty `exclude_injected` without the exclusion capability
+/// rejects before any port I/O.
 pub async fn orchestrate_fork_assemble(
-    ports: &impl ForkPorts,
+    ports: &(impl ForkPorts + ?Sized),
     request: AssembleRequest,
+    capabilities: AssembleCapabilities,
     current_view_policy: Option<&dyn CurrentViewPolicy>,
 ) -> SpokeResult<AssembleResponse> {
     if let SpokeResult::Reject(reject) =
@@ -724,6 +780,11 @@ pub async fn orchestrate_fork_assemble(
     };
     if let SpokeResult::Reject(reject) =
         assert_supported_cognition_selection(scope.cognition.as_ref(), "scope.cognition")
+    {
+        return SpokeResult::Reject(reject);
+    }
+    if let SpokeResult::Reject(reject) =
+        assert_assemble_exclusion_capability(&request, capabilities)
     {
         return SpokeResult::Reject(reject);
     }
@@ -755,7 +816,13 @@ pub async fn orchestrate_fork_assemble(
             .cloned()
             .collect();
 
-    assemble_packet_response(&scope, &entries, &request, current_view_policy)
+    assemble_packet_response(
+        &scope,
+        &entries,
+        &request,
+        capabilities,
+        current_view_policy,
+    )
 }
 
 /// Library-boundary gate: non-empty correlation id and non-empty source list.
@@ -2640,7 +2707,12 @@ mod tests {
 
         let packet_ids = |scope: Value| -> Vec<String> {
             let request = assemble_request(json!({ "scope": scope }));
-            match pollster::block_on(orchestrate_assemble(&ports, request, None)) {
+            match pollster::block_on(orchestrate_assemble(
+                &ports,
+                request,
+                AssembleCapabilities::default(),
+                None,
+            )) {
                 SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) => packet
                     .entries
                     .iter()
@@ -2757,7 +2829,12 @@ mod tests {
             "max_entries": 10
         }));
 
-        let result = pollster::block_on(orchestrate_assemble(&ports, request, None));
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            AssembleCapabilities::default(),
+            None,
+        ));
         assert!(result.is_ok());
         if let SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) = result {
             assert_eq!(packet.packet_id, "assemble:world_1");
@@ -3016,7 +3093,12 @@ mod tests {
             "scope": { "scope_id": "world_1", "viewpoint": "kb_mira" }
         }));
 
-        let result = pollster::block_on(orchestrate_assemble(&ports, request, None));
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            AssembleCapabilities::default(),
+            None,
+        ));
         assert!(result.is_ok());
         if let SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) = result {
             let mut entry_ids: Vec<String> = packet
@@ -3038,7 +3120,12 @@ mod tests {
             "scope": { "scope_id": "world_1", "viewpoint": "kb_rival" }
         }));
 
-        let result = pollster::block_on(orchestrate_assemble(&ports, request, None));
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            AssembleCapabilities::default(),
+            None,
+        ));
         assert!(result.is_ok());
         if let SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) = result {
             let mut entry_ids: Vec<String> = packet
@@ -3082,7 +3169,12 @@ mod tests {
             "scope": { "scope_id": "world_1", "viewpoint": "kb_mira", "fork_id": "fork_a" }
         }));
 
-        let result = pollster::block_on(orchestrate_fork_assemble(&ports, request, None));
+        let result = pollster::block_on(orchestrate_fork_assemble(
+            &ports,
+            request,
+            AssembleCapabilities::default(),
+            None,
+        ));
         assert!(result.is_ok());
         if let SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) = result {
             let mut entry_ids: Vec<String> = packet
@@ -3233,6 +3325,7 @@ mod tests {
         let result = pollster::block_on(orchestrate_assemble(
             &ports,
             request,
+            AssembleCapabilities::default(),
             Some(&FirstInputPolicy),
         ));
 
@@ -3253,6 +3346,7 @@ mod tests {
         let result = pollster::block_on(orchestrate_assemble(
             &ports,
             request,
+            AssembleCapabilities::default(),
             Some(&FirstInputPolicy),
         ));
 
@@ -3294,6 +3388,7 @@ mod tests {
         let result = pollster::block_on(orchestrate_fork_assemble(
             &ports,
             request,
+            AssembleCapabilities::default(),
             Some(&FirstInputPolicy),
         ));
 
@@ -3314,7 +3409,12 @@ mod tests {
         let ports = MemoryBaselinePorts::with_entry(cognition_assembly_entry());
         let request = cognition_assembly_request("kb_mira", None);
 
-        let result = pollster::block_on(orchestrate_assemble(&ports, request, None));
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            AssembleCapabilities::default(),
+            None,
+        ));
 
         match result {
             SpokeResult::Reject(reject) => {
@@ -3331,7 +3431,12 @@ mod tests {
             "scope": { "scope_id": "world_1", "viewpoint": "kb_mira" }
         }));
 
-        let result = pollster::block_on(orchestrate_assemble(&ports, request, None));
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            AssembleCapabilities::default(),
+            None,
+        ));
 
         match result {
             SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) => {
@@ -3761,6 +3866,7 @@ mod tests {
         let result = pollster::block_on(orchestrate_assemble(
             &ports,
             request,
+            AssembleCapabilities::default(),
             policy.as_ref().map(|policy| policy as &dyn CurrentViewPolicy),
         ));
 
@@ -3854,6 +3960,186 @@ mod tests {
             executed.len(),
             vectors.len(),
             "every shared assembly vector id must be executed exactly once"
+        );
+    }
+
+    // Frozen vectors: connect.exclusion.capability-missing / absent-baseline /
+    // empty-baseline (local pre-I/O half), revision.absent.exclusion,
+    // exclusion.exact; contract §Q4 and the absent-revision fail-closed mapping.
+    fn versioned_entry(entry_id: &str, revision: u64) -> KnowledgeEntry {
+        ke(json!({
+            "schema_version": 1,
+            "entry_id": entry_id,
+            "entry_type": "character",
+            "canonical_name": entry_id,
+            "status": "confirmed",
+            "body": {},
+            "extensions": {},
+            "revision": revision,
+        }))
+    }
+
+    fn exclusion_capabilities() -> AssembleCapabilities {
+        AssembleCapabilities {
+            exclude_injected: true,
+            knowledge_view: false,
+        }
+    }
+
+    #[test]
+    fn assemble_exclusion_without_capability_rejects_before_port_io() {
+        let ports = MemoryBaselinePorts::with_entry(versioned_entry("kb_a", 4));
+        let request = assemble_request(json!({
+            "scope": { "scope_id": "world_1", "entry_ids": ["kb_a"] },
+            "exclude_injected": [{ "entry_id": "kb_a", "revision": 4 }]
+        }));
+
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            AssembleCapabilities::default(),
+            None,
+        ));
+
+        let SpokeResult::Reject(reject) = result else {
+            panic!("non-empty exclusion without capability must reject: {result:?}");
+        };
+        assert_eq!(reject.code, SpokeRejectCode::InvalidInput);
+        let details = reject.details.expect("capability gate details");
+        assert_eq!(
+            details.get("field").and_then(Value::as_str),
+            Some("exclude_injected")
+        );
+        assert_eq!(
+            details.get("capability").and_then(Value::as_str),
+            Some("spoke-assemble-exclusion")
+        );
+        let store = ports.store.lock().expect("store lock");
+        assert_eq!(store.knowledge_entry_list_calls, 0);
+        assert_eq!(store.timeline_list_calls, 0);
+    }
+
+    #[test]
+    fn fork_assemble_exclusion_without_capability_rejects_before_port_io() {
+        let baseline = MemoryBaselinePorts::with_entry(versioned_entry("kb_a", 4));
+        let ports = MemoryForkPorts::new(baseline);
+        let request = assemble_request(json!({
+            "scope": { "scope_id": "world_1", "fork_id": "fork_a" },
+            "exclude_injected": [{ "entry_id": "kb_a", "revision": 4 }]
+        }));
+
+        let result = pollster::block_on(orchestrate_fork_assemble(
+            &ports,
+            request,
+            AssembleCapabilities::default(),
+            None,
+        ));
+
+        assert!(result.is_reject());
+        assert!(ports
+            .fork_list_calls
+            .lock()
+            .expect("fork list lock")
+            .is_empty());
+        let store = ports.baseline.store.lock().expect("store lock");
+        assert_eq!(store.knowledge_entry_list_calls, 0);
+        assert_eq!(store.timeline_list_calls, 0);
+    }
+
+    #[test]
+    fn assemble_absent_and_empty_exclusion_lists_stay_baseline() {
+        let ports = MemoryBaselinePorts::with_entry(versioned_entry("kb_a", 4));
+
+        for request in [
+            assemble_request(json!({
+                "scope": { "scope_id": "world_1", "entry_ids": ["kb_a"] }
+            })),
+            assemble_request(json!({
+                "scope": { "scope_id": "world_1", "entry_ids": ["kb_a"] },
+                "exclude_injected": []
+            })),
+        ] {
+            let result = pollster::block_on(orchestrate_assemble(
+                &ports,
+                request,
+                AssembleCapabilities::default(),
+                None,
+            ));
+            let SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) = result else {
+                panic!("baseline assemble must succeed: {result:?}");
+            };
+            assert_eq!(packet.entries.len(), 1);
+            assert_eq!(packet.entries[0].revision, None);
+        }
+    }
+
+    #[test]
+    fn assemble_applies_exact_pairs_end_to_end() {
+        let ports = MemoryBaselinePorts::with_entries(vec![
+            versioned_entry("kb_a", 4),
+            versioned_entry("kb_b", 5),
+        ]);
+        let request = assemble_request(json!({
+            "scope": { "scope_id": "world_1", "entry_ids": ["kb_a", "kb_b"] },
+            "exclude_injected": [{ "entry_id": "kb_a", "revision": 4 }]
+        }));
+
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            exclusion_capabilities(),
+            None,
+        ));
+
+        let SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) = result else {
+            panic!("exclusion assemble must succeed: {result:?}");
+        };
+        assert_eq!(packet.entries.len(), 1);
+        assert_eq!(packet.entries[0].entry_id, "kb_b");
+        assert_eq!(packet.entries[0].revision, Some(5));
+    }
+
+    #[test]
+    fn assemble_fails_closed_on_absent_candidate_revision() {
+        let ports = MemoryBaselinePorts::with_entries(vec![
+            versioned_entry("kb_a", 4),
+            ke(json!({
+                "schema_version": 1,
+                "entry_id": "kb_no_rev",
+                "entry_type": "character",
+                "canonical_name": "No revision",
+                "status": "confirmed",
+                "body": {},
+                "extensions": {}
+            })),
+        ]);
+        let request = assemble_request(json!({
+            "scope": { "scope_id": "world_1", "entry_ids": ["kb_a", "kb_no_rev"] }
+        }));
+
+        let result = pollster::block_on(orchestrate_assemble(
+            &ports,
+            request,
+            exclusion_capabilities(),
+            None,
+        ));
+
+        let SpokeResult::Reject(reject) = result else {
+            panic!("absent candidate revision must reject: {result:?}");
+        };
+        assert_eq!(reject.code, SpokeRejectCode::InvalidPacketInput);
+        let details = reject.details.expect("absent revision details");
+        assert_eq!(
+            details.get("entry_id").and_then(Value::as_str),
+            Some("kb_no_rev")
+        );
+        assert_eq!(
+            details.get("field").and_then(Value::as_str),
+            Some("revision")
+        );
+        assert_eq!(
+            details.get("capability").and_then(Value::as_str),
+            Some("spoke-assemble-exclusion")
         );
     }
 }

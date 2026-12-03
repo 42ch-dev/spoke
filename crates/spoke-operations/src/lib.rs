@@ -26,8 +26,8 @@ mod upsert;
 mod util;
 
 pub use assemble::{
-    build_assemble_packet, knowledge_entry_to_assemble_entry, BuildAssemblePacketInput,
-    KnowledgeEntryForAssemble,
+    build_assemble_packet, knowledge_entry_to_assemble_entry, AssembleCapabilities,
+    AssembleExclusionPair, BuildAssemblePacketInput, KnowledgeEntryForAssemble,
 };
 pub use body::{
     filter_body_attributes_by_trait_type, find_body_attribute, list_body_attributes,

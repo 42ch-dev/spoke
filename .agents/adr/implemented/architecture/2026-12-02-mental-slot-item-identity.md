@@ -49,7 +49,7 @@ Slot content is never a direct item member and there is no generic `value` wrapp
 - `origin` is for items with no derivable source — an author's invention, a system default. It is an open string, not an enum, and grants no privilege.
 - An item may carry both. A product that later acquires provenance for an authored item adds `provenance` and keeps `origin`.
 
-Which member is present decides how the item may be *resolved*: an item with `provenance` resolves to a `CognitionReference` drawn from its own `provenance.references`; an item with only `origin` resolves by an inline resolution value, never by a fabricated reference. The open-loop proposal (`.agents/adr/proposed/architecture/2026-12-02-open-loop-lifecycle.md`) applies this rule to open-loop resolution.
+Which member is present decides how the item may be *resolved*: an item with `provenance` resolves to a `CognitionReference` drawn from its own `provenance.references`; an item with only `origin` resolves by an inline resolution value, never by a fabricated reference. The open-loop decision (`.agents/adr/implemented/architecture/2026-12-02-open-loop-lifecycle.md`) applies this rule to open-loop resolution.
 
 **Unknown keys are not items; reserved keys are neither.** A key inside a recognized container that is neither a known slot nor reserved container metadata is an extension slot. An extension slot round-trips verbatim, and the validator neither demands item metadata of it nor interprets an object or array there as slot items. Reserved metadata is never a slot or an extension slot and is validated only by a host that declares the Pack; an opted-out host preserves it verbatim.
 

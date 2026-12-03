@@ -57,6 +57,7 @@ fn range_round_trips_through_the_generated_carrier() {
 // absent; serialization may not introduce `"about": null` (data contract §1).
 
 use spoke_schemas::data::cognition::ObservationAccess;
+use spoke_schemas::data::cognition::CognitionFilter;
 use spoke_schemas::{MemoryExportsGetResponse, MemoryImportsStageRequest};
 
 fn access_with_unknown_keys() -> Value {
@@ -99,7 +100,7 @@ fn order3_belief_record() -> Value {
         "assessment_context": { "context_id": "ctx_default" },
         "effective_at": "2026-07-23T09:00:00Z",
         "assessed_at": "2026-07-23T09:05:00Z",
-        "view": "current",
+        "view": "recorded_at",
         "order": 3,
         "q": {
             "value": 0.9,
@@ -132,7 +133,7 @@ fn perception_record_with_unknown_access() -> Value {
         "assessment_context": { "context_id": "ctx_default" },
         "effective_at": "2026-07-23T09:00:00Z",
         "assessed_at": "2026-07-23T09:05:00Z",
-        "view": "current",
+        "view": "recorded_at",
         "episode": { "kind": "timeline_event", "namespace": "system_a", "id": "evt_1" },
         "content": { "saw": "a figure" },
         "access": access_with_unknown_keys(),
@@ -263,4 +264,107 @@ fn export_recursive_about_stays_absent_not_null() {
         !serialized.contains("\"about\":null"),
         "serialization introduced a forbidden null `about`: {serialized}"
     );
+}
+
+// QC1-F001: `CognitionFilter.effective_at` is optional, but a member that is
+// present as `null` is not the same request as an omitted member. The typed
+// carrier must reject the explicit null instead of erasing it before the
+// selector re-checks the closed grammar (data contract §5).
+#[test]
+fn cognition_filter_rejects_present_null_cutoff() {
+    assert!(
+        serde_json::from_value::<CognitionFilter>(json!({ "effective_at": null })).is_err(),
+        "explicit null cutoff must not decode as omission"
+    );
+    let omitted: CognitionFilter =
+        serde_json::from_value(json!({})).expect("omitted cutoff decodes");
+    assert!(omitted.effective_at.is_none());
+    let present: CognitionFilter = serde_json::from_value(json!({
+        "effective_at": { "max": "2026-07-23T09:00:00Z" }
+    }))
+    .expect("present cutoff decodes");
+    assert_eq!(
+        present.effective_at.as_ref().map(|cutoff| cutoff.max.as_str()),
+        Some("2026-07-23T09:00:00Z")
+    );
+}
+
+// PR #265 P2: the lineage members are optional but presence-sensitive — an
+// explicit `null` is not the same request as an omitted member, so the typed
+// carriers must reject it instead of collapsing it into absence.
+#[test]
+fn lineage_members_reject_present_null() {
+    for member in ["supersedes_record_id", "valid_from", "valid_until"] {
+        let mut wire = order3_belief_record();
+        wire[member] = Value::Null;
+        assert!(
+            serde_json::from_value::<spoke_schemas::data::cognition::LineageCognitionRecord>(
+                wire.clone()
+            )
+            .is_err(),
+            "explicit null {member} must not decode as omission (cognition)"
+        );
+        assert!(
+            serde_json::from_value::<spoke_schemas::data::assemble_packet::LineageCognitionRecord>(
+                wire
+            )
+            .is_err(),
+            "explicit null {member} must not decode as omission (assemble packet)"
+        );
+    }
+}
+
+#[test]
+fn omitted_lineage_members_stay_absent() {
+    const MEMBERS: [&str; 3] = ["supersedes_record_id", "valid_from", "valid_until"];
+    for encoded in [
+        round_trip::<spoke_schemas::data::cognition::LineageCognitionRecord>(
+            &order3_belief_record(),
+        ),
+        round_trip::<spoke_schemas::data::assemble_packet::LineageCognitionRecord>(
+            &order3_belief_record(),
+        ),
+    ] {
+        for member in MEMBERS {
+            assert!(
+                encoded.get(member).is_none(),
+                "omitted {member} was serialized: {encoded}"
+            );
+        }
+    }
+}
+
+// QC2-001: a lineage bound is a four-digit RFC 3339 spelling that may cross
+// UTC year 10000. Normalizing it renders a five-digit year that the strict
+// grammar rejects, so the lineage carriers must keep the supplied spelling
+// through typed decode and encode.
+#[test]
+fn lineage_bounds_keep_spelling_across_the_year_boundary() {
+    const FROM: &str = "9999-12-31T23:30:00-01:00";
+    const UNTIL: &str = "9999-12-31T23:59:59+00:00";
+    const SUPERSEDES: &str = "rec_belief_2";
+    let mut wire = order3_belief_record();
+    wire["supersedes_record_id"] = json!(SUPERSEDES);
+    wire["valid_from"] = json!(FROM);
+    wire["valid_until"] = json!(UNTIL);
+
+    for encoded in [
+        round_trip::<spoke_schemas::data::cognition::LineageCognitionRecord>(&wire),
+        round_trip::<spoke_schemas::data::assemble_packet::LineageCognitionRecord>(&wire),
+    ] {
+        assert_eq!(encoded["supersedes_record_id"], json!(SUPERSEDES));
+        assert_eq!(encoded["valid_from"], json!(FROM));
+        assert_eq!(encoded["valid_until"], json!(UNTIL));
+    }
+    for bound in [FROM, UNTIL] {
+        assert!(
+            spoke_schemas::timestamp::parse_strict(bound).is_ok(),
+            "strict grammar accepts the supplied four-digit bound {bound}"
+        );
+    }
+}
+
+fn round_trip<T: serde::de::DeserializeOwned + serde::Serialize>(wire: &Value) -> Value {
+    let decoded: T = serde_json::from_value(wire.clone()).expect("lineage record decodes");
+    serde_json::to_value(&decoded).expect("lineage record re-encodes")
 }

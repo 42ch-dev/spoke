@@ -685,6 +685,28 @@ const entryWithCognition = (
     },
   });
 
+const entryWithCognitionAt = (
+  entryId: string,
+  recordId: string,
+  effectiveAt: string,
+): KnowledgeEntry =>
+  makeKnowledgeEntry({
+    entry_id: entryId,
+    modules: {
+      cognition: {
+        ...cognitionModule,
+        records: [
+          {
+            ...cognitionModule.records[0]!,
+            record_id: recordId,
+            holder: { kind: "knowledge_entry", namespace: "world_a", id: entryId },
+            effective_at: effectiveAt,
+          },
+        ],
+      },
+    },
+  });
+
 describe("filterKnowledgeEntriesByScopeCognition", () => {
   it("keeps only entries whose carried record satisfies the predicate", () => {
     const result = filterKnowledgeEntriesByScopeCognition(
@@ -714,6 +736,86 @@ describe("filterKnowledgeEntriesByScopeCognition", () => {
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.value).toEqual(entries);
+    }
+  });
+
+  it("rejects a cutoff without an exact context at the request field path", () => {
+    const result = filterKnowledgeEntriesByScopeCognition(
+      [entryWithCognition("kb_mira", "rec_mira")],
+      {
+        scope_id: "world_1",
+        cognition: {
+          view: "current",
+          filter: { effective_at: { max: "2026-07-23T09:00:00Z" } },
+          selection_policy: { policy_id: "pol_scope", policy_version: "v1" },
+        },
+      },
+      "scope.cognition",
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.details).toMatchObject({
+        reason: "unsupported_cognition_requirement",
+        field: "scope.cognition.filter.effective_at",
+      });
+    }
+  });
+
+  it("keeps entries whose record is at or before an inclusive cutoff", () => {
+    const result = filterKnowledgeEntriesByScopeCognition(
+      [
+        entryWithCognitionAt("kb_at", "rec_at", "2026-07-23T09:00:00Z"),
+        entryWithCognitionAt("kb_after", "rec_after", "2026-07-23T10:00:00Z"),
+      ],
+      {
+        scope_id: "world_1",
+        cognition: {
+          view: "current",
+          filter: {
+            assessment_context: { context_id: "ctx_main" },
+            effective_at: { max: "2026-07-23T09:00:00Z" },
+          },
+          selection_policy: { policy_id: "pol_scope", policy_version: "v1" },
+        },
+      },
+      "scope.cognition",
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.map((entry) => entry.entry_id)).toEqual(["kb_at"]);
+    }
+  });
+
+  it("serves a four-digit cutoff that crosses into UTC year 10000", () => {
+    const result = filterKnowledgeEntriesByScopeCognition(
+      [
+        entryWithCognitionAt(
+          "kb_boundary",
+          "rec_boundary",
+          "9999-12-31T23:30:00-01:00",
+        ),
+      ],
+      {
+        scope_id: "world_1",
+        cognition: {
+          view: "current",
+          filter: {
+            assessment_context: { context_id: "ctx_main" },
+            effective_at: { max: "9999-12-31T23:30:00-01:00" },
+          },
+          selection_policy: { policy_id: "pol_scope", policy_version: "v1" },
+        },
+      },
+      "scope.cognition",
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.map((entry) => entry.entry_id)).toEqual([
+        "kb_boundary",
+      ]);
     }
   });
 

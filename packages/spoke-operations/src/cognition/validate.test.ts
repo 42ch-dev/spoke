@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { validateMindState } from "../mind-state/validate.js";
 import type { SpokeResult } from "../result.js";
 import {
+  cognitionModuleProblem,
   validateCognitionContent,
   validateCognitionFilter,
   validateCognitionModule,
@@ -32,6 +33,7 @@ interface VectorCase {
   input: unknown;
   expected: "accept" | "reject";
   observation_state?: string;
+  problem?: { reason: string; field: string };
 }
 
 const SHAPES: Record<string, (input: unknown) => boolean> = {
@@ -80,6 +82,9 @@ describe("shared cognition validator vectors", () => {
         kind: "perception",
         q: { assertion: "actual_capture" },
       });
+    }
+    if (vector.shape === "cognition-module") {
+      expect(cognitionModuleProblem(vector.input)).toEqual(vector.problem);
     }
     expect(runVector(vector)).toBe(vector.expected === "accept");
   });
@@ -342,6 +347,54 @@ describe("C5 relative diagnostic field", () => {
         truth: { absent: true },
       }).ok,
     ).toBe(true);
+  });
+
+  it("accepts an effective_at cutoff only with an exact context", () => {
+    expect(
+      validateCognitionFilter({
+        assessment_context: { context_id: "ctx_main" },
+        effective_at: { max: "2026-07-23T09:00:00Z" },
+      }).ok,
+    ).toBe(true);
+    expect(
+      validateCognitionFilter({
+        assessment_context: {
+          context_id: "ctx_main",
+          fork_id: { eq: "fork_alpha" },
+        },
+        effective_at: { max: "2026-07-23T11:00:00+02:00" },
+      }).ok,
+    ).toBe(true);
+    expectRejectField(
+      validateCognitionFilter({
+        effective_at: { max: "2026-07-23T09:00:00Z" },
+      }),
+      "effective_at",
+    );
+    expectRejectField(
+      validateCognitionFilter({
+        assessment_context: { fork_id: { eq: "fork_alpha" } },
+        effective_at: { max: "2026-07-23T09:00:00Z" },
+      }),
+      "effective_at",
+    );
+    expectRejectField(
+      validateCognitionFilter({
+        assessment_context: { context_id: "ctx_main" },
+        effective_at: { max: "2026-07-23T09:00:00" },
+      }),
+      "effective_at.max",
+    );
+    expectRejectField(
+      validateCognitionFilter({
+        assessment_context: { context_id: "ctx_main" },
+        effective_at: {
+          max: "2026-07-23T09:00:00Z",
+          min: "2026-07-23T08:00:00Z",
+        },
+      }),
+      "effective_at.min",
+    );
   });
 });
 

@@ -107,4 +107,3 @@ The Reference Bundle is these 40 slot names at pinned Pack versions. Slot names 
 - A Participant slot mapped to the wrong field group is a Pack version bump to correct; the slot names themselves do not change.
 - `psychometric_profile` and `velocity_tier` with product-assigned vocabulary are not comparable across products; a product that compares them must own that comparison.
 - The paper does not isolate the relation primitive, so the Dyadic and Shared Packs are justified by authority domain, not by a measured effect.
-

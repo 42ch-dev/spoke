@@ -7,8 +7,7 @@ use crate::knowledge_entry::knowledge_entry_visible_to_viewpoint;
 use crate::result::{spoke_ok, spoke_ok_unit, SpokeReject, SpokeRejectCode, SpokeResult};
 use serde_json::{Map, Value};
 use spoke_schemas::data::cognition::{
-    CognitionFilter as CognitionFilterWire, CognitionModule, CognitionModuleRecordsItem,
-    CognitionRecord, CognitiveView,
+    CognitionFilter as CognitionFilterWire, CognitionModule, CognitiveView, LineageCognitionRecord,
 };
 use spoke_schemas::knowledge_entry::{KnowledgeEntry, KnowledgeEntryModulesValue};
 use spoke_schemas::{Scope, TimelineEvent};
@@ -148,18 +147,6 @@ fn cognition_module_of_entry(entry: &KnowledgeEntry) -> SpokeResult<Option<Cogni
     }
 }
 
-fn cognition_record_from_module_item(item: CognitionModuleRecordsItem) -> CognitionRecord {
-    match item {
-        CognitionModuleRecordsItem::BeliefRecord(record) => CognitionRecord::BeliefRecord(record),
-        CognitionModuleRecordsItem::EpistemicAssessment(record) => {
-            CognitionRecord::EpistemicAssessment(record)
-        }
-        CognitionModuleRecordsItem::PerceptionRecord(record) => {
-            CognitionRecord::PerceptionRecord(record)
-        }
-    }
-}
-
 /// Cognition records carried by one already-authorized entry.
 ///
 /// Authorization/disclosure runs first: callers pass only entries that already
@@ -171,7 +158,7 @@ fn cognition_record_from_module_item(item: CognitionModuleRecordsItem) -> Cognit
 /// dropping records and claiming no cognition was recorded.
 pub fn cognition_records_of_authorized_entry(
     entry: &KnowledgeEntry,
-) -> SpokeResult<Vec<CognitionRecord>> {
+) -> SpokeResult<Vec<LineageCognitionRecord>> {
     let module = match cognition_module_of_entry(entry) {
         SpokeResult::Ok(module) => module,
         SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
@@ -180,19 +167,13 @@ pub fn cognition_records_of_authorized_entry(
         return spoke_ok(Vec::new());
     };
 
-    spoke_ok(
-        module
-            .records
-            .into_iter()
-            .map(cognition_record_from_module_item)
-            .collect(),
-    )
+    spoke_ok(module.records)
 }
 
 /// Cognition records carried by already-authorized entries.
 pub fn cognition_records_of_authorized_entries(
     authorized_entries: &[&KnowledgeEntry],
-) -> SpokeResult<Vec<CognitionRecord>> {
+) -> SpokeResult<Vec<LineageCognitionRecord>> {
     let mut records = Vec::new();
 
     for entry in authorized_entries {
@@ -206,10 +187,9 @@ pub fn cognition_records_of_authorized_entries(
     spoke_ok(records)
 }
 
-/// Kept separate from `cognition::unsupported_requirement` even though both emit the same
-/// `reason: "unsupported_cognition_requirement"` wire contract: scope call sites need a raw
-/// `SpokeReject` with a fixed message and a `field` path, not a generic result with a
-/// caller-supplied message and no `field`.
+/// Kept separate from the cognition select/project unsupported-requirement envelope even though
+/// both emit the same `reason: "unsupported_cognition_requirement"` wire contract: scope call
+/// sites need a raw `SpokeReject` with a fixed message and a `field` path, not a generic result.
 fn unsupported_cognition_requirement(field: &str) -> SpokeReject {
     let mut details = Map::new();
     details.insert(
@@ -224,11 +204,11 @@ fn unsupported_cognition_requirement(field: &str) -> SpokeReject {
     }
 }
 
-fn cognition_record_view(record: &CognitionRecord) -> &CognitiveView {
+fn cognition_record_view(record: &LineageCognitionRecord) -> &CognitiveView {
     match record {
-        CognitionRecord::BeliefRecord(record) => &record.view,
-        CognitionRecord::EpistemicAssessment(record) => &record.view,
-        CognitionRecord::PerceptionRecord(record) => &record.view,
+        LineageCognitionRecord::BeliefRecordWithLineage(record) => &record.view,
+        LineageCognitionRecord::EpistemicAssessmentWithLineage(record) => &record.view,
+        LineageCognitionRecord::PerceptionRecordWithLineage(record) => &record.view,
     }
 }
 
@@ -252,7 +232,9 @@ pub fn assert_supported_cognition_selection(
     };
 
     // Generated Rust re-declares the cognition family per wire module; the
-    // established canonical-import rule converts at this boundary.
+    // established canonical-import rule converts at this boundary. The cutoff
+    // carries its original spelling through encode/decode, so the raw
+    // four-digit grammar re-checks exactly the text that was decoded.
     let wire = match serde_json::to_value(selection) {
         Ok(wire) => wire,
         Err(_) => return SpokeResult::Reject(unsupported_cognition_requirement(field_path)),
@@ -305,12 +287,16 @@ pub(crate) fn filter_knowledge_entries_by_scope_cognition<'a>(
     };
 
     // Generated Rust re-declares the cognition family per wire module; the
-    // established canonical-import rule converts at this boundary.
-    let filter: CognitionFilterWire =
-        match serde_json::to_value(filter).ok().and_then(|wire| serde_json::from_value(wire).ok()) {
-            Some(filter) => filter,
-            None => return SpokeResult::Reject(unsupported_cognition_requirement(field_path)),
-        };
+    // established canonical-import rule converts at this boundary. The cutoff
+    // keeps its original spelling, so the raw four-digit grammar accepts the
+    // same bound (including a four-digit year crossing UTC 10000).
+    let filter: CognitionFilterWire = match serde_json::to_value(filter)
+        .ok()
+        .and_then(|wire_filter| serde_json::from_value(wire_filter).ok())
+    {
+        Some(filter) => filter,
+        None => return SpokeResult::Reject(unsupported_cognition_requirement(field_path)),
+    };
 
     let mut kept = Vec::new();
     for entry in authorized_entries {
@@ -1273,6 +1259,36 @@ mod tests {
     }
 
 
+    /// A valid four-digit raw bound can normalize to a UTC year 10000 spelling.
+    /// The typed Scope path must use the decoded instant directly instead of
+    /// re-judging its serialized form through the four-digit wire grammar.
+    #[test]
+    fn served_scope_filter_serves_four_digit_cutoff_crossing_utc_year_10000() {
+        let mut wire = serde_json::to_value(cognition_entry(false)).expect("entry serializes");
+        wire["modules"]["cognition"]["records"][0]["effective_at"] =
+            json!("9999-12-31T23:30:00-01:00");
+        let entry: KnowledgeEntry =
+            serde_json::from_value(wire).expect("boundary entry decodes");
+
+        let mut scope = base_scope();
+        scope.cognition = Some(
+            serde_json::from_value(json!({
+                "view": "current",
+                "filter": {
+                    "assessment_context": { "context_id": "ctx_main" },
+                    "effective_at": { "max": "9999-12-31T23:30:00-01:00" }
+                },
+                "selection_policy": { "policy_id": "pol_scope", "policy_version": "v1" }
+            }))
+            .expect("boundary selection decodes"),
+        );
+
+        let entries = [entry];
+        let kept = authorized_scope_entries(&entries, &scope);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].entry_id.as_str(), "kb_mira");
+    }
+
     fn cognition_entry(wire_owner: bool) -> KnowledgeEntry {
         let mut wire = json!({
             "schema_version": 1,
@@ -1346,17 +1362,19 @@ mod tests {
     }
 
     fn cognition_record_ids(
-        result: SpokeResult<Vec<CognitionRecord>>,
+        result: SpokeResult<Vec<LineageCognitionRecord>>,
     ) -> Vec<String> {
         match result {
             SpokeResult::Ok(records) => records
                 .iter()
                 .map(|record| match record {
-                    CognitionRecord::BeliefRecord(record) => record.record_id.as_str().to_owned(),
-                    CognitionRecord::EpistemicAssessment(record) => {
+                    LineageCognitionRecord::BeliefRecordWithLineage(record) => {
                         record.record_id.as_str().to_owned()
                     }
-                    CognitionRecord::PerceptionRecord(record) => {
+                    LineageCognitionRecord::EpistemicAssessmentWithLineage(record) => {
+                        record.record_id.as_str().to_owned()
+                    }
+                    LineageCognitionRecord::PerceptionRecordWithLineage(record) => {
                         record.record_id.as_str().to_owned()
                     }
                 })

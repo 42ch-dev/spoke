@@ -11,6 +11,7 @@ mod error;
 mod finding;
 mod history;
 mod knowledge_entry;
+mod knowledge_hydration;
 mod knowledge_view;
 mod judgment;
 mod memory;
@@ -48,6 +49,9 @@ pub use knowledge_entry::{
     assert_unique_active_knowledge_entry, get_knowledge_entry_owner,
     is_valid_knowledge_entry_status_transition, knowledge_entry_visible_to_viewpoint,
     transition_knowledge_entry_status, AssertUniqueActiveKnowledgeEntryInput,
+};
+pub use knowledge_hydration::{
+    hydrate_knowledge, validate_knowledge_hydrate_request, MAX_HYDRATION_HANDLES,
 };
 pub use knowledge_view::{
     project_knowledge_view_entry, validate_knowledge_view_layers, validate_knowledge_view_request,
@@ -121,7 +125,10 @@ pub use memory::{
     validate_memory_subjects_fence, GrantRequirement, IssuedGrant,
 };
 pub use adapter::orchestrate::orchestrate_extract;
-pub use adapter::ports::{ExtractRunInput, ExtractionPort, ExtractionResult};
+pub use adapter::ports::{
+    ExtractionPort, ExtractionResult, ExtractRunInput, KnowledgeHydrationPort,
+    KnowledgeHydrationPorts,
+};
 pub use adapter::{AdoptionPort, AdoptionPorts};
 pub use adapter::{HistoryPort, HistoryPorts};
 pub use adapter::{KnowledgeViewPort, KnowledgeViewPorts};

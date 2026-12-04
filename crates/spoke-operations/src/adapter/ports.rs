@@ -13,7 +13,8 @@ use crate::knowledge_view::KnowledgeViewSectionCatalog;
 use serde_json::Value;
 use spoke_schemas::{
     ComputeRequest, ComputeResponse, ExtractRequest, Finding, HostCapabilityManifest,
-    KnowledgeAdoptRequest, KnowledgeAdoptResponse, KnowledgeEntry, MemoryCandidatesDismissRequest,
+    HydrationHandle, KnowledgeAdoptRequest, KnowledgeAdoptResponse, KnowledgeEntry,
+    KnowledgeHydrateSpan, MemoryCandidatesDismissRequest,
     MemoryCandidatesDismissResponse,
     MemoryCandidatesGetRequest, MemoryCandidatesGetResponse, MemoryCandidatesListRequest,
     MemoryCandidatesListResponse, MemoryCandidatesReviewRequest, MemoryCandidatesReviewResponse,
@@ -804,6 +805,45 @@ where
     T: KnowledgeViewPort,
 {
     fn as_knowledge_view(&self) -> Option<&dyn KnowledgeViewPort> {
+        Some(self)
+    }
+}
+
+/// Optional `spoke-knowledge-view` pinned hydration family — the injected
+/// product boundary for pinned revision spans.
+///
+/// Standalone like [`KnowledgeViewPort`] and never part of
+/// [`BaselinePorts`] / [`FullPorts`]: the library contains no document parser
+/// and no retention store. The provider atomically re-authorizes the whole
+/// handle against current disclosure, the admitted principal and the scope
+/// before any byte read, then returns the pinned span or the generic absence
+/// (`None`) without reading bytes. The library calls it exactly once per
+/// valid handle, in request order, and never authorizes, batches or caches.
+#[async_trait]
+pub trait KnowledgeHydrationPort: Send + Sync {
+    async fn read_knowledge_hydration_span(
+        &self,
+        principal: &Principal,
+        scope: &Scope,
+        handle: &HydrationHandle,
+    ) -> SpokeResult<Option<KnowledgeHydrateSpan>>;
+}
+
+/// Availability probe for the standalone hydration family, mirroring
+/// [`KnowledgeViewPorts`]: types that implement [`KnowledgeHydrationPort`]
+/// get the blanket `Some(self)` probe, while dynamically assembled
+/// boundaries MAY implement this trait with the default `None`.
+pub trait KnowledgeHydrationPorts {
+    fn as_knowledge_hydration(&self) -> Option<&dyn KnowledgeHydrationPort> {
+        None
+    }
+}
+
+impl<T> KnowledgeHydrationPorts for T
+where
+    T: KnowledgeHydrationPort,
+{
+    fn as_knowledge_hydration(&self) -> Option<&dyn KnowledgeHydrationPort> {
         Some(self)
     }
 }

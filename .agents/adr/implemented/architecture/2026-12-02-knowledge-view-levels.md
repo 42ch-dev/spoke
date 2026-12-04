@@ -1,6 +1,6 @@
 # ADR: Capability-gated knowledge view levels and pinned section handles
 
-Status: implemented — `spoke-knowledge-view` carries L0 cards and L1 outlines on the knowledge reads and `assemble`, with provider-pinned section handles; pinned byte hydration remains proposed in `2026-12-02-knowledge-view-hydration.md`
+Status: implemented — `spoke-knowledge-view` carries L0 cards and L1 outlines on the knowledge reads and `assemble`, with provider-pinned section handles; pinned byte hydration is served by `knowledge.hydrate` (`2026-12-02-knowledge-view-hydration.md`)
 Date: 2026-12-02
 
 ## Problem
@@ -21,7 +21,7 @@ Mindcore's public gap record at commit `6adc565a` defines a set-valued view-leve
 | **L1 outline** | Navigation: what the entry contains and how to fetch it | Everything in L0, plus one hydration handle per section with its label and byte size | Section text, descendant bodies |
 | **L2 span** | The text a handle names, at the version the handle pinned | Text, section id, `revision`, optional byte range and digest | Other sections, metadata the caller did not request |
 
-L2 is served only by the proposed `knowledge.hydrate` operation; the shipped view-bearing operations refuse it rather than degrade to a full entry.
+L2 is served only by `knowledge.hydrate`; the shipped view-bearing operations refuse it rather than degrade to a full entry.
 
 **Request placement.** `knowledge_view?: { layers: KnowledgeViewLayer[] }` is a request member of the `port.knowledge.get` and `port.scope.list_knowledge_entries` payloads and of `AssembleRequest`. It is not placed on the shared `Scope`, because `Scope` is also consumed by `check`, and a view set has no meaning for a checker. Baseline `getKnowledgeEntry` / `listKnowledgeEntries` keep their `KnowledgeEntry` / `KnowledgeEntry[]` return types; the view surface is served by explicit view methods rather than by changing those types to unions.
 
@@ -101,7 +101,7 @@ The `snippet` member remains governed by baseline behavior and is independent of
 
 **Connect and RemoteAdapter.** A view request is refused `capability_missing` before admission or any provider call, and `l2` is refused `invalid_input` with the named reason after shape validity. `RemoteAdapter` serves `getKnowledgeEntryView(entryId, knowledgeView, scope?)` / `get_knowledge_entry_view` over `port.knowledge.get` and `listKnowledgeEntriesView(scope, knowledgeView)` / `list_knowledge_entries_view` over `port.scope.list_knowledge_entries`, decoding a bare `KnowledgeViewEntry` / `KnowledgeViewEntry[]`. A client binds a success to the request: an entry-id mismatch, a non-canonical layer list, an `outline` present without L1 or absent with L1, or a malformed handle is `INTERNAL_ERROR` with `details.kind = "transport"`, never a success.
 
-**Product-local.** `snapshot_state`, `dirty_overlay`, `base_snapshot_ref`, KV-cache state, token budgeting and packet caching are host-internal. None crosses the wire; a host may implement a layer over any of them. Hydration and pinned byte delivery are not part of this decision: `knowledge.hydrate` is proposed in `2026-12-02-knowledge-view-hydration.md`, and L2 remains refused by the shipped view operations until that record is implemented.
+**Product-local.** `snapshot_state`, `dirty_overlay`, `base_snapshot_ref`, KV-cache state, token budgeting and packet caching are host-internal. None crosses the wire; a host may implement a layer over any of them. Hydration and pinned byte delivery are not part of this decision: `knowledge.hydrate` is recorded in `2026-12-02-knowledge-view-hydration.md`, and the view operations serve L0/L1 only, refusing L2.
 
 ## Alternatives considered
 
@@ -129,6 +129,6 @@ The `snippet` member remains governed by baseline behavior and is independent of
 - A browsing caller pays for identity, revision and one line; a caller choosing what to read pays for labels and byte sizes; the text is requested only through pinned handles.
 - `revision` is now emitted on every `AssembleEntry` whenever either composing capability is negotiated, so a consumer of one capability must tolerate a capability-gated member it did not ask for; a consumer that negotiated neither receives the unchanged packet.
 - Provider-defined section catalogs must keep identifiers, labels, byte ranges, digests and outline order deterministic for a revision. A provider that changes those facts under the same `(entry_id, revision)` makes an outline and its eventual hydration disagree.
-- Pinned handles outlive the revisions they name once those revisions are pruned. The caller then gets not found and must re-open the outline; a provider that promises long-lived handles must retain accordingly. This cost belongs to the proposed hydration contract, not to outline delivery.
-- Under the proposed hydration contract, re-authorizing every handle costs a disclosure check per span; a bulk hydration amortizes it per entry, not per span, and providers must not cache a grant across requests.
+- Pinned handles outlive the revisions they name once those revisions are pruned. The caller then gets not found and must re-open the outline; a provider that promises long-lived handles must retain accordingly. This cost belongs to the hydration contract (`2026-12-02-knowledge-view-hydration.md`), not to outline delivery.
+- Under the hydration contract, re-authorizing every handle costs a disclosure check per span; a bulk hydration amortizes it per entry, not per span, and providers must not cache a grant across requests.
 - A host may implement L0/L1 over any internal cache or snapshot mechanism; none of that vocabulary enters a schema, so a product's reuse machinery stays replaceable.

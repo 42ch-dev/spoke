@@ -50,6 +50,7 @@ Product-specific fields live only in `extensions.<namespace>`. Core protocol obj
 - One cross-layer `spoke-cognition` family gives Knowledge, Ignorance, Perception, and Belief shared attribution, identity, absence and filtering semantics across KnowledgeEntry and Memory. L5 remains Temporal; family conformance follows the surfaces a host actually serves.
 - Holder KnowledgeEntry cognition is current authority, while Memory retains independently authorized recorded-at-time assessments. This separation preserves historical attribution and avoids turning retention or derived MindState/MindDelta views into another authority.
 - Closed standard cognition shapes and necessary pure operations are admitted by the coherent family contract and affected-consumer mapping. Product inference and broader reusable algorithms require their own demonstrated need rather than following automatically from wire standardization.
+- `knowledge.hydrate` serves pinned L2 section bytes under `spoke-knowledge-view` through an independent single-method port. Handles are data pins rather than capabilities: each call re-authorizes current disclosure and scope, generic absence omits unservable spans, and hydration performs no implicit traversal.
 
 ## See also
 

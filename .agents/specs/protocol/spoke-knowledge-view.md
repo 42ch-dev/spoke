@@ -4,7 +4,7 @@
 > **Document class:** Detail — knowledge view levels, provider section handles, pinned hydration and capability gating
 > **Parent:** [`spoke-protocol.md`](spoke-protocol.md)
 > **Schema home:** `schemas/data/knowledge-view.schema.json`, `schemas/ops/knowledge-hydrate-request.schema.json`, `schemas/ops/knowledge-hydrate-response.schema.json`, `schemas/ops/assemble-request.schema.json`
-> **Decision:** [`2026-12-02-knowledge-view-levels.md`](../../adr/implemented/architecture/2026-12-02-knowledge-view-levels.md); hydration decision record: [`2026-12-02-knowledge-view-hydration.md`](../../adr/proposed/architecture/2026-12-02-knowledge-view-hydration.md)
+> **Decision:** [`2026-12-02-knowledge-view-levels.md`](../../adr/implemented/architecture/2026-12-02-knowledge-view-levels.md); hydration decision record: [`2026-12-02-knowledge-view-hydration.md`](../../adr/implemented/architecture/2026-12-02-knowledge-view-hydration.md)
 
 ## Scope
 

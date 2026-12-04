@@ -339,6 +339,7 @@ async function startRawResponder(options: {
   ports?: BaselinePorts | null;
   manifest?: HostCapabilityManifest;
   invokeTimeoutMs?: number;
+  hydration?: RemoteHydrationService;
 } = {}): Promise<{
   responder: ConnectResponder;
   clientEnd: Transport;
@@ -363,9 +364,14 @@ async function startRawResponder(options: {
     ports:
       options.ports === null
         ? undefined
-        : toServePorts(
-            options.ports ?? ToyWorldAdapter.withCommittedFixtures(),
-          ),
+        : {
+            ...toServePorts(
+              options.ports ?? ToyWorldAdapter.withCommittedFixtures(),
+            ),
+            ...(options.hydration !== undefined
+              ? { asHydration: () => options.hydration }
+              : {}),
+          },
     invokeTimeoutMs: options.invokeTimeoutMs,
   });
   return {
@@ -5585,11 +5591,13 @@ describe("connectResponder hydration serving (M5)", () => {
   async function dialHydration(options: {
     capabilities?: readonly string[];
     hydration?: RemoteHydrationService;
+    responderTimeoutMs?: number;
   }) {
     const capabilities = options.capabilities ?? ["spoke-baseline"];
     return dialWithResponder({
       ports: asBaselineOnly(new ToyWorldAdapter()),
       hydration: options.hydration,
+      responderTimeoutMs: options.responderTimeoutMs,
       clientManifest: hydrationManifest("hydration-client", capabilities),
       responderManifest: hydrationManifest("hydration-responder", capabilities),
     });
@@ -5741,6 +5749,8 @@ describe("connectResponder hydration serving (M5)", () => {
       expect(result.ok).toBe(false);
       if (result.ok) return;
       expect(result.code).toBe(SpokeRejectCode.NOT_AUTHORIZED);
+      // The admission callback's own details never reach the wire.
+      expect(result.details).toBeUndefined();
       expect(calls).toEqual([]);
     } finally {
       client.close();
@@ -5801,6 +5811,75 @@ describe("connectResponder hydration serving (M5)", () => {
       responder.close();
     }
   });
+
+  it("answers a serve-budget expiry with INTERNAL_ERROR kind timeout and no retry_class", async () => {
+    const { responder, client } = await dialHydration({
+      capabilities: [VIEW],
+      responderTimeoutMs: 10,
+      hydration: {
+        invoke: () =>
+          new Promise<SpokeResult<unknown>>(() => {
+            // Never settles: only the serve budget can answer.
+          }),
+      },
+    });
+    try {
+      const result = await client.hydrateKnowledge({ handles: [HANDLE] });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
+      expect(result.details).toEqual({ kind: "timeout" });
+    } finally {
+      client.close();
+      responder.close();
+    }
+  }, 15000);
+
+  it("signs a closed {handle, text} span for an enriched provider result", async () => {
+    const manifest = hydrationManifest("raw-hydration-responder", [VIEW]);
+    const enrichedPort: KnowledgeHydrationPort = {
+      readKnowledgeHydrationSpan: async (_principal, _scope, handle) =>
+        spokeOk({
+          handle,
+          text: "alpha",
+          provider_note: "local-only-metadata",
+        } as unknown as KnowledgeHydrateSpan),
+    };
+    const { responder, clientEnd, seedClient, pubkeyResponder, peerIdResponder } =
+      await startRawResponder({
+        manifest,
+        hydration: new HydrationPortService(enrichedPort, () =>
+          spokeOk({ principal: PRINCIPAL, scope: ADMITTED_SCOPE }),
+        ),
+      });
+    try {
+      const { session_id: sessionId } = await rawHandshake(clientEnd, {
+        seed: seedClient,
+        manifest,
+        pubkeyResponder,
+        peerIdResponder,
+      });
+      await clientEnd.send(
+        encodeEnvelope(
+          await signInvokeRequest(seedClient, {
+            session_id: sessionId,
+            sequence: 0,
+            request_id: "raw-hydrate-enriched-span",
+            op: KNOWLEDGE_OP_HYDRATE,
+            payload: { handles: [HANDLE] },
+          }),
+        ),
+      );
+      const response = decodeEnvelope(await clientEnd.recv()) as {
+        payload: { spans: Record<string, unknown>[] };
+      };
+      expect(response.payload.spans).toEqual([
+        { handle: HANDLE, text: "alpha" },
+      ]);
+    } finally {
+      responder.close();
+    }
+  }, 15000);
 
   it("serves a pinned span whose handle pins the legal 2^53 endpoint", async () => {
     const endpoint: HydrationHandle = { ...HANDLE, revision: 2 ** 53 };

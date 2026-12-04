@@ -1,0 +1,675 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { describe, expect, it } from "vitest";
+
+import type {
+  HostCapabilityManifest,
+  HydrationHandle,
+  KnowledgeHydrateRequest,
+  KnowledgeHydrateSpan,
+  Principal,
+  Scope,
+} from "@42ch/spoke-schemas";
+import {
+  hydrateKnowledge,
+  KNOWLEDGE_VIEW_CAPABILITY,
+  spokeOk,
+  spokeReject,
+  SpokeRejectCode,
+  type KnowledgeHydrationPort,
+  type KnowledgeHydrationPorts,
+  type SpokeResult,
+} from "@42ch/spoke-operations";
+import { ToyWorldAdapter } from "@42ch/spoke-fixture-toy-world";
+import {
+  connectRemoteAdapter,
+  connectResponder,
+  HydrationPortService,
+  KNOWLEDGE_OP_HYDRATE,
+  loopbackTransportPair,
+} from "@42ch/spoke-connect/remote";
+
+import { getPublicKeyEd25519 } from "../../src/crypto.js";
+import { requiredCapability, reservedPrefixOp } from "../../src/core/dispatch.js";
+import { derivePeerIdFromEd25519Pubkey } from "../../src/identity.js";
+import { schemaConformantManifest } from "../fixtures/golden.js";
+import { startLoopbackHost } from "./loopback-host.js";
+
+/**
+ * Executable parity harness for the frozen `knowledge.hydrate` corpus
+ * (`fixtures/knowledge-ops/hydration-decision-vectors.json`). It loads the
+ * single corpus and runs every vector through the surface that owns its
+ * decision: the operations service for the library groups, both Connect
+ * surfaces (responder + RemoteAdapter) for `hydrate-connect`, and the
+ * exported dispatch rule for the two registration rows. Expected `error`,
+ * `spans` and `provider_calls` are asserted verbatim.
+ */
+
+interface FixtureSection {
+  section_id: string;
+  label: string;
+  byte_size: number;
+  byte_range?: { start: number; end: number };
+  digest?: { algorithm: "sha256"; value: string };
+  text: string;
+}
+
+interface FixtureCatalog {
+  id: string;
+  entry_id: string;
+  revision: number;
+  canonical_utf8: string;
+  sections: FixtureSection[];
+}
+
+interface FixtureSubject {
+  entry_id: string;
+  entry_type: string;
+  revision: number;
+  pruned_revisions: number[];
+  not_retained_revisions: number[];
+}
+
+interface FixtureSpanOverride {
+  ref: string;
+  text?: string;
+  handle?: HydrationHandle;
+}
+
+interface FixtureVector {
+  id: string;
+  group: string;
+  structure_only?: boolean;
+  input: {
+    capabilities?: string[];
+    client?: boolean;
+    op?: string;
+    port?: "present" | "absent";
+    service_face?: "absent";
+    registration?: string;
+    scope_entry_ids?: string[];
+    disclosable_entry_ids?: string[];
+    request: { handles: unknown };
+    provider_spans?: FixtureSpanOverride[];
+    provider_reject?: {
+      ref: string;
+      error: { code: string; details?: Record<string, unknown> };
+    };
+    transport_spans?: FixtureSpanOverride[];
+  };
+  expected: {
+    success: boolean;
+    error?: { code: string; details?: Record<string, unknown> };
+    spans: string[];
+    provider_calls: { read: number; byte_reads: number };
+  };
+}
+
+interface Fixture {
+  fixture: string;
+  version: number;
+  groups: Record<string, unknown>;
+  subjects: Record<string, FixtureSubject>;
+  disclosable_entry_ids: string[];
+  section_catalogs: FixtureCatalog[];
+  vectors: FixtureVector[];
+}
+
+const FIXTURE = JSON.parse(
+  readFileSync(
+    join(
+      dirname(fileURLToPath(import.meta.url)),
+      "../../../../fixtures/knowledge-ops/hydration-decision-vectors.json",
+    ),
+    "utf8",
+  ),
+) as Fixture;
+
+const OPERATIONS_GROUPS = [
+  "hydrate-shape",
+  "hydrate-capability",
+  "hydrate-authorization",
+  "hydrate-pinned",
+  "hydrate-fault",
+  "hydrate-traversal",
+] as const;
+
+/**
+ * The capability gate is not part of the library: `hydrateKnowledge` never
+ * observes an unnegotiated session. The refusal lives on the Connect
+ * dispatch surface, so this id runs through the responder below.
+ */
+const CAPABILITY_GATE_VECTOR = "hydrate.capability.missing";
+
+const OPERATIONS_VECTORS = FIXTURE.vectors.filter(
+  (vector) =>
+    (OPERATIONS_GROUPS as readonly string[]).includes(vector.group) &&
+    vector.id !== CAPABILITY_GATE_VECTOR,
+);
+
+const CONNECT_VECTORS = FIXTURE.vectors.filter(
+  (vector) => vector.group === "hydrate-connect",
+);
+
+const STRUCTURE_ONLY_VECTOR = "hydrate.connect.op-unsupported-preregistration";
+
+const BY_ID = new Map(FIXTURE.vectors.map((vector) => [vector.id, vector]));
+
+function vector(id: string): FixtureVector {
+  const found = BY_ID.get(id);
+  if (found === undefined) throw new Error(`missing vector: ${id}`);
+  return found;
+}
+
+function refOf(handle: HydrationHandle): string {
+  return `${handle.entry_id}-r${handle.revision}/${handle.section_id}`;
+}
+
+function sectionFor(ref: string): FixtureSection | undefined {
+  const [entryRevision, sectionId] = ref.split("/");
+  const revisionSeparator = entryRevision.lastIndexOf("-r");
+  const entryId = entryRevision.slice(0, revisionSeparator);
+  const revision = Number(entryRevision.slice(revisionSeparator + 2));
+  return FIXTURE.section_catalogs
+    .find((catalog) => catalog.entry_id === entryId && catalog.revision === revision)
+    ?.sections.find((section) => section.section_id === sectionId);
+}
+
+/** Materialize a catalog reference into the exact `HydrationHandle` it names. */
+function catalogHandle(ref: string): HydrationHandle {
+  const [entryRevision, sectionId] = ref.split("/");
+  const revisionSeparator = entryRevision.lastIndexOf("-r");
+  const entryId = entryRevision.slice(0, revisionSeparator);
+  const revision = Number(entryRevision.slice(revisionSeparator + 2));
+  const catalog = FIXTURE.section_catalogs.find(
+    (candidate) => candidate.entry_id === entryId && candidate.revision === revision,
+  );
+  const section = catalog?.sections.find(
+    (candidate) => candidate.section_id === sectionId,
+  );
+  if (section === undefined) throw new Error(`unknown catalog section: ${ref}`);
+  return {
+    entry_id: entryId,
+    revision,
+    section_id: section.section_id,
+    label: section.label,
+    byte_size: section.byte_size,
+    ...(section.byte_range === undefined ? {} : { byte_range: section.byte_range }),
+    ...(section.digest === undefined ? {} : { digest: section.digest }),
+  };
+}
+
+const PRINCIPAL: Principal = { principal_id: "principal-fixture", extensions: {} };
+
+interface Counts {
+  read: number;
+  byte_reads: number;
+}
+
+interface Observation {
+  success: boolean;
+  code?: string;
+  details?: Record<string, unknown>;
+  spans: string[];
+  calls: Counts;
+  called: string[];
+}
+
+function expectObservation(
+  observed: Observation,
+  expected: FixtureVector["expected"],
+  label: string,
+): void {
+  expect(observed.success, label).toBe(expected.success);
+  if (expected.success) {
+    expect(observed.spans, label).toEqual(expected.spans);
+  } else {
+    expect(observed.code, label).toBe(expected.error?.code);
+    expect(observed.details, label).toEqual(expected.error?.details);
+    expect(observed.spans, label).toEqual([]);
+  }
+  expect(observed.calls, label).toEqual(expected.provider_calls);
+}
+
+/** Provider-neutral fake: re-authorizes each handle, then answers the pinned span. */
+function operationsPort(
+  entry: FixtureVector,
+  scope: Scope,
+  counts: Counts,
+  called: string[],
+): KnowledgeHydrationPort {
+  const disclosable =
+    entry.input.disclosable_entry_ids ?? FIXTURE.disclosable_entry_ids;
+  const overrides = entry.input.provider_spans;
+
+  return {
+    async readKnowledgeHydrationSpan(
+      _principal: Principal,
+      admittedScope: Scope,
+      handle: HydrationHandle,
+    ): Promise<SpokeResult<KnowledgeHydrateSpan | undefined>> {
+      counts.read += 1;
+      const ref = refOf(handle);
+      called.push(ref);
+
+      const reject = entry.input.provider_reject;
+      if (reject !== undefined && reject.ref === ref) {
+        return spokeReject(
+          reject.error.code as SpokeRejectCode,
+          "fixture provider reject",
+          reject.error.details,
+        );
+      }
+
+      const subject = FIXTURE.subjects[handle.entry_id];
+      if (
+        subject === undefined ||
+        (admittedScope.entry_ids !== undefined &&
+          !admittedScope.entry_ids.includes(handle.entry_id)) ||
+        (scope.entry_ids !== undefined &&
+          !scope.entry_ids.includes(handle.entry_id)) ||
+        !disclosable.includes(handle.entry_id) ||
+        subject.pruned_revisions.includes(handle.revision) ||
+        subject.not_retained_revisions.includes(handle.revision)
+      ) {
+        return spokeOk<KnowledgeHydrateSpan | undefined>(undefined);
+      }
+
+      const section = sectionFor(ref);
+      if (overrides !== undefined) {
+        // The override set is complete: an unlisted reference is absence.
+        const override = overrides.find((candidate) => candidate.ref === ref);
+        const text = override?.text ?? section?.text;
+        if (override === undefined || text === undefined) {
+          return spokeOk<KnowledgeHydrateSpan | undefined>(undefined);
+        }
+        counts.byte_reads += 1;
+        return spokeOk<KnowledgeHydrateSpan | undefined>({
+          handle: override.handle ?? handle,
+          text,
+        });
+      }
+      if (section === undefined) {
+        return spokeOk<KnowledgeHydrateSpan | undefined>(undefined);
+      }
+      counts.byte_reads += 1;
+      return spokeOk<KnowledgeHydrateSpan | undefined>({ handle, text: section.text });
+    },
+  };
+}
+
+async function runOperationsVector(
+  entry: FixtureVector,
+): Promise<Observation> {
+  const counts: Counts = { read: 0, byte_reads: 0 };
+  const called: string[] = [];
+  const scope: Scope = {
+    scope_id: "scope-fixture",
+    ...(entry.input.scope_entry_ids === undefined
+      ? {}
+      : { entry_ids: entry.input.scope_entry_ids }),
+  };
+  const port =
+    entry.input.port === "absent"
+      ? undefined
+      : operationsPort(entry, scope, counts, called);
+  const ports: KnowledgeHydrationPorts =
+    port === undefined ? {} : { asKnowledgeHydration: () => port };
+
+  const result = await hydrateKnowledge(
+    ports,
+    PRINCIPAL,
+    scope,
+    entry.input.request,
+  );
+  if (!result.ok) {
+    return {
+      success: false,
+      code: result.code,
+      details: result.details,
+      spans: [],
+      calls: counts,
+      called,
+    };
+  }
+  return {
+    success: true,
+    spans: result.value.spans.map((span) => refOf(span.handle)),
+    calls: counts,
+    called,
+  };
+}
+
+describe("hydration corpus — operations vectors through hydrateKnowledge", () => {
+  for (const entry of OPERATIONS_VECTORS) {
+    it(entry.id, async () => {
+      expectObservation(
+        await runOperationsVector(entry),
+        entry.expected,
+        entry.id,
+      );
+    });
+  }
+
+  it("covers every operations id except the Connect-owned capability gate", () => {
+    const operationsIds = FIXTURE.vectors
+      .filter((entry) => (OPERATIONS_GROUPS as readonly string[]).includes(entry.group))
+      .map((entry) => entry.id);
+    const executed = OPERATIONS_VECTORS.map((entry) => entry.id);
+    expect(operationsIds).toContain(CAPABILITY_GATE_VECTOR);
+    expect(executed).toEqual(
+      operationsIds.filter((id) => id !== CAPABILITY_GATE_VECTOR),
+    );
+    // Every executed operations vector is a negotiated session; the gate
+    // vector is the only unnegotiated one.
+    for (const entry of OPERATIONS_VECTORS) {
+      expect(entry.input.capabilities ?? [], entry.id).toContain(
+        KNOWLEDGE_VIEW_CAPABILITY,
+      );
+    }
+    expect(vector(CAPABILITY_GATE_VECTOR).input.capabilities).toEqual([]);
+  });
+
+  it("preserves request order, generic absence and stop-on-reject call bounds", async () => {
+    const mixed = vector("hydrate.mixed.servable-unservable");
+    const observed = await runOperationsVector(mixed);
+    expect(observed.called).toEqual([
+      "entry-a-r4/intro",
+      "entry-a-r4/missing",
+      "entry-b-r5/summary",
+      "entry-private-r2/notes",
+    ]);
+    expect(observed.spans).toEqual(["entry-a-r4/intro", "entry-b-r5/summary"]);
+    expect(observed.calls).toEqual({ read: 4, byte_reads: 2 });
+
+    const rejected = vector("hydrate.fault.provider-reject");
+    const stopped = await runOperationsVector(rejected);
+    expect(stopped.called).toEqual(["entry-a-r4/intro", "entry-a-r4/body"]);
+    expect(stopped.calls).toEqual({ read: 2, byte_reads: 1 });
+  });
+});
+
+// ── Connect surfaces ─────────────────────────────────────────────────────
+
+function seed(base: number): Uint8Array {
+  return Uint8Array.from({ length: 32 }, (_, index) => base + index);
+}
+
+function manifest(
+  hostId: string,
+  capabilities: readonly string[],
+): HostCapabilityManifest {
+  return {
+    ...schemaConformantManifest(),
+    host_id: hostId,
+    capabilities: capabilities as [string, ...string[]],
+  };
+}
+
+/**
+ * A vector's `capabilities` is the session's agreed set; `[]` means the
+ * hydration capability is unnegotiated. A Connect session cannot open on an
+ * empty intersection, so an empty set negotiates `spoke-baseline` only —
+ * which gates no hydration op and keeps the vector's refusal intact.
+ */
+function sessionCapabilities(capabilities: readonly string[]): readonly string[] {
+  return capabilities.length === 0 ? ["spoke-baseline"] : capabilities;
+}
+
+const RESPONDER_SEED = seed(0xa0);
+const CLIENT_SEED = seed(0x10);
+const RESPONDER_PUBKEY = getPublicKeyEd25519(RESPONDER_SEED);
+const CLIENT_PUBKEY = getPublicKeyEd25519(CLIENT_SEED);
+const RESPONDER_PEER_ID = derivePeerIdFromEd25519Pubkey(RESPONDER_PUBKEY);
+const CLIENT_PEER_ID = derivePeerIdFromEd25519Pubkey(CLIENT_PUBKEY);
+
+const ADMITTED_SCOPE: Scope = { scope_id: "scope-fixture" };
+
+function stubPort(counts: Counts): KnowledgeHydrationPort {
+  return {
+    async readKnowledgeHydrationSpan(_principal, _scope, handle) {
+      counts.read += 1;
+      return spokeOk({ handle, text: "fixture bytes" });
+    },
+  };
+}
+
+async function dialResponder(options: {
+  capabilities: readonly string[];
+  port?: KnowledgeHydrationPort;
+}) {
+  const pair = loopbackTransportPair();
+  const capabilities = sessionCapabilities(options.capabilities);
+  const responder = await connectResponder({
+    transport: pair.server,
+    identity: { seed: RESPONDER_SEED },
+    manifest: manifest("vectors-responder", capabilities),
+    allowlist: [CLIENT_PEER_ID],
+    peerKeys: { [CLIENT_PEER_ID]: CLIENT_PUBKEY },
+    ports:
+      options.port === undefined
+        ? {}
+        : {
+            asHydration: () =>
+              new HydrationPortService(options.port as KnowledgeHydrationPort, () =>
+                spokeOk({ principal: PRINCIPAL, scope: ADMITTED_SCOPE }),
+              ),
+          },
+  });
+  const client = await connectRemoteAdapter({
+    transport: pair.client,
+    localIdentity: { seed: CLIENT_SEED },
+    localManifest: manifest("vectors-client", capabilities),
+    remotePubkey: RESPONDER_PUBKEY,
+    allowlist: [RESPONDER_PEER_ID],
+  });
+  return { responder, client };
+}
+
+interface NormalizedReject {
+  code?: string;
+  details?: Record<string, unknown>;
+}
+
+/** Client-visible refusal normalized to the frozen wire vocabulary. */
+function normalizedReject(result: SpokeResult<unknown>): NormalizedReject {
+  if (result.ok) return {};
+  const details = result.details;
+  const wireCode =
+    typeof details?.wire_code === "string" ? details.wire_code : undefined;
+  if (wireCode === undefined) return { code: result.code, details };
+  const { wire_code: _wire, ...rest } = details ?? {};
+  return {
+    code: wireCode,
+    details: Object.keys(rest).length === 0 ? undefined : rest,
+  };
+}
+
+function expectConnectReject(
+  result: SpokeResult<unknown>,
+  expected: FixtureVector["expected"],
+  label: string,
+): void {
+  expect(result.ok, label).toBe(false);
+  const normalized = normalizedReject(result);
+  expect(normalized.code, label).toBe(expected.error?.code);
+  expect(normalized.details, label).toEqual(expected.error?.details);
+}
+
+/** Materialize the fake-transport success payload for a client vector. */
+function transportSpans(entry: FixtureVector): { handle: HydrationHandle; text: string }[] {
+  const requested = entry.input.request.handles as HydrationHandle[];
+  return (entry.input.transport_spans ?? []).map((span) => {
+    const handle =
+      span.handle ??
+      requested.find((candidate) => refOf(candidate) === span.ref) ??
+      catalogHandle(span.ref);
+    const text = span.text ?? sectionFor(span.ref)?.text;
+    if (text === undefined) throw new Error(`no fixture text for ${span.ref}`);
+    return { handle, text };
+  });
+}
+
+async function dialFakeHost(entry: FixtureVector) {
+  const capabilities = sessionCapabilities(entry.input.capabilities ?? []);
+  const negotiated = capabilities.includes(KNOWLEDGE_VIEW_CAPABILITY);
+  const spans = transportSpans(entry);
+  const pair = loopbackTransportPair();
+  const host = await startLoopbackHost({
+    transport: pair.server,
+    seed: RESPONDER_SEED,
+    clientPubkey: CLIENT_PUBKEY,
+    allowlist: [CLIENT_PEER_ID],
+    adapter: new ToyWorldAdapter(),
+    hostManifest: manifest("vectors-host", capabilities),
+    // The unnegotiated vector still needs the host to serve the forged
+    // success; the client's own negotiated check is the surface under test.
+    opCapabilityRequirements: negotiated
+      ? {}
+      : { [KNOWLEDGE_OP_HYDRATE]: "spoke-baseline" },
+    responseOverride: (request) => ({
+      session_id: request.session_id,
+      sequence: request.sequence,
+      request_id: request.request_id,
+      payload: { spans },
+      extensions: {},
+    }),
+  });
+  const client = await connectRemoteAdapter({
+    transport: pair.client,
+    localIdentity: { seed: CLIENT_SEED },
+    localManifest: manifest("vectors-client", capabilities),
+    remotePubkey: RESPONDER_PUBKEY,
+    allowlist: [RESPONDER_PEER_ID],
+  });
+  return { host, client };
+}
+
+describe("hydration corpus — Connect vectors", () => {
+  it("hydrate.capability.missing refuses through the responder gate with zero calls", async () => {
+    const entry = vector(CAPABILITY_GATE_VECTOR);
+    const counts: Counts = { read: 0, byte_reads: 0 };
+    const { responder, client } = await dialResponder({
+      capabilities: [],
+      port: stubPort(counts),
+    });
+    try {
+      const handles = entry.input.request.handles as HydrationHandle[];
+      const result = await client.hydrateKnowledge({ handles } as unknown as KnowledgeHydrateRequest);
+      expectConnectReject(result, entry.expected, entry.id);
+      expect(counts).toEqual(entry.expected.provider_calls);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("hydrate.connect.service-missing answers CAPABILITY_PORT_MISSING without a service face", async () => {
+    const entry = vector("hydrate.connect.service-missing");
+    const { responder, client } = await dialResponder({
+      capabilities: [KNOWLEDGE_VIEW_CAPABILITY],
+    });
+    try {
+      const handles = entry.input.request.handles as HydrationHandle[];
+      const result = await client.hydrateKnowledge({ handles } as unknown as KnowledgeHydrateRequest);
+      expectConnectReject(result, entry.expected, entry.id);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("hydrate.connect.shape-before-gate rejects before the capability gate", async () => {
+    const entry = vector("hydrate.connect.shape-before-gate");
+    const counts: Counts = { read: 0, byte_reads: 0 };
+    const { responder, client } = await dialResponder({
+      capabilities: [],
+      port: stubPort(counts),
+    });
+    try {
+      const handles = entry.input.request.handles as HydrationHandle[];
+      const result = await client.hydrateKnowledge({ handles } as unknown as KnowledgeHydrateRequest);
+      expectConnectReject(result, entry.expected, entry.id);
+      expect(counts).toEqual(entry.expected.provider_calls);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  for (const entry of CONNECT_VECTORS.filter((candidate) => candidate.input.client === true)) {
+    it(entry.id, async () => {
+      const { host, client } = await dialFakeHost(entry);
+      try {
+        const handles = entry.input.request.handles as HydrationHandle[];
+        const result = await client.hydrateKnowledge({
+          handles,
+        } as unknown as KnowledgeHydrateRequest);
+        if (entry.expected.success) {
+          expect(result.ok, entry.id).toBe(true);
+          if (!result.ok) return;
+          expect(
+            result.value.spans.map((span) => refOf(span.handle)),
+            entry.id,
+          ).toEqual(entry.expected.spans);
+        } else {
+          expectConnectReject(result, entry.expected, entry.id);
+        }
+        // A client vector makes no port call: the fake host owns no port.
+        expect(entry.expected.provider_calls).toEqual({ read: 0, byte_reads: 0 });
+      } finally {
+        client.close();
+        host.close();
+      }
+    });
+  }
+
+  it("hydrate.connect.unknown-reserved-name is a dispatch deny", () => {
+    const entry = vector("hydrate.connect.unknown-reserved-name");
+    expect(entry.input.op).toBe("knowledge.archive");
+    // Unknown op on the reserved knowledge prefix: no required capability,
+    // so the responder's deny branch answers the wire `op_unsupported`.
+    expect(requiredCapability(entry.input.op as string)).toBeUndefined();
+    expect(reservedPrefixOp(entry.input.op as string)).toBe(true);
+    expect(entry.expected.error).toEqual({ code: "op_unsupported" });
+    expect(entry.expected.spans).toEqual([]);
+    expect(entry.expected.provider_calls).toEqual({ read: 0, byte_reads: 0 });
+  });
+
+  it("hydrate.connect.op-unsupported-preregistration is structure-only after registration", () => {
+    const entry = vector(STRUCTURE_ONLY_VECTOR);
+    expect(entry.structure_only).toBe(true);
+    expect(entry.input.registration).toBe("absent");
+    // The operation is registered on the view capability and no longer
+    // reserved, so the pre-registration `op_unsupported` state has no
+    // executable form.
+    expect(requiredCapability(KNOWLEDGE_OP_HYDRATE)).toBe(
+      KNOWLEDGE_VIEW_CAPABILITY,
+    );
+    expect(reservedPrefixOp(KNOWLEDGE_OP_HYDRATE)).toBe(false);
+    expect(entry.expected.error).toEqual({ code: "op_unsupported" });
+  });
+
+  it("covers every hydrate-connect id with explicit surface ownership", () => {
+    expect(CONNECT_VECTORS.map((entry) => entry.id).sort()).toEqual(
+      [
+        STRUCTURE_ONLY_VECTOR,
+        "hydrate.connect.unknown-reserved-name",
+        "hydrate.connect.service-missing",
+        "hydrate.connect.shape-before-gate",
+        "hydrate.connect.client.unnegotiated-success",
+        "hydrate.connect.client.unknown-handle",
+        "hydrate.connect.client.order",
+        "hydrate.connect.client.digest-match",
+        "hydrate.connect.client.digest-mismatch",
+      ].sort(),
+    );
+    expect(
+      CONNECT_VECTORS.filter((entry) => entry.structure_only === true).map(
+        (entry) => entry.id,
+      ),
+    ).toEqual([STRUCTURE_ONLY_VECTOR]);
+  });
+});

@@ -24,6 +24,8 @@ interface HydrationVector {
   input: {
     capabilities: string[];
     client?: boolean;
+    scope_entry_ids?: string[];
+    disclosable_entry_ids?: string[];
     request: { handles: HydrationHandle[] };
     provider_reject?: { ref: string; error: { code: string; details?: unknown } };
     [member: string]: unknown;
@@ -169,7 +171,10 @@ describe("hydration decision-vector corpus", () => {
       const entry = vector(id);
       expect(entry.expected.success, id).toBe(true);
       expect(entry.expected.spans ?? [], id).toEqual([]);
-      expect(entry.expected.provider_calls.byte_reads, id).toBe(0);
+      expect(entry.expected.provider_calls, id).toEqual({
+        read: entry.input.request.handles.length,
+        byte_reads: 0,
+      });
     }
   });
 
@@ -196,46 +201,82 @@ describe("hydration decision-vector corpus", () => {
         code: "INVALID_INPUT",
         details: { field: "handles" },
       });
-      expect(entry.input.capabilities, id).toBeInstanceOf(Array);
+      expect(entry.input.request.handles, id).toEqual([]);
       expect(entry.expected.provider_calls, id).toEqual(ZERO_CALLS);
     }
     // Shape runs before the dispatch gate, so it rejects unnegotiated sessions too.
     expect(vector("hydrate.connect.shape-before-gate").input.capabilities).toEqual([]);
   });
 
-  it("freezes one authorization call per handle and no byte read for a refusal", () => {
-    const outOfScope = vector("hydrate.auth.out-of-scope");
-    const handles = outOfScope.input.request.handles;
-    expect(outOfScope.expected.success).toBe(true);
-    expect(outOfScope.expected.provider_calls.read).toBe(handles.length);
-    // `byte_reads` counts served spans; the refused handle contributes none.
-    expect(outOfScope.expected.provider_calls.byte_reads).toBe(
-      outOfScope.expected.spans?.length ?? 0,
-    );
-    expect(outOfScope.expected.spans).toEqual([handleRef(handles[0]!)]);
-    expect(outOfScope.expected.spans).not.toContain(handleRef(handles[1]!));
+  it("freezes authorization per handle against the scenario scope and disclosure", () => {
+    const scenarios: {
+      id: string;
+      allowedEntryIds: (entry: HydrationVector) => string[] | undefined;
+    }[] = [
+      {
+        id: "hydrate.auth.out-of-scope",
+        allowedEntryIds: (entry) => entry.input.scope_entry_ids,
+      },
+      {
+        id: "hydrate.auth.disclosure-changed",
+        allowedEntryIds: (entry) => entry.input.disclosable_entry_ids,
+      },
+    ];
+
+    for (const scenario of scenarios) {
+      const entry = vector(scenario.id);
+      const allowedIds = scenario.allowedEntryIds(entry);
+      if (allowedIds === undefined) {
+        throw new Error(`${scenario.id}: no authorization input`);
+      }
+      const allowed = new Set(allowedIds);
+      const handles = entry.input.request.handles;
+      const served = handles.filter((handle) => allowed.has(handle.entry_id));
+      const refused = handles.filter((handle) => !allowed.has(handle.entry_id));
+
+      expect(entry.expected.success, scenario.id).toBe(true);
+      expect(served.length, scenario.id).toBeGreaterThan(0);
+      expect(refused.length, scenario.id).toBeGreaterThan(0);
+      expect(entry.expected.spans, scenario.id).toEqual(served.map(handleRef));
+      for (const handle of refused) {
+        expect(entry.expected.spans, scenario.id).not.toContain(handleRef(handle));
+      }
+      expect(entry.expected.provider_calls, scenario.id).toEqual({
+        read: handles.length,
+        byte_reads: served.length,
+      });
+    }
 
     const perHandle = vector("hydrate.auth.one-call-per-handle");
+    const handles = perHandle.input.request.handles;
     expect(perHandle.expected.success).toBe(true);
-    expect(perHandle.expected.provider_calls.read).toBe(
-      perHandle.input.request.handles.length,
-    );
+    expect(handles.length).toBeGreaterThan(1);
+    expect(new Set(handles.map((handle) => handle.entry_id)).size).toBe(1);
+    expect(perHandle.expected.provider_calls).toEqual({
+      read: handles.length,
+      byte_reads: handles.length,
+    });
   });
 
   it("freezes the whole-request fault at the rejecting call bound", () => {
     const entry = vector("hydrate.fault.provider-reject");
     const reject = entry.input.provider_reject;
     if (reject === undefined) throw new Error("provider-reject vector has no reject");
-    const rejectedIndex = entry.input.request.handles.findIndex(
+    const handles = entry.input.request.handles;
+    const rejectedIndex = handles.findIndex(
       (handle) => handleRef(handle) === reject.ref,
     );
-    expect(rejectedIndex).toBeGreaterThanOrEqual(0);
+
+    // First handle served, second rejected, third present but never called.
+    expect(handles.length).toBe(3);
+    expect(rejectedIndex).toBe(1);
     expect(entry.expected.success).toBe(false);
     expect(entry.expected.error).toEqual(reject.error);
-    expect(entry.expected.spans ?? []).toEqual([]);
-    // The library walk stops at the rejecting handle: no later handle is called.
-    expect(entry.expected.provider_calls.read).toBe(rejectedIndex + 1);
-    expect(entry.expected.provider_calls.byte_reads).toBe(rejectedIndex);
+    expect(entry.expected.spans).toEqual([]);
+    expect(entry.expected.provider_calls).toEqual({
+      read: rejectedIndex + 1,
+      byte_reads: rejectedIndex,
+    });
   });
 
   it("freezes client digest verification on both outcomes", () => {

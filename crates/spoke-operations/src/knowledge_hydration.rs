@@ -245,13 +245,9 @@ pub fn validate_knowledge_hydration_request(request: &Value) -> SpokeResult<Vec<
     let Some(object) = request.as_object() else {
         return shape_reject("handles", "knowledge hydrate request must be an object");
     };
-    let mut unknown_request_members: Vec<&str> = object
-        .keys()
-        .map(String::as_str)
-        .filter(|member| *member != "handles")
-        .collect();
-    if !unknown_request_members.is_empty() {
-        unknown_request_members.sort_unstable_by(|left, right| utf16_order(left, right));
+    // The request-level violation is reported as the closed `handles` field, so
+    // the member order the collector used to sort never reached a caller.
+    if object.keys().any(|member| member != "handles") {
         return shape_reject(
             "handles",
             "knowledge hydrate request carries no such member",

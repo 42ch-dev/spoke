@@ -13261,11 +13261,15 @@ async fn knowledge_hydrate_service_missing_answers_capability_port_missing() {
 #[tokio::test]
 async fn knowledge_hydrate_admission_refusal_is_not_authorized_with_zero_calls() {
     let port = StubHydrationPort::new(&[("intro", "alpha")]);
-    let admission: HydrationAdmission = Arc::new(|_| {
+    // Admission evidence the wire refusal must not leak.
+    let mut admission_details = serde_json::Map::new();
+    admission_details.insert("method".into(), json!("admit"));
+    admission_details.insert("scope".into(), json!("tenant-alpha/private"));
+    let admission: HydrationAdmission = Arc::new(move |_| {
         spoke_reject(
             SpokeRejectCode::NotFound,
             "peer is not admitted to any scope",
-            None,
+            Some(admission_details.clone()),
         )
     });
     let (responder, pair, seed, session) = start_hydration_responder(
@@ -13285,6 +13289,10 @@ async fn knowledge_hydrate_admission_refusal_is_not_authorized_with_zero_calls()
     )
     .await;
     assert_eq!(response["error"]["code"], "NOT_AUTHORIZED", "{response}");
+    assert!(
+        response["error"].get("details").is_none(),
+        "admission details are not forwarded: {response}"
+    );
     assert!(port.calls().is_empty(), "{response}");
 
     responder.close();

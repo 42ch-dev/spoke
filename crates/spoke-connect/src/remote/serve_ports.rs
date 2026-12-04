@@ -2633,11 +2633,13 @@ impl RemoteHydrationService for HydrationPortService {
             SpokeResult::Ok(admitted) => admitted,
             // Peer or scope outside admission is the hydration contract's
             // `NOT_AUTHORIZED`, before any port call; a provider rejection
-            // below still passes through unchanged.
+            // below still passes through unchanged. Admission evidence (scope
+            // names, principal metadata) stays off the wire: the refusal is
+            // generic and carries no details, matching the TS stack.
             SpokeResult::Reject(_) => {
                 return spoke_reject(
                     SpokeRejectCode::NotAuthorized,
-                    "hydration admission refused the peer",
+                    "hydration admission denied the authenticated peer",
                     None,
                 )
             }

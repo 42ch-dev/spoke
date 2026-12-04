@@ -3,67 +3,44 @@
 //! Mirrors `packages/spoke-operations/src/knowledge-hydration-decision-vectors.test.ts`:
 //! it freezes the contract-table ids, fixture shape and decision outcomes, and
 //! imports no production symbol because Plan 2 owns the executable harness.
+//!
+//! Presence is checked on the JSON itself (`error`, `handles`, `capabilities`,
+//! `spans`), so an omitted member never passes as an empty or null one.
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 const FIXTURE: &str =
     include_str!("../../../fixtures/knowledge-ops/hydration-decision-vectors.json");
 
-#[derive(Deserialize, Debug, PartialEq)]
+const CALL_MEMBERS: [&str; 2] = ["byte_reads", "read"];
+
+/// Largest exactly representable integral JSON number.
+const MAX_EXACT_INTEGER: f64 = 9_007_199_254_740_992.0;
+
+#[derive(Debug, PartialEq)]
 struct ProviderCalls {
-    read: i64,
-    byte_reads: i64,
+    read: u64,
+    byte_reads: u64,
 }
+
+const ZERO_CALLS: ProviderCalls = ProviderCalls {
+    read: 0,
+    byte_reads: 0,
+};
 
 #[derive(Deserialize)]
 struct HydrationHandle {
     entry_id: String,
-    revision: u32,
+    revision: u64,
     section_id: String,
-}
-
-#[derive(Deserialize, Default)]
-struct HydrationRequest {
-    #[serde(default)]
-    handles: Vec<HydrationHandle>,
-}
-
-#[derive(Deserialize)]
-struct ProviderReject {
-    #[serde(rename = "ref")]
-    reference: String,
-    error: Value,
-}
-
-#[derive(Deserialize, Default)]
-struct HydrationInput {
-    #[serde(default)]
-    capabilities: Vec<String>,
-    scope_entry_ids: Option<Vec<String>>,
-    disclosable_entry_ids: Option<Vec<String>>,
-    #[serde(default)]
-    client: bool,
-    #[serde(default)]
-    request: HydrationRequest,
-    provider_reject: Option<ProviderReject>,
-}
-
-#[derive(Deserialize)]
-struct HydrationExpected {
-    success: bool,
-    error: Option<Value>,
-    #[serde(default)]
-    spans: Vec<String>,
-    provider_calls: ProviderCalls,
 }
 
 #[derive(Deserialize)]
 struct HydrationVector {
     id: String,
     group: String,
-    #[serde(default)]
-    input: HydrationInput,
-    expected: HydrationExpected,
+    input: Map<String, Value>,
+    expected: Map<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -76,7 +53,6 @@ struct HydrationFixture {
 
 impl HydrationFixture {
     fn load() -> Self {
-        // Provider call counts deserialize as `i64`, so a fractional count fails here.
         serde_json::from_str(FIXTURE).expect("hydration fixture must parse")
     }
 
@@ -158,11 +134,6 @@ const CONTRACT_IDS: &[(&str, &[&str])] = &[
     ),
 ];
 
-const ZERO_CALLS: ProviderCalls = ProviderCalls {
-    read: 0,
-    byte_reads: 0,
-};
-
 /// Catalog reference a requested handle expands to: `<entry>-r<revision>/<section>`.
 fn handle_ref(handle: &HydrationHandle) -> String {
     format!(
@@ -182,8 +153,118 @@ fn id_syntax_ok(id: &str) -> bool {
         })
 }
 
+/// A member that must be present and, when present, an array of strings.
+fn strings(value: Option<&Value>, context: &str) -> Vec<String> {
+    let array = value
+        .unwrap_or_else(|| panic!("{context} is missing"))
+        .as_array()
+        .unwrap_or_else(|| panic!("{context} is not an array"));
+    array
+        .iter()
+        .map(|item| {
+            item.as_str()
+                .unwrap_or_else(|| panic!("{context} holds a non-string"))
+                .to_string()
+        })
+        .collect()
+}
+
+fn success(vector: &HydrationVector) -> bool {
+    vector
+        .expected
+        .get("success")
+        .unwrap_or_else(|| panic!("{}: expected.success is missing", vector.id))
+        .as_bool()
+        .unwrap_or_else(|| panic!("{}: expected.success is not a boolean", vector.id))
+}
+
+/// `None` only when the member is omitted; an explicit `null` is `Some(Null)`.
+fn error(vector: &HydrationVector) -> Option<&Value> {
+    vector.expected.get("error")
+}
+
+fn spans(vector: &HydrationVector) -> Vec<String> {
+    strings(
+        vector.expected.get("spans"),
+        &format!("{}: expected.spans", vector.id),
+    )
+}
+
+fn capabilities(vector: &HydrationVector) -> Vec<String> {
+    strings(
+        vector.input.get("capabilities"),
+        &format!("{}: input.capabilities", vector.id),
+    )
+}
+
+fn optional_strings(vector: &HydrationVector, member: &str) -> Option<Vec<String>> {
+    vector
+        .input
+        .get(member)
+        .map(|value| strings(Some(value), &format!("{}: input.{member}", vector.id)))
+}
+
+fn request_handles(vector: &HydrationVector) -> Vec<HydrationHandle> {
+    let request = vector
+        .input
+        .get("request")
+        .unwrap_or_else(|| panic!("{}: input.request is missing", vector.id))
+        .as_object()
+        .unwrap_or_else(|| panic!("{}: input.request is not an object", vector.id));
+    let handles = request
+        .get("handles")
+        .unwrap_or_else(|| panic!("{}: input.request.handles is missing", vector.id))
+        .as_array()
+        .unwrap_or_else(|| panic!("{}: input.request.handles is not an array", vector.id));
+    handles
+        .iter()
+        .map(|value| {
+            HydrationHandle::deserialize(value)
+                .unwrap_or_else(|error| panic!("{}: malformed handle: {error}", vector.id))
+        })
+        .collect()
+}
+
+/// One nonnegative integer JSON number; integral spellings such as `0.0` count.
+fn call_count(vector: &HydrationVector, value: &Value) -> u64 {
+    if let Some(count) = value.as_u64() {
+        return count;
+    }
+    let number = value
+        .as_f64()
+        .unwrap_or_else(|| panic!("{}: provider_calls member is not a number", vector.id));
+    assert!(
+        number >= 0.0 && number.fract() == 0.0 && number <= MAX_EXACT_INTEGER,
+        "{}: provider_calls member is not a nonnegative exact integer",
+        vector.id
+    );
+    number as u64
+}
+
+/// The whole call object: extra keys fail, each member must be an exact count.
+fn provider_calls(vector: &HydrationVector) -> ProviderCalls {
+    let calls = vector
+        .expected
+        .get("provider_calls")
+        .unwrap_or_else(|| panic!("{}: expected.provider_calls is missing", vector.id))
+        .as_object()
+        .unwrap_or_else(|| panic!("{}: expected.provider_calls is not an object", vector.id));
+    let mut keys: Vec<&str> = calls.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        CALL_MEMBERS.to_vec(),
+        "{}: unexpected provider_calls keys",
+        vector.id
+    );
+    ProviderCalls {
+        read: call_count(vector, calls.get("read").unwrap()),
+        byte_reads: call_count(vector, calls.get("byte_reads").unwrap()),
+    }
+}
+
 fn assert_authorization_partition(vector: &HydrationVector, allowed: &[String]) {
-    let handles = &vector.input.request.handles;
+    let handles = request_handles(vector);
     let served: Vec<&HydrationHandle> = handles
         .iter()
         .filter(|handle| allowed.contains(&handle.entry_id))
@@ -193,23 +274,24 @@ fn assert_authorization_partition(vector: &HydrationVector, allowed: &[String]) 
         .filter(|handle| !allowed.contains(&handle.entry_id))
         .collect();
 
-    assert!(vector.expected.success, "{}: expected success", vector.id);
+    assert!(success(vector), "{}: expected success", vector.id);
     assert!(!served.is_empty(), "{}: nothing served", vector.id);
     assert!(!refused.is_empty(), "{}: nothing refused", vector.id);
+    let spans = spans(vector);
     let served_refs: Vec<String> = served.iter().map(|handle| handle_ref(handle)).collect();
-    assert_eq!(vector.expected.spans, served_refs, "{}", vector.id);
+    assert_eq!(spans, served_refs, "{}", vector.id);
     for handle in refused {
         assert!(
-            !vector.expected.spans.contains(&handle_ref(handle)),
+            !spans.contains(&handle_ref(handle)),
             "{}: refused handle leaked",
             vector.id
         );
     }
     assert_eq!(
-        vector.expected.provider_calls,
+        provider_calls(vector),
         ProviderCalls {
-            read: handles.len() as i64,
-            byte_reads: served.len() as i64,
+            read: handles.len() as u64,
+            byte_reads: served.len() as u64,
         },
         "{}",
         vector.id
@@ -263,31 +345,21 @@ fn covers_every_id_of_the_contract_table_in_its_declared_group() {
 fn keeps_success_and_error_exclusive_with_nonnegative_integer_provider_calls() {
     let fixture = HydrationFixture::load();
     for vector in &fixture.vectors {
-        if vector.expected.success {
+        if success(vector) {
             assert!(
-                vector.expected.error.is_none(),
+                error(vector).is_none(),
                 "{}: success carries an error",
                 vector.id
             );
         } else {
-            let code = vector
-                .expected
-                .error
-                .as_ref()
-                .and_then(|error| error["code"].as_str())
+            let code = error(vector)
+                .and_then(|error| error.get("code"))
+                .and_then(|code| code.as_str())
                 .unwrap_or_default();
             assert!(!code.is_empty(), "{}: error has no code", vector.id);
         }
-        assert!(
-            vector.expected.provider_calls.read >= 0,
-            "{}: read",
-            vector.id
-        );
-        assert!(
-            vector.expected.provider_calls.byte_reads >= 0,
-            "{}: byte_reads",
-            vector.id
-        );
+        // The accessor asserts integral, nonnegative counts and the exact key set.
+        provider_calls(vector);
     }
 }
 
@@ -301,12 +373,12 @@ fn freezes_generic_absence_as_success_with_the_handle_omitted() {
         "hydrate.pinned.unknown-entry",
     ] {
         let vector = fixture.vector(id);
-        assert!(vector.expected.success, "{id}");
-        assert!(vector.expected.spans.is_empty(), "{id}");
+        assert!(success(vector), "{id}");
+        assert!(spans(vector).is_empty(), "{id}");
         assert_eq!(
-            vector.expected.provider_calls,
+            provider_calls(vector),
             ProviderCalls {
-                read: vector.input.request.handles.len() as i64,
+                read: request_handles(vector).len() as u64,
                 byte_reads: 0,
             },
             "{id}"
@@ -322,16 +394,16 @@ fn freezes_port_refusal_as_capability_port_missing_with_no_port_call() {
         "hydrate.connect.service-missing",
     ] {
         let vector = fixture.vector(id);
-        assert!(!vector.expected.success, "{id}");
+        assert!(!success(vector), "{id}");
         assert_eq!(
-            vector.expected.error.as_ref(),
+            error(vector),
             Some(&json!({
                 "code": "CAPABILITY_PORT_MISSING",
                 "details": { "method": "readKnowledgeHydrationSpan" },
             })),
             "{id}"
         );
-        assert_eq!(vector.expected.provider_calls, ZERO_CALLS, "{id}");
+        assert_eq!(provider_calls(vector), ZERO_CALLS, "{id}");
     }
 }
 
@@ -340,24 +412,20 @@ fn freezes_shape_rejection_before_any_dispatch_gate_or_port_call() {
     let fixture = HydrationFixture::load();
     for id in ["hydrate.shape.empty", "hydrate.connect.shape-before-gate"] {
         let vector = fixture.vector(id);
-        assert!(!vector.expected.success, "{id}");
+        assert!(!success(vector), "{id}");
         assert_eq!(
-            vector.expected.error.as_ref(),
+            error(vector),
             Some(&json!({
                 "code": "INVALID_INPUT",
                 "details": { "field": "handles" },
             })),
             "{id}"
         );
-        assert!(vector.input.request.handles.is_empty(), "{id}");
-        assert_eq!(vector.expected.provider_calls, ZERO_CALLS, "{id}");
+        assert!(request_handles(vector).is_empty(), "{id}");
+        assert_eq!(provider_calls(vector), ZERO_CALLS, "{id}");
     }
     // Shape runs before the dispatch gate, so it rejects unnegotiated sessions too.
-    assert!(fixture
-        .vector("hydrate.connect.shape-before-gate")
-        .input
-        .capabilities
-        .is_empty());
+    assert!(capabilities(fixture.vector("hydrate.connect.shape-before-gate")).is_empty());
 }
 
 #[test]
@@ -365,35 +433,29 @@ fn freezes_authorization_per_handle_against_the_scenario_scope_and_disclosure() 
     let fixture = HydrationFixture::load();
 
     let out_of_scope = fixture.vector("hydrate.auth.out-of-scope");
-    let allowed = out_of_scope
-        .input
-        .scope_entry_ids
-        .as_ref()
+    let allowed = optional_strings(out_of_scope, "scope_entry_ids")
         .unwrap_or_else(|| panic!("{}: no authorization input", out_of_scope.id));
-    assert_authorization_partition(out_of_scope, allowed);
+    assert_authorization_partition(out_of_scope, &allowed);
 
     let disclosure = fixture.vector("hydrate.auth.disclosure-changed");
-    let allowed = disclosure
-        .input
-        .disclosable_entry_ids
-        .as_ref()
+    let allowed = optional_strings(disclosure, "disclosable_entry_ids")
         .unwrap_or_else(|| panic!("{}: no authorization input", disclosure.id));
-    assert_authorization_partition(disclosure, allowed);
+    assert_authorization_partition(disclosure, &allowed);
 
     let per_handle = fixture.vector("hydrate.auth.one-call-per-handle");
-    let handles = &per_handle.input.request.handles;
+    let handles = request_handles(per_handle);
     let entry_ids: std::collections::HashSet<&str> = handles
         .iter()
         .map(|handle| handle.entry_id.as_str())
         .collect();
-    assert!(per_handle.expected.success);
+    assert!(success(per_handle));
     assert!(handles.len() > 1);
     assert_eq!(entry_ids.len(), 1);
     assert_eq!(
-        per_handle.expected.provider_calls,
+        provider_calls(per_handle),
         ProviderCalls {
-            read: handles.len() as i64,
-            byte_reads: handles.len() as i64,
+            read: handles.len() as u64,
+            byte_reads: handles.len() as u64,
         }
     );
 }
@@ -404,26 +466,29 @@ fn freezes_the_whole_request_fault_at_the_rejecting_call_bound() {
     let vector = fixture.vector("hydrate.fault.provider-reject");
     let reject = vector
         .input
-        .provider_reject
-        .as_ref()
+        .get("provider_reject")
         .expect("provider-reject vector has no reject");
-    let handles = &vector.input.request.handles;
+    let reference = reject["ref"].as_str().expect("provider-reject has no ref");
+    let reject_error = reject
+        .get("error")
+        .expect("provider-reject has no error object");
+    let handles = request_handles(vector);
     let rejected_index = handles
         .iter()
-        .position(|handle| handle_ref(handle) == reject.reference)
+        .position(|handle| handle_ref(handle) == reference)
         .expect("reject ref is not a requested handle");
 
     // First handle served, second rejected, third present but never called.
     assert_eq!(handles.len(), 3);
     assert_eq!(rejected_index, 1);
-    assert!(!vector.expected.success);
-    assert_eq!(vector.expected.error.as_ref(), Some(&reject.error));
-    assert!(vector.expected.spans.is_empty());
+    assert!(!success(vector));
+    assert_eq!(error(vector), Some(reject_error));
+    assert!(spans(vector).is_empty());
     assert_eq!(
-        vector.expected.provider_calls,
+        provider_calls(vector),
         ProviderCalls {
-            read: rejected_index as i64 + 1,
-            byte_reads: rejected_index as i64,
+            read: rejected_index as u64 + 1,
+            byte_reads: rejected_index as u64,
         }
     );
 }
@@ -433,18 +498,18 @@ fn freezes_client_digest_verification_on_both_outcomes() {
     let fixture = HydrationFixture::load();
 
     let matched = fixture.vector("hydrate.connect.client.digest-match");
-    assert!(matched.input.client);
-    assert!(matched.expected.success);
-    assert_eq!(matched.expected.provider_calls, ZERO_CALLS);
+    assert_eq!(matched.input.get("client"), Some(&Value::Bool(true)));
+    assert!(success(matched));
+    assert_eq!(provider_calls(matched), ZERO_CALLS);
 
     let mismatched = fixture.vector("hydrate.connect.client.digest-mismatch");
-    assert!(!mismatched.expected.success);
+    assert!(!success(mismatched));
     assert_eq!(
-        mismatched.expected.error.as_ref(),
+        error(mismatched),
         Some(&json!({
             "code": "INTERNAL_ERROR",
             "details": { "kind": "transport" },
         }))
     );
-    assert_eq!(mismatched.expected.provider_calls, ZERO_CALLS);
+    assert_eq!(provider_calls(mismatched), ZERO_CALLS);
 }

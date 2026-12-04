@@ -210,8 +210,9 @@ export function validateKnowledgeHydrateRequest(
 }
 
 function sameOwnKeys(left: object, right: object): boolean {
-  const leftKeys = Object.keys(left);
-  const rightKeys = Object.keys(right);
+  // Reflect.ownKeys includes non-enumerable and symbol keys; Object.keys does not.
+  const leftKeys = Reflect.ownKeys(left);
+  const rightKeys = Reflect.ownKeys(right);
   return (
     leftKeys.length === rightKeys.length &&
     leftKeys.every((key) => rightKeys.includes(key))

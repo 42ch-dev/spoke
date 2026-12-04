@@ -372,6 +372,12 @@ describe("validateKnowledgeHydrateRequest bounds", () => {
 describe("hydrated span echo verification", () => {
   it("rejects an echoed handle with an extra, missing or type-changed member before byte_size", async () => {
     const requested = handle("intro");
+    const nonEnumerableDigest: Record<string, unknown> = { ...requested };
+    Object.defineProperty(nonEnumerableDigest, "digest", {
+      value: undefined,
+      enumerable: false,
+      configurable: true,
+    });
     const echoes: unknown[] = [
       { ...requested, extra: true },
       {
@@ -382,6 +388,8 @@ describe("hydrated span echo verification", () => {
       },
       // Optional-member presence must match exactly.
       { ...requested, digest: undefined },
+      // Non-enumerable own members are still own members.
+      nonEnumerableDigest,
       // Strict primitive types: a boxed number is not the requested revision.
       { ...requested, revision: new Number(4) },
     ];

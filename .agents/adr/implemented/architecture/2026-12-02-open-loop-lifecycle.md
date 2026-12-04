@@ -55,14 +55,17 @@ interface OpenLoop extends SlotItem {
 - **A closed `scope_kind` enum (`participant`, `dyadic`, `shared`).** Rejected. It would close the same axis the plan rejects as `subject_plane`; the namespaced `{ ns, id }` shape is already open vocabulary and lets products add kinds without a schema change.
 - **A protocol recall rule ("open loops are always injected").** Rejected. It would put ranking into the assemble wire, which `spoke-ops.md` forbids in required protocol fields, and the paper does not isolate the effect.
 
-## Acceptance criteria
+## Consequences
+
+As delivered, the validator, helpers and wire hold these invariants:
 
 - A pure validator accepts an `OpenLoop` in each of the four statuses and rejects: a missing `scope_kind`, a status outside the four values, a `scope_kind` whose `ns` fails `^[a-z][a-z0-9_-]*$`, a terminal loop without `closed_at`, an `open` loop with `closed_at`, a `resolution` on an `open`, `cancelled` or `invalidated` loop, a record carrying any member named `loop_id`, and each provenance/resolution mismatch.
 - `isOpenLoopStatusTransition` returns `true` for exactly the three `open → …` edges and `false` for the other thirteen ordered pairs; `transitionOpenLoopStatus` leaves the input unchanged in memory, sets `status` and `closed_at` on the result, and returns an error for each refused edge, including every terminal → terminal and terminal → `open` pair.
 - A host without the owning Pack round-trips the loop verbatim through the module preserve helpers.
 - No `check` response, `Finding.kind`, `Relation.relation_type` or assemble ranking field is introduced for loops, and no helper decides that a loop is closed.
 
-## Risks
+
+Costs and how they are borne:
 
 - Status is only as current as the last write; a discharged loop that nobody closed is still recalled as open. The product owns closing, and the protocol deliberately supplies no inference to do it.
 - Two Packs can each carry loops, so one narrative commitment may exist as several records on several holders. The scope kind tells a reader which; the protocol does not deduplicate across holders.

@@ -833,7 +833,7 @@ pub trait KnowledgeHydrationPort: Send + Sync {
 /// [`KnowledgeViewPorts`]: types that implement [`KnowledgeHydrationPort`]
 /// get the blanket `Some(self)` probe, while dynamically assembled
 /// boundaries MAY implement this trait with the default `None`.
-pub trait KnowledgeHydrationPorts {
+pub trait KnowledgeHydrationPorts: Send + Sync {
     fn as_knowledge_hydration(&self) -> Option<&dyn KnowledgeHydrationPort> {
         None
     }

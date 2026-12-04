@@ -2542,12 +2542,13 @@ impl RemoteAdapter {
     ) -> SpokeResult<KnowledgeHydrateResponse> {
         let payload = serde_json::to_value(request)
             .expect("a typed KnowledgeHydrateRequest always serializes");
-        // Bind the success to the request as it went on the wire, not to the
-        // caller's mutable state.
-        let bound_handles = match spoke_operations::validate_knowledge_hydration_request(&payload) {
-            SpokeResult::Ok(handles) => handles,
-            SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
-        };
+        // Independent snapshot of the wire request: a malformed or
+        // non-echoable snapshot is ineligible for any success, but it never
+        // short-circuits the invoke — transport and signed errors settle
+        // first, exactly as a remote peer would answer them.
+        let snapshot = payload
+            .get("handles")
+            .and_then(|handles| serde_json::from_value::<Vec<spoke_schemas::HydrationHandle>>(handles.clone()).ok());
         let negotiated = self.negotiates(CAPABILITY_SPOKE_KNOWLEDGE_VIEW);
         let response_payload = match self.invoke_op("knowledge.hydrate", payload).await {
             Ok(ConnectInvokeResponse::Variant0 { payload, .. }) => payload,
@@ -2556,17 +2557,20 @@ impl RemoteAdapter {
             }
             Err(error) => return internal_error(error.kind.as_str(), error.message),
         };
-        if !crate::remote::knowledge_hydrate_response_valid(
-            &response_payload,
-            &bound_handles,
-            negotiated,
-        ) {
+        let validated = snapshot.as_deref().and_then(|handles| {
+            crate::remote::validated_knowledge_hydrate_response(
+                &response_payload,
+                handles,
+                negotiated,
+            )
+        });
+        let Some(normalized) = validated else {
             return internal_error(
                 "transport",
                 "knowledge.hydrate response does not match the requested handles",
             );
-        }
-        match serde_json::from_value(response_payload) {
+        };
+        match serde_json::from_value(normalized) {
             Ok(response) => spoke_ok(response),
             Err(error) => internal_error(
                 "transport",

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 import type {
@@ -5679,7 +5680,10 @@ describe("connectResponder hydration serving (M5)", () => {
       capabilities: [VIEW],
       hydration: service(
         stubPort(() => "alpha", calls, () =>
-          spokeReject(SpokeRejectCode.NOT_FOUND, "gone"),
+          spokeReject(SpokeRejectCode.NOT_FOUND, "gone", {
+            reason: "provider-gone",
+            entry_id: "entry-a",
+          }),
         ),
       ),
     });
@@ -5690,7 +5694,87 @@ describe("connectResponder hydration serving (M5)", () => {
       expect(result.ok).toBe(false);
       if (result.ok) return;
       expect(result.code).toBe(SpokeRejectCode.NOT_FOUND);
+      expect(result.details).toEqual({
+        reason: "provider-gone",
+        entry_id: "entry-a",
+      });
       expect(calls).toEqual([HANDLE]);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("maps any admission refusal to NOT_AUTHORIZED with zero provider calls", async () => {
+    const calls: HydrationHandle[] = [];
+    const { responder, client } = await dialHydration({
+      capabilities: [VIEW],
+      hydration: service(stubPort(() => "alpha", calls), () =>
+        spokeReject(SpokeRejectCode.CAPABILITY_PORT_MISSING, "no admission face", {
+          method: "admit",
+        }),
+      ),
+    });
+    try {
+      const result = await client.hydrateKnowledge({ handles: [HANDLE] });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.NOT_AUTHORIZED);
+      expect(calls).toEqual([]);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("serves a same-length digest verification fault as INVALID_PACKET_INPUT", async () => {
+    const calls: HydrationHandle[] = [];
+    const digested: HydrationHandle = {
+      ...HANDLE,
+      digest: {
+        algorithm: "sha256",
+        value: createHash("sha256")
+          .update(Buffer.from("alpha", "utf8"))
+          .digest("hex"),
+      },
+    };
+    const { responder, client } = await dialHydration({
+      capabilities: [VIEW],
+      hydration: service(stubPort(() => "bravo", calls)),
+    });
+    try {
+      const result = await client.hydrateKnowledge({ handles: [digested] });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INVALID_PACKET_INPUT);
+      expect(result.details).toEqual({
+        entry_id: "entry-a",
+        section_id: "intro",
+        field: "digest",
+        capability: VIEW,
+      });
+      expect(calls).toEqual([digested]);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("answers a throwing hydration service with INTERNAL_ERROR, never OUTCOME_UNCERTAIN", async () => {
+    const { responder, client } = await dialHydration({
+      capabilities: [VIEW],
+      hydration: {
+        invoke: async () => {
+          throw new Error("hydration provider exploded");
+        },
+      },
+    });
+    try {
+      const result = await client.hydrateKnowledge({ handles: [HANDLE] });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
+      expect(result.code).not.toBe(SpokeRejectCode.OUTCOME_UNCERTAIN);
     } finally {
       client.close();
       responder.close();

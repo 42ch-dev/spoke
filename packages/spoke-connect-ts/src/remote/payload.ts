@@ -1825,14 +1825,20 @@ const HYDRATION_SPAN_MEMBERS: Readonly<Record<string, true>> = {
 };
 const hydrationUtf8Encoder = new TextEncoder();
 
+function hydrationHandleIdentity(handle: HydrationHandle): string {
+  return `${handle.entry_id}\u0000${handle.revision}\u0000${handle.section_id}`;
+}
+
 /**
  * Request-aware `knowledge.hydrate` success validation
  * (spoke-knowledge-view hydration contract §Request-aware success
  * validation): the session negotiated `spoke-knowledge-view`; the payload is
- * the closed `{spans}` object; each span is a closed `{handle, text}` whose
- * handle deep-equals one requested handle, at most once, in request order
- * (a subsequence); each text's UTF-8 length equals the handle's `byte_size`;
- * and a carried `digest` is recomputed over the text bytes.
+ * the closed `{spans}` object; the bound request carries no duplicate
+ * `(entry_id, revision, section_id)` identity; each span is a closed
+ * `{handle, text}` whose handle deep-equals one requested handle, at most
+ * once, in request order (a subsequence); each text's UTF-8 length equals
+ * the handle's `byte_size`; and a carried `digest` is recomputed over the
+ * text bytes.
  */
 export function isValidKnowledgeHydrateResponse(
   value: unknown,
@@ -1848,7 +1854,21 @@ export function isValidKnowledgeHydrateResponse(
   if (!Array.isArray(value.spans)) {
     return false;
   }
+  const requestedCanonical: string[] = [];
+  const requestedIdentities = new Set<string>();
+  for (const handle of handles) {
+    if (!isRecord(handle)) {
+      return false;
+    }
+    const identity = hydrationHandleIdentity(handle as HydrationHandle);
+    if (requestedIdentities.has(identity)) {
+      return false;
+    }
+    requestedIdentities.add(identity);
+    requestedCanonical.push(canonicalize(handle) as string);
+  }
   let cursor = 0;
+  const returnedIdentities = new Set<string>();
   for (const span of value.spans) {
     if (
       !isRecord(span) ||
@@ -1862,9 +1882,7 @@ export function isValidKnowledgeHydrateResponse(
     }
     let index = -1;
     for (let candidate = cursor; candidate < handles.length; candidate += 1) {
-      if (
-        canonicalize(handles[candidate]) === canonicalize(span.handle)
-      ) {
+      if (requestedCanonical[candidate] === canonicalize(span.handle)) {
         index = candidate;
         break;
       }
@@ -1874,6 +1892,11 @@ export function isValidKnowledgeHydrateResponse(
     }
     cursor = index + 1;
     const handle = handles[index];
+    const identity = hydrationHandleIdentity(handle);
+    if (returnedIdentities.has(identity)) {
+      return false;
+    }
+    returnedIdentities.add(identity);
     const bytes = hydrationUtf8Encoder.encode(span.text);
     if (bytes.length !== handle.byte_size) {
       return false;

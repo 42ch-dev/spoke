@@ -903,7 +903,14 @@ export class HydrationPortService implements RemoteHydrationService {
     }
     const admitted = this.#admission(peerId);
     if (!admitted.ok) {
-      return admitted;
+      // Admission is the authorization surface: any admission refusal,
+      // whatever its internal code, is the wire `NOT_AUTHORIZED` refusal
+      // and no provider call follows.
+      return spokeReject(
+        SpokeRejectCode.NOT_AUTHORIZED,
+        "hydration admission denied the authenticated peer",
+        admitted.details !== undefined ? { ...admitted.details } : undefined,
+      );
     }
     return hydrateKnowledge(
       { asKnowledgeHydration: () => this.#port },

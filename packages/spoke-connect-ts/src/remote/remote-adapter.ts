@@ -34,6 +34,7 @@ import type {
   Finding,
   ForkId,
   HostCapabilityManifest,
+  HydrationHandle,
   KnowledgeAdoptRequest,
   KnowledgeAdoptResponse,
   KnowledgeEntry,
@@ -1247,12 +1248,17 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
   async hydrateKnowledge(
     request: KnowledgeHydrateRequest,
   ): Promise<SpokeResult<KnowledgeHydrateResponse>> {
+    // Independent deep snapshot: the sent payload and the success binding
+    // must not observe later mutation of the caller's handle objects.
+    const handles = JSON.parse(
+      JSON.stringify(request.handles),
+    ) as HydrationHandle[];
     return this.#invokeMapped<KnowledgeHydrateResponse>(
       HYDRATION_OPS.hydrateKnowledge,
-      { ...request },
+      { handles },
       {
         kind: "knowledgeHydrate",
-        handles: request.handles,
+        handles,
         negotiated: this.#knowledgeViewNegotiated(),
       },
     );

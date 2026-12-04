@@ -180,10 +180,11 @@ executable/view/Connect partition, and the Connect harnesses assert their
 per-surface vector counts — so a surface reassignment fails loudly without
 duplicating the validator's missing-ID check.
 
-The 31 `knowledge.hydrate` vectors execute in
+The 31 `knowledge.hydrate` vectors are covered in
 `packages/spoke-connect-ts/tests/remote/knowledge-hydration-vectors.test.ts`
 and `crates/spoke-connect/tests/knowledge_hydration_vectors.rs`, which load
-`hydration-decision-vectors.json` and assert the same frozen outcome per id.
+`hydration-decision-vectors.json` and assert the same frozen outcome per id:
+30 execute on their owning surface and one is structure-only.
 Per-surface ownership:
 
 - 21 library ids (`hydrate-shape`, `hydrate-authorization`, `hydrate-pinned`,

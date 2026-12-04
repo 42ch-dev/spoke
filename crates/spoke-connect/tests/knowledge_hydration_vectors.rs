@@ -848,7 +848,9 @@ mod connect {
         let entry = vector(&fixture, "hydrate.connect.unknown-reserved-name");
         let op = entry["input"]["op"].as_str().expect("vector op");
         let port = StubPort::new();
-        let capabilities = ["spoke-baseline"];
+        // Negotiate the fixture's view capability: the refusal must come from
+        // the reserved/unknown op, not from an absent capability.
+        let capabilities = ["spoke-baseline", VIEW];
         let pair = loopback_transport_pair();
         let client_peer_id = spoke_connect::core::derive_peer_id_from_ed25519_pubkey(
             &loopback_oracle::pubkey_client(),

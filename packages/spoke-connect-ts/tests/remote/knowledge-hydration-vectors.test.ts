@@ -470,6 +470,21 @@ async function dialResponder(options: {
   return { responder, client };
 }
 
+/** Client-visible refusal normalized to the frozen wire vocabulary. */
+function normalizeReject(
+  code: string,
+  details: Record<string, unknown> | undefined,
+): { code: string; details?: Record<string, unknown> } {
+  const wireCode =
+    typeof details?.wire_code === "string" ? details.wire_code : undefined;
+  if (wireCode === undefined) return { code, details };
+  const { wire_code: _wire, ...rest } = details ?? {};
+  return {
+    code: wireCode,
+    details: Object.keys(rest).length === 0 ? undefined : rest,
+  };
+}
+
 /**
  * Client-visible result normalized to the frozen wire vocabulary. `counts`
  * is the recording port's counters, or an explicitly zeroed object where no
@@ -487,20 +502,46 @@ function connectObservation(
       called: [],
     };
   }
-  const details = result.details;
-  const wireCode =
-    typeof details?.wire_code === "string" ? details.wire_code : undefined;
-  let code = result.code;
-  let normalizedDetails = details;
-  if (wireCode !== undefined) {
-    code = wireCode;
-    const { wire_code: _wire, ...rest } = details ?? {};
-    normalizedDetails = Object.keys(rest).length === 0 ? undefined : rest;
-  }
+  const normalized = normalizeReject(result.code, result.details);
   return {
     success: false,
-    code,
-    details: normalizedDetails,
+    code: normalized.code,
+    details: normalized.details,
+    spans: [],
+    calls: counts,
+    called: [],
+  };
+}
+
+/** Raw wire response mapped into the same complete frozen observation. */
+function rawResponseObservation(
+  response: {
+    error?: { code?: string; details?: Record<string, unknown> };
+    payload?: unknown;
+  },
+  counts: Counts,
+): Observation {
+  if (response.error === undefined) {
+    const spans = Array.isArray(
+      (response.payload as { spans?: unknown } | undefined)?.spans,
+    )
+      ? ((response.payload as { spans: { handle: HydrationHandle }[] }).spans)
+      : [];
+    return {
+      success: true,
+      spans: spans.map((span) => refOf(span.handle)),
+      calls: counts,
+      called: [],
+    };
+  }
+  const normalized = normalizeReject(
+    response.error.code ?? "",
+    response.error.details,
+  );
+  return {
+    success: false,
+    code: normalized.code,
+    details: normalized.details,
     spans: [],
     calls: counts,
     called: [],
@@ -569,12 +610,18 @@ const textEncoder = new TextEncoder();
  * then a properly signed invoke for any op. This is the only way to reach a
  * responder op the public client APIs never emit.
  */
-async function dialRawResponder(port?: KnowledgeHydrationPort) {
+async function dialRawResponder(
+  port?: KnowledgeHydrationPort,
+  capabilities: readonly string[] = [
+    "spoke-baseline",
+    KNOWLEDGE_VIEW_CAPABILITY,
+  ],
+) {
   const pair = loopbackTransportPair();
   const responder = await connectResponder({
     transport: pair.server,
     identity: { seed: RESPONDER_SEED },
-    manifest: manifest("vectors-responder", ["spoke-baseline"]),
+    manifest: manifest("vectors-responder", capabilities),
     allowlist: [CLIENT_PEER_ID],
     peerKeys: { [CLIENT_PEER_ID]: CLIENT_PUBKEY },
     ports:
@@ -595,7 +642,7 @@ async function dialRawResponder(port?: KnowledgeHydrationPort) {
         await signHelloEd25519(
           CLIENT_SEED,
           nonce,
-          manifest("vectors-client", ["spoke-baseline"]),
+          manifest("vectors-client", capabilities),
         ),
       ),
     ),
@@ -696,9 +743,11 @@ describe("hydration corpus — Connect vectors", () => {
         payload?: unknown;
       };
       expect(response.payload, entry.id).toBeUndefined();
-      expect(response.error?.code, entry.id).toBe(entry.expected.error?.code);
-      expect(response.error?.details, entry.id).toBeUndefined();
-      expect(counts, entry.id).toEqual(entry.expected.provider_calls);
+      expectObservation(
+        rawResponseObservation(response, counts),
+        entry.expected,
+        entry.id,
+      );
     } finally {
       clientEnd.close();
       responder.close();

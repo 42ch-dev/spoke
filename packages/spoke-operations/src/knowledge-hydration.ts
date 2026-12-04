@@ -88,10 +88,7 @@ export function validateKnowledgeHydrateRequest(
   if (!isPlainObject(request)) {
     return shapeReject("handles", "knowledge hydrate request must be an object");
   }
-  const unknownRequestMember = Object.keys(request)
-    .filter((member) => member !== "handles")
-    .sort()[0];
-  if (unknownRequestMember !== undefined) {
+  if (Object.keys(request).some((member) => member !== "handles")) {
     return shapeReject(
       "handles",
       "knowledge hydrate request carries no such member",
@@ -208,7 +205,32 @@ export function validateKnowledgeHydrateRequest(
     seen.add(key);
   }
 
-  return spokeOk(handles as HydrationHandle[]);
+  return spokeOk((handles as HydrationHandle[]).map(snapshotHandle));
+}
+
+/**
+ * Own a validated handle, including its nested range and digest objects, so
+ * neither the caller nor the port can reach the verification baseline after
+ * validation has passed.
+ */
+function snapshotHandle(handle: HydrationHandle): HydrationHandle {
+  const copy: HydrationHandle = {
+    entry_id: handle.entry_id,
+    revision: handle.revision,
+    section_id: handle.section_id,
+    label: handle.label,
+    byte_size: handle.byte_size,
+  };
+  if (handle.byte_range !== undefined) {
+    copy.byte_range = {
+      start: handle.byte_range.start,
+      end: handle.byte_range.end,
+    };
+  }
+  if (handle.digest !== undefined) {
+    copy.digest = { algorithm: handle.digest.algorithm, value: handle.digest.value };
+  }
+  return copy;
 }
 
 function sameOwnKeys(left: object, right: object): boolean {
@@ -340,10 +362,12 @@ export async function hydrateKnowledge(
 
   const spans: KnowledgeHydrateSpan[] = [];
   for (const handle of validated.value) {
+    // The port gets its own copy, so mutating it cannot change the echo
+    // baseline this walk verifies against.
     const read = await port.readKnowledgeHydrationSpan(
       principal,
       scope,
-      handle,
+      snapshotHandle(handle),
     );
     if (!read.ok) {
       return read;
@@ -355,7 +379,9 @@ export async function hydrateKnowledge(
     if (fault !== undefined) {
       return fault;
     }
-    spans.push(read.value);
+    // Publish only the closed `{handle, text}` span: a provider's extra
+    // members must never reach the signed wire shape.
+    spans.push({ handle, text: read.value.text });
   }
   return spokeOk({ spans });
 }

@@ -3346,6 +3346,20 @@ describe("hydration remote (M5)", () => {
     }
   });
 
+  it("rejects a matching SHA-256 value carrying a non-sha256 tag", () => {
+    const intro = handle("intro", "alpha");
+    const tagged = {
+      ...intro,
+      digest: { algorithm: "sha512", value: sha256Hex("alpha") },
+    } as unknown as HydrationHandle;
+    const accepted = isValidSuccessPayload(
+      "knowledge.hydrate",
+      { spans: [{ handle: tagged, text: "alpha" }] },
+      { kind: "knowledgeHydrate", handles: [tagged], negotiated: true },
+    );
+    expect(accepted).toBe(false);
+  });
+
   it("rejects a success whose text disagrees with the carried digest", async () => {
     const intro = handle("intro", "alpha");
     const { client, host } = await dialHydration({

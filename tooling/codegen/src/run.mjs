@@ -277,9 +277,12 @@ const HOIST_TITLED_DEFINITIONS_SCHEMAS = new Map([
   ["ops/knowledge-hydrate-response.schema.json", ["HydrationHandle"]],
 ]);
 
-function hoistTitledDefinitions(bundle, titles) {
+export function hoistTitledDefinitions(bundle, titles) {
   const definitions = (bundle.definitions ??= {});
   const targets = new Set(titles);
+  // Saved definitions are the hoist destination: replacing one with a self-ref
+  // would erase the type's fields.
+  const savedDefinitions = new Set(Object.values(definitions));
   const visit = (node, isRoot) => {
     if (Array.isArray(node)) {
       node.forEach((child) => visit(child, false));
@@ -288,6 +291,7 @@ function hoistTitledDefinitions(bundle, titles) {
     if (node === null || typeof node !== "object") return;
     if (
       !isRoot &&
+      !savedDefinitions.has(node) &&
       typeof node.title === "string" &&
       targets.has(node.title) &&
       typeof node.properties === "object"
@@ -295,6 +299,7 @@ function hoistTitledDefinitions(bundle, titles) {
       const { title } = node;
       if (definitions[title] === undefined) {
         definitions[title] = structuredClone(node);
+        savedDefinitions.add(definitions[title]);
       }
       for (const key of Object.keys(node)) delete node[key];
       node.$ref = `#/definitions/${title}`;

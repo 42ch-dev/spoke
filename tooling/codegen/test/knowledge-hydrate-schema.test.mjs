@@ -12,6 +12,8 @@ import { fileURLToPath } from "node:url";
 
 import Ajv from "ajv";
 
+import { hoistTitledDefinitions } from "../src/run.mjs";
+
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const SCHEMAS_ROOT = join(REPO_ROOT, "schemas");
 const VIEW_ID = "https://spoke42.invalid/schemas/data/knowledge-view.schema.json";
@@ -87,4 +89,73 @@ test("published examples are valid and keep the pinned byte size", () => {
       `example text ${JSON.stringify(span.text)} must match byte_size`,
     );
   }
+});
+
+test("hoist keeps the saved HydrationHandle definition intact", () => {
+  const savedDefinition = {
+    title: "HydrationHandle",
+    type: "object",
+    required: ["entry_id", "revision", "section_id", "label", "byte_size"],
+    properties: {
+      entry_id: { type: "string" },
+      revision: { type: "integer" },
+      section_id: { type: "string" },
+      label: { type: "string" },
+      byte_size: { type: "integer" },
+    },
+  };
+  const snapshot = structuredClone(savedDefinition);
+  const bundle = {
+    $schema: "http://json-schema.org/draft-07/schema#",
+    $id: REQUEST_ID,
+    title: "KnowledgeHydrateRequest",
+    type: "object",
+    properties: {
+      handles: {
+        type: "array",
+        items: { $ref: "#/definitions/HydrationHandle" },
+      },
+      repeated: structuredClone(savedDefinition),
+    },
+    definitions: { HydrationHandle: savedDefinition },
+  };
+
+  hoistTitledDefinitions(bundle, ["HydrationHandle"]);
+
+  assert.deepEqual(bundle.definitions.HydrationHandle, snapshot, "saved definition keeps its fields");
+  assert.equal(bundle.definitions.HydrationHandle.$ref, undefined, "saved definition is not a self-ref");
+  assert.equal(bundle.properties.repeated.$ref, "#/definitions/HydrationHandle", "inline use site is rewired");
+});
+
+test("hoist keeps a definition it inserts before visiting the definitions map", () => {
+  const inline = {
+    title: "HydrationHandle",
+    type: "object",
+    required: ["entry_id", "revision", "section_id", "label", "byte_size"],
+    properties: {
+      entry_id: { type: "string" },
+      revision: { type: "integer" },
+      section_id: { type: "string" },
+      label: { type: "string" },
+      byte_size: { type: "integer" },
+    },
+  };
+  // `definitions` is inserted after `properties`, so the clone lands in the map
+  // before the walk reaches it.
+  const bundle = {
+    $schema: "http://json-schema.org/draft-07/schema#",
+    $id: REQUEST_ID,
+    title: "KnowledgeHydrateRequest",
+    type: "object",
+    properties: {
+      handles: { type: "array", items: structuredClone(inline) },
+    },
+    definitions: { Unrelated: { type: "string" } },
+  };
+
+  hoistTitledDefinitions(bundle, ["HydrationHandle"]);
+
+  assert.deepEqual(bundle.definitions.HydrationHandle, inline, "inserted definition keeps its fields");
+  assert.equal(bundle.definitions.HydrationHandle.$ref, undefined, "inserted definition is not a self-ref");
+  assert.equal(bundle.properties.handles.items.$ref, "#/definitions/HydrationHandle", "inline use site is rewired");
 });

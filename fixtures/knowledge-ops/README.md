@@ -117,12 +117,17 @@ only; the landed services execute the same ids later.
   - `scope_entry_ids`: omitted means every disclosable entry is in scope.
   - `disclosable_entry_ids`: a per-vector value replaces the corpus default.
   - `provider_spans`: the stub provider's answer for the library walk. Omitted,
-    the stub returns the matching catalog span for every requested handle that
-    names a catalog section, is in scope and is disclosable, and answers any
-    other handle with the absence carrier. When
-    the array of `{ref, text?, handle?}` entries is supplied it is the complete
-    override set: a listed entry returns its text and handle (catalog values
-    where not overridden) and every unlisted reference is the absence carrier.
+    the stub answers every requested handle that names a catalog section with
+    the catalog text under the exact request handle and answers any other
+    handle with the absence carrier. When the array of
+    `{ref, text?, handle?}` entries is supplied it is the complete override
+    set: a listed entry returns its `text` (catalog text where not overridden)
+    under its explicit `handle`, or under the exact matching request handle
+    when no handle is given, and every unlisted reference is the absence
+    carrier. A catalog handle is never substituted for the requested one.
+  - Authorization is a precondition in both cases: a handle must be in scope
+    and disclosable, whether the stub answer comes from the default or from a
+    supplied override. An override never grants authority.
   - `provider_reject`: a single `{ref, error}` object naming the handle whose
     call rejects; earlier handles take the `provider_spans` default.
   - `client: true` marks a client vector whose `transport_spans` is the
@@ -786,6 +791,21 @@ assert.deepEqual(reversed.expected, {
   error: transport,
   spans: [],
   provider_calls: noCall,
+});
+// provider-reject: the first handle is served with its exact request handle and text
+// of the declared length before the second call rejects.
+const rejectVector = byId.get('hydrate.fault.provider-reject');
+const rejectHandles = rejectVector.input.request.handles;
+const firstRef = refByHandleKey.get(handleKey(rejectHandles[0]));
+const firstSpan = { handle: rejectHandles[0], text: sections.get(firstRef).section.text };
+assert.ok(isDeepStrictEqual(firstSpan.handle, rejectHandles[0]), 'provider-reject: echo');
+assert.equal(Buffer.byteLength(firstSpan.text, 'utf8'), firstSpan.handle.byte_size, 'provider-reject: size');
+assert.equal(rejectVector.input.provider_reject.ref, refByHandleKey.get(handleKey(rejectHandles[1])));
+assert.deepEqual(rejectVector.expected, {
+  success: false,
+  error: rejectVector.input.provider_reject.error,
+  spans: [],
+  provider_calls: { read: 2, byte_reads: 1 },
 });
 assert.equal(byId.get('hydrate.connect.client.digest-match').expected.success, true);
 const mismatch = byId.get('hydrate.connect.client.digest-mismatch').input;

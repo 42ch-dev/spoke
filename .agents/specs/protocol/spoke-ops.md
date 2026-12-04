@@ -27,7 +27,7 @@ Define transport-agnostic **request/response** wire shapes for core KnowledgeEnt
 |-----------|---------|
 | **Check ≠ Assemble** | `check` runs checkers and returns `Finding[]`; `assemble` returns `AssemblePacket` only. No merged op, no ranking fields in assemble wire. |
 | **Scope neutrality** | Shared `Scope` def in `common.schema.json`; required `scope_id` (opaque protocol-neutral string). World/Book/product scope ids go in op `extensions`, optional `Scope.extensions`, or adapters. Scope match helpers live in [`spoke-operations.md`](spoke-operations.md) §Scope match. |
-| **One failure dialect** | All ops responses use `oneOf` success branch **or** `{ "error": ErrorEnvelope }` — same attachment as v0.1 `assemble-response` (R3 closed). |
+| **One failure dialect** | All ops responses use `oneOf` success branch **or** `{ "error": ErrorEnvelope }` — same attachment as v0.1 `assemble-response` (R3 closed). **Exception:** `knowledge.hydrate` has no `oneOf` branch; its success schema is the bare closed `{spans}` object, and refusals, provider rejects and verification faults travel through the shared `ErrorEnvelope` / `SpokeResult` reject outside that schema. |
 
 **Transport note:** SPOKE ops are **not** HTTP routes, gRPC services, or MCP tools. They are JSON payloads products may carry over any transport (in-process function args, message queue, future REST mapping). Binding to HTTP paths, status codes, or auth headers is explicitly out of scope.
 
@@ -371,7 +371,7 @@ Mapping product HTTP/API handlers to these wire payloads is an adapter concern: 
 - [x] Optional `project` / `compute` (`l2-computable`), `extract` (`ke-extraction`), and the 34-op `spoke-memory` family documented (74 optional op schema files here; `spoke-history` and `spoke-knowledge-adoption` are documented in their own specs; protocol inventory **136** — see [`spoke-protocol.md`](spoke-protocol.md) §Schema file count)
 - [ ] `.agents/specs/protocol/spoke-ops.md` and `schemas/ops/` enumerate the same op set (5 baseline + 3 optional: `project`, `compute`, `extract` + the 34-op `spoke-memory` family)
 - [ ] `assemble` response `$ref`s `AssemblePacket` from the data layer
-- [ ] `schemas/common/error-envelope.schema.json` exists and is referenced by **all** ops response schemas (R3)
+- [ ] `schemas/common/error-envelope.schema.json` exists and is referenced by **all** ops response schemas except the bare `knowledge.hydrate` success schema, which carries failures through the shared error envelope outside its own `oneOf` (R3)
 - [ ] `check-request` / `assemble-request` `$ref` shared `Scope` from `common.schema.json`
 - [ ] `check-request` supports `rule_refs` and `rules[]`
 - [ ] No transport-specific fields (HTTP method, URL path, gRPC service name) in ops schemas

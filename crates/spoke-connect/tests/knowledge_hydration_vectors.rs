@@ -559,29 +559,28 @@ mod connect {
             .expect("fixture request decodes as KnowledgeHydrateRequest")
     }
 
-    /// Client-visible refusal normalized to the frozen wire vocabulary.
-    fn connect_observation(
-        result: &SpokeResult<KnowledgeHydrateResponse>,
-        read_calls: usize,
-    ) -> Observation {
-        let mut observation = observation_of(result, (read_calls, 0));
-        if !observation.success {
-            if let Some(details) = observation.details.take() {
-                if let Some(wire) = details.get("wire_code").and_then(Value::as_str) {
-                    let mut rest = details.as_object().cloned().expect("details object");
-                    rest.remove("wire_code");
-                    observation.code = Some(wire.to_owned());
-                    observation.details = if rest.is_empty() {
-                        None
-                    } else {
-                        Some(Value::Object(rest))
-                    };
-                } else {
-                    observation.details = Some(details);
-                }
-            }
+    /// Connect-visible refusal: the adapter's D7 deny branch maps a dispatch
+    /// refusal (`op_unsupported` / `capability_missing`) to the platform
+    /// `CAPABILITY_PORT_MISSING` code and carries the wire spelling in
+    /// `details.wire_code`, so the fixture's wire vocabulary is compared
+    /// through that mapping instead of replacing the observed code.
+    fn expected_connect_observation(entry: &Value) -> Observation {
+        let mut expected = expected_observation(entry);
+        let Some(wire) = expected.code.as_deref().map(str::to_owned) else {
+            return expected;
+        };
+        if wire != "op_unsupported" && wire != "capability_missing" {
+            return expected;
         }
-        observation
+        let mut details = expected
+            .details
+            .take()
+            .and_then(|details| details.as_object().cloned())
+            .unwrap_or_default();
+        details.insert("wire_code".into(), Value::String(wire));
+        expected.code = Some(SpokeRejectCode::CapabilityPortMissing.as_str().to_owned());
+        expected.details = Some(Value::Object(details));
+        expected
     }
 
     fn transport_spans(fixture: &Value, entry: &Value) -> Value {
@@ -722,8 +721,8 @@ mod connect {
         let (responder, client) = dial_responder(&[], Some(Arc::clone(&port))).await;
         let result = client.hydrate_knowledge(&hydrate_request(entry)).await;
         assert_eq!(
-            connect_observation(&result, port.call_count()),
-            expected_observation(entry),
+            observation_of(&result, (port.call_count(), 0)),
+            expected_connect_observation(entry),
             "{CAPABILITY_GATE_VECTOR}"
         );
         client.close();
@@ -737,8 +736,8 @@ mod connect {
         let (responder, client) = dial_responder(&[VIEW], None).await;
         let result = client.hydrate_knowledge(&hydrate_request(entry)).await;
         assert_eq!(
-            connect_observation(&result, 0),
-            expected_observation(entry),
+            observation_of(&result, (0, 0)),
+            expected_connect_observation(entry),
             "hydrate.connect.service-missing"
         );
         client.close();
@@ -753,8 +752,8 @@ mod connect {
         let (responder, client) = dial_responder(&[], Some(Arc::clone(&port))).await;
         let result = client.hydrate_knowledge(&hydrate_request(entry)).await;
         assert_eq!(
-            connect_observation(&result, port.call_count()),
-            expected_observation(entry),
+            observation_of(&result, (port.call_count(), 0)),
+            expected_connect_observation(entry),
             "hydrate.connect.shape-before-gate"
         );
         client.close();
@@ -802,8 +801,8 @@ mod connect {
                 loopback_oracle::dial(ToyWorldAdapter::with_committed_fixtures(), options).await;
             let result = client.hydrate_knowledge(&hydrate_request(entry)).await;
             assert_eq!(
-                connect_observation(&result, 0),
-                expected_observation(entry),
+                observation_of(&result, (0, 0)),
+                expected_connect_observation(entry),
                 "{id}"
             );
             assert_eq!(

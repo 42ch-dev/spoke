@@ -98,8 +98,9 @@ use spoke_schemas::connect::connect_invoke_request::ConnectInvokeRequest;
 use spoke_schemas::connect::connect_invoke_response::{ConnectInvokeResponse, ErrorEnvelope};
 use spoke_schemas::connect::ConnectHello;
 use spoke_operations::{
-    validate_cognition_selection, validate_knowledge_view_layers,
-    validate_knowledge_view_request, SpokeReject, SpokeRejectCode, SpokeResult,
+    validate_cognition_selection, validate_knowledge_hydration_request,
+    validate_knowledge_view_layers, validate_knowledge_view_request, SpokeReject,
+    SpokeRejectCode, SpokeResult,
 };
 use spoke_schemas::{KnowledgeViewRequest, Scope};
 use std::collections::HashMap;
@@ -996,6 +997,24 @@ impl EventLoop {
                         self.error_response(request, "auth_failed", message)
                     }
                     Ok(token_grant) => {
+                        // Hydration shape gate (spoke-knowledge-view
+                        // hydration contract §Serving order step 2): the raw
+                        // handle-set shape runs before the handler and
+                        // capability decisions, so a malformed, empty or
+                        // oversized request answers `INVALID_INPUT` even
+                        // when `spoke-knowledge-view` is unnegotiated.
+                        if request.op.as_str() == "knowledge.hydrate" {
+                            if let SpokeResult::Reject(reject) =
+                                validate_knowledge_hydration_request(&request.payload)
+                            {
+                                return self.error_response_with_details(
+                                    request,
+                                    reject.code.as_str(),
+                                    reject.message,
+                                    reject.details.unwrap_or_default(),
+                                );
+                            }
+                        }
                         // Handler precedence (additive `InvokeHandlerV2`):
                         // the session-peer-aware handler wins when
                         // configured, the legacy `invoke_handler` is the
@@ -3615,6 +3634,72 @@ mod tests {
         assert!(
             matches!(response, ConnectInvokeResponse::Variant0 { .. }),
             "a served view dispatches to the handler"
+        );
+        assert_eq!(calls, 1);
+    }
+
+    /// Raw-node hydration shape gate (hydration contract §Serving order step
+    /// 2): the malformed handle set answers `INVALID_INPUT` with zero handler
+    /// calls even when `spoke-knowledge-view` is unnegotiated, and a
+    /// shape-valid set dispatches only under the negotiated capability.
+    #[tokio::test]
+    async fn knowledge_hydrate_shape_precedes_the_raw_node_capability_gate() {
+        let malformed = serde_json::json!({ "handles": [] });
+        for negotiated in [
+            vec![CAPABILITY_SPOKE_KNOWLEDGE.to_owned()],
+            vec![
+                CAPABILITY_SPOKE_KNOWLEDGE.to_owned(),
+                CAPABILITY_SPOKE_KNOWLEDGE_VIEW.to_owned(),
+            ],
+        ] {
+            let (response, calls) = dispatch_cognition_op_request(
+                negotiated,
+                "knowledge.hydrate",
+                malformed.clone(),
+            );
+            let ConnectInvokeResponse::Variant1 { error, .. } = response else {
+                panic!("a malformed hydration request must be denied");
+            };
+            assert_eq!(error.code, "INVALID_INPUT", "{error:?}");
+            assert_eq!(
+                error.details.get("field"),
+                Some(&serde_json::json!("handles")),
+                "{error:?}"
+            );
+            assert_eq!(calls, 0, "the handler must not run");
+        }
+
+        let valid = serde_json::json!({
+            "handles": [{
+                "entry_id": "entry-a",
+                "revision": 4,
+                "section_id": "intro",
+                "label": "Intro",
+                "byte_size": 12,
+            }],
+        });
+        let (response, calls) = dispatch_cognition_op_request(
+            vec![CAPABILITY_SPOKE_KNOWLEDGE.to_owned()],
+            "knowledge.hydrate",
+            valid.clone(),
+        );
+        let ConnectInvokeResponse::Variant1 { error, .. } = response else {
+            panic!("an unnegotiated hydration must be denied");
+        };
+        assert_eq!(error.code, "op_unsupported", "{error:?}");
+        assert_eq!(calls, 0);
+
+        let (response, calls) = dispatch_cognition_op_request(
+            vec![
+                CAPABILITY_SPOKE_KNOWLEDGE.to_owned(),
+                CAPABILITY_SPOKE_KNOWLEDGE_VIEW.to_owned(),
+            ],
+            "knowledge.hydrate",
+            valid,
+        );
+        assert!(
+            matches!(response, ConnectInvokeResponse::Variant0 { .. }),
+            "a negotiated shape-valid hydration dispatches to the handler"
         );
         assert_eq!(calls, 1);
     }

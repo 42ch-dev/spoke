@@ -119,6 +119,9 @@ function handleRef(handle: HydrationHandle): string {
 
 const ZERO_CALLS = { read: 0, byte_reads: 0 };
 
+/** Largest exactly representable integral JSON number. */
+const MAX_EXACT_INTEGER = 2 ** 53;
+
 describe("hydration decision-vector corpus", () => {
   it("declares the fixture header, unique ids and the contract group set", () => {
     expect(FIXTURE.fixture).toBe("hydration-decision");
@@ -155,10 +158,16 @@ describe("hydration decision-vector corpus", () => {
         expect(typeof entry.expected.error?.code, entry.id).toBe("string");
         expect(entry.expected.error?.code.length, entry.id).toBeGreaterThan(0);
       }
+      // Presence-exact: an extra call member is corpus drift, not an ignored count.
+      expect(
+        Object.keys(entry.expected.provider_calls).sort(),
+        entry.id,
+      ).toEqual(["byte_reads", "read"]);
       for (const member of ["read", "byte_reads"] as const) {
         const value = entry.expected.provider_calls[member];
         expect(Number.isInteger(value), `${entry.id}: ${member}`).toBe(true);
         expect(value, `${entry.id}: ${member}`).toBeGreaterThanOrEqual(0);
+        expect(value, `${entry.id}: ${member}`).toBeLessThanOrEqual(MAX_EXACT_INTEGER);
       }
     }
   });

@@ -227,18 +227,24 @@ fn request_handles(vector: &HydrationVector) -> Vec<HydrationHandle> {
 
 /// One nonnegative integer JSON number; integral spellings such as `0.0` count.
 fn call_count(vector: &HydrationVector, value: &Value) -> u64 {
-    if let Some(count) = value.as_u64() {
-        return count;
-    }
-    let number = value
-        .as_f64()
-        .unwrap_or_else(|| panic!("{}: provider_calls member is not a number", vector.id));
+    let count = value.as_u64().or_else(|| {
+        let number = value
+            .as_f64()
+            .unwrap_or_else(|| panic!("{}: provider_calls member is not a number", vector.id));
+        (number >= 0.0 && number.fract() == 0.0).then_some(number as u64)
+    });
+    let count = count.unwrap_or_else(|| {
+        panic!(
+            "{}: provider_calls member is not a nonnegative exact integer",
+            vector.id
+        )
+    });
     assert!(
-        number >= 0.0 && number.fract() == 0.0 && number <= MAX_EXACT_INTEGER,
-        "{}: provider_calls member is not a nonnegative exact integer",
+        count <= MAX_EXACT_INTEGER as u64,
+        "{}: provider_calls member exceeds the exact integer bound",
         vector.id
     );
-    number as u64
+    count
 }
 
 /// The whole call object: extra keys fail, each member must be an exact count.
@@ -345,6 +351,8 @@ fn covers_every_id_of_the_contract_table_in_its_declared_group() {
 fn keeps_success_and_error_exclusive_with_nonnegative_integer_provider_calls() {
     let fixture = HydrationFixture::load();
     for vector in &fixture.vectors {
+        // Every vector carries the promised array; an omitted `spans` is drift.
+        spans(vector);
         if success(vector) {
             assert!(
                 error(vector).is_none(),

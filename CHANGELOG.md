@@ -6,6 +6,816 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Release notes for GitHub Releases are extracted from the matching version section here.
+## [0.20.0] - 2026-12-04
+
+
+### Added
+
+- **fixtures:** Add connect message board reference implementation
+
+- **schemas:** Add SlotItem envelope and MindDelta item_key
+
+- **operations:** Validate narrative slot items and item_key deltas
+
+- **operations:** Mirror narrative slot item validation in Rust
+
+- **schemas:** Integrate SlotItem on refreshed codegen baseline
+
+- **ops:** Share closed SourceAnchor validation across guards
+
+- **ops:** Validate SourceAnchor digest and snapshot pins
+
+- **schemas:** Add history list/diff schemas and contracts
+
+- **operations:** Add history cursor codec and deterministic JSON Patch
+
+- **schemas:** Add Narrative SlotItem identity and item-key deltas
+
+- **schemas:** Add narrative participant, dyadic and shared packs
+
+- **operations:** Ship narrative pack inventory and carrier round-trip proofs
+
+- **operations:** Mirror narrative pack inventory in rust
+
+- **schemas:** Integrate Narrative Pack schemas and validation
+
+- **schemas:** Add Narrative Pack carriers and inventories
+
+- **schemas:** Add slot-item lineage and validity members
+
+- **operations:** Add pack-aware narrative module validator
+
+- **operations:** Validate narrative packs in Rust
+
+- **narrative:** Integrate Pack-aware validation
+
+- **narrative:** Add Pack-aware validation and slot lineage
+
+- **knowledge-ops:** Add assemble exclusion schema members
+
+- **knowledge-ops:** Add assemble exclusion builder and capability orchestration
+
+- **knowledge-ops:** Serve assemble over TypeScript Connect with exclusion gate
+
+- **knowledge-ops:** Serve assemble over Rust Connect with exclusion gate
+
+- **timestamp:** Add strict instant comparator and shared vectors
+
+- **cognition:** Validate placement-aware lineage and module chains
+
+- **cognition:** Add shared effective_at cutoff selection gate
+
+- **narrative:** Add OpenLoop schema and Pack version 2
+
+- **narrative:** Validate OpenLoop records and dispatch Pack v2
+
+- **narrative:** Add Rust OpenLoop validation parity
+
+- **spoke-operations:** Add OpenLoop status transition predicate and helper
+
+- **spoke-operations:** Add Rust OpenLoop one-way transition helper parity
+
+- **schemas:** Add optional module_packs manifest member
+
+- **operations:** Narrative Pack manifest helper and requirement derivation
+
+- **connect:** Compose and route narrative module Packs
+
+- **connect:** Route and compose narrative module Packs in Rust
+
+- **narrative:** Merge module packs discovery and negotiation
+
+- **schemas:** Add knowledge view layer contracts
+
+- **operations:** Add capability-gated knowledge view projection
+
+- **operations:** Compose capability-aware knowledge views in assemble
+
+- **connect:** Serve knowledge views over TypeScript Connect
+
+- **connect:** Serve knowledge-view get, list, and assemble
+
+- **narrative:** Land module pack discovery and routing
+
+- **knowledge-ops:** Add hydration decision-vector corpus
+
+- **schemas:** Add knowledge.hydrate request/response contracts
+
+- **operations:** Add knowledge hydration validator, port and service
+
+- **operations:** Add Rust knowledge hydration port and service
+
+- **connect:** Serve knowledge.hydrate and expose RemoteAdapter hydration
+
+- **connect:** Add TypeScript knowledge hydration surfaces
+
+- **connect:** Serve knowledge.hydrate and expose RemoteAdapter hydration
+
+- **connect:** Add Rust knowledge hydration surfaces
+
+- **knowledge:** Implement pinned hydration across TypeScript and Rust
+
+
+### Breaking
+
+- **schemas:** Add SourceAnchor digest and snapshot pins
+
+- **operations:** Add history revision list and diff port methods
+
+- **operations:** Add rust history revision list and diff port methods
+
+- **schemas:** Add lineage cognition carriers and switch selection types
+
+
+### Changed
+
+- **comments:** Remove declared-prefix comment corpus
+
+- **connect:** Replace duplicated session-core module headers with contract pointers
+
+- **operations:** Replace duplicated module headers with contract pointers
+
+- **connect:** Drop decorative section dividers in tests and router
+
+- **connect-capi:** Drop decorative section dividers
+
+- **schemas:** Drop redundant numeric tail comments
+
+- **operations:** Drop section banners and contract restatement
+
+- **connect:** Bound shortcut markers and drop task banners
+
+- **operations:** Decode known mental slots without extra-key retention
+
+- **ops:** Pin SourceAnchor digest and snapshot carriers
+
+- **schemas:** Assert serialized history diff null presence
+
+- **connect:** Prove the history list object guard
+
+- **connect:** Share canonical history list and diff vectors
+
+- **connect:** Close history vector review findings
+
+- **connect:** Close history revalidation follow-ups
+
+- **remote:** Implement list/diff HistoryPort arms on pinned stub
+
+- **operations:** Cover top-level constructor namespace round-trip
+
+- **operations:** Guard pack inventory immutability and envelope contracts
+
+- **operations:** Tighten version-vs-slot first-failure vectors
+
+- **operations:** Enforce exact narrative parity assertions
+
+- **operations:** Use independent Pack expectation
+
+- **narrative:** Compare rejection details strictly
+
+- **knowledge-ops:** Pin disclosure before assemble revision gate and exclusion
+
+- **knowledge-ops:** Drop the redundant pair revision rewrite
+
+- **knowledge-ops:** Assert shared assemble-exclusion vectors and close consumer docs
+
+- **knowledge-ops:** Close assemble vector review findings
+
+- **timestamp:** Pin truncation boundary and year-zero leap day
+
+- **cognition:** Prove cutoff carrier parity across Memory and Connect
+
+- **cognition:** Prove recall cutoff exclusion without a cursor
+
+- **operations:** Drop fixture-shape transition matrix assertion
+
+- **narrative:** Add shared module_packs decision vectors and coverage guard
+
+- **narrative:** Harden decision vectors and guard shapes
+
+- **narrative:** Require a surviving Pack in composed expectations
+
+- **narrative:** Pin first-offender order, integer domain and routing boundaries
+
+- **connect:** Pin hello module_packs golden vectors and older-peer parity
+
+- **connect:** Assert the current manifest accepts module_packs
+
+- **connect:** Assert current manifest accepts module_packs
+
+- **operations:** Split out-of-domain Pack coverage at both boundaries
+
+- **operations:** Split out-of-domain Pack coverage at both boundaries
+
+- **schemas:** Add typed response fixture and trim source-shape pins
+
+- **connect:** Prove the pre-accessor deadline guard deterministically
+
+- **connect:** Make the serve clock per-responder and scripted
+
+- **knowledge:** Execute shared M4 view vectors and document the surface
+
+- **knowledge:** Tighten M4 view vector invariants and docs
+
+- **knowledge:** Compare ordered view handles and align refusal docs
+
+- **connect:** Cover assemble digest closure
+
+- **knowledge-ops:** Guard the hydration decision-vector corpus
+
+- **knowledge-ops:** Bind hydration guard to scenario inputs
+
+- **knowledge-ops:** Guard the hydration corpus from rust
+
+- **knowledge-ops:** Keep hydration guard presence-exact
+
+- **knowledge-ops:** Route the absent hydration port to the library and freeze fault stops
+
+- **knowledge-ops:** Pin provider-call keys, ceiling and spans presence
+
+- **operations:** Align hydration cases with frozen vectors
+
+- Add shared hydration vector parity harnesses
+
+- Strengthen hydration parity harness boundaries
+
+- Negotiate view and share the frozen observation in hydration harnesses
+
+- Compare raw wire errors without the typed-client mapping
+
+- Add shared hydration vector parity harnesses
+
+- **connect:** Cover baseline-only raw hydration shape gate
+
+
+### Documentation
+
+- **connect:** State the fail-closed negotiated capability rule
+
+- **adr:** Record group messaging over connect tools.* ops
+
+- **adr:** Move group messaging ADR to proposed
+
+- **adr:** Promote connect group messaging to implemented
+
+- **adr:** Propose v0.20 cognition and knowledge evolution (#258)
+
+- **schemas:** Keep 35 pre-existing schemas and list the narrative model separately
+
+- **knowledge:** Refresh codegen baseline facts
+
+- **knowledge:** Normalize touched corpus frontmatter
+
+- **history:** Simplify read-only list and diff entries
+
+- **history:** State exact revision bounds
+
+- **history:** Align keep revision bound
+
+- **recovery:** Align schema counts with 130 schemas and 135 generated files
+
+- **recovery:** Count 28 data schemas and list SlotItem in the data wire
+
+- **knowledge:** Capture Narrative Pack preservation and codegen rules
+
+- **schemas:** Reconcile narrative pack inventory to 133 schemas
+
+- **reference:** Drop data-model full-coverage claim and count
+
+- **knowledge:** Capture narrative wire-member codegen
+
+- **narrative:** Promote M1 specs and decision records
+
+- **knowledge:** Qualify Rust narrative typed-path guarantee
+
+- **narrative:** Fix round-2 reference defects
+
+- **narrative:** Align round-3 prose with inventory
+
+- **narrative:** Close M1 corpus promotion
+
+- **knowledge-ops:** Add assemble exclusion contract vectors
+
+- **knowledge-ops:** Freeze assemble and view ADR contracts
+
+- **knowledge-ops:** Reconcile M3 spec contracts and API inventory
+
+- **adr:** Promote assemble-exclusion ADR
+
+- **cognition:** State lineage and cutoff contracts and promote both ADRs
+
+- **cognition:** Promote the supersession and cutoff ADRs to implemented
+
+- **cognition:** Tighten lineage, cutoff and served-surface claims
+
+- **cognition:** Correct gate order, diagnostics and bound wording
+
+- **cognition:** Separate Memory/History raw gate from Rust Scope decode order
+
+- **cognition:** Fix lineage ADR rejection wording
+
+- **knowledge:** Capture shared-schema codegen API stability
+
+- **knowledge:** Include pruning regression in verify-codegen
+
+- **knowledge-ops:** Align assemble pipeline and dispatch gate
+
+- **knowledge-ops:** Place the assemble view conjunct in ordering
+
+- **knowledge-ops:** Sync assemble vocabulary serving order
+
+- **knowledge-ops:** Correct raw-node assemble conjuncts
+
+- **knowledge-ops:** Scope assemble dispatch order by boundary
+
+- **narrative:** Document OpenLoop lifecycle and transition helpers
+
+- **narrative:** State Pack version baseline and separate OpenLoop predicate from helper
+
+- **narrative:** Mark OpenLoop supersedes_item_key link as optional
+
+- **operations:** Correct check_status_transition invariant comment
+
+- **operations:** Correct OpenLoop transition guard comment
+
+- **narrative:** Promote OpenLoop lifecycle specs and ADR
+
+- **narrative:** Clarify OpenLoop helper timestamp boundary and ADR link
+
+- **adr:** Use implemented status form for OpenLoop lifecycle
+
+- **narrative:** Distinguish canonical and Dyadic status types
+
+- **narrative:** Name generated Dyadic status enum correctly
+
+- **narrative:** Align helper timestamp and resolution contract
+
+- **adr:** Decide module_packs union, exact-version routing and fail-closed older-peer reject
+
+- **adr:** Scope module_packs reject, filter trigger and opt-out distinctions
+
+- **spec:** Define module_packs router selection, adapter duty and vector contract
+
+- **spec:** Scope Participant Pack recognition to the field group and normalize single-peer composition
+
+- **spec:** Scope unsupported_pack_version to schema-valid unserved versions
+
+- **spec:** Qualify the module_packs integer precision disclosure
+
+- **spec:** State the decision vector presence and composition integer domain in D18
+
+- **spec:** Bound module_packs advertised integers to [0, 2^53-1]
+
+- **adr:** Clarify unbounded-integer rationale for module packs
+
+- **narrative:** Decide module_packs composition and routing vectors
+
+- **knowledge:** Align advertised integer domains with companion guards
+
+- **knowledge:** Capture signed-host presence rules
+
+- **adr:** Promote module pack discovery decision
+
+- **narrative:** Decide module_packs composition and routing vectors
+
+- **knowledge:** Promote view spec and split hydration ADR
+
+- **knowledge:** Refresh codegen inventory for view schema
+
+- **knowledge:** Clarify L0 builder and codegen rules
+
+- **connect:** Align L0 provider comments
+
+- **adr:** Sync proposed hydration ADR with the frozen hydration contract
+
+- **adr:** Separate hydration serving sequences and state the provider call bound
+
+- **knowledge:** Record structural-guard lessons for the frozen hydration corpus
+
+- **protocol:** Count KnowledgeViewEntry in the data wire row
+
+- **knowledge-view:** Document the shipped hydration L2 surface
+
+- **knowledge-view:** Split hydrate request and success faults
+
+- **knowledge-view:** Scope unknown-key selection and shape ordering
+
+- **knowledge:** Document pinned hydration contract
+
+- **schema:** Reconcile protocol inventory to 136 schemas
+
+- **protocol:** Except knowledge.hydrate from the oneOf response dialect
+
+- **protocol:** Reconcile schema inventory and hydrate response dialect
+
+- Bound hydration serve budget to the response wait
+
+- **protocol:** Clarify hydration serve budget and admission details
+
+- **adr:** Promote pinned hydration decision
+
+- **adr:** Normalize three implemented ADRs to the implemented skeleton (#278)
+
+
+### Fixed
+
+- **connect:** Fail the responder handshake on an empty capability intersection
+
+- **connect:** Bind and verify the signed negotiated capability set
+
+- **connect:** Fail closed and bind the signed capability set in Rust
+
+- **connect:** Close the ffi feature gap and require spoke-connect in the signed set
+
+- **fixtures:** Authenticate member reads and resume board cursors
+
+- **fixtures:** Harden message board reads, post ack, and startup
+
+- **fixtures:** Wire board handlers only after all responders exist
+
+- **operations:** Tighten slot item plain-object and duplicate diagnostics
+
+- **operations:** Gate known-slot lookup on the mental module
+
+- **operations:** Harden narrative Rust validation
+
+- **operations:** Decode JSON Pointer tokens before known-slot lookup
+
+- **schemas:** Clarify MindDelta presence semantics
+
+- **codegen:** Keep absolute self-refs intra-document
+
+- **codegen:** Dedupe self-referenced definitions
+
+- **ops:** Require own enumerable SourceAnchor members
+
+- **ops:** Enforce SourceAnchor pin shape and decoded ceiling
+
+- **ops:** Require object-shaped SourceAnchor at wire guards
+
+- **ops:** Gate raw SourceAnchor across every Rust boundary
+
+- **ops:** Require object parents at every Rust SourceAnchor decode boundary
+
+- **schemas:** Preserve history wire presence and example order
+
+- **operations:** Preserve null patch values and make diff traversal stack-safe
+
+- **operations:** Copy emitted patch payloads without recursion
+
+- **connect:** Harden history list and diff validation
+
+- **connect:** Validate history patch values safely
+
+- **connect:** Reject non-JSON history patch values
+
+- **connect:** Require plain history patch containers
+
+- **connect:** Close history list and diff review findings
+
+- **connect:** Close history list/diff plan-QC findings
+
+- **connect:** Close history plan-QC follow-up findings
+
+- **connect:** Bound whole history success depth and cleanup
+
+- **connect:** Bound history reject details before publish
+
+- **connect:** Close PR #262 review round 3 findings
+
+- **connect:** Bind review round 3 exceptions to their owning occurrence
+
+- **connect:** Keep the D17 patch exception inside the operations array
+
+- **schemas:** Preserve pack extension slots on typed round-trip
+
+- **operations:** Close narrative pack review findings
+
+- **operations:** Read namespaces by own property
+
+- **operations:** Close pack validation coverage findings
+
+- **codegen:** Preserve narrative slot extensions presence
+
+- **codegen:** Preserve empty extension bags and export contract types
+
+- **operations:** Preserve known-slot item arrays in pack round-trip
+
+- **operations:** Preserve opaque payload in known-slot item arrays
+
+- **operations:** Close pack validation review findings
+
+- **narrative:** Enforce typed wire guarantees for pack members
+
+- **narrative:** Reject unknown declared Pack keys
+
+- **codegen:** Reject bare narrative timestamp fields
+
+- **narrative:** Order leap seconds and reject missing Pack keys
+
+- **narrative:** Propagate rust-gen guard fix into close layer
+
+- **narrative:** Propagate leap-second and Pack context fixes into close layer
+
+- **knowledge-ops:** Clarify contract vector inputs
+
+- **knowledge-ops:** Close ADR contract review findings
+
+- **knowledge-ops:** Close Task 3 spec review findings
+
+- **knowledge-ops:** Complete responder option inventory and view stage note
+
+- **knowledge-ops:** Repair contract-freeze QC findings
+
+- **knowledge-ops:** Close rev2 contract seams and vectors
+
+- **knowledge-ops:** Close rev3 cognition gate and scope dispatch rule
+
+- **knowledge-ops:** Reject null assemble entry revision
+
+- **knowledge-ops:** Enforce assemble revision domain and authorize before exclusion
+
+- **knowledge-ops:** Validate assemble cognition shape and full success wire shape
+
+- **knowledge-ops:** Validate served assemble cognition projections
+
+- **knowledge-ops:** Close Rust assemble gate review findings
+
+- **knowledge-ops:** Close QC1/QC3 assemble-exclusion findings
+
+- **knowledge-ops:** Close QC re-review assemble-exclusion findings
+
+- **knowledge-ops:** Preserve baseline receiver and align direct-call guard
+
+- **cognition:** Gate lineage relations behind module shape
+
+- **cognition:** Keep typed cutoffs out of the raw wire grammar
+
+- **cognition:** Prepare cutoff state once and require vector refusals
+
+- **cognition:** Preserve cutoff spelling through Rust carriers
+
+- **cognition:** Close plan-QC cutoff presence and lineage spelling findings
+
+- **cognition:** Gate public predicate on exact-context cutoff
+
+- **codegen:** Reject explicit null lineage members in cognition decode
+
+- **codegen:** Require the presence attribute on every lineage field
+
+- **cognition:** Use recorded_at placement in memory wire fixtures
+
+- **narrative:** Preserve resolution presence and Participant API
+
+- **narrative:** Preserve legacy Rust APIs and close QC wave 1
+
+- **narrative:** Narrow open-loop array elements to the v2 branch
+
+- **codegen:** Retain definitions referenced by inlined targets
+
+- **knowledge-ops:** Initialize merged assemble test fields
+
+- **knowledge-ops:** Gate assemble viewpoint on ke-ownership and fail closed on exclusion
+
+- **spoke-operations:** Overwrite status/closed_at in transitionOpenLoopStatus result type
+
+- **schemas:** Reject strict timestamps whose UTC year leaves the wire range
+
+- **operations:** Reject out-of-range closed_at instead of panicking
+
+- **spoke-operations:** Refuse non-string OpenLoop statuses without coercing or throwing
+
+- **schemas:** Restore the shared timestamp wire accept-set
+
+- **operations:** Bind direct set_closed callers to the one-way table
+
+- **operations:** Guard direct OpenLoop set_closed transitions
+
+- **spoke-operations:** Refuse malformed runtime transition targets without throwing
+
+- **operations:** Guard non-string OpenLoop targets
+
+- **operations:** Scope set_closed guard doc; drop fixture-shape test
+
+- **operations:** Align OpenLoop setter doc and trim fixture-shape test
+
+- **operations:** Refuse every disallowed set_closed pair as InvalidStatusTransition
+
+- **operations:** Align OpenLoop refusal and transition tests
+
+- **operations:** Clear stale resolution when set_closed targets a non-resolved status
+
+- **operations:** Refuse a malformed closedAt in the open-loop transition helper
+
+- **operations:** Clear stale resolution and validate closedAt
+
+- Align module-packs review findings with shipped behavior
+
+- **test:** Enforce closed advertisement domain in decision-vector guard
+
+- Detect extension pack restatements by shape and complete manifest literals
+
+- **connect:** Validate module_packs and refresh derived hello JSON
+
+- **connect:** Verify golden hello pins and require full Pack arrays
+
+- **connect:** Keep empty Pack arrays and check Pack claims
+
+- **connect:** Validate advertised module packs before composing and selecting
+
+- **connect:** Merge TypeScript router QC fix
+
+- **connect:** Fail closed on Pack presence codegen and verify inbound hello
+
+- **codegen:** Require exact-owner optional Pack arrays
+
+- **operations:** Reject non-object module_packs in manifest adapter
+
+- **narrative:** Address module packs review feedback
+
+- **narrative:** Decode exact Pack arrays and pin raw manifests
+
+- **connect:** Verify hello pins before classifying derived drift
+
+- **narrative:** Decode exact Pack arrays and guard golden refresh
+
+- **narrative:** Type invalid Pack claims and reject non-plain members
+
+- **narrative:** Type invalid Pack claims and reject non-plain members
+
+- **narrative:** Reject nullable module_packs on the wire
+
+- **narrative:** Reject nullable module_packs on the wire
+
+- **schemas:** Enforce view canonical layers and byte domains
+
+- **operations:** Harden knowledge view section validation
+
+- **operations:** Harden assemble view sourcing and catalog identity
+
+- **operations:** Validate assemble view shape before every verdict
+
+- **connect:** Bind and guard knowledge view serving
+
+- **connect:** Fail closed on view successes and lazy accessor
+
+- **connect:** Resolve assemble view provider honestly
+
+- **connect:** Resolve assemble view provider before the first read
+
+- **connect:** Fail closed on knowledge view success and accessors
+
+- **connect:** Order view request checks before success decode
+
+- **knowledge:** Align M4 view contracts and responder guards
+
+- **connect:** Send named L2 view refusals on the wire
+
+- **knowledge:** Close PR review gaps in view assembly
+
+- **knowledge:** Make L0 assemble catalog-free
+
+- **operations:** Reject unknown narrative Pack keys
+
+- **knowledge-ops:** Apply task 2 review findings to hydration vectors
+
+- **knowledge-ops:** Define hydration stub defaults and isolate client order
+
+- **knowledge-ops:** Echo request handles in the hydration stub default
+
+- **adr:** Hydration port receives the full handle; record Connect order and handle bound
+
+- **schemas:** Compose hydrate handles with canonical Rust type
+
+- **operations:** Close the hydrate request and echo shape
+
+- **operations:** Match the echoed handle explicitly
+
+- **operations:** Compare every own key in the echo matcher
+
+- **operations:** Select the smallest unknown member deterministically
+
+- **operations:** Align hydration validation with locked contract
+
+- **operations:** Require Send and Sync on hydration ports
+
+- **connect:** Bind hydration success to a request snapshot and map admission refusals
+
+- **connect:** Snapshot the whole hydrate request and use an injective identity key
+
+- **connect:** Harden hydration success validation and serve timeout
+
+- **connect:** Align Rust hydration client and serving semantics
+
+- **connect:** Revalidate the hydrate request snapshot before success
+
+- **connect:** Validate saved hydration requests after success
+
+- **connect:** Gate hydration success on the bound request shape
+
+- **connect:** Validate saved TypeScript hydration requests
+
+- **operations:** Own validated handles and publish closed hydration spans
+
+- **operations:** Snapshot hydration handles and project closed spans
+
+- **connect-ts:** Close hydration span projection and admission details
+
+- **connect-ts:** Align hydration admission and expiry behavior
+
+- **rust:** Pin generic admission refusal and drop dead request-key sort
+
+- **connect:** Align Rust hydration admission details
+
+- **codegen:** Pass rel_key to rust generator fixture
+
+- **codegen:** Pass rel_key to rust generator fixture
+
+- **connect:** Gate raw hydration shape before capability
+
+- **connect:** Gate raw hydration requests before dispatch
+
+- **codegen,connect:** Keep hoisted definitions and reject non-sha256 digest tags
+
+- **codegen:** Protect newly inserted hoist definitions
+
+- **codegen:** Preserve hoisted hydration definitions
+
+
+### Internal
+
+- **connect:** Refresh committed carriers from 951d9669
+
+- **connect:** Refresh committed carriers from 1fc9158a
+
+- **connect:** Refresh committed carriers from c1e804e3
+
+- **connect:** Refresh committed carriers from 738c7c22
+
+- **connect:** Refresh committed carriers from 28d8cf8d
+
+- **codegen:** Refresh Rust generated baseline (#259)
+
+- **docs:** Promote SourceAnchor and history revision contracts
+
+- **merge:** Reconcile origin/main into narrative M1 PR #260
+
+- Merge knowledge-ops m3 assemble-exclusion plan
+
+- **cognition:** Integrate M6 implementation
+
+- **cognition:** Reconcile main after knowledge ops merge
+
+- **cognition:** Reconcile narrative slotitem main
+
+- **cognition:** Reconcile rust-gen signature main
+
+- **cognition:** Reconcile cognition ADR main
+
+- Merge main into knowledge ops delivery
+
+- **knowledge:** Integrate M4 view levels
+
+- **knowledge:** Integrate L0 comment fixes
+
+- Sync hydration contract review fixes into Plan 2
+
+- Sync hydration operations fixes into Task 4
+
+- Sync hydration operations fixes into Task 5
+
+- Sync hydration Send and Sync port fix into Task 5
+
+- Sync Rust hydration fixes into parity harness
+
+
+### build
+
+- **deps-dev:** Bump @types/node from 26.6.6 to 26.6.10
+
+- **deps:** Bump @apidevtools/json-schema-ref-parser
+
+- **deps-dev:** Bump vitest from 5.1.1 to 5.1.2
+
+- **deps:** Bump typify in /tooling/codegen/rust-gen
+
+- **deps:** Bump sha2 from 0.11.1 to 0.11.2
+
+
+### merge
+
+- **knowledge-ops:** Integrate final M1 SourceAnchor
+
+- **knowledge-ops:** Integrate final M2 history revisions
+
+- **knowledge-ops:** Apply PR review round 3 fixes
+
+- **schemas:** Propagate Plan One hotfixes into Pack schemas
+
+- **schemas:** Propagate s01 recovery into Narrative Pack branch
+
+- **narrative:** Propagate s02 main history into Plan 3
+
 ## [0.19.1] - 2026-11-26
 
 

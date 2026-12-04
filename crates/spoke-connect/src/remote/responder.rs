@@ -2789,18 +2789,10 @@ impl ConnectResponder {
             return Ok(());
         }
         let Some(result) = bounded else {
-            let reject = if zero_budget {
-                serve_timeout_reject(self.invoke_timeout)
-            } else {
-                SpokeReject {
-                    code: SpokeRejectCode::InternalError,
-                    message: format!(
-                        "hydration service failed after invocation: serve budget of {}ms expired",
-                        self.invoke_timeout.as_millis()
-                    ),
-                    details: None,
-                }
-            };
+            // The op is read-only: an expired budget — before or after
+            // invocation — keeps the signed serve timeout (INTERNAL_ERROR +
+            // `{kind:"timeout"}`), never OUTCOME_UNCERTAIN.
+            let reject = serve_timeout_reject(self.invoke_timeout);
             self.send_reverse_error_envelope(
                 doc,
                 reject.code.as_str(),

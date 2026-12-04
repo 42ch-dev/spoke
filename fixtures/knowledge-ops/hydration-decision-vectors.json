@@ -1,0 +1,1064 @@
+{
+  "fixture": "hydration-decision",
+  "version": 1,
+  "description": "Provider-neutral decision vectors for knowledge.hydrate: handle-set shape, capability and port availability, per-handle authorization, pinned-revision delivery, provider faults, no implicit traversal, and the Connect dispatch and client verification surfaces.",
+  "groups": {
+    "hydrate-shape": {
+      "purpose": "The complete handle set is validated first; a violation rejects the whole request with INVALID_INPUT and zero port calls."
+    },
+    "hydrate-capability": {
+      "purpose": "An unnegotiated capability refuses before any handler or port call; a negotiated host without the hydration port answers CAPABILITY_PORT_MISSING."
+    },
+    "hydrate-authorization": {
+      "purpose": "Every handle is re-authorized inside its one port call; a refused handle costs a call and no bytes."
+    },
+    "hydrate-pinned": {
+      "purpose": "Bytes come from the handle's exact revision or not at all; every unservable handle is the same generic absence."
+    },
+    "hydrate-fault": {
+      "purpose": "A span failing verification or a provider reject rejects the whole request; none is a success or an absence."
+    },
+    "hydrate-traversal": {
+      "purpose": "Only requested spans are returned; a mixed request succeeds with its servable spans in request order."
+    },
+    "hydrate-connect": {
+      "purpose": "Dispatch order, op_unsupported paths and request-aware client success validation on both Connect stacks."
+    }
+  },
+  "subjects": {
+    "entry-a": {
+      "entry_id": "entry-a",
+      "entry_type": "note",
+      "revision": 4,
+      "pruned_revisions": [3],
+      "not_retained_revisions": [0]
+    },
+    "entry-b": {
+      "entry_id": "entry-b",
+      "entry_type": "note",
+      "revision": 6,
+      "pruned_revisions": [],
+      "not_retained_revisions": [0]
+    },
+    "entry-private": {
+      "entry_id": "entry-private",
+      "entry_type": "note",
+      "revision": 2,
+      "pruned_revisions": [],
+      "not_retained_revisions": []
+    }
+  },
+  "disclosable_entry_ids": ["entry-a", "entry-b"],
+  "section_catalogs": [
+    {
+      "id": "entry-a-r4",
+      "entry_id": "entry-a",
+      "revision": 4,
+      "canonical_utf8": "Alpha intro.\nAlpha body.\nAlpha details.",
+      "sections": [
+        {
+          "section_id": "intro",
+          "label": "Intro",
+          "byte_size": 12,
+          "byte_range": { "start": 0, "end": 12 },
+          "digest": {
+            "algorithm": "sha256",
+            "value": "2efe078510137aaa0b401926791f5f4d9760c0da34b950ec46198fc9c7f13a2a"
+          },
+          "text": "Alpha intro."
+        },
+        {
+          "section_id": "body",
+          "label": "Body",
+          "byte_size": 11,
+          "byte_range": { "start": 13, "end": 24 },
+          "text": "Alpha body."
+        },
+        {
+          "section_id": "details",
+          "label": "Details",
+          "byte_size": 14,
+          "byte_range": { "start": 25, "end": 39 },
+          "digest": {
+            "algorithm": "sha256",
+            "value": "d8bb8bc8c617e2cb7a7d3e3aeb52de796f4fe7f784f2265b9538dc10bdf2c8d5"
+          },
+          "text": "Alpha details."
+        }
+      ]
+    },
+    {
+      "id": "entry-b-r5",
+      "entry_id": "entry-b",
+      "revision": 5,
+      "canonical_utf8": "Béta summary 🙂",
+      "sections": [
+        {
+          "section_id": "summary",
+          "label": "Summary",
+          "byte_size": 18,
+          "byte_range": { "start": 0, "end": 18 },
+          "digest": {
+            "algorithm": "sha256",
+            "value": "47b4f58c06d8397c44f0dd672a4efb6977d108e0284f4c9824d84b3b9c1a9aca"
+          },
+          "text": "Béta summary 🙂"
+        }
+      ]
+    },
+    {
+      "id": "entry-private-r2",
+      "entry_id": "entry-private",
+      "revision": 2,
+      "canonical_utf8": "Private notes.",
+      "sections": [
+        {
+          "section_id": "notes",
+          "label": "Notes",
+          "byte_size": 14,
+          "byte_range": { "start": 0, "end": 14 },
+          "digest": {
+            "algorithm": "sha256",
+            "value": "7a9d404eff845c60d56e1142587e4700b5c65d8e4e478e0ffa6a9b1370e10355"
+          },
+          "text": "Private notes."
+        }
+      ]
+    }
+  ],
+  "vectors": [
+    {
+      "id": "hydrate.shape.empty",
+      "group": "hydrate-shape",
+      "input": {
+        "capabilities": ["spoke-knowledge-view"],
+        "port": "present",
+        "request": { "handles": [] }
+      },
+      "expected": {
+        "success": false,
+        "error": { "code": "INVALID_INPUT", "details": { "field": "handles" } },
+        "spans": [],
+        "provider_calls": { "read": 0, "byte_reads": 0 }
+      }
+    },
+    {
+      "id": "hydrate.shape.malformed-handle",
+      "group": "hydrate-shape",
+      "input": {
+        "capabilities": ["spoke-knowledge-view"],
+        "port": "present",
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "intro",
+              "label": "",
+              "byte_size": 12
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": false,
+        "error": { "code": "INVALID_INPUT", "details": { "field": "handles[0].label" } },
+        "spans": [],
+        "provider_calls": { "read": 0, "byte_reads": 0 }
+      }
+    },
+    {
+      "id": "hydrate.shape.duplicate-handle",
+      "group": "hydrate-shape",
+      "input": {
+        "capabilities": ["spoke-knowledge-view"],
+        "port": "present",
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "intro",
+              "label": "Intro",
+              "byte_size": 12
+            },
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "intro",
+              "label": "Intro",
+              "byte_size": 12
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": false,
+        "error": { "code": "INVALID_INPUT", "details": { "field": "handles" } },
+        "spans": [],
+        "provider_calls": { "read": 0, "byte_reads": 0 }
+      }
+    },
+    {
+      "id": "hydrate.shape.range-inconsistent",
+      "group": "hydrate-shape",
+      "input": {
+        "capabilities": ["spoke-knowledge-view"],
+        "port": "present",
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "intro",
+              "label": "Intro",
+              "byte_size": 12,
+              "byte_range": { "start": 0, "end": 5 }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": false,
+        "error": { "code": "INVALID_INPUT", "details": { "field": "handles[0].byte_range" } },
+        "spans": [],
+        "provider_calls": { "read": 0, "byte_reads": 0 }
+      }
+    },
+    {
+      "id": "hydrate.capability.missing",
+      "group": "hydrate-capability",
+      "input": {
+        "capabilities": [],
+        "port": "present",
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "intro",
+              "label": "Intro",
+              "byte_size": 12
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": false,
+        "error": { "code": "capability_missing" },
+        "spans": [],
+        "provider_calls": { "read": 0, "byte_reads": 0 }
+      }
+    },
+    {
+      "id": "hydrate.capability.port-missing",
+      "group": "hydrate-capability",
+      "input": {
+        "capabilities": ["spoke-knowledge-view"],
+        "port": "absent",
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "intro",
+              "label": "Intro",
+              "byte_size": 12
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": false,
+        "error": {
+          "code": "CAPABILITY_PORT_MISSING",
+          "details": { "method": "readKnowledgeHydrationSpan" }
+        },
+        "spans": [],
+        "provider_calls": { "read": 0, "byte_reads": 0 }
+      }
+    },
+    {
+      "id": "hydrate.auth.out-of-scope",
+      "group": "hydrate-authorization",
+      "input": {
+        "capabilities": ["spoke-knowledge-view"],
+        "port": "present",
+        "scope_entry_ids": ["entry-a"],
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "intro",
+              "label": "Intro",
+              "byte_size": 12,
+              "byte_range": { "start": 0, "end": 12 },
+              "digest": {
+                "algorithm": "sha256",
+                "value": "2efe078510137aaa0b401926791f5f4d9760c0da34b950ec46198fc9c7f13a2a"
+              }
+            },
+            {
+              "entry_id": "entry-b",
+              "revision": 5,
+              "section_id": "summary",
+              "label": "Summary",
+              "byte_size": 18,
+              "byte_range": { "start": 0, "end": 18 },
+              "digest": {
+                "algorithm": "sha256",
+                "value": "47b4f58c06d8397c44f0dd672a4efb6977d108e0284f4c9824d84b3b9c1a9aca"
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": true,
+        "spans": ["entry-a-r4/intro"],
+        "provider_calls": { "read": 2, "byte_reads": 1 }
+      }
+    },
+    {
+      "id": "hydrate.auth.disclosure-changed",
+      "group": "hydrate-authorization",
+      "input": {
+        "capabilities": ["spoke-knowledge-view"],
+        "port": "present",
+        "disclosable_entry_ids": ["entry-b"],
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "intro",
+              "label": "Intro",
+              "byte_size": 12,
+              "byte_range": { "start": 0, "end": 12 },
+              "digest": {
+                "algorithm": "sha256",
+                "value": "2efe078510137aaa0b401926791f5f4d9760c0da34b950ec46198fc9c7f13a2a"
+              }
+            },
+            {
+              "entry_id": "entry-b",
+              "revision": 5,
+              "section_id": "summary",
+              "label": "Summary",
+              "byte_size": 18,
+              "byte_range": { "start": 0, "end": 18 },
+              "digest": {
+                "algorithm": "sha256",
+                "value": "47b4f58c06d8397c44f0dd672a4efb6977d108e0284f4c9824d84b3b9c1a9aca"
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": true,
+        "spans": ["entry-b-r5/summary"],
+        "provider_calls": { "read": 2, "byte_reads": 1 }
+      }
+    },
+    {
+      "id": "hydrate.auth.one-call-per-handle",
+      "group": "hydrate-authorization",
+      "input": {
+        "capabilities": ["spoke-knowledge-view"],
+        "port": "present",
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "intro",
+              "label": "Intro",
+              "byte_size": 12,
+              "byte_range": { "start": 0, "end": 12 },
+              "digest": {
+                "algorithm": "sha256",
+                "value": "2efe078510137aaa0b401926791f5f4d9760c0da34b950ec46198fc9c7f13a2a"
+              }
+            },
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "body",
+              "label": "Body",
+              "byte_size": 11,
+              "byte_range": { "start": 13, "end": 24 }
+            },
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "details",
+              "label": "Details",
+              "byte_size": 14,
+              "byte_range": { "start": 25, "end": 39 },
+              "digest": {
+                "algorithm": "sha256",
+                "value": "d8bb8bc8c617e2cb7a7d3e3aeb52de796f4fe7f784f2265b9538dc10bdf2c8d5"
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": true,
+        "spans": ["entry-a-r4/intro", "entry-a-r4/body", "entry-a-r4/details"],
+        "provider_calls": { "read": 3, "byte_reads": 3 }
+      }
+    },
+    {
+      "id": "hydrate.pinned.exact",
+      "group": "hydrate-pinned",
+      "input": {
+        "capabilities": ["spoke-knowledge-view"],
+        "port": "present",
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "intro",
+              "label": "Intro",
+              "byte_size": 12,
+              "byte_range": { "start": 0, "end": 12 },
+              "digest": {
+                "algorithm": "sha256",
+                "value": "2efe078510137aaa0b401926791f5f4d9760c0da34b950ec46198fc9c7f13a2a"
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": true,
+        "spans": ["entry-a-r4/intro"],
+        "provider_calls": { "read": 1, "byte_reads": 1 }
+      }
+    },
+    {
+      "id": "hydrate.pinned.write-between",
+      "group": "hydrate-pinned",
+      "input": {
+        "capabilities": ["spoke-knowledge-view"],
+        "port": "present",
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-b",
+              "revision": 5,
+              "section_id": "summary",
+              "label": "Summary",
+              "byte_size": 18,
+              "byte_range": { "start": 0, "end": 18 },
+              "digest": {
+                "algorithm": "sha256",
+                "value": "47b4f58c06d8397c44f0dd672a4efb6977d108e0284f4c9824d84b3b9c1a9aca"
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": true,
+        "spans": ["entry-b-r5/summary"],
+        "provider_calls": { "read": 1, "byte_reads": 1 }
+      }
+    },
+    {
+      "id": "hydrate.pinned.pruned",
+      "group": "hydrate-pinned",
+      "input": {
+        "capabilities": ["spoke-knowledge-view"],
+        "port": "present",
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 3,
+              "section_id": "intro",
+              "label": "Intro",
+              "byte_size": 12
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": true,
+        "spans": [],
+        "provider_calls": { "read": 1, "byte_reads": 0 }
+      }
+    },
+    {
+      "id": "hydrate.pinned.not-retained",
+      "group": "hydrate-pinned",
+      "input": {
+        "capabilities": ["spoke-knowledge-view"],
+        "port": "present",
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 0,
+              "section_id": "intro",
+              "label": "Intro",
+              "byte_size": 12
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": true,
+        "spans": [],
+        "provider_calls": { "read": 1, "byte_reads": 0 }
+      }
+    },
+    {
+      "id": "hydrate.pinned.unknown-section",
+      "group": "hydrate-pinned",
+      "input": {
+        "capabilities": ["spoke-knowledge-view"],
+        "port": "present",
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "missing",
+              "label": "Missing",
+              "byte_size": 4
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": true,
+        "spans": [],
+        "provider_calls": { "read": 1, "byte_reads": 0 }
+      }
+    },
+    {
+      "id": "hydrate.pinned.unknown-entry",
+      "group": "hydrate-pinned",
+      "input": {
+        "capabilities": ["spoke-knowledge-view"],
+        "port": "present",
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-none",
+              "revision": 1,
+              "section_id": "intro",
+              "label": "Intro",
+              "byte_size": 12
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": true,
+        "spans": [],
+        "provider_calls": { "read": 1, "byte_reads": 0 }
+      }
+    },
+    {
+      "id": "hydrate.fault.digest-mismatch",
+      "group": "hydrate-fault",
+      "input": {
+        "capabilities": ["spoke-knowledge-view"],
+        "port": "present",
+        "provider_spans": [
+          { "ref": "entry-a-r4/intro", "text": "Alpha intro!" },
+          { "ref": "entry-b-r5/summary" }
+        ],
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "intro",
+              "label": "Intro",
+              "byte_size": 12,
+              "byte_range": { "start": 0, "end": 12 },
+              "digest": {
+                "algorithm": "sha256",
+                "value": "2efe078510137aaa0b401926791f5f4d9760c0da34b950ec46198fc9c7f13a2a"
+              }
+            },
+            {
+              "entry_id": "entry-b",
+              "revision": 5,
+              "section_id": "summary",
+              "label": "Summary",
+              "byte_size": 18
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": false,
+        "error": {
+          "code": "INVALID_PACKET_INPUT",
+          "details": {
+            "entry_id": "entry-a",
+            "section_id": "intro",
+            "field": "digest",
+            "capability": "spoke-knowledge-view"
+          }
+        },
+        "spans": [],
+        "provider_calls": { "read": 1, "byte_reads": 1 }
+      }
+    },
+    {
+      "id": "hydrate.fault.digest-match",
+      "group": "hydrate-fault",
+      "input": {
+        "capabilities": ["spoke-knowledge-view"],
+        "port": "present",
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "intro",
+              "label": "Intro",
+              "byte_size": 12,
+              "byte_range": { "start": 0, "end": 12 },
+              "digest": {
+                "algorithm": "sha256",
+                "value": "2efe078510137aaa0b401926791f5f4d9760c0da34b950ec46198fc9c7f13a2a"
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": true,
+        "spans": ["entry-a-r4/intro"],
+        "provider_calls": { "read": 1, "byte_reads": 1 }
+      }
+    },
+    {
+      "id": "hydrate.fault.size-mismatch",
+      "group": "hydrate-fault",
+      "input": {
+        "capabilities": ["spoke-knowledge-view"],
+        "port": "present",
+        "provider_spans": [{ "ref": "entry-a-r4/body", "text": "Alpha body!!" }],
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "body",
+              "label": "Body",
+              "byte_size": 11,
+              "byte_range": { "start": 13, "end": 24 }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": false,
+        "error": {
+          "code": "INVALID_PACKET_INPUT",
+          "details": {
+            "entry_id": "entry-a",
+            "section_id": "body",
+            "field": "byte_size",
+            "capability": "spoke-knowledge-view"
+          }
+        },
+        "spans": [],
+        "provider_calls": { "read": 1, "byte_reads": 1 }
+      }
+    },
+    {
+      "id": "hydrate.fault.provider-reject",
+      "group": "hydrate-fault",
+      "input": {
+        "capabilities": ["spoke-knowledge-view"],
+        "port": "present",
+        "provider_reject": {
+          "ref": "entry-a-r4/body",
+          "error": { "code": "INTERNAL_ERROR", "details": { "reason": "fixture-provider-reject" } }
+        },
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "intro",
+              "label": "Intro",
+              "byte_size": 12
+            },
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "body",
+              "label": "Body",
+              "byte_size": 11
+            },
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "details",
+              "label": "Details",
+              "byte_size": 14
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": false,
+        "error": { "code": "INTERNAL_ERROR", "details": { "reason": "fixture-provider-reject" } },
+        "spans": [],
+        "provider_calls": { "read": 2, "byte_reads": 1 }
+      }
+    },
+    {
+      "id": "hydrate.fault.handle-echo",
+      "group": "hydrate-fault",
+      "input": {
+        "capabilities": ["spoke-knowledge-view"],
+        "port": "present",
+        "provider_spans": [
+          {
+            "ref": "entry-a-r4/intro",
+            "handle": {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "intro",
+              "label": "Intro!",
+              "byte_size": 12
+            }
+          }
+        ],
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "intro",
+              "label": "Intro",
+              "byte_size": 12
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": false,
+        "error": {
+          "code": "INVALID_PACKET_INPUT",
+          "details": {
+            "entry_id": "entry-a",
+            "section_id": "intro",
+            "field": "handle",
+            "capability": "spoke-knowledge-view"
+          }
+        },
+        "spans": [],
+        "provider_calls": { "read": 1, "byte_reads": 1 }
+      }
+    },
+    {
+      "id": "hydrate.traversal.single-section",
+      "group": "hydrate-traversal",
+      "input": {
+        "capabilities": ["spoke-knowledge-view"],
+        "port": "present",
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "details",
+              "label": "Details",
+              "byte_size": 14,
+              "byte_range": { "start": 25, "end": 39 },
+              "digest": {
+                "algorithm": "sha256",
+                "value": "d8bb8bc8c617e2cb7a7d3e3aeb52de796f4fe7f784f2265b9538dc10bdf2c8d5"
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": true,
+        "spans": ["entry-a-r4/details"],
+        "provider_calls": { "read": 1, "byte_reads": 1 }
+      }
+    },
+    {
+      "id": "hydrate.mixed.servable-unservable",
+      "group": "hydrate-traversal",
+      "input": {
+        "capabilities": ["spoke-knowledge-view"],
+        "port": "present",
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "intro",
+              "label": "Intro",
+              "byte_size": 12
+            },
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "missing",
+              "label": "Missing",
+              "byte_size": 4
+            },
+            {
+              "entry_id": "entry-b",
+              "revision": 5,
+              "section_id": "summary",
+              "label": "Summary",
+              "byte_size": 18
+            },
+            {
+              "entry_id": "entry-private",
+              "revision": 2,
+              "section_id": "notes",
+              "label": "Notes",
+              "byte_size": 14
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": true,
+        "spans": ["entry-a-r4/intro", "entry-b-r5/summary"],
+        "provider_calls": { "read": 4, "byte_reads": 2 }
+      }
+    },
+    {
+      "id": "hydrate.connect.op-unsupported-preregistration",
+      "group": "hydrate-connect",
+      "structure_only": true,
+      "input": { "registration": "absent" },
+      "expected": {
+        "success": false,
+        "error": { "code": "op_unsupported" },
+        "spans": [],
+        "provider_calls": { "read": 0, "byte_reads": 0 }
+      }
+    },
+    {
+      "id": "hydrate.connect.unknown-reserved-name",
+      "group": "hydrate-connect",
+      "input": {
+        "op": "knowledge.archive",
+        "capabilities": ["spoke-knowledge-view"],
+        "port": "present",
+        "request": { "handles": [] }
+      },
+      "expected": {
+        "success": false,
+        "error": { "code": "op_unsupported" },
+        "spans": [],
+        "provider_calls": { "read": 0, "byte_reads": 0 }
+      }
+    },
+    {
+      "id": "hydrate.connect.service-missing",
+      "group": "hydrate-connect",
+      "input": {
+        "op": "knowledge.hydrate",
+        "capabilities": ["spoke-knowledge-view"],
+        "port": "present",
+        "service_face": "absent",
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "intro",
+              "label": "Intro",
+              "byte_size": 12
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": false,
+        "error": {
+          "code": "CAPABILITY_PORT_MISSING",
+          "details": { "method": "readKnowledgeHydrationSpan" }
+        },
+        "spans": [],
+        "provider_calls": { "read": 0, "byte_reads": 0 }
+      }
+    },
+    {
+      "id": "hydrate.connect.shape-before-gate",
+      "group": "hydrate-connect",
+      "input": {
+        "op": "knowledge.hydrate",
+        "capabilities": [],
+        "port": "present",
+        "request": { "handles": [] }
+      },
+      "expected": {
+        "success": false,
+        "error": { "code": "INVALID_INPUT", "details": { "field": "handles" } },
+        "spans": [],
+        "provider_calls": { "read": 0, "byte_reads": 0 }
+      }
+    },
+    {
+      "id": "hydrate.connect.client.unnegotiated-success",
+      "group": "hydrate-connect",
+      "input": {
+        "client": true,
+        "capabilities": [],
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "body",
+              "label": "Body",
+              "byte_size": 11
+            }
+          ]
+        },
+        "transport_spans": [{ "ref": "entry-a-r4/body" }]
+      },
+      "expected": {
+        "success": false,
+        "error": { "code": "INTERNAL_ERROR", "details": { "kind": "transport" } },
+        "spans": [],
+        "provider_calls": { "read": 0, "byte_reads": 0 }
+      }
+    },
+    {
+      "id": "hydrate.connect.client.unknown-handle",
+      "group": "hydrate-connect",
+      "input": {
+        "client": true,
+        "capabilities": ["spoke-knowledge-view"],
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "intro",
+              "label": "Intro",
+              "byte_size": 12
+            }
+          ]
+        },
+        "transport_spans": [{ "ref": "entry-a-r4/body" }]
+      },
+      "expected": {
+        "success": false,
+        "error": { "code": "INTERNAL_ERROR", "details": { "kind": "transport" } },
+        "spans": [],
+        "provider_calls": { "read": 0, "byte_reads": 0 }
+      }
+    },
+    {
+      "id": "hydrate.connect.client.order",
+      "group": "hydrate-connect",
+      "input": {
+        "client": true,
+        "capabilities": ["spoke-knowledge-view"],
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "body",
+              "label": "Body",
+              "byte_size": 11
+            },
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "details",
+              "label": "Details",
+              "byte_size": 14
+            }
+          ]
+        },
+        "transport_spans": [{ "ref": "entry-a-r4/details" }, { "ref": "entry-a-r4/body" }]
+      },
+      "expected": {
+        "success": false,
+        "error": { "code": "INTERNAL_ERROR", "details": { "kind": "transport" } },
+        "spans": [],
+        "provider_calls": { "read": 0, "byte_reads": 0 }
+      }
+    },
+    {
+      "id": "hydrate.connect.client.digest-match",
+      "group": "hydrate-connect",
+      "input": {
+        "client": true,
+        "capabilities": ["spoke-knowledge-view"],
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "intro",
+              "label": "Intro",
+              "byte_size": 12,
+              "byte_range": { "start": 0, "end": 12 },
+              "digest": {
+                "algorithm": "sha256",
+                "value": "2efe078510137aaa0b401926791f5f4d9760c0da34b950ec46198fc9c7f13a2a"
+              }
+            }
+          ]
+        },
+        "transport_spans": [{ "ref": "entry-a-r4/intro" }]
+      },
+      "expected": {
+        "success": true,
+        "spans": ["entry-a-r4/intro"],
+        "provider_calls": { "read": 0, "byte_reads": 0 }
+      }
+    },
+    {
+      "id": "hydrate.connect.client.digest-mismatch",
+      "group": "hydrate-connect",
+      "input": {
+        "client": true,
+        "capabilities": ["spoke-knowledge-view"],
+        "request": {
+          "handles": [
+            {
+              "entry_id": "entry-a",
+              "revision": 4,
+              "section_id": "intro",
+              "label": "Intro",
+              "byte_size": 12,
+              "byte_range": { "start": 0, "end": 12 },
+              "digest": {
+                "algorithm": "sha256",
+                "value": "2efe078510137aaa0b401926791f5f4d9760c0da34b950ec46198fc9c7f13a2a"
+              }
+            }
+          ]
+        },
+        "transport_spans": [{ "ref": "entry-a-r4/intro", "text": "Alpha intro!" }]
+      },
+      "expected": {
+        "success": false,
+        "error": { "code": "INTERNAL_ERROR", "details": { "kind": "transport" } },
+        "spans": [],
+        "provider_calls": { "read": 0, "byte_reads": 0 }
+      }
+    }
+  ]
+}

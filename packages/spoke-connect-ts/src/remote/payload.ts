@@ -1905,7 +1905,8 @@ export function isValidKnowledgeHydrateResponse(
     }
     if (
       handle.digest !== undefined &&
-      bytesToHex(sha256(bytes)) !== handle.digest.value
+      (handle.digest.algorithm !== "sha256" ||
+        bytesToHex(sha256(bytes)) !== handle.digest.value)
     ) {
       return false;
     }

@@ -470,7 +470,7 @@ async function dialResponder(options: {
   return { responder, client };
 }
 
-/** Client-visible refusal normalized to the frozen wire vocabulary. */
+/** Typed-client refusal normalized to the frozen wire vocabulary. */
 function normalizeReject(
   code: string,
   details: Record<string, unknown> | undefined,
@@ -534,14 +534,12 @@ function rawResponseObservation(
       called: [],
     };
   }
-  const normalized = normalizeReject(
-    response.error.code ?? "",
-    response.error.details,
-  );
+  // Direct wire decode: only the typed-client path substitutes `wire_code`
+  // or drops details, so this comparison can catch that substitution.
   return {
     success: false,
-    code: normalized.code,
-    details: normalized.details,
+    code: response.error.code,
+    details: response.error.details,
     spans: [],
     calls: counts,
     called: [],
@@ -752,6 +750,21 @@ describe("hydration corpus — Connect vectors", () => {
       clientEnd.close();
       responder.close();
     }
+  });
+
+  it("raw wire errors bypass the typed-client wire_code substitution", () => {
+    const entry = vector("hydrate.connect.unknown-reserved-name");
+    const substituted = rawResponseObservation(
+      { error: { code: "wrong_code", details: { wire_code: "op_unsupported" } } },
+      zeroCounts(),
+    );
+    // Direct wire decode: the code and details are compared as received, so
+    // a normalizing substitute cannot make the frozen row pass.
+    expect(substituted.code).toBe("wrong_code");
+    expect(substituted.details).toEqual({ wire_code: "op_unsupported" });
+    expect(() =>
+      expectObservation(substituted, entry.expected, "raw-negative-control"),
+    ).toThrow();
   });
 
   for (const entry of CONNECT_VECTORS.filter((candidate) => candidate.input.client === true)) {

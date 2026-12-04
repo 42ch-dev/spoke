@@ -1,0 +1,57 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://spoke42.invalid/schemas/ops/knowledge-hydrate-response.schema.json",
+  "title": "KnowledgeHydrateResponse",
+  "description": "Hydrated pinned spans (spoke-knowledge-view). A handle that is unknown, pruned or not retained, non-disclosable or out of scope is omitted from spans, so absence is the one generic answer. Returned order matches request order.",
+  "type": "object",
+  "required": [
+    "spans"
+  ],
+  "properties": {
+    "spans": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/KnowledgeHydrateSpan"
+      },
+      "description": "One span per resolved handle, in request order; unresolved handles are omitted."
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "KnowledgeHydrateSpan": {
+      "title": "KnowledgeHydrateSpan",
+      "type": "object",
+      "required": [
+        "handle",
+        "text"
+      ],
+      "properties": {
+        "handle": {
+          "$ref": "https://spoke42.invalid/schemas/data/knowledge-view.schema.json#/definitions/HydrationHandle",
+          "description": "The exactly requested handle, echoed unchanged."
+        },
+        "text": {
+          "type": "string",
+          "description": "Exact UTF-8 section text at the pinned revision."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "examples": [
+    {
+      "spans": [
+        {
+          "handle": {
+            "entry_id": "ke_mira_harbor",
+            "revision": 3,
+            "section_id": "sec_backstory",
+            "label": "Backstory",
+            "byte_size": 12
+          },
+          "text": "Harbor light."
+        }
+      ]
+    }
+  ]
+}

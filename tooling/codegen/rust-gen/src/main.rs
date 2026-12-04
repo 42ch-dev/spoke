@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 use typify::{TypeSpace, TypeSpaceSettings};
 
-const EXPECTED_SCHEMA_COUNT: usize = 134;
+const EXPECTED_SCHEMA_COUNT: usize = 136;
 
 // typify breaks recursion cycles by boxing the child type id it finds in its
 // active set. When the cycle reaches a recursive struct through a *shared*
@@ -2435,6 +2435,7 @@ const CONTRACT_DEFINITION_EXPORTS: &[(&str, &[&str])] = &[
             "KnowledgeViewEntry",
         ],
     ),
+    ("ops/knowledge-hydrate-response.schema.json", &["KnowledgeHydrateSpan"]),
 ];
 
 fn export_mode_for_schema(schema_path: &Path, rel_key: &str) -> (bool, Vec<String>) {

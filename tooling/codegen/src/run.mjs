@@ -59,6 +59,7 @@ const CONTRACT_DEFINITION_EXPORTS = new Map([
     "data/knowledge-view.schema.json",
     ["KnowledgeViewLayer", "KnowledgeViewEntryLayer", "HydrationHandle", "KnowledgeViewEntry"],
   ],
+  ["ops/knowledge-hydrate-response.schema.json", ["KnowledgeHydrateSpan"]],
 ]);
 
 function buildTypeScriptBarrelExport(relSchema, baseName) {

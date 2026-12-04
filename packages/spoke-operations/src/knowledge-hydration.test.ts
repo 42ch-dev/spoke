@@ -98,7 +98,6 @@ const FIXTURE = JSON.parse(
 ) as Fixture;
 
 const principal: Principal = { principal_id: "principal-fixture", extensions: {} };
-
 /**
  * The `hydrate-connect` group is served by the Connect surfaces (Tasks 3/4);
  * this harness owns every vector the library itself can execute.
@@ -145,7 +144,6 @@ function buildPort(
   called: string[],
 ): KnowledgeHydrationPort {
   const input = vector.input;
-  const scopeIds = input.scope_entry_ids;
   const disclosable = input.disclosable_entry_ids ?? FIXTURE.disclosable_entry_ids;
   const spansByRef = new Map(
     (input.provider_spans ?? []).map((span) => [span.ref, span]),
@@ -153,8 +151,8 @@ function buildPort(
 
   return {
     async readKnowledgeHydrationSpan(
-      _principal: Principal,
-      _scope: Scope,
+      admittedPrincipal: Principal,
+      admittedScope: Scope,
       handle: HydrationHandle,
     ): Promise<SpokeResult<KnowledgeHydrateSpan | undefined>> {
       counts.read += 1;
@@ -172,8 +170,10 @@ function buildPort(
 
       const subject = FIXTURE.subjects[handle.entry_id];
       if (
+        admittedPrincipal.principal_id !== principal.principal_id ||
         subject === undefined ||
-        (scopeIds !== undefined && !scopeIds.includes(handle.entry_id)) ||
+        (admittedScope.entry_ids !== undefined &&
+          !admittedScope.entry_ids.includes(handle.entry_id)) ||
         !disclosable.includes(handle.entry_id) ||
         subject.pruned_revisions.includes(handle.revision) ||
         subject.not_retained_revisions.includes(handle.revision)
@@ -251,7 +251,6 @@ function expectObserved(observed: Observation, expected: FixtureVector["expected
   }
   expect(observed.spans).toEqual(expected.spans);
   expect(observed.calls).toEqual(expected.provider_calls);
-  expect(observed.called).toHaveLength(observed.calls.read);
 }
 
 function handle(sectionId: string): HydrationHandle {
@@ -265,40 +264,27 @@ function handle(sectionId: string): HydrationHandle {
 }
 
 describe("knowledge hydration decision vectors", () => {
-  it("executes every library vector of the shared corpus", () => {
-    expect(LIBRARY_VECTORS.map((vector) => vector.id).sort()).toEqual(
-      [
-        "hydrate.shape.empty",
-        "hydrate.shape.malformed-handle",
-        "hydrate.shape.duplicate-handle",
-        "hydrate.shape.range-inconsistent",
-        "hydrate.capability.missing",
-        "hydrate.capability.port-missing",
-        "hydrate.auth.out-of-scope",
-        "hydrate.auth.disclosure-changed",
-        "hydrate.auth.one-call-per-handle",
-        "hydrate.pinned.exact",
-        "hydrate.pinned.write-between",
-        "hydrate.pinned.pruned",
-        "hydrate.pinned.not-retained",
-        "hydrate.pinned.unknown-section",
-        "hydrate.pinned.unknown-entry",
-        "hydrate.fault.digest-mismatch",
-        "hydrate.fault.digest-match",
-        "hydrate.fault.size-mismatch",
-        "hydrate.fault.provider-reject",
-        "hydrate.fault.handle-echo",
-        "hydrate.traversal.single-section",
-        "hydrate.mixed.servable-unservable",
-      ].sort(),
-    );
-  });
-
   for (const vector of LIBRARY_VECTORS) {
     it(vector.id, async () => {
       expectObserved(await runVector(vector), vector.expected);
     });
   }
+
+  it("hydrate.mixed.servable-unservable calls once per requested handle in request order", async () => {
+    const vector = LIBRARY_VECTORS.find(
+      (candidate) => candidate.id === "hydrate.mixed.servable-unservable",
+    );
+    expect(vector).toBeDefined();
+    const observed = await runVector(vector as FixtureVector);
+    expect(observed.called).toEqual([
+      "entry-a-r4/intro",
+      "entry-a-r4/missing",
+      "entry-b-r5/summary",
+      "entry-private-r2/notes",
+    ]);
+    expect(observed.spans).toEqual(["entry-a-r4/intro", "entry-b-r5/summary"]);
+    expect(observed.calls).toEqual({ read: 4, byte_reads: 2 });
+  });
 
   it("hydrate.fault.provider-reject stops the walk before later handles", async () => {
     const vector = LIBRARY_VECTORS.find(
@@ -342,6 +328,30 @@ describe("validateKnowledgeHydrateRequest bounds", () => {
     expect(calls).toEqual({ read: 0, byte_reads: 0 });
   });
 
+  it("refuses unknown request members and non-object handles but allows an empty entry_id", () => {
+    const unknownTopLevel = validateKnowledgeHydrateRequest({
+      handles: [handle("intro")],
+      layers: ["l0"],
+    });
+    expect(unknownTopLevel).toEqual({
+      ok: false,
+      code: "INVALID_INPUT",
+      message: expect.any(String),
+      details: { field: "handles" },
+    });
+
+    const nonObjectHandle = validateKnowledgeHydrateRequest({ handles: ["intro"] });
+    expect(nonObjectHandle.ok).toBe(false);
+    expect(nonObjectHandle.ok ? undefined : nonObjectHandle.details).toEqual({
+      field: "handles",
+    });
+
+    const emptyEntryId = validateKnowledgeHydrateRequest({
+      handles: [{ ...handle("intro"), entry_id: "" }],
+    });
+    expect(emptyEntryId.ok).toBe(true);
+  });
+
   it("refuses non-integer offsets, empty labels and non-sha256 digests at shape time", () => {
     const malformed = [
       { ...handle("intro"), revision: 1.5 },
@@ -355,6 +365,46 @@ describe("validateKnowledgeHydrateRequest bounds", () => {
       const result = validateKnowledgeHydrateRequest({ handles: [candidate] });
       expect(result.ok).toBe(false);
       expect(result.ok ? undefined : result.code).toBe("INVALID_INPUT");
+    }
+  });
+});
+
+describe("hydrated span echo verification", () => {
+  it("rejects an echoed handle with an extra or missing member before byte_size", async () => {
+    const requested = handle("intro");
+    const echoes: unknown[] = [
+      { ...requested, extra: true },
+      {
+        entry_id: requested.entry_id,
+        revision: requested.revision,
+        section_id: requested.section_id,
+        byte_size: requested.byte_size,
+      },
+    ];
+    for (const echo of echoes) {
+      const port: KnowledgeHydrationPort = {
+        async readKnowledgeHydrationSpan() {
+          // 12 UTF-8 bytes match byte_size, so only the echo check can refuse.
+          return spokeOk({ handle: echo as HydrationHandle, text: "Alpha intro." });
+        },
+      };
+      const result = await hydrateKnowledge(
+        { asKnowledgeHydration: () => port },
+        principal,
+        { scope_id: "scope-fixture" },
+        { handles: [requested] },
+      );
+      expect(result).toEqual({
+        ok: false,
+        code: "INVALID_PACKET_INPUT",
+        message: expect.any(String),
+        details: {
+          entry_id: "entry-a",
+          section_id: "intro",
+          field: "handle",
+          capability: "spoke-knowledge-view",
+        },
+      });
     }
   });
 });

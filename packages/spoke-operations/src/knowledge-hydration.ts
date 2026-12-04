@@ -85,7 +85,18 @@ function shapeReject(field: string, message: string): SpokeReject {
 export function validateKnowledgeHydrateRequest(
   request: unknown,
 ): SpokeResult<HydrationHandle[]> {
-  const handles = isPlainObject(request) ? request.handles : undefined;
+  if (!isPlainObject(request)) {
+    return shapeReject("handles", "knowledge hydrate request must be an object");
+  }
+  for (const member of Object.keys(request)) {
+    if (member !== "handles") {
+      return shapeReject(
+        "handles",
+        "knowledge hydrate request carries no such member",
+      );
+    }
+  }
+  const handles = request.handles;
   if (!Array.isArray(handles)) {
     return shapeReject("handles", "knowledge hydrate handles must be an array");
   }
@@ -107,7 +118,7 @@ export function validateKnowledgeHydrateRequest(
     const handle: unknown = handles[index];
     const field = `handles[${index}]`;
     if (!isPlainObject(handle)) {
-      return shapeReject(field, "hydration handle must be an object");
+      return shapeReject("handles", "hydration handle must be an object");
     }
     for (const member of Object.keys(handle)) {
       if (HANDLE_MEMBERS[member] !== true) {
@@ -117,10 +128,10 @@ export function validateKnowledgeHydrateRequest(
         );
       }
     }
-    if (!isNonEmptyString(handle.entry_id)) {
+    if (typeof handle.entry_id !== "string") {
       return shapeReject(
         `${field}.entry_id`,
-        "hydration handle entry_id must be a non-empty string",
+        "hydration handle entry_id must be a string",
       );
     }
     if (!isByteOffset(handle.revision)) {
@@ -198,40 +209,43 @@ export function validateKnowledgeHydrateRequest(
   return spokeOk(handles as HydrationHandle[]);
 }
 
-function handlesEqual(
-  requested: HydrationHandle,
-  echoed: HydrationHandle,
-): boolean {
+/**
+ * Closed, member-for-member normalization of a handle; `undefined` when the
+ * value is not a closed `HydrationHandle` shape (unknown or missing members,
+ * non-object nested members).
+ */
+function handleEchoKey(value: unknown): string | undefined {
   if (
-    requested.entry_id !== echoed.entry_id ||
-    requested.revision !== echoed.revision ||
-    requested.section_id !== echoed.section_id ||
-    requested.label !== echoed.label ||
-    requested.byte_size !== echoed.byte_size
+    !isPlainObject(value) ||
+    Object.keys(value).some((key) => HANDLE_MEMBERS[key] !== true)
   ) {
-    return false;
+    return undefined;
   }
-  const requestedRange = requested.byte_range;
-  const echoedRange = echoed.byte_range;
-  if (requestedRange === undefined || echoedRange === undefined) {
-    if (requestedRange !== echoedRange) {
-      return false;
-    }
-  } else if (
-    requestedRange.start !== echoedRange.start ||
-    requestedRange.end !== echoedRange.end
+  const byteRange: unknown = value.byte_range;
+  if (
+    byteRange !== undefined &&
+    (!isPlainObject(byteRange) ||
+      Object.keys(byteRange).some((key) => BYTE_RANGE_MEMBERS[key] !== true))
   ) {
-    return false;
+    return undefined;
   }
-  const requestedDigest = requested.digest;
-  const echoedDigest = echoed.digest;
-  if (requestedDigest === undefined || echoedDigest === undefined) {
-    return requestedDigest === echoedDigest;
+  const digest: unknown = value.digest;
+  if (
+    digest !== undefined &&
+    (!isPlainObject(digest) ||
+      Object.keys(digest).some((key) => DIGEST_MEMBERS[key] !== true))
+  ) {
+    return undefined;
   }
-  return (
-    requestedDigest.algorithm === echoedDigest.algorithm &&
-    requestedDigest.value === echoedDigest.value
-  );
+  return JSON.stringify([
+    value.entry_id,
+    value.revision,
+    value.section_id,
+    value.label,
+    value.byte_size,
+    isPlainObject(byteRange) ? [byteRange.start, byteRange.end] : null,
+    isPlainObject(digest) ? [digest.algorithm, digest.value] : null,
+  ]);
 }
 
 function verificationFault(
@@ -251,7 +265,7 @@ function verifySpan(
   handle: HydrationHandle,
   span: KnowledgeHydrateSpan,
 ): SpokeReject | undefined {
-  if (!handlesEqual(handle, span.handle)) {
+  if (handleEchoKey(span.handle) !== handleEchoKey(handle)) {
     return verificationFault(
       handle,
       "handle",

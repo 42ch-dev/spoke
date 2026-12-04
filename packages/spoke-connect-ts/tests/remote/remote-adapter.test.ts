@@ -11,6 +11,7 @@ import type {
   HydrationHandle,
   KnowledgeAdoptRequest,
   KnowledgeEntry,
+  KnowledgeHydrateRequest,
   KnowledgeViewRequest,
   Principal,
   Scope,
@@ -3410,6 +3411,22 @@ describe("hydration remote (M5)", () => {
     });
     try {
       const result = await client.hydrateKnowledge({ handles: [intro] });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
+      expect(result.details?.kind).toBe("transport");
+    } finally {
+      client.close();
+      host.close();
+    }
+  });
+
+  it("rejects a signed empty-spans success for an empty typed request", async () => {
+    const { client, host } = await dialHydration({ spans: [] });
+    try {
+      const result = await client.hydrateKnowledge({
+        handles: [],
+      } as unknown as KnowledgeHydrateRequest);
       expect(result.ok).toBe(false);
       if (result.ok) return;
       expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);

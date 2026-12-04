@@ -129,6 +129,7 @@ import {
   spokeOk,
   spokeReject,
   toErrorEnvelope,
+  validateKnowledgeHydrateRequest,
   validateKnowledgeViewRequest,
   type AdoptionPort,
   type AdoptionPorts,
@@ -1255,7 +1256,7 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
     const snapshot = JSON.parse(
       JSON.stringify(request),
     ) as Record<string, unknown>;
-    return this.#invokeMapped<KnowledgeHydrateResponse>(
+    const result = await this.#invokeMapped<KnowledgeHydrateResponse>(
       HYDRATION_OPS.hydrateKnowledge,
       snapshot,
       {
@@ -1263,6 +1264,18 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
         handles: snapshot.handles as HydrationHandle[],
         negotiated: this.#knowledgeViewNegotiated(),
       },
+    );
+    // Transport faults and signed error envelopes already returned above and
+    // keep their precedence. A success is additionally eligible only when
+    // the saved whole-request snapshot itself passes the request shape gate;
+    // a response for an empty, oversized, duplicate or undeclared-member
+    // request is never accepted.
+    if (!result.ok || validateKnowledgeHydrateRequest(snapshot).ok) {
+      return result;
+    }
+    return internalError(
+      "transport",
+      "response payload decode failed: the bound knowledge.hydrate request does not satisfy the request shape",
     );
   }
 

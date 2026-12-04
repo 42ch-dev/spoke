@@ -134,7 +134,6 @@ fn reject_code(code: &str) -> SpokeRejectCode {
 struct FixturePort {
     fixture: Arc<Value>,
     disclosable: Vec<String>,
-    scope_entry_ids: Option<Vec<String>>,
     overrides: Option<Vec<Value>>,
     reject: Option<Value>,
     read: AtomicUsize,
@@ -150,7 +149,6 @@ impl FixturePort {
                 .get("disclosable_entry_ids")
                 .map(string_array)
                 .unwrap_or_else(|| string_array(&fixture["disclosable_entry_ids"])),
-            scope_entry_ids: input.get("scope_entry_ids").map(string_array),
             overrides: input.get("provider_spans").map(|spans| {
                 spans
                     .as_array()
@@ -178,7 +176,7 @@ impl KnowledgeHydrationPort for FixturePort {
     async fn read_knowledge_hydration_span(
         &self,
         _principal: &Principal,
-        _scope: &Scope,
+        scope: &Scope,
         handle: &HydrationHandle,
     ) -> SpokeResult<Option<KnowledgeHydrateSpan>> {
         self.read.fetch_add(1, Ordering::SeqCst);
@@ -200,8 +198,8 @@ impl KnowledgeHydrationPort for FixturePort {
         }
 
         let subject = &self.fixture["subjects"][&handle.entry_id];
-        let in_scope = self
-            .scope_entry_ids
+        let in_scope = scope
+            .entry_ids
             .as_ref()
             .is_none_or(|ids| ids.contains(&handle.entry_id));
         let retained = subject.get("pruned_revisions").is_some()
@@ -518,7 +516,7 @@ mod connect {
         );
         let composite = match port {
             Some(port) => composite.with_hydration(Arc::new(HydrationPortService::new(
-                port as Arc<dyn KnowledgeHydrationPort + Send + Sync>,
+                Arc::clone(&port) as Arc<dyn KnowledgeHydrationPort + Send + Sync>,
                 admission(),
             ))),
             None => composite,
@@ -677,6 +675,7 @@ mod connect {
     struct ForgeTransport {
         inner: Arc<dyn Transport>,
         spans: Value,
+        forged: Arc<AtomicUsize>,
     }
 
     #[async_trait]
@@ -695,6 +694,7 @@ mod connect {
             if !is_response {
                 return Ok(bytes);
             }
+            self.forged.fetch_add(1, Ordering::SeqCst);
             let signed = json!({
                 "session_id": doc["session_id"],
                 "sequence": doc["sequence"],
@@ -780,6 +780,8 @@ mod connect {
                 vec!["spoke-baseline"]
             };
             let spans = transport_spans(&fixture, entry);
+            let forged = Arc::new(AtomicUsize::new(0));
+            let forge_counter = Arc::clone(&forged);
             let mut options = loopback_oracle::DialOptions {
                 client_manifest: Some(loopback_oracle::manifest(
                     "vectors-client",
@@ -788,11 +790,12 @@ mod connect {
                 host_manifest: Some(loopback_oracle::manifest("vectors-host", &manifest_caps)),
                 ..loopback_oracle::DialOptions::default()
             };
-            let forged = spans.clone();
+            let forged_spans = spans.clone();
             options.client_transport = Some(Box::new(move |inner| {
                 Arc::new(ForgeTransport {
                     inner,
-                    spans: forged.clone(),
+                    spans: forged_spans.clone(),
+                    forged: Arc::clone(&forge_counter),
                 }) as Arc<dyn Transport>
             }));
             let (client, host) =
@@ -803,28 +806,129 @@ mod connect {
                 expected_observation(entry),
                 "{id}"
             );
+            assert_eq!(
+                forged.load(Ordering::SeqCst),
+                1,
+                "{id}: the forged success payload was not consumed"
+            );
+            if entry["expected"]["success"].as_bool() == Some(false) {
+                // The forged payload is served on every vector, so a
+                // rejection must be the client's request-aware response
+                // validation — not an unrelated invoke/transport failure.
+                match &result {
+                    SpokeResult::Reject(reject) => {
+                        assert_eq!(reject.code, SpokeRejectCode::InternalError, "{id}");
+                        let kind = reject
+                            .details
+                            .as_ref()
+                            .and_then(|details| details.get("kind"))
+                            .and_then(Value::as_str);
+                        assert_eq!(kind, Some("transport"), "{id}");
+                        assert!(
+                            reject
+                                .message
+                                .contains("does not match the requested handles"),
+                            "{id}: unexpected failure message: {}",
+                            reject.message
+                        );
+                    }
+                    SpokeResult::Ok(_) => panic!("{id}: expected a rejection"),
+                }
+            }
             client.close();
             host.close();
         }
     }
 
-    #[test]
-    fn unknown_reserved_name_is_a_dispatch_deny() {
+    #[tokio::test]
+    async fn unknown_reserved_name_answers_op_unsupported_at_the_responder() {
+        use spoke_schemas::connect::{ConnectHello, ConnectSession};
+
         let fixture = fixture();
         let entry = vector(&fixture, "hydrate.connect.unknown-reserved-name");
-        let op = entry["input"]["op"].as_str().expect("op");
-        assert_eq!(op, "knowledge.archive");
-        // No required capability on the reserved knowledge prefix: the
-        // responder's deny branch answers the wire `op_unsupported`.
-        assert_eq!(required_capability(op), None);
-        assert!(reserved_prefix_op(op));
-        assert_eq!(entry["expected"]["error"]["code"], "op_unsupported");
-        assert_eq!(
-            expected_observation(entry).spans,
-            Vec::<String>::new()
+        let op = entry["input"]["op"].as_str().expect("vector op");
+        let port = StubPort::new();
+        let capabilities = ["spoke-baseline"];
+        let pair = loopback_transport_pair();
+        let client_peer_id = spoke_connect::core::derive_peer_id_from_ed25519_pubkey(
+            &loopback_oracle::pubkey_client(),
         );
-        assert_eq!(expected_observation(entry).read, 0);
-        assert_eq!(expected_observation(entry).byte_reads, 0);
+        let composite = RemoteServePortsComposite::new(
+            Arc::new(ToyWorldAdapter::with_committed_fixtures()),
+            None,
+            None,
+        )
+        .with_hydration(Arc::new(HydrationPortService::new(
+            Arc::clone(&port) as Arc<dyn KnowledgeHydrationPort + Send + Sync>,
+            admission(),
+        )));
+        let ports: Arc<dyn RemoteServePorts + Send + Sync> = Arc::new(composite);
+        let responder = connect_responder(ConnectResponderOptions {
+            transport: Arc::new(pair.server.clone()),
+            identity: RemoteIdentity {
+                seed: loopback_oracle::seed_host(),
+            },
+            manifest: loopback_oracle::manifest("vectors-responder", &capabilities),
+            allowlist: vec![client_peer_id.clone()],
+            peer_keys: HashMap::from([(client_peer_id, loopback_oracle::pubkey_client())]),
+            ports: Some(ports),
+            assemble_view_policy: None,
+            invoke_timeout_ms: None,
+        })
+        .await;
+
+        let nonce = "vectors-unknown-reserved";
+        let hello = spoke_connect::core::sign_hello_ed25519(
+            &loopback_oracle::seed_client(),
+            nonce,
+            &loopback_oracle::connect_manifest(&loopback_oracle::manifest(
+                "vectors-client",
+                &capabilities,
+            )),
+            None,
+        )
+        .expect("client hello");
+        pair.client
+            .send(&serde_json::to_vec(&hello).expect("hello bytes"))
+            .await
+            .expect("hello send");
+        let _responder_hello: ConnectHello = serde_json::from_slice(
+            &pair.client.recv().await.expect("responder hello"),
+        )
+        .expect("responder hello decode");
+        let session: ConnectSession =
+            serde_json::from_slice(&pair.client.recv().await.expect("session snapshot"))
+                .expect("session decode");
+        let session_id = session.session_id.to_string();
+
+        let signed = json!({
+            "session_id": session_id,
+            "sequence": 0,
+            "request_id": "hydrate-unknown-reserved",
+            "op": op,
+            "payload": entry["input"]["request"],
+        });
+        let signature =
+            loopback_oracle::sign_envelope(&loopback_oracle::seed_client(), &signed);
+        let mut wire = signed.as_object().cloned().expect("signed object");
+        wire.insert("extensions".into(), json!({}));
+        wire.insert("signature".into(), json!(signature));
+        pair.client
+            .send(&serde_json::to_vec(&Value::Object(wire)).expect("invoke bytes"))
+            .await
+            .expect("invoke send");
+        let response: Value =
+            serde_json::from_slice(&pair.client.recv().await.expect("invoke response"))
+                .expect("invoke response decode");
+
+        assert!(response.get("payload").is_none(), "{response}");
+        assert_eq!(
+            response["error"]["code"], "op_unsupported",
+            "{response}"
+        );
+        assert!(response["error"].get("details").is_none(), "{response}");
+        assert_eq!(port.call_count(), 0, "{response}");
+        responder.close();
     }
 
     #[test]

@@ -190,18 +190,18 @@ Per-surface ownership:
   `hydrate-fault`, `hydrate-traversal`, and
   `hydrate.capability.port-missing`) run through `hydrateKnowledge` /
   `hydrate_knowledge` over the fake-port adapter.
-- 3 dispatch ids run through both Connect responders: the negotiated-refusal
-  gate (`hydrate.capability.missing`, which the library never observes), the
-  absent service face (`hydrate.connect.service-missing`) and the shape-first
-  gate (`hydrate.connect.shape-before-gate`).
+- 4 ids run through both Connect responders: the negotiated-refusal gate
+  (`hydrate.capability.missing`, which the library never observes), the
+  absent service face (`hydrate.connect.service-missing`), the shape-first
+  gate (`hydrate.connect.shape-before-gate`), and
+  `hydrate.connect.unknown-reserved-name` — sent as a signed invoke for
+  `knowledge.archive` over an authenticated raw loopback session, observing
+  the responder's wire `op_unsupported` and zero provider calls.
 - 5 client ids (`hydrate.connect.client.*`) run through each `RemoteAdapter`
   against a fake-transport success payload.
-- 2 registration ids are asserted at the exported dispatch rule:
-  `hydrate.connect.unknown-reserved-name` (no required capability on the
-  reserved `knowledge.` prefix) and the structure-only
-  `hydrate.connect.op-unsupported-preregistration` (the operation is
-  registered and no longer reserved, so its pre-registration `op_unsupported`
-  state has no executable form).
+- 1 structure-only id, `hydrate.connect.op-unsupported-preregistration`: the
+  operation is registered and no longer reserved, so its pre-registration
+  `op_unsupported` state has no executable form.
 
 ```bash
 pnpm -F @42ch/spoke-connect exec vitest run tests/remote/knowledge-hydration-vectors.test.ts

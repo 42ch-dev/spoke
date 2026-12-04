@@ -33,6 +33,10 @@ import {
 
 import { getPublicKeyEd25519 } from "../../src/crypto.js";
 import { requiredCapability, reservedPrefixOp } from "../../src/core/dispatch.js";
+import { authenticateInvokeRequest } from "../../src/core/envelope-auth.js";
+import { signHelloEd25519, verifyHelloEd25519 } from "../../src/core/hello.js";
+import { generateNonce } from "../../src/core/nonce.js";
+import { decodeJsonMessage, encodeJsonMessage } from "../../src/framing.js";
 import { derivePeerIdFromEd25519Pubkey } from "../../src/identity.js";
 import { schemaConformantManifest } from "../fixtures/golden.js";
 import { startLoopbackHost } from "./loopback-host.js";
@@ -217,26 +221,26 @@ interface Observation {
   called: string[];
 }
 
+/**
+ * One comparison for both surfaces and both outcomes: frozen success/error,
+ * frozen spans (empty on a rejection is data, not an assumption) and the
+ * provider/call counts.
+ */
 function expectObservation(
   observed: Observation,
   expected: FixtureVector["expected"],
   label: string,
 ): void {
   expect(observed.success, label).toBe(expected.success);
-  if (expected.success) {
-    expect(observed.spans, label).toEqual(expected.spans);
-  } else {
-    expect(observed.code, label).toBe(expected.error?.code);
-    expect(observed.details, label).toEqual(expected.error?.details);
-    expect(observed.spans, label).toEqual([]);
-  }
+  expect(observed.code, label).toBe(expected.error?.code);
+  expect(observed.details, label).toEqual(expected.error?.details);
+  expect(observed.spans, label).toEqual(expected.spans);
   expect(observed.calls, label).toEqual(expected.provider_calls);
 }
 
 /** Provider-neutral fake: re-authorizes each handle, then answers the pinned span. */
 function operationsPort(
   entry: FixtureVector,
-  scope: Scope,
   counts: Counts,
   called: string[],
 ): KnowledgeHydrationPort {
@@ -268,8 +272,6 @@ function operationsPort(
         subject === undefined ||
         (admittedScope.entry_ids !== undefined &&
           !admittedScope.entry_ids.includes(handle.entry_id)) ||
-        (scope.entry_ids !== undefined &&
-          !scope.entry_ids.includes(handle.entry_id)) ||
         !disclosable.includes(handle.entry_id) ||
         subject.pruned_revisions.includes(handle.revision) ||
         subject.not_retained_revisions.includes(handle.revision)
@@ -314,7 +316,7 @@ async function runOperationsVector(
   const port =
     entry.input.port === "absent"
       ? undefined
-      : operationsPort(entry, scope, counts, called);
+      : operationsPort(entry, counts, called);
   const ports: KnowledgeHydrationPorts =
     port === undefined ? {} : { asKnowledgeHydration: () => port };
 
@@ -468,34 +470,46 @@ async function dialResponder(options: {
   return { responder, client };
 }
 
-interface NormalizedReject {
-  code?: string;
-  details?: Record<string, unknown>;
-}
-
-/** Client-visible refusal normalized to the frozen wire vocabulary. */
-function normalizedReject(result: SpokeResult<unknown>): NormalizedReject {
-  if (result.ok) return {};
+/**
+ * Client-visible result normalized to the frozen wire vocabulary. `counts`
+ * is the recording port's counters, or an explicitly zeroed object where no
+ * provider is attached by construction (the fake host owns no port).
+ */
+function connectObservation(
+  result: SpokeResult<{ spans: { handle: HydrationHandle }[] }>,
+  counts: Counts,
+): Observation {
+  if (result.ok) {
+    return {
+      success: true,
+      spans: result.value.spans.map((span) => refOf(span.handle)),
+      calls: counts,
+      called: [],
+    };
+  }
   const details = result.details;
   const wireCode =
     typeof details?.wire_code === "string" ? details.wire_code : undefined;
-  if (wireCode === undefined) return { code: result.code, details };
-  const { wire_code: _wire, ...rest } = details ?? {};
+  let code = result.code;
+  let normalizedDetails = details;
+  if (wireCode !== undefined) {
+    code = wireCode;
+    const { wire_code: _wire, ...rest } = details ?? {};
+    normalizedDetails = Object.keys(rest).length === 0 ? undefined : rest;
+  }
   return {
-    code: wireCode,
-    details: Object.keys(rest).length === 0 ? undefined : rest,
+    success: false,
+    code,
+    details: normalizedDetails,
+    spans: [],
+    calls: counts,
+    called: [],
   };
 }
 
-function expectConnectReject(
-  result: SpokeResult<unknown>,
-  expected: FixtureVector["expected"],
-  label: string,
-): void {
-  expect(result.ok, label).toBe(false);
-  const normalized = normalizedReject(result);
-  expect(normalized.code, label).toBe(expected.error?.code);
-  expect(normalized.details, label).toEqual(expected.error?.details);
+/** No provider is attached on a fake-host client vector. */
+function zeroCounts(): Counts {
+  return { read: 0, byte_reads: 0 };
 }
 
 /** Materialize the fake-transport success payload for a client vector. */
@@ -547,19 +561,74 @@ async function dialFakeHost(entry: FixtureVector) {
   return { host, client };
 }
 
+const textEncoder = new TextEncoder();
+
+/**
+ * Authenticated raw client seam over a loopback responder (the established
+ * `knowledge-face` harness pattern): signed hello, verified responder hello,
+ * then a properly signed invoke for any op. This is the only way to reach a
+ * responder op the public client APIs never emit.
+ */
+async function dialRawResponder(port?: KnowledgeHydrationPort) {
+  const pair = loopbackTransportPair();
+  const responder = await connectResponder({
+    transport: pair.server,
+    identity: { seed: RESPONDER_SEED },
+    manifest: manifest("vectors-responder", ["spoke-baseline"]),
+    allowlist: [CLIENT_PEER_ID],
+    peerKeys: { [CLIENT_PEER_ID]: CLIENT_PUBKEY },
+    ports:
+      port === undefined
+        ? {}
+        : {
+            asHydration: () =>
+              new HydrationPortService(port, () =>
+                spokeOk({ principal: PRINCIPAL, scope: ADMITTED_SCOPE }),
+              ),
+          },
+  });
+  const clientEnd = pair.client;
+  const nonce = generateNonce();
+  await clientEnd.send(
+    textEncoder.encode(
+      encodeJsonMessage(
+        await signHelloEd25519(
+          CLIENT_SEED,
+          nonce,
+          manifest("vectors-client", ["spoke-baseline"]),
+        ),
+      ),
+    ),
+  );
+  const responderHello = decodeJsonMessage(await clientEnd.recv()) as Parameters<
+    typeof verifyHelloEd25519
+  >[2];
+  await verifyHelloEd25519(
+    RESPONDER_PUBKEY,
+    RESPONDER_PEER_ID,
+    responderHello,
+    nonce,
+  );
+  const snapshot = decodeJsonMessage(await clientEnd.recv()) as {
+    session_id: string;
+  };
+  return { responder, clientEnd, sessionId: snapshot.session_id };
+}
+
 describe("hydration corpus — Connect vectors", () => {
   it("hydrate.capability.missing refuses through the responder gate with zero calls", async () => {
     const entry = vector(CAPABILITY_GATE_VECTOR);
-    const counts: Counts = { read: 0, byte_reads: 0 };
+    const counts = zeroCounts();
     const { responder, client } = await dialResponder({
       capabilities: [],
       port: stubPort(counts),
     });
     try {
       const handles = entry.input.request.handles as HydrationHandle[];
-      const result = await client.hydrateKnowledge({ handles } as unknown as KnowledgeHydrateRequest);
-      expectConnectReject(result, entry.expected, entry.id);
-      expect(counts).toEqual(entry.expected.provider_calls);
+      const result = await client.hydrateKnowledge({
+        handles,
+      } as unknown as KnowledgeHydrateRequest);
+      expectObservation(connectObservation(result, counts), entry.expected, entry.id);
     } finally {
       client.close();
       responder.close();
@@ -573,8 +642,15 @@ describe("hydration corpus — Connect vectors", () => {
     });
     try {
       const handles = entry.input.request.handles as HydrationHandle[];
-      const result = await client.hydrateKnowledge({ handles } as unknown as KnowledgeHydrateRequest);
-      expectConnectReject(result, entry.expected, entry.id);
+      const result = await client.hydrateKnowledge({
+        handles,
+      } as unknown as KnowledgeHydrateRequest);
+      // No hydration face is attached: the responder owns zero port calls.
+      expectObservation(
+        connectObservation(result, zeroCounts()),
+        entry.expected,
+        entry.id,
+      );
     } finally {
       client.close();
       responder.close();
@@ -583,18 +659,48 @@ describe("hydration corpus — Connect vectors", () => {
 
   it("hydrate.connect.shape-before-gate rejects before the capability gate", async () => {
     const entry = vector("hydrate.connect.shape-before-gate");
-    const counts: Counts = { read: 0, byte_reads: 0 };
+    const counts = zeroCounts();
     const { responder, client } = await dialResponder({
       capabilities: [],
       port: stubPort(counts),
     });
     try {
       const handles = entry.input.request.handles as HydrationHandle[];
-      const result = await client.hydrateKnowledge({ handles } as unknown as KnowledgeHydrateRequest);
-      expectConnectReject(result, entry.expected, entry.id);
-      expect(counts).toEqual(entry.expected.provider_calls);
+      const result = await client.hydrateKnowledge({
+        handles,
+      } as unknown as KnowledgeHydrateRequest);
+      expectObservation(connectObservation(result, counts), entry.expected, entry.id);
     } finally {
       client.close();
+      responder.close();
+    }
+  });
+
+  it("hydrate.connect.unknown-reserved-name answers op_unsupported at the responder", async () => {
+    const entry = vector("hydrate.connect.unknown-reserved-name");
+    const counts = zeroCounts();
+    const { responder, clientEnd, sessionId } = await dialRawResponder(
+      stubPort(counts),
+    );
+    try {
+      const request = await authenticateInvokeRequest(CLIENT_SEED, {
+        session_id: sessionId,
+        sequence: 0,
+        request_id: "hydrate-unknown-reserved",
+        op: entry.input.op as string,
+        payload: entry.input.request as Record<string, unknown>,
+      });
+      await clientEnd.send(textEncoder.encode(encodeJsonMessage(request)));
+      const response = decodeJsonMessage(await clientEnd.recv()) as {
+        error?: { code?: string; details?: Record<string, unknown> };
+        payload?: unknown;
+      };
+      expect(response.payload, entry.id).toBeUndefined();
+      expect(response.error?.code, entry.id).toBe(entry.expected.error?.code);
+      expect(response.error?.details, entry.id).toBeUndefined();
+      expect(counts, entry.id).toEqual(entry.expected.provider_calls);
+    } finally {
+      clientEnd.close();
       responder.close();
     }
   });
@@ -607,36 +713,19 @@ describe("hydration corpus — Connect vectors", () => {
         const result = await client.hydrateKnowledge({
           handles,
         } as unknown as KnowledgeHydrateRequest);
-        if (entry.expected.success) {
-          expect(result.ok, entry.id).toBe(true);
-          if (!result.ok) return;
-          expect(
-            result.value.spans.map((span) => refOf(span.handle)),
-            entry.id,
-          ).toEqual(entry.expected.spans);
-        } else {
-          expectConnectReject(result, entry.expected, entry.id);
-        }
-        // A client vector makes no port call: the fake host owns no port.
-        expect(entry.expected.provider_calls).toEqual({ read: 0, byte_reads: 0 });
+        // The fake host owns no hydration port, so a client vector records
+        // zero provider calls by construction.
+        expectObservation(
+          connectObservation(result, zeroCounts()),
+          entry.expected,
+          entry.id,
+        );
       } finally {
         client.close();
         host.close();
       }
     });
   }
-
-  it("hydrate.connect.unknown-reserved-name is a dispatch deny", () => {
-    const entry = vector("hydrate.connect.unknown-reserved-name");
-    expect(entry.input.op).toBe("knowledge.archive");
-    // Unknown op on the reserved knowledge prefix: no required capability,
-    // so the responder's deny branch answers the wire `op_unsupported`.
-    expect(requiredCapability(entry.input.op as string)).toBeUndefined();
-    expect(reservedPrefixOp(entry.input.op as string)).toBe(true);
-    expect(entry.expected.error).toEqual({ code: "op_unsupported" });
-    expect(entry.expected.spans).toEqual([]);
-    expect(entry.expected.provider_calls).toEqual({ read: 0, byte_reads: 0 });
-  });
 
   it("hydrate.connect.op-unsupported-preregistration is structure-only after registration", () => {
     const entry = vector(STRUCTURE_ONLY_VECTOR);
@@ -666,6 +755,8 @@ describe("hydration corpus — Connect vectors", () => {
         "hydrate.connect.client.digest-mismatch",
       ].sort(),
     );
+    // Pre-registration is the only structure-only row; the other eight
+    // execute at their owning boundary.
     expect(
       CONNECT_VECTORS.filter((entry) => entry.structure_only === true).map(
         (entry) => entry.id,

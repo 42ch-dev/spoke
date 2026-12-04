@@ -57,6 +57,20 @@ When a signed host contains optional collections whose empty and absent forms ar
 
 The receiver-side regression deserializes the received envelope from the raw fixture host and pinned signature, then calls the production verifier on that decoded envelope. Comparing only a locally constructed host or the local signer's output can miss a decoder that drops a legal empty member before verification. For hello, only the absent-member pin is pre-existing and byte-identical; the non-empty and explicit-empty `module_packs` vectors are added together.
 
+## Structural guards in both languages
+
+A corpus that lands before its executable harness is still guarded, and the guard is written twice (TypeScript and Rust) against the same JSON. The invariant is identical presence and integer semantics in both guards: each one reads the JSON as JSON, never through a typed model whose decoder substitutes defaults.
+
+| Concern | Rule |
+|---------|------|
+| Presence | Read every asserted member from the raw object. An omitted member must fail: TypeScript asserts `Array.isArray(expected.spans)` with no `?? []` fallback, and Rust treats a missing key as an error while an explicit `null` stays a present `Null`. Deserializing into a struct with `#[serde(default)]`, optional members or pointer fields lets an omission pass as a legal empty value. |
+| Exact integers | Parse each integral member in its widest exact form: a handle `revision` reads as `u64`, so a contract-valid value above `i32`/`i64` is not rejected. Counts accept any integral JSON spelling (`0.0`) but reject negative, fractional and above-`2^53` values, so a float artifact cannot pass silently. |
+| Object keys | Assert the whole key set of the objects the guard counts (`read`, `byte_reads`), not only the members it reads: an extra member is drift, and a sorted comparison keeps the failure message exact. |
+| Stub input | The stub provider receives exactly what the production port receives — the whole handle — and answers under that exact handle. A stub that rebuilds a handle from `(entry_id, revision, section_id)` hides echo regressions whenever a request carries or omits an optional member. |
+| Stop witnesses | A negative control that asserts "the walk stops" carries a later servable handle, so a walk that continued would consume one more call. Assert the call bound (`read` / `byte_reads`), not only the error code: without the later item the stop assertion passes vacuously. |
+
+The corpus also pins the interface echo: a port returns the exact handle it was passed, member for member, and verification names the echoed `handle` before length and digest, so a substituted handle is the reported first fault rather than a downstream size or digest mismatch.
+
 ## Why this matters
 
 - **Drift prevention:** with N languages hardcoding the same constant, any change requires N coordinated edits. With a SSOT + sync gate, one edit + `--write` propagates.
@@ -74,3 +88,4 @@ The receiver-side regression deserializes the received envelope from the raw fix
 - `spoke-connect` hello vector: `crates/spoke-connect/tests/fixtures/golden-hello.json` + 5 registered copies (TS, C#, Kotlin, Swift `Smoke/`, Swift `IosSmoke/`) + Go/Python reading SSOT directly. `golden-vector-sync.mjs` registers four vectors (`hello`, `hello-version-mismatch`, `envelope-auth`, `capability-token-ts`); the three non-hello vectors carry a single TS copy.
 - Capability-token golden vectors use a **bidirectional** model: the TS-minted vector (`capability-token-ts-golden.json`) has its SSOT under `crates/spoke-connect/tests/fixtures/` with a gate-managed registered TypeScript copy; the Rust-minted vector (`capability-token-golden.json`) stays TS-local and unregistered, with its own drift test (`capability-token-golden.test.ts`)
 - Sync gate: `tooling/connect/golden-vector-sync.mjs` (verify mode; CI-wired as a `golden-vector-sync` job in `ci.yml`)
+- Structural-guard pair over one frozen corpus: `fixtures/knowledge-ops/hydration-decision-vectors.json` guarded by `packages/spoke-operations/src/knowledge-hydration-decision-vectors.test.ts` and `crates/spoke-operations/tests/knowledge_hydration_decision_vectors.rs`; both read the raw JSON and assert the same group/id table

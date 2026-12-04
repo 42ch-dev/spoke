@@ -58,6 +58,18 @@ fn is_non_empty_string(value: &Value) -> bool {
     value.as_str().is_some_and(|text| !text.is_empty())
 }
 
+fn is_handle_member(member: &str) -> bool {
+    matches!(
+        member,
+        "entry_id" | "revision" | "section_id" | "label" | "byte_size" | "byte_range" | "digest"
+    )
+}
+
+/// JavaScript `Array.prototype.sort` string order: UTF-16 code units.
+fn utf16_order(left: &str, right: &str) -> std::cmp::Ordering {
+    left.encode_utf16().cmp(right.encode_utf16())
+}
+
 fn is_sha256_hex(value: &Value) -> bool {
     value.as_str().is_some_and(|text| {
         text.len() == 64
@@ -229,11 +241,17 @@ fn build_handle(object: &Map<String, Value>, field: &str) -> SpokeResult<Hydrati
 /// Validate the complete handle set before capability, admission or any port
 /// call. A violation rejects the whole request with `INVALID_INPUT` and no
 /// partial result; `details.field` names `handles` or `handles[i].<member>`.
-pub fn validate_knowledge_hydrate_request(request: &Value) -> SpokeResult<Vec<HydrationHandle>> {
+pub fn validate_knowledge_hydration_request(request: &Value) -> SpokeResult<Vec<HydrationHandle>> {
     let Some(object) = request.as_object() else {
         return shape_reject("handles", "knowledge hydrate request must be an object");
     };
-    if object.keys().any(|member| member != "handles") {
+    let mut unknown_request_members: Vec<&str> = object
+        .keys()
+        .map(String::as_str)
+        .filter(|member| *member != "handles")
+        .collect();
+    if !unknown_request_members.is_empty() {
+        unknown_request_members.sort_unstable_by(|left, right| utf16_order(left, right));
         return shape_reject(
             "handles",
             "knowledge hydrate request carries no such member",
@@ -256,18 +274,13 @@ pub fn validate_knowledge_hydrate_request(request: &Value) -> SpokeResult<Vec<Hy
         let Some(handle) = handle.as_object() else {
             return shape_reject("handles", "hydration handle must be an object");
         };
-        if let Some(member) = handle.keys().find(|member| {
-            !matches!(
-                member.as_str(),
-                "entry_id"
-                    | "revision"
-                    | "section_id"
-                    | "label"
-                    | "byte_size"
-                    | "byte_range"
-                    | "digest"
-            )
-        }) {
+        let mut unknown_members: Vec<&str> = handle
+            .keys()
+            .map(String::as_str)
+            .filter(|member| !is_handle_member(member))
+            .collect();
+        unknown_members.sort_unstable_by(|left, right| utf16_order(left, right));
+        if let Some(member) = unknown_members.first() {
             return shape_reject(
                 &format!("{field}.{member}"),
                 "hydration handle carries no such member",
@@ -378,7 +391,7 @@ pub async fn hydrate_knowledge(
     scope: &Scope,
     request: &Value,
 ) -> SpokeResult<KnowledgeHydrateResponse> {
-    let handles = match validate_knowledge_hydrate_request(request) {
+    let handles = match validate_knowledge_hydration_request(request) {
         SpokeResult::Ok(handles) => handles,
         SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
     };
@@ -437,6 +450,7 @@ mod tests {
     struct FakeHydrationPort {
         texts: HashMap<(String, u64, String), String>,
         disclosable: HashSet<String>,
+        admitted_principals: HashSet<String>,
         echo: EchoMode,
         reject_at: Option<usize>,
         calls: Mutex<Vec<(String, u64, String)>>,
@@ -459,6 +473,7 @@ mod tests {
                     .iter()
                     .map(|entry| (*entry).to_string())
                     .collect(),
+                admitted_principals: ["principal-a".to_string()].into_iter().collect(),
                 echo: EchoMode::Exact,
                 reject_at: None,
                 calls: Mutex::new(Vec::new()),
@@ -468,6 +483,10 @@ mod tests {
 
         fn reads(&self) -> usize {
             self.calls.lock().expect("calls lock").len()
+        }
+
+        fn admit(&mut self, principal_id: &str) {
+            self.admitted_principals.insert(principal_id.to_string());
         }
 
         fn called_sections(&self) -> Vec<String> {
@@ -488,7 +507,7 @@ mod tests {
     impl KnowledgeHydrationPort for FakeHydrationPort {
         async fn read_knowledge_hydration_span(
             &self,
-            _principal: &Principal,
+            principal: &Principal,
             scope: &Scope,
             handle: &HydrationHandle,
         ) -> SpokeResult<Option<KnowledgeHydrateSpan>> {
@@ -504,16 +523,21 @@ mod tests {
             };
             if self.reject_at == Some(index) {
                 return spoke_reject(
-                    SpokeRejectCode::HistoryNotRetained,
-                    "provider refused the pinned revision",
-                    None,
+                    SpokeRejectCode::InternalError,
+                    "fixture provider rejected the span",
+                    json!({ "reason": "fixture-provider-reject" })
+                        .as_object()
+                        .cloned(),
                 );
             }
+            let admitted = self
+                .admitted_principals
+                .contains(principal.principal_id.as_str());
             let in_scope = scope
                 .entry_ids
                 .as_ref()
                 .map_or(true, |ids| ids.contains(&handle.entry_id));
-            if !in_scope || !self.disclosable.contains(&handle.entry_id) {
+            if !admitted || !in_scope || !self.disclosable.contains(&handle.entry_id) {
                 return spoke_ok(None);
             }
             let Some(text) = self.texts.get(&key) else {
@@ -553,11 +577,11 @@ mod tests {
         }
     }
 
-    fn principal() -> Principal {
+    fn principal(principal_id: &str) -> Principal {
         Principal {
             display_name: None,
             extensions: HashMap::new(),
-            principal_id: "principal-a".try_into().expect("principal id"),
+            principal_id: principal_id.try_into().expect("principal id"),
         }
     }
 
@@ -595,7 +619,21 @@ mod tests {
         scope: &Scope,
         request: &Value,
     ) -> SpokeResult<KnowledgeHydrateResponse> {
-        pollster::block_on(hydrate_knowledge(port, &principal(), scope, request))
+        hydrate_as(port, "principal-a", scope, request)
+    }
+
+    fn hydrate_as(
+        port: &dyn KnowledgeHydrationPorts,
+        principal_id: &str,
+        scope: &Scope,
+        request: &Value,
+    ) -> SpokeResult<KnowledgeHydrateResponse> {
+        pollster::block_on(hydrate_knowledge(
+            port,
+            &principal(principal_id),
+            scope,
+            request,
+        ))
     }
 
     fn expect_reject(result: SpokeResult<KnowledgeHydrateResponse>) -> SpokeReject {
@@ -685,9 +723,9 @@ mod tests {
             .map(|index| handle(ENTRY, 1, &format!("s{index}"), ""))
             .collect();
         let at_bound = over_bound[..MAX_HYDRATION_HANDLES].to_vec();
-        assert!(validate_knowledge_hydrate_request(&request(at_bound)).is_ok());
+        assert!(validate_knowledge_hydration_request(&request(at_bound)).is_ok());
 
-        let reject = validate_knowledge_hydrate_request(&request(over_bound)).expect_reject_only();
+        let reject = validate_knowledge_hydration_request(&request(over_bound)).expect_reject_only();
         assert_eq!(field(&reject), "handles");
     }
 
@@ -712,6 +750,20 @@ mod tests {
         unknown_member["color"] = json!("red");
         let reject = expect_reject(hydrate(&port, &scope(None), &request(vec![unknown_member])));
         assert_eq!(field(&reject), "handles[0].color");
+
+        let mut unordered = handle(ENTRY, 1, "s", "");
+        unordered["2"] = json!(true);
+        unordered["10"] = json!(true);
+        let reject = expect_reject(hydrate(&port, &scope(None), &request(vec![unordered])));
+        assert_eq!(field(&reject), "handles[0].10");
+
+        // UTF-16 code units put the surrogate pair (U+1F600) before U+FFE0,
+        // while Unicode code-point order would pick U+FFE0.
+        let mut supplementary = handle(ENTRY, 1, "s", "");
+        supplementary["\u{FFE0}"] = json!(true);
+        supplementary["\u{1F600}"] = json!(true);
+        let reject = expect_reject(hydrate(&port, &scope(None), &request(vec![supplementary])));
+        assert_eq!(field(&reject), "handles[0].\u{1F600}");
     }
 
     #[test]
@@ -719,28 +771,28 @@ mod tests {
         let mut fractional = handle(ENTRY, 1, "s", "");
         fractional["revision"] = json!(1.5);
         let reject =
-            validate_knowledge_hydrate_request(&request(vec![fractional])).expect_reject_only();
+            validate_knowledge_hydration_request(&request(vec![fractional])).expect_reject_only();
         assert_eq!(field(&reject), "handles[0].revision");
 
         let mut oversized = handle(ENTRY, 1, "s", "");
         oversized["revision"] = json!(9_007_199_254_740_993u64);
         let reject =
-            validate_knowledge_hydrate_request(&request(vec![oversized])).expect_reject_only();
+            validate_knowledge_hydration_request(&request(vec![oversized])).expect_reject_only();
         assert_eq!(field(&reject), "handles[0].revision");
 
         let mut endpoint = handle(ENTRY, 1, "s", "");
         endpoint["revision"] = json!(9_007_199_254_740_992.0);
-        assert!(validate_knowledge_hydrate_request(&request(vec![endpoint])).is_ok());
+        assert!(validate_knowledge_hydration_request(&request(vec![endpoint])).is_ok());
 
         let mut uppercase = handle(ENTRY, 1, "s", "");
         uppercase["digest"] = json!({ "algorithm": "sha256", "value": "A".repeat(64) });
         let reject =
-            validate_knowledge_hydrate_request(&request(vec![uppercase])).expect_reject_only();
+            validate_knowledge_hydration_request(&request(vec![uppercase])).expect_reject_only();
         assert_eq!(field(&reject), "handles[0].digest");
 
         let mut empty_entry = handle("", 1, "s", "");
         empty_entry["entry_id"] = json!("");
-        assert!(validate_knowledge_hydrate_request(&request(vec![empty_entry])).is_ok());
+        assert!(validate_knowledge_hydration_request(&request(vec![empty_entry])).is_ok());
     }
 
     #[test]
@@ -779,6 +831,35 @@ mod tests {
             &port,
             &scope(None),
             &request(vec![handle(ENTRY, 1, "s", "hello")]),
+        ));
+        assert!(response.spans.is_empty());
+        assert_eq!(port.reads(), 1);
+        assert_eq!(port.byte_reads(), 0);
+    }
+
+    #[test]
+    fn hydrate_auth_admitted_non_default_principal_reads_bytes() {
+        let mut port = FakeHydrationPort::new(&[(ENTRY, 4, "intro", "Alpha intro.")], &[ENTRY]);
+        port.admit("principal-b");
+        let response = expect_ok(hydrate_as(
+            &port,
+            "principal-b",
+            &scope(None),
+            &request(vec![handle(ENTRY, 4, "intro", "Alpha intro.")]),
+        ));
+        assert_eq!(response.spans.len(), 1);
+        assert_eq!(port.reads(), 1);
+        assert_eq!(port.byte_reads(), 1);
+    }
+
+    #[test]
+    fn hydrate_auth_non_admitted_principal_omits_span_without_byte_read() {
+        let port = FakeHydrationPort::new(&[(ENTRY, 4, "intro", "Alpha intro.")], &[ENTRY]);
+        let response = expect_ok(hydrate_as(
+            &port,
+            "principal-c",
+            &scope(None),
+            &request(vec![handle(ENTRY, 4, "intro", "Alpha intro.")]),
         ));
         assert!(response.spans.is_empty());
         assert_eq!(port.reads(), 1);
@@ -832,17 +913,25 @@ mod tests {
     #[test]
     fn hydrate_pinned_write_between_returns_the_requested_revision() {
         let port = FakeHydrationPort::new(
-            &[(ENTRY, 3, "s", "pinned"), (ENTRY, 4, "s", "newer")],
-            &[ENTRY],
+            &[
+                ("entry-b", 5, "summary", "Béta summary 🙂"),
+                ("entry-b", 6, "summary", "Béta summary v6"),
+            ],
+            &["entry-b"],
         );
-        let response = expect_ok(hydrate(
-            &port,
-            &scope(None),
-            &request(vec![handle(ENTRY, 3, "s", "pinned")]),
-        ));
+        let mut pinned = handle("entry-b", 5, "summary", "Béta summary 🙂");
+        pinned["label"] = json!("Summary");
+        pinned["byte_range"] = json!({ "start": 0, "end": 18 });
+        pinned["digest"] = json!({
+            "algorithm": "sha256",
+            "value": "47b4f58c06d8397c44f0dd672a4efb6977d108e0284f4c9824d84b3b9c1a9aca",
+        });
+        let response = expect_ok(hydrate(&port, &scope(None), &request(vec![pinned])));
         assert_eq!(response.spans.len(), 1);
-        assert_eq!(response.spans[0].text, "pinned");
-        assert_eq!(response.spans[0].handle.revision, 3);
+        assert_eq!(response.spans[0].text, "Béta summary 🙂");
+        assert_eq!(response.spans[0].handle.revision, 5);
+        assert_eq!(port.reads(), 1);
+        assert_eq!(port.byte_reads(), 1);
     }
 
     #[test]
@@ -917,39 +1006,43 @@ mod tests {
 
     #[test]
     fn hydrate_fault_digest_mismatch_rejects_the_request() {
-        let port = FakeHydrationPort::new(&[(ENTRY, 1, "s", "hello")], &[ENTRY]);
-        let mut mismatched = handle(ENTRY, 1, "s", "hello");
+        let port = FakeHydrationPort::new(&[(ENTRY, 4, "intro", "Alpha intro.")], &[ENTRY]);
+        let mut mismatched = handle(ENTRY, 4, "intro", "Alpha intro.");
+        mismatched["label"] = json!("Intro");
+        mismatched["byte_range"] = json!({ "start": 0, "end": 12 });
         mismatched["digest"] = json!({
             "algorithm": "sha256",
-            "value": sha256_hex(b"other"),
+            "value": "47b4f58c06d8397c44f0dd672a4efb6977d108e0284f4c9824d84b3b9c1a9aca",
         });
         let reject = expect_reject(hydrate(&port, &scope(None), &request(vec![mismatched])));
         assert_eq!(reject.code, SpokeRejectCode::InvalidPacketInput);
-        assert_eq!(reject.details, Some(fault_details(ENTRY, "s", "digest")));
+        assert_eq!(reject.details, Some(fault_details(ENTRY, "intro", "digest")));
         assert_eq!(port.reads(), 1);
         assert_eq!(port.byte_reads(), 1);
     }
 
     #[test]
     fn hydrate_fault_digest_match_succeeds() {
-        let port = FakeHydrationPort::new(&[(ENTRY, 1, "s", "hello")], &[ENTRY]);
-        let mut matched = handle(ENTRY, 1, "s", "hello");
+        let port = FakeHydrationPort::new(&[(ENTRY, 4, "intro", "Alpha intro.")], &[ENTRY]);
+        let mut matched = handle(ENTRY, 4, "intro", "Alpha intro.");
+        matched["label"] = json!("Intro");
+        matched["byte_range"] = json!({ "start": 0, "end": 12 });
         matched["digest"] = json!({
             "algorithm": "sha256",
-            "value": sha256_hex(b"hello"),
+            "value": "2efe078510137aaa0b401926791f5f4d9760c0da34b950ec46198fc9c7f13a2a",
         });
         let response = expect_ok(hydrate(&port, &scope(None), &request(vec![matched])));
         assert_eq!(response.spans.len(), 1);
-        assert_eq!(response.spans[0].text, "hello");
+        assert_eq!(response.spans[0].text, "Alpha intro.");
+        assert_eq!(port.byte_reads(), 1);
     }
 
     #[test]
     fn hydrate_fault_provider_reject_passes_through_and_stops() {
         let port = FakeHydrationPort::new(
             &[
-                (ENTRY, 1, "s1", "one"),
-                (ENTRY, 1, "s2", "two"),
-                (ENTRY, 1, "s3", "three"),
+                (ENTRY, 4, "intro", "Alpha intro."),
+                (ENTRY, 4, "body", "Alpha body."),
             ],
             &[ENTRY],
         );
@@ -959,14 +1052,21 @@ mod tests {
             &rejecting,
             &scope(None),
             &request(vec![
-                handle(ENTRY, 1, "s1", "one"),
-                handle(ENTRY, 1, "s2", "two"),
-                handle(ENTRY, 1, "s3", "three"),
+                handle(ENTRY, 4, "intro", "Alpha intro."),
+                handle(ENTRY, 4, "body", "Alpha body."),
+                handle(ENTRY, 4, "details", "Alpha details."),
             ]),
         ));
-        assert_eq!(reject.code, SpokeRejectCode::HistoryNotRetained);
-        assert_eq!(reject.message, "provider refused the pinned revision");
-        assert_eq!(rejecting.called_sections(), vec!["s1", "s2"]);
+        assert_eq!(reject.code, SpokeRejectCode::InternalError);
+        assert_eq!(
+            reject.details,
+            json!({ "reason": "fixture-provider-reject" })
+                .as_object()
+                .cloned()
+        );
+        assert_eq!(rejecting.called_sections(), vec!["intro", "body"]);
+        assert_eq!(rejecting.reads(), 2);
+        assert_eq!(rejecting.byte_reads(), 1);
     }
 
     #[test]
@@ -1025,32 +1125,43 @@ mod tests {
     #[test]
     fn hydrate_traversal_returns_only_requested_spans() {
         let port = FakeHydrationPort::new(
-            &[(ENTRY, 1, "s1", "one"), (ENTRY, 1, "s2", "two")],
+            &[
+                (ENTRY, 4, "details", "Alpha details."),
+                (ENTRY, 4, "intro", "Alpha intro."),
+            ],
             &[ENTRY],
         );
-        let response = expect_ok(hydrate(
-            &port,
-            &scope(None),
-            &request(vec![handle(ENTRY, 1, "s1", "one")]),
-        ));
+        let mut requested = handle(ENTRY, 4, "details", "Alpha details.");
+        requested["label"] = json!("Details");
+        requested["byte_range"] = json!({ "start": 25, "end": 39 });
+        requested["digest"] = json!({
+            "algorithm": "sha256",
+            "value": "d8bb8bc8c617e2cb7a7d3e3aeb52de796f4fe7f784f2265b9538dc10bdf2c8d5",
+        });
+        let response = expect_ok(hydrate(&port, &scope(None), &request(vec![requested])));
         assert_eq!(response.spans.len(), 1);
-        assert_eq!(response.spans[0].text, "one");
-        assert_eq!(port.called_sections(), vec!["s1"]);
+        assert_eq!(response.spans[0].text, "Alpha details.");
+        assert_eq!(port.called_sections(), vec!["details"]);
+        assert_eq!(port.byte_reads(), 1);
     }
 
     #[test]
     fn hydrate_mixed_servable_unservable_is_an_ordered_subsequence() {
         let port = FakeHydrationPort::new(
-            &[(ENTRY, 1, "s1", "one"), (ENTRY, 1, "s3", "three")],
-            &[ENTRY],
+            &[
+                (ENTRY, 4, "intro", "Alpha intro."),
+                ("entry-b", 5, "summary", "Béta summary 🙂"),
+            ],
+            &[ENTRY, "entry-b"],
         );
         let response = expect_ok(hydrate(
             &port,
             &scope(None),
             &request(vec![
-                handle(ENTRY, 1, "s1", "one"),
-                handle(ENTRY, 1, "s2", "two"),
-                handle(ENTRY, 1, "s3", "three"),
+                handle(ENTRY, 4, "intro", "Alpha intro."),
+                handle(ENTRY, 4, "missing", "miss"),
+                handle("entry-b", 5, "summary", "Béta summary 🙂"),
+                handle("entry-private", 2, "notes", "Private notes."),
             ]),
         ));
         let sections: Vec<String> = response
@@ -1058,8 +1169,8 @@ mod tests {
             .iter()
             .map(|span| (*span.handle.section_id).clone())
             .collect();
-        assert_eq!(sections, vec!["s1", "s3"]);
-        assert_eq!(port.reads(), 3);
+        assert_eq!(sections, vec!["intro", "summary"]);
+        assert_eq!(port.reads(), 4);
         assert_eq!(port.byte_reads(), 2);
     }
 

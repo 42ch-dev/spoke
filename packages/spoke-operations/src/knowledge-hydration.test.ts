@@ -346,6 +346,16 @@ describe("validateKnowledgeHydrateRequest bounds", () => {
       field: "handles",
     });
 
+    const smallestUnknown = validateKnowledgeHydrateRequest({
+      handles: [{ ...handle("intro"), 10: true, 2: true }],
+    });
+    expect(smallestUnknown).toEqual({
+      ok: false,
+      code: "INVALID_INPUT",
+      message: expect.any(String),
+      details: { field: "handles[0].10" },
+    });
+
     const emptyEntryId = validateKnowledgeHydrateRequest({
       handles: [{ ...handle("intro"), entry_id: "" }],
     });

@@ -11,7 +11,7 @@ It defines JSON Schema wire contracts for KnowledgeEntry data and operations, at
 | Deliverable | Role |
 |-------------|------|
 | **Normative specs** | `.agents/specs/` — protocol umbrella, L0–L8 layers, data model, ops wire, operations library |
-| **`schemas/`** | Draft-07 SSOT (**133** files — see [`spoke-protocol.md`](.agents/specs/protocol/spoke-protocol.md)) |
+| **`schemas/`** | Draft-07 SSOT (**136** files — see [`spoke-protocol.md`](.agents/specs/protocol/spoke-protocol.md)) |
 | **`@42ch/spoke-schemas`** | Generated TypeScript types (published to npm) |
 | **`@42ch/spoke-operations`** | Hand-written lifecycle helpers, capability-sliced adapter port contracts, and injection orchestration over wire types (published to npm) |
 | **`spoke-schemas`** (Rust crate) | Generated Rust types (published to crates.io) |
@@ -50,6 +50,7 @@ Product-specific fields live only in `extensions.<namespace>`. Core protocol obj
 - One cross-layer `spoke-cognition` family gives Knowledge, Ignorance, Perception, and Belief shared attribution, identity, absence and filtering semantics across KnowledgeEntry and Memory. L5 remains Temporal; family conformance follows the surfaces a host actually serves.
 - Holder KnowledgeEntry cognition is current authority, while Memory retains independently authorized recorded-at-time assessments. This separation preserves historical attribution and avoids turning retention or derived MindState/MindDelta views into another authority.
 - Closed standard cognition shapes and necessary pure operations are admitted by the coherent family contract and affected-consumer mapping. Product inference and broader reusable algorithms require their own demonstrated need rather than following automatically from wire standardization.
+- `knowledge.hydrate` serves pinned L2 section bytes under `spoke-knowledge-view` through an independent single-method port. Handles are data pins rather than capabilities: each call re-authorizes current disclosure and scope, generic absence omits unservable spans, and hydration performs no implicit traversal.
 
 ## See also
 

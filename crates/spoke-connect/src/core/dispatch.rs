@@ -266,6 +266,9 @@ pub fn required_capability(op: &str) -> Option<&str> {
         // `spoke-knowledge` is asserted by `dispatch_allowed`, never by
         // this single-row return.
         "knowledge.adopt" => Some(CAPABILITY_SPOKE_KNOWLEDGE_ADOPTION),
+        // Hydration (spoke-knowledge-view hydration contract §Connect
+        // contract): the negotiated view capability, no co-capability.
+        "knowledge.hydrate" => Some(CAPABILITY_SPOKE_KNOWLEDGE_VIEW),
         "memory.exports.create"
         | "memory.exports.get"
         | "memory.imports.stage"

@@ -59,6 +59,7 @@ const CONTRACT_DEFINITION_EXPORTS = new Map([
     "data/knowledge-view.schema.json",
     ["KnowledgeViewLayer", "KnowledgeViewEntryLayer", "HydrationHandle", "KnowledgeViewEntry"],
   ],
+  ["ops/knowledge-hydrate-response.schema.json", ["KnowledgeHydrateSpan"]],
 ]);
 
 function buildTypeScriptBarrelExport(relSchema, baseName) {
@@ -267,6 +268,48 @@ const RELOCATE_TITLED_DEFINITIONS = new Set([
   "OpenLoopScopeKind",
   "OpenLoopResolution",
 ]);
+
+/** Canonical types a bundled schema must reference by definition name so the
+ * Rust generator can replace them with the existing cross-module type instead
+ * of emitting a module-local twin. */
+const HOIST_TITLED_DEFINITIONS_SCHEMAS = new Map([
+  ["ops/knowledge-hydrate-request.schema.json", ["HydrationHandle"]],
+  ["ops/knowledge-hydrate-response.schema.json", ["HydrationHandle"]],
+]);
+
+export function hoistTitledDefinitions(bundle, titles) {
+  const definitions = (bundle.definitions ??= {});
+  const targets = new Set(titles);
+  // Saved definitions are the hoist destination: replacing one with a self-ref
+  // would erase the type's fields.
+  const savedDefinitions = new Set(Object.values(definitions));
+  const visit = (node, isRoot) => {
+    if (Array.isArray(node)) {
+      node.forEach((child) => visit(child, false));
+      return;
+    }
+    if (node === null || typeof node !== "object") return;
+    if (
+      !isRoot &&
+      !savedDefinitions.has(node) &&
+      typeof node.title === "string" &&
+      targets.has(node.title) &&
+      typeof node.properties === "object"
+    ) {
+      const { title } = node;
+      if (definitions[title] === undefined) {
+        definitions[title] = structuredClone(node);
+        savedDefinitions.add(definitions[title]);
+      }
+      for (const key of Object.keys(node)) delete node[key];
+      node.$ref = `#/definitions/${title}`;
+      return;
+    }
+    Object.values(node).forEach((child) => visit(child, false));
+  };
+  visit(bundle, true);
+  return bundle;
+}
 
 function relocateTitledDefinitions(bundle) {
   const definitions = (bundle.definitions ??= {});
@@ -526,6 +569,10 @@ async function buildDereferencedSchemaTree(schemaPaths) {
     }
     if (PRUNE_EMBEDDED_DEFINITIONS_SCHEMAS.has(relSchema)) {
       pruneEmbeddedDocumentDefinitions(bundled);
+    }
+    const canonicalTitles = HOIST_TITLED_DEFINITIONS_SCHEMAS.get(relSchema);
+    if (canonicalTitles !== undefined) {
+      hoistTitledDefinitions(bundled, canonicalTitles);
     }
     try {
       hoistDeepRefs(bundled);

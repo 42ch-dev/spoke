@@ -1,0 +1,35 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://spoke42.invalid/schemas/ops/knowledge-hydrate-request.schema.json",
+  "title": "KnowledgeHydrateRequest",
+  "description": "Hydrate explicitly requested pinned spans (spoke-knowledge-view). Requires the negotiated spoke-knowledge-view and is served only by knowledge.hydrate. The complete handle set is validated before capability, admission or any port call; a violation rejects the whole request with INVALID_INPUT and no partial result. Only the requested spans are returned — there is no traversal member.",
+  "type": "object",
+  "required": [
+    "handles"
+  ],
+  "properties": {
+    "handles": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1000,
+      "items": {
+        "$ref": "https://spoke42.invalid/schemas/data/knowledge-view.schema.json#/definitions/HydrationHandle"
+      },
+      "description": "Explicitly requested pinned handles in request order. An empty set or more than the bounded maximum refuses the whole request with details.field \"handles\"."
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "handles": [
+        {
+          "entry_id": "ke_mira_harbor",
+          "revision": 3,
+          "section_id": "sec_backstory",
+          "label": "Backstory",
+          "byte_size": 12
+        }
+      ]
+    }
+  ]
+}

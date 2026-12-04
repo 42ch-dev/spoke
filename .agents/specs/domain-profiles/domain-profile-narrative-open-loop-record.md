@@ -43,7 +43,7 @@ At least one of `provenance` or `origin` is required. `OpenLoop` adds:
 
 ## Schema and generated contract
 
-- `schemas/data/narrative-slot-item.schema.json` defines `OpenLoopStatus`, `OpenLoopScopeKind`, `OpenLoopResolution` and `OpenLoop`; the schema count stays 133.
+- `schemas/data/narrative-slot-item.schema.json` defines `OpenLoopStatus`, `OpenLoopScopeKind`, `OpenLoopResolution` and `OpenLoop`; the schema count stays 136.
 - `OpenLoopStatus` is the four-value enum. `OpenLoopScopeKind` is a closed `{ ns, id }` object copied from Memory `Subject.kind`; a parity test pins the shape without refactoring Memory.
 - `OpenLoopResolution` uses `anyOf` between `$ref: cognition.schema.json#/definitions/CognitionReference` and a closed `{ text: string }` object with `required: ["text"]`. The canonical TypeScript shape is `CognitionReference | { text: string }`; Rust emits an untagged `OpenLoopResolution` enum. Any synthesized inline auxiliary name is codegen output, not contract.
 - `OpenLoop` is closed and requires `item_key`, `status`, `scope_kind` and `statement`. The SlotItem envelope properties are copied explicitly; a closed draft-07 object is never composed with `allOf`. `closed_at` and `resolution` stay optional at schema level and are constrained by the validator.

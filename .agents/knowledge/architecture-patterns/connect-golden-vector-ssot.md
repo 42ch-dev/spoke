@@ -71,6 +71,17 @@ A corpus that lands before its executable harness is still guarded, and the guar
 
 The corpus also pins the interface echo: a port returns the exact handle it was passed, member for member, and verification names the echoed `handle` before length and digest, so a substituted handle is the reported first fault rather than a downstream size or digest mismatch.
 
+### Actual coverage of the decision-vector pair
+
+The two guards are behavioral twins, not line-for-line identical, and the difference is worth knowing before trusting the pair as parity proof.
+
+- **Identical:** both load the fixture once, assert the fixture header and the frozen group/id table, assert `expected.success` and `expected.error` exclusivity, parse provider-call counts as non-negative exact integers including `0.0` spellings, assert the whole `{read, byte_reads}` key set, and drive the same shapes: generic absence, port refusal, shape-before-gate, per-handle authorization partitions, provider-reject stop bound, verification-fault stop bound, and both client digest outcomes. For the digest-mismatch vector both assert the full hardcoded provider-ref list `["entry-a-r4/intro", "entry-b-r5/summary"]` and that `handles[0]` is `entry-a-r4/intro`.
+- **TypeScript-only assertion:** the digest-mismatch stop witness also asserts that the second requested handle is one of those provider refs (`expect(refs).toContain(handleRef(handles[1]))`).
+- **Rust gap:** `knowledge_hydration_decision_vectors.rs` asserts the same provider-ref list and the exact `read` / `byte_reads` bound, but never relates `handles[1]` to that list. The escaping counterfactual is changing the second requested handle to one outside the hardcoded provider-ref list: the served list and call bound stay valid, the TS guard fails on its `toContain`, and the Rust guard stays green. The Rust stop witness therefore pins "the walk stopped after one call" but not that a later request handle was servable.
+- **Fixture assertions, not adapter execution:** neither guard invokes the production validator or a `RemoteAdapter`; both assert the frozen fixture's `expected` block. Actual client binding is executed by the connect suites (`packages/spoke-connect-ts/tests/remote/remote-adapter.test.ts`, Rust `remote_loopback`). The Rust decision guard additionally pins `error.details.field = "digest"` for the verification fault; the TypeScript guard pins only success/failure, empty spans and the call bound.
+
+`hydrate.fault.handle-echo` and `hydrate.fault.size-mismatch` are listed in both group tables, so a missing or misnamed vector fails, but neither guard drives their expected error explicitly: the behavioral verification tests stop at the digest fault. The echo and byte-length rules are therefore table-covered, not behavior-covered, in both languages; the TypeScript and Rust operation unit suites (`knowledge-hydration.test.ts`, `knowledge_hydration.rs` tests) are where those two refusals are exercised.
+
 ## Why this matters
 
 - **Drift prevention:** with N languages hardcoding the same constant, any change requires N coordinated edits. With a SSOT + sync gate, one edit + `--write` propagates.

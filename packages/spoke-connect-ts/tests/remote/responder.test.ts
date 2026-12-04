@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 import type {
@@ -16,7 +17,11 @@ import type {
   ConnectInvokeRequest,
   ForkId,
   HostCapabilityManifest,
+  HydrationHandle,
   KnowledgeEntry,
+  KnowledgeHydrateSpan,
+  Principal,
+  KnowledgeHydrateRequest,
   KnowledgeViewRequest,
   ProjectRequest,
   Scope,
@@ -30,8 +35,10 @@ import {
   validateManifestTools,
   type BaselinePorts,
   type ExtractionPort,
+  type KnowledgeHydrationPort,
   type KnowledgeViewPort,
   type KnowledgeViewSectionCatalog,
+  type SpokeReject,
   type SpokeResult,
 } from "@42ch/spoke-operations";
 import {
@@ -46,7 +53,12 @@ import {
   asBaselineOnly,
   ToyWorldAdapter,
 } from "@42ch/spoke-fixture-toy-world";
-import { CAPABILITY_KE_EXTRACTION } from "../../src/core/dispatch.js";
+import {
+  CAPABILITY_KE_EXTRACTION,
+  CAPABILITY_SPOKE_KNOWLEDGE_VIEW,
+  requiredCapability,
+  reservedPrefixOp,
+} from "../../src/core/dispatch.js";
 import {
   CAPABILITY_KE_OWNERSHIP,
   testActiveServeBudgetWaits,
@@ -71,11 +83,14 @@ import { decodeJsonMessage, encodeJsonMessage } from "../../src/framing.js";
 import { derivePeerIdFromEd25519Pubkey } from "../../src/identity.js";
 import {
   connectResponder,
+  HydrationPortService,
+  KNOWLEDGE_OP_HYDRATE,
   knowledgeOnlyServePorts,
   withKnowledge,
   type ConnectResponder,
   type ConnectResponderState,
   type RemoteExtractService,
+  type RemoteHydrationService,
   type RemoteKnowledgeFace,
   type RemoteMemoryService,
   type RemoteServePorts,
@@ -198,6 +213,7 @@ interface DialResponderOptions {
   knowledgeView?: KnowledgeViewPort;
   knowledgeViewAccessor?: () => KnowledgeViewPort | undefined;
   knowledgeAdmission?: () => SpokeResult<Scope>;
+  hydration?: RemoteHydrationService;
   responderTimeoutMs?: number;
   clientTimeoutMs?: number;
   clientTransport?: (clientEnd: Transport) => Transport;
@@ -240,14 +256,19 @@ async function dialWithResponder(
     peerKeys: { [peerIdClient]: pubkeyClient },
     ports:
       options.ports &&
-      toServePorts(
-        options.ports,
-        options.admittedScope,
-        options.onAdmission,
-        options.knowledgeView,
-        options.knowledgeViewAccessor,
-        options.knowledgeAdmission,
-      ),
+      {
+        ...toServePorts(
+          options.ports,
+          options.admittedScope,
+          options.onAdmission,
+          options.knowledgeView,
+          options.knowledgeViewAccessor,
+          options.knowledgeAdmission,
+        ),
+        ...(options.hydration !== undefined
+          ? { asHydration: () => options.hydration }
+          : {}),
+      },
     invokeTimeoutMs: options.responderTimeoutMs,
   });
   const client = await connectRemoteAdapter({
@@ -5509,6 +5530,312 @@ describe("connectResponder knowledge view serving (M4)", () => {
       if (!listed.ok) return;
       expect(listed.value[0]?.entry_id).toBe("entry-a");
       expect(stub.providerCalls).toEqual([]);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+});
+
+describe("connectResponder hydration serving (M5)", () => {
+  const VIEW = CAPABILITY_SPOKE_KNOWLEDGE_VIEW;
+  const PRINCIPAL: Principal = { principal_id: "prn_hydration", extensions: {} };
+  const HANDLE: HydrationHandle = {
+    entry_id: "entry-a",
+    revision: 2,
+    section_id: "intro",
+    label: "Intro",
+    byte_size: 5,
+  };
+
+  function hydrationManifest(
+    hostId: string,
+    capabilities: readonly string[],
+  ): HostCapabilityManifest {
+    return manifestWithCaps(hostId, capabilities);
+  }
+
+  function stubPort(
+    textFor: (handle: HydrationHandle) => string | undefined,
+    calls: HydrationHandle[],
+    rejection?: () => SpokeReject,
+  ): KnowledgeHydrationPort {
+    return {
+      readKnowledgeHydrationSpan: async (_principal, _scope, handle) => {
+        calls.push(handle);
+        if (rejection !== undefined) {
+          return rejection();
+        }
+        const text = textFor(handle);
+        return text === undefined
+          ? spokeOk<KnowledgeHydrateSpan | undefined>(undefined)
+          : spokeOk<KnowledgeHydrateSpan | undefined>({ handle, text });
+      },
+    };
+  }
+
+  function service(
+    port: KnowledgeHydrationPort,
+    admitted: () => SpokeResult<{ principal: Principal; scope: Scope }> = () =>
+      spokeOk({ principal: PRINCIPAL, scope: ADMITTED_SCOPE }),
+  ): RemoteHydrationService {
+    return new HydrationPortService(port, () => admitted());
+  }
+
+  async function dialHydration(options: {
+    capabilities?: readonly string[];
+    hydration?: RemoteHydrationService;
+  }) {
+    const capabilities = options.capabilities ?? ["spoke-baseline"];
+    return dialWithResponder({
+      ports: asBaselineOnly(new ToyWorldAdapter()),
+      hydration: options.hydration,
+      clientManifest: hydrationManifest("hydration-client", capabilities),
+      responderManifest: hydrationManifest("hydration-responder", capabilities),
+    });
+  }
+
+  it("registers knowledge.hydrate on the view capability and preserves reserved names", () => {
+    expect(requiredCapability(KNOWLEDGE_OP_HYDRATE)).toBe(VIEW);
+    expect(reservedPrefixOp("knowledge.hydrate")).toBe(false);
+    expect(reservedPrefixOp("knowledge.archive")).toBe(true);
+  });
+
+  it("answers a malformed handle set with INVALID_INPUT before the capability gate", async () => {
+    const calls: HydrationHandle[] = [];
+    const { responder, client } = await dialHydration({
+      hydration: service(stubPort(() => "alpha", calls)),
+    });
+    try {
+      const result = await client.hydrateKnowledge({
+        handles: [],
+      } as unknown as KnowledgeHydrateRequest);
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INVALID_INPUT);
+      expect(result.details?.field).toBe("handles");
+      expect(calls).toEqual([]);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("answers capability_missing for an unnegotiated valid request before any port call", async () => {
+    const calls: HydrationHandle[] = [];
+    const { responder, client } = await dialHydration({
+      hydration: service(stubPort(() => "alpha", calls)),
+    });
+    try {
+      const result = await client.hydrateKnowledge({ handles: [HANDLE] });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.CAPABILITY_PORT_MISSING);
+      expect(result.details?.wire_code).toBe("capability_missing");
+      expect(calls).toEqual([]);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("answers CAPABILITY_PORT_MISSING with the port method when no service face is attached", async () => {
+    const { responder, client } = await dialHydration({ capabilities: [VIEW] });
+    try {
+      const result = await client.hydrateKnowledge({ handles: [HANDLE] });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.CAPABILITY_PORT_MISSING);
+      expect(result.details?.method).toBe("readKnowledgeHydrationSpan");
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("answers NOT_AUTHORIZED from admission with zero port calls", async () => {
+    const calls: HydrationHandle[] = [];
+    const { responder, client } = await dialHydration({
+      capabilities: [VIEW],
+      hydration: service(stubPort(() => "alpha", calls), () =>
+        spokeReject(SpokeRejectCode.NOT_AUTHORIZED, "denied"),
+      ),
+    });
+    try {
+      const result = await client.hydrateKnowledge({ handles: [HANDLE] });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.NOT_AUTHORIZED);
+      expect(calls).toEqual([]);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("passes a provider refusal through unchanged and stops the walk", async () => {
+    const calls: HydrationHandle[] = [];
+    const second: HydrationHandle = { ...HANDLE, section_id: "body", label: "Body" };
+    const { responder, client } = await dialHydration({
+      capabilities: [VIEW],
+      hydration: service(
+        stubPort(() => "alpha", calls, () =>
+          spokeReject(SpokeRejectCode.NOT_FOUND, "gone", {
+            reason: "provider-gone",
+            entry_id: "entry-a",
+          }),
+        ),
+      ),
+    });
+    try {
+      const result = await client.hydrateKnowledge({
+        handles: [HANDLE, second],
+      });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.NOT_FOUND);
+      expect(result.message).toBe("gone");
+      expect(result.details).toEqual({
+        reason: "provider-gone",
+        entry_id: "entry-a",
+      });
+      expect(calls).toEqual([HANDLE]);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("forwards an undeclared top-level member to the responder closed-shape gate", async () => {
+    const calls: HydrationHandle[] = [];
+    const { responder, client } = await dialHydration({
+      capabilities: [VIEW],
+      hydration: service(stubPort(() => "alpha", calls)),
+    });
+    try {
+      const request: KnowledgeHydrateRequest = { handles: [HANDLE] };
+      (request as unknown as Record<string, unknown>).extra = true;
+      const result = await client.hydrateKnowledge(request);
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INVALID_INPUT);
+      expect(calls).toEqual([]);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("maps any admission refusal to NOT_AUTHORIZED with zero provider calls", async () => {
+    const calls: HydrationHandle[] = [];
+    const { responder, client } = await dialHydration({
+      capabilities: [VIEW],
+      hydration: service(stubPort(() => "alpha", calls), () =>
+        spokeReject(SpokeRejectCode.CAPABILITY_PORT_MISSING, "no admission face", {
+          method: "admit",
+        }),
+      ),
+    });
+    try {
+      const result = await client.hydrateKnowledge({ handles: [HANDLE] });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.NOT_AUTHORIZED);
+      expect(calls).toEqual([]);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("serves a same-length digest verification fault as INVALID_PACKET_INPUT", async () => {
+    const calls: HydrationHandle[] = [];
+    const digested: HydrationHandle = {
+      ...HANDLE,
+      digest: {
+        algorithm: "sha256",
+        value: createHash("sha256")
+          .update(Buffer.from("alpha", "utf8"))
+          .digest("hex"),
+      },
+    };
+    const { responder, client } = await dialHydration({
+      capabilities: [VIEW],
+      hydration: service(stubPort(() => "bravo", calls)),
+    });
+    try {
+      const result = await client.hydrateKnowledge({ handles: [digested] });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INVALID_PACKET_INPUT);
+      expect(result.details).toEqual({
+        entry_id: "entry-a",
+        section_id: "intro",
+        field: "digest",
+        capability: VIEW,
+      });
+      expect(calls).toEqual([digested]);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("answers a throwing hydration service with INTERNAL_ERROR, never OUTCOME_UNCERTAIN", async () => {
+    const { responder, client } = await dialHydration({
+      capabilities: [VIEW],
+      hydration: {
+        invoke: async () => {
+          throw new Error("hydration provider exploded");
+        },
+      },
+    });
+    try {
+      const result = await client.hydrateKnowledge({ handles: [HANDLE] });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
+      expect(result.code).not.toBe(SpokeRejectCode.OUTCOME_UNCERTAIN);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("serves a pinned span whose handle pins the legal 2^53 endpoint", async () => {
+    const endpoint: HydrationHandle = { ...HANDLE, revision: 2 ** 53 };
+    const calls: HydrationHandle[] = [];
+    const { responder, client } = await dialHydration({
+      capabilities: [VIEW],
+      hydration: service(stubPort(() => "alpha", calls)),
+    });
+    try {
+      const result = await client.hydrateKnowledge({ handles: [endpoint] });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.spans.map((span) => span.handle)).toEqual([endpoint]);
+      expect(calls).toEqual([endpoint]);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("refuses a revision above 2^53 at envelope auth with zero port calls", async () => {
+    const calls: HydrationHandle[] = [];
+    const { responder, client } = await dialHydration({
+      capabilities: [VIEW],
+      hydration: service(stubPort(() => "alpha", calls)),
+    });
+    try {
+      const result = await client.hydrateKnowledge({
+        handles: [{ ...HANDLE, revision: 2 ** 53 + 2 }],
+      });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
+      expect(result.details?.kind).toBe("transport");
+      expect(calls).toEqual([]);
     } finally {
       client.close();
       responder.close();

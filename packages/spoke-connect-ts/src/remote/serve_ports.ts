@@ -10,13 +10,16 @@ import {
   decodeHistoryCursor,
   HISTORY_LIST_DEFAULT_LIMIT,
   HISTORY_LIST_MAX_LIMIT,
+  hydrateKnowledge,
   jcsSha256Hex,
   SpokeRejectCode,
   spokeOk,
   spokeReject,
+  validateKnowledgeHydrateRequest,
   type AdoptionPort,
   type HistoryCursorBinding,
   type HistoryPort,
+  type KnowledgeHydrationPort,
   type SpokeReject,
   type SpokeResult,
 } from "@42ch/spoke-operations";
@@ -838,6 +841,85 @@ export {
   isValidHistoryDiffSuccess,
   isValidHistoryListSuccess,
 } from "./payload.js";
+
+export const KNOWLEDGE_OP_HYDRATE = "knowledge.hydrate";
+
+/**
+ * Hydration admission is the history admission context: the hydration
+ * request declares no scope, so only the authenticated peer maps to its
+ * admitted `Principal` + `Scope` (spoke-knowledge-view hydration contract
+ * §Service face). Rust parity: `HydrationAdmission = HistoryAdmission`.
+ */
+export type HydrationAdmission = HistoryAdmission;
+
+/**
+ * Remote-only hydration service seam (spoke-knowledge-view hydration
+ * contract §Service face): the serving face a responder host attaches to
+ * answer `knowledge.hydrate`. Read-only — no idempotency key, dedup or
+ * outcome-uncertainty envelope. Rust parity: `RemoteHydrationService`.
+ */
+export interface RemoteHydrationService {
+  invoke(
+    peerId: string,
+    op: string,
+    payload: unknown,
+  ): Promise<SpokeResult<unknown>>;
+}
+
+const HYDRATION_PORT_METHOD = "readKnowledgeHydrationSpan";
+
+/**
+ * `RemoteHydrationService` over a standalone hydration port
+ * (spoke-knowledge-view hydration contract §Service behavior): refuses a
+ * foreign op with `CAPABILITY_PORT_MISSING`, re-runs the raw handle-set
+ * shape gate, admits the authenticated peer, then delegates to
+ * `hydrateKnowledge` — one authorization-bearing port call per valid
+ * handle, in request order.
+ */
+export class HydrationPortService implements RemoteHydrationService {
+  readonly #port: KnowledgeHydrationPort;
+  readonly #admission: HydrationAdmission;
+
+  constructor(port: KnowledgeHydrationPort, admission: HydrationAdmission) {
+    this.#port = port;
+    this.#admission = admission;
+  }
+
+  async invoke(
+    peerId: string,
+    op: string,
+    payload: unknown,
+  ): Promise<SpokeResult<unknown>> {
+    if (op !== KNOWLEDGE_OP_HYDRATE) {
+      return spokeReject(
+        SpokeRejectCode.CAPABILITY_PORT_MISSING,
+        `unimplemented hydration op ${op}`,
+        { method: HYDRATION_PORT_METHOD },
+      );
+    }
+    const validated = validateKnowledgeHydrateRequest(payload);
+    if (!validated.ok) {
+      return validated;
+    }
+    const admitted = this.#admission(peerId);
+    if (!admitted.ok) {
+      // Admission is the authorization surface: any admission refusal,
+      // whatever its internal code, is the wire `NOT_AUTHORIZED` refusal
+      // and no provider call follows.
+      return spokeReject(
+        SpokeRejectCode.NOT_AUTHORIZED,
+        "hydration admission denied the authenticated peer",
+        admitted.details !== undefined ? { ...admitted.details } : undefined,
+      );
+    }
+    return hydrateKnowledge(
+      { asKnowledgeHydration: () => this.#port },
+      admitted.value.principal,
+      admitted.value.scope,
+      { handles: validated.value },
+    );
+  }
+}
 
 /**
  * Admission context: maps the authenticated connect peer to the

@@ -32,6 +32,7 @@ import {
   isValidSourceAnchor,
   validateCognitionFilter,
   validateCognitionSelection,
+  validateKnowledgeHydrateRequest,
   validateKnowledgeViewLayers,
   validateKnowledgeViewRequest,
   type AssembleCapabilities,
@@ -96,6 +97,8 @@ import {
   isRevisionInteger,
 } from "./payload.js";
 import type { RemoteAdoptionService, RemoteHistoryService } from "./serve_ports.js";
+import { KNOWLEDGE_OP_HYDRATE } from "./serve_ports.js";
+import type { RemoteHydrationService } from "./serve_ports.js";
 import type { RemoteIdentity, ToolHandler } from "./remote-adapter.js";
 import type { EnvelopeBytes, Transport } from "./transport.js";
 
@@ -885,7 +888,9 @@ export type {
   HistoryAdmission,
   HistoryCall,
   HistoryDedupStore,
+  HydrationAdmission,
   RemoteHistoryService,
+  RemoteHydrationService,
 } from "./serve_ports.js";
 
 /**
@@ -914,6 +919,12 @@ export interface RemoteServePorts {
   knowledge?: RemoteKnowledgeFace;
   asHistory?: () => RemoteHistoryService | undefined;
   asAdoption?: () => RemoteAdoptionService | undefined;
+  /**
+   * Optional pinned-hydration face (`knowledge.hydrate`; spoke-knowledge-view
+   * hydration contract §Service face). An absent face answers
+   * `CAPABILITY_PORT_MISSING` with `details.method` for a negotiated request.
+   */
+  asHydration?: () => RemoteHydrationService | undefined;
   /**
    * Optional provider section-catalog face (`spoke-knowledge-view`). View
    * reads project authorized full entries through this seam; an absent face
@@ -1563,6 +1574,17 @@ export class ConnectResponder {
       return;
     }
     try {
+      // Hydration shape gate runs before the dispatch gate for this op only:
+      // a malformed, empty or oversized handle set answers INVALID_INPUT
+      // even when `spoke-knowledge-view` is unnegotiated (hydration
+      // contract §Serving order step 2; authentication already passed).
+      if (doc.op === KNOWLEDGE_OP_HYDRATE) {
+        const shape = validateKnowledgeHydrateRequest(doc.payload);
+        if (!shape.ok) {
+          await this.#sendReverseErrorEnvelope(doc, toErrorEnvelope(shape));
+          return;
+        }
+      }
       if (!this.#gateAllows(doc.op, session)) {
         const memoryBoundary = doc.op.startsWith("memory.");
         const coreGatedDeny =
@@ -1592,6 +1614,10 @@ export class ConnectResponder {
       }
       if (doc.op.startsWith("history.")) {
         await this.#dispatchHistoryInvoke(doc);
+        return;
+      }
+      if (doc.op === KNOWLEDGE_OP_HYDRATE) {
+        await this.#dispatchHydrationInvoke(doc);
         return;
       }
       if (doc.op.startsWith("knowledge.")) {
@@ -1998,6 +2024,50 @@ export class ConnectResponder {
           ),
         ),
       );
+      return;
+    }
+    await this.#sendOkResponse(doc, result.value);
+  }
+
+  async #dispatchHydrationInvoke(doc: ConnectInvokeRequest): Promise<void> {
+    const session = this.#session;
+    if (session === null) {
+      return;
+    }
+    const hydration = this.#ports?.asHydration?.();
+    if (hydration === undefined) {
+      // Negotiated capability with no service face is the port-missing
+      // refusal, never the pre-registration `op_unsupported`
+      // (hydration contract §Port contract).
+      await this.#sendReverseErrorEnvelope(doc, {
+        code: SpokeRejectCode.CAPABILITY_PORT_MISSING,
+        message: `no hydration service configured for op ${doc.op}`,
+        details: { method: "readKnowledgeHydrationSpan" },
+        extensions: {},
+      });
+      return;
+    }
+    const peerId = this.remotePeerId;
+    let result: SpokeResult<unknown>;
+    try {
+      result = await this.#withServeBudget(() =>
+        hydration.invoke(peerId, doc.op, doc.payload),
+      );
+    } catch (error) {
+      // Read-only service: no idempotency key and no outcome uncertainty;
+      // a throw after invocation is a plain internal fault.
+      result = spokeReject(
+        SpokeRejectCode.INTERNAL_ERROR,
+        `hydration service failed after invocation: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+    if (this.#stateInternal === "Closed") {
+      return;
+    }
+    if (!result.ok) {
+      await this.#sendReverseErrorEnvelope(doc, toErrorEnvelope(result));
       return;
     }
     await this.#sendOkResponse(doc, result.value);

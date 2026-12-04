@@ -16,6 +16,7 @@ export {
   connectRemoteAdapter,
   ADOPTION_OPS,
   HISTORY_OPS,
+  HYDRATION_OPS,
   MEMORY_OPS,
   RemoteAdapter,
 } from "./remote-adapter.js";
@@ -38,10 +39,12 @@ export type {
   HistoryAdmission,
   HistoryCall,
   HistoryDedupStore,
+  HydrationAdmission,
   RemoteExtractService,
   RemoteKnowledgeFace,
   RemoteAdoptionService,
   RemoteHistoryService,
+  RemoteHydrationService,
   RemoteMemoryService,
   RemoteServePorts,
 } from "./responder.js";
@@ -54,11 +57,15 @@ export {
   HISTORY_OP_LIST,
   HISTORY_OP_PRUNE,
   HistoryPortService,
+  HydrationPortService,
   InMemoryHistoryDedupStore,
   isValidHistoryDiffSuccess,
   isValidHistoryListSuccess,
   KNOWLEDGE_OP_ADOPT,
+  KNOWLEDGE_OP_HYDRATE,
 } from "./serve_ports.js";
+
+export { isValidKnowledgeHydrateResponse } from "./payload.js";
 
 export { connectMultiPeerRouter, MultiPeerRouter } from "./multi-peer-router.js";
 export type {

@@ -148,7 +148,9 @@ interface KnowledgeHydrateResponse {
 }
 ```
 
-The request object and the response object are closed: an unknown top-level member is `INVALID_INPUT`. Request order is the serving order; it is not sorted or normalized.
+The request object and every handle object are closed. A malformed request is decoded before anything else: an unknown member is `INVALID_INPUT` with no partial result, and when several members are unknown the reported one is the smallest key in UTF-16 code-unit order, so the diagnostic never depends on JSON member order. The request object reports `details.field = "handles"`; a handle reports `details.field = "handles[i].<member>"`.
+
+A malformed success is a different layer and a different code: both RemoteAdapter clients reject an unknown `{spans}` member, an unknown span member, or any other closed-shape violation as `INTERNAL_ERROR` with `details.kind = "transport"`, never protocol `INVALID_INPUT` (§Connect and RemoteAdapter surface). Request order is the serving order; it is not sorted or normalized.
 
 **Shape gate.** The complete handle set is validated before capability, admission or any port call. A rejected set fails the whole request with `INVALID_INPUT`, `details.field` naming `handles` or `handles[i].<member>`, and no partial result:
 

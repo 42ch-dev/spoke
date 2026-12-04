@@ -38,7 +38,7 @@ A handle the host cannot serve is answered with a generic absence, never with a 
 
 **No implicit traversal.** Hydration returns only the spans named by the request. It does not expand a container, list sibling sections, or fetch descendants; a caller obtains another section by asking for its handle. This keeps the cost of a read visible in the request.
 
-**First-refusal order and dispatch.** The complete handle set is validated first: a malformed handle — empty `section_id`, missing label, negative or non-integral revision, byte size outside `[0, 2^53]`, inconsistent range — an empty handle set and two handles sharing `(entry_id, revision, section_id)` are all `INVALID_INPUT`, rejecting the whole request before capability, admission or any port call. What follows differs per layer. The in-process library goes shape → port availability → provider call. The Connect serving sequence goes shape → capability gate (`capability_missing` for an unnegotiated session) → service-face availability → admission (a refused admission is `NOT_AUTHORIZED`) → the library's port probe and provider call. A negotiated host with no hydration port, or no hydration service face on a Connect host, answers `CAPABILITY_PORT_MISSING` with `details.method = "readKnowledgeHydrationSpan"` — one protocol-facing camelCase value in both languages. Until the operation is registered, `knowledge.hydrate` is an unregistered reserved-prefix name and takes the ordinary `op_unsupported` dispatch branch; registration replaces that path for this operation, while `op_unsupported` stays on the pre-registration and unknown-operation paths.
+**First-refusal order and dispatch.** The complete handle set is validated first: a malformed handle — empty `section_id`, missing label, negative or non-integral revision, byte size outside `[0, 2^53]`, inconsistent range — an empty handle set, more than 1000 handles and two handles sharing `(entry_id, revision, section_id)` are all `INVALID_INPUT`, rejecting the whole request before capability, admission or any port call. What follows differs per layer. The in-process library goes shape → port availability → provider call. The Connect serving sequence goes envelope authentication (including the exact-integer guard) → shape → capability gate (`capability_missing` for an unnegotiated session) → service-face availability → admission (a refused admission is `NOT_AUTHORIZED`) → the library's port probe and provider call. A negotiated host with no hydration port, or no hydration service face on a Connect host, answers `CAPABILITY_PORT_MISSING` with `details.method = "readKnowledgeHydrationSpan"` — one protocol-facing camelCase value in both languages. Until the operation is registered, `knowledge.hydrate` is an unregistered reserved-prefix name and takes the ordinary `op_unsupported` dispatch branch; registration replaces that path for this operation, while `op_unsupported` stays on the pre-registration and unknown-operation paths.
 
 **Provider boundary.** Section bytes, retention and the canonical UTF-8 representation stay provider-owned, exposed through an independent single-method port beside `KnowledgeViewPort`; `HistoryPort` is never consulted and no revision snapshot is parsed. The protocol does not prescribe a storage engine, a retention policy, a parser or a digest cache. A provider that prunes a revision makes its handles unservable; it does not shift them to a newer revision.
 
@@ -47,9 +47,7 @@ export interface KnowledgeHydrationPort {
   readKnowledgeHydrationSpan(
     principal: Principal,
     scope: Scope,
-    entryId: string,
-    revision: number,
-    sectionId: string,
+    handle: HydrationHandle,
   ): Promise<SpokeResult<KnowledgeHydrateSpan | undefined>>;
 }
 
@@ -65,9 +63,7 @@ pub trait KnowledgeHydrationPort: Send + Sync {
         &self,
         principal: &Principal,
         scope: &Scope,
-        entry_id: &str,
-        revision: u64,
-        section_id: &str,
+        handle: &HydrationHandle,
     ) -> SpokeResult<Option<KnowledgeHydrateSpan>>;
 }
 
@@ -78,7 +74,7 @@ pub trait KnowledgeHydrationPorts {
 }
 ```
 
-The library calls the port once per valid handle, in request order, with the admitted principal and scope, until the first fault; it never authorizes, batches or caches on the provider's behalf. Within that single call the provider atomically re-authorizes the handle against *current* disclosure, the principal and the scope and reads the pinned span, or returns absence without reading bytes. How the provider stores or retains span bytes is not prescribed.
+The library calls the port once per valid handle, in request order, with the admitted principal, scope and the whole requested handle; it never authorizes, batches or caches on the provider's behalf. Within that single call the provider atomically re-authorizes the handle against *current* disclosure, the principal and the scope and reads the pinned span, or returns absence without reading bytes. The port receives the full handle, not only `(entry_id, revision, section_id)`, because its optional members decide what must be echoed: a returned span carries the exact handle passed in, so a request handle with `byte_range` and `digest` and one with neither are distinguishable to the provider. How the provider stores or retains span bytes is not prescribed.
 
 **Absence carrier.** The port answers a handle it cannot serve with `undefined` (TypeScript) or `None` (Rust) without reading bytes — one value for every absence cause, so retention, scope and existence state cannot leak. On the wire an absent handle is the *omission* of its span: a mixed request succeeds with only its servable spans, in request order, and the response carries no marker, code or count for absent handles. Each returned span is verified in a fixed order, first fault winning and naming `details.field`: `handle` echoed member for member (`field = "handle"`), UTF-8 length of `text` equal to `byte_size` (`field = "byte_size"`), then SHA-256 of `text` equal to a carried `digest` (`field = "digest"`).
 
@@ -101,10 +97,10 @@ The library calls the port once per valid handle, in request order, with the adm
 ## Acceptance criteria
 
 - `knowledge.hydrate` is registered under the reserved `knowledge.*` prefix, requires negotiated `spoke-knowledge-view`, and refuses without it as `capability_missing` before any read.
-- An empty handle set and a duplicate `(entry_id, revision, section_id)` are `INVALID_INPUT` at shape validation, before port availability, capability or any port call.
+- An empty handle set, more than 1000 handles (`minItems: 1` / `maxItems: 1000`) and a duplicate `(entry_id, revision, section_id)` are `INVALID_INPUT` at shape validation, before port availability, capability or any port call.
 - A negotiated host missing the hydration port or service face answers `CAPABILITY_PORT_MISSING` with `details.method = "readKnowledgeHydrationSpan"` in both languages.
 - Before registration `knowledge.hydrate` answers `op_unsupported`; registration replaces that path with `capability_missing` for an unnegotiated session, and unknown operation names keep `op_unsupported`.
-- A valid request returns one span per servable handle whose text is the exact bytes of the pinned `(entry_id, revision, section_id)`; when the handle carries a digest, the returned bytes hash to it; when it carries a range, the text is that half-open range and its length equals `byte_size`.
+- A valid request returns one span per servable handle whose `handle` is the exact handle passed to the port, member for member, and whose text is the exact bytes of the pinned `(entry_id, revision, section_id)`; when the handle carries a digest, the returned bytes hash to it; when it carries a range, the text is that half-open range and its length equals `byte_size`.
 - A write between outline and hydration leaves the hydrated bytes at the pinned revision; a handle whose revision was pruned answers the generic absence and never a newer revision.
 - A handle whose entry has become non-disclosable, or lies outside the admitted scope, answers the generic absence and reads no bytes; possession of a handle grants no authority.
 - Each valid handle costs one port call, in request order, until the first fault; the provider re-authorizes that handle inside the call, an unauthorized or unservable handle costs zero provider byte reads, and no grant is cached across requests.

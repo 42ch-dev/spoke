@@ -370,7 +370,7 @@ describe("validateKnowledgeHydrateRequest bounds", () => {
 });
 
 describe("hydrated span echo verification", () => {
-  it("rejects an echoed handle with an extra or missing member before byte_size", async () => {
+  it("rejects an echoed handle with an extra, missing or type-changed member before byte_size", async () => {
     const requested = handle("intro");
     const echoes: unknown[] = [
       { ...requested, extra: true },
@@ -380,6 +380,10 @@ describe("hydrated span echo verification", () => {
         section_id: requested.section_id,
         byte_size: requested.byte_size,
       },
+      // Optional-member presence must match exactly.
+      { ...requested, digest: undefined },
+      // Strict primitive types: a boxed number is not the requested revision.
+      { ...requested, revision: new Number(4) },
     ];
     for (const echo of echoes) {
       const port: KnowledgeHydrationPort = {

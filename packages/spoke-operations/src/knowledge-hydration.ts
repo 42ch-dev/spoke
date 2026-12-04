@@ -209,43 +209,61 @@ export function validateKnowledgeHydrateRequest(
   return spokeOk(handles as HydrationHandle[]);
 }
 
+function sameOwnKeys(left: object, right: object): boolean {
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  return (
+    leftKeys.length === rightKeys.length &&
+    leftKeys.every((key) => rightKeys.includes(key))
+  );
+}
+
 /**
- * Closed, member-for-member normalization of a handle; `undefined` when the
- * value is not a closed `HydrationHandle` shape (unknown or missing members,
- * non-object nested members).
+ * Exact echo of the requested handle: equal own-key sets at every level and
+ * strict primitive values. An absent optional member, a boxed number or any
+ * changed value therefore cannot pass.
  */
-function handleEchoKey(value: unknown): string | undefined {
-  if (
-    !isPlainObject(value) ||
-    Object.keys(value).some((key) => HANDLE_MEMBERS[key] !== true)
-  ) {
-    return undefined;
+function echoedHandleMatches(
+  requested: HydrationHandle,
+  echoed: unknown,
+): boolean {
+  if (!isPlainObject(echoed) || !sameOwnKeys(requested, echoed)) {
+    return false;
   }
-  const byteRange: unknown = value.byte_range;
   if (
-    byteRange !== undefined &&
-    (!isPlainObject(byteRange) ||
-      Object.keys(byteRange).some((key) => BYTE_RANGE_MEMBERS[key] !== true))
+    echoed.entry_id !== requested.entry_id ||
+    echoed.revision !== requested.revision ||
+    echoed.section_id !== requested.section_id ||
+    echoed.label !== requested.label ||
+    echoed.byte_size !== requested.byte_size
   ) {
-    return undefined;
+    return false;
   }
-  const digest: unknown = value.digest;
-  if (
-    digest !== undefined &&
-    (!isPlainObject(digest) ||
-      Object.keys(digest).some((key) => DIGEST_MEMBERS[key] !== true))
-  ) {
-    return undefined;
+  const requestedRange = requested.byte_range;
+  if (requestedRange !== undefined) {
+    const echoedRange = echoed.byte_range;
+    if (
+      !isPlainObject(echoedRange) ||
+      !sameOwnKeys(requestedRange, echoedRange) ||
+      echoedRange.start !== requestedRange.start ||
+      echoedRange.end !== requestedRange.end
+    ) {
+      return false;
+    }
   }
-  return JSON.stringify([
-    value.entry_id,
-    value.revision,
-    value.section_id,
-    value.label,
-    value.byte_size,
-    isPlainObject(byteRange) ? [byteRange.start, byteRange.end] : null,
-    isPlainObject(digest) ? [digest.algorithm, digest.value] : null,
-  ]);
+  const requestedDigest = requested.digest;
+  if (requestedDigest !== undefined) {
+    const echoedDigest = echoed.digest;
+    if (
+      !isPlainObject(echoedDigest) ||
+      !sameOwnKeys(requestedDigest, echoedDigest) ||
+      echoedDigest.algorithm !== requestedDigest.algorithm ||
+      echoedDigest.value !== requestedDigest.value
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function verificationFault(
@@ -265,7 +283,7 @@ function verifySpan(
   handle: HydrationHandle,
   span: KnowledgeHydrateSpan,
 ): SpokeReject | undefined {
-  if (handleEchoKey(span.handle) !== handleEchoKey(handle)) {
+  if (!echoedHandleMatches(handle, span.handle)) {
     return verificationFault(
       handle,
       "handle",

@@ -13222,9 +13222,10 @@ async fn knowledge_hydrate_unnegotiated_valid_request_answers_capability_missing
 
 #[tokio::test]
 async fn knowledge_hydrate_service_missing_answers_capability_port_missing() {
-    // The provider exists but no hydration service face is attached: the
-    // refusal must cost zero provider calls.
-    let port = StubHydrationPort::new(&[("intro", "alpha")]);
+    // No hydration service face is attached. The responder returns at the
+    // face probe, before any service or provider call — the signed refusal
+    // below is the structural zero-call evidence (there is no connected
+    // provider to count here).
     let ports: Arc<dyn RemoteServePorts + Send + Sync> = Arc::new(RemoteServePortsComposite::new(
         Arc::new(ToyWorldAdapter::with_committed_fixtures()),
         None,
@@ -13253,7 +13254,6 @@ async fn knowledge_hydrate_service_missing_answers_capability_port_missing() {
         response["error"]["details"]["method"], "readKnowledgeHydrationSpan",
         "{response}"
     );
-    assert!(port.calls().is_empty(), "provider must not be called: {response}");
 
     responder.close();
 }
@@ -13725,6 +13725,26 @@ async fn knowledge_hydrate_client_rejects_a_success_on_an_unnegotiated_session()
             .hydrate_knowledge(&KnowledgeHydrateRequest {
                 handles: vec![alpha],
             })
+            .await,
+    );
+    assert_eq!(reject.code, SpokeRejectCode::InternalError);
+    client.close();
+}
+
+#[tokio::test]
+async fn knowledge_hydrate_client_rejects_a_success_for_an_invalid_request_snapshot() {
+    // An empty typed request is invalid by shape. A signed all-absent
+    // success is still ineligible: the saved wire snapshot is re-validated
+    // with the operations request validator after the invoke settles.
+    let client = dial_scripted_hydration_success(
+        &HYDRATION_VIEW_CAPS,
+        &HYDRATION_VIEW_CAPS,
+        hydration_success_payload(Vec::new()),
+    )
+    .await;
+    let reject = expect_transport_reject(
+        client
+            .hydrate_knowledge(&KnowledgeHydrateRequest { handles: Vec::new() })
             .await,
     );
     assert_eq!(reject.code, SpokeRejectCode::InternalError);

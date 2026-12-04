@@ -180,6 +180,39 @@ executable/view/Connect partition, and the Connect harnesses assert their
 per-surface vector counts — so a surface reassignment fails loudly without
 duplicating the validator's missing-ID check.
 
+The 31 `knowledge.hydrate` vectors are covered in
+`packages/spoke-connect-ts/tests/remote/knowledge-hydration-vectors.test.ts`
+and `crates/spoke-connect/tests/knowledge_hydration_vectors.rs`, which load
+`hydration-decision-vectors.json` and assert the same frozen outcome per id:
+30 execute on their owning surface and one is structure-only.
+Per-surface ownership:
+
+- 21 library ids (`hydrate-shape`, `hydrate-authorization`, `hydrate-pinned`,
+  `hydrate-fault`, `hydrate-traversal`, and
+  `hydrate.capability.port-missing`) run through `hydrateKnowledge` /
+  `hydrate_knowledge` over the fake-port adapter.
+- 4 ids run through both Connect responders: the negotiated-refusal gate
+  (`hydrate.capability.missing`, which the library never observes), the
+  absent service face (`hydrate.connect.service-missing`), the shape-first
+  gate (`hydrate.connect.shape-before-gate`), and
+  `hydrate.connect.unknown-reserved-name` — sent as a signed invoke for
+  `knowledge.archive` over an authenticated raw loopback session, observing
+  the responder's wire `op_unsupported` and zero provider calls.
+- 5 client ids (`hydrate.connect.client.*`) run through each `RemoteAdapter`
+  against a fake-transport success payload.
+- 1 structure-only id, `hydrate.connect.op-unsupported-preregistration`: the
+  operation is registered and no longer reserved, so its pre-registration
+  `op_unsupported` state has no executable form.
+
+```bash
+pnpm -F @42ch/spoke-connect exec vitest run tests/remote/knowledge-hydration-vectors.test.ts
+cargo +nightly test -p spoke-connect --features remote-adapter --test knowledge_hydration_vectors
+```
+
+The Rust target gates its Connect half behind the non-default
+`remote-adapter` feature; without `--features remote-adapter` only the library
+ids compile and run.
+
 ## Scoped validation
 
 Run from the repository root:

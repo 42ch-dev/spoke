@@ -26,7 +26,7 @@
 use serde::Deserialize;
 use serde_json::Value;
 use spoke_operations::{SpokeReject, SpokeRejectCode};
-use spoke_schemas::Scope;
+use spoke_schemas::{HydrationHandle, Scope};
 
 use crate::core::{
     capability_satisfies, dispatch_allowed, reserved_prefix_op, CAPABILITY_L2_COMPUTABLE,
@@ -52,12 +52,13 @@ pub use responder::{
 };
 pub use serve_ports::{
     AdoptionAdmission, AdoptionPortService, HistoryAdmission, HistoryDedupLookup,
-    HistoryDedupRecord, HistoryDedupStore, HistoryPortService, InMemoryHistoryDedupStore,
-    KnowledgeAdmission, MemoryAdmission, MemoryPortService, RemoteAdoptionService,
-    RemoteExtractService, RemoteHistoryService, RemoteKnowledgeFace, RemoteMemoryService,
-    RemoteScopedKnowledgeFace, RemoteServePorts, RemoteServePortsComposite,
-    ScopedAdoptionAdmission, ScopedHistoryAdmission, ScopedKnowledgeAdmission, HISTORY_OP_DIFF,
-    HISTORY_OP_GET, HISTORY_OP_LIST, HISTORY_OP_PRUNE, KNOWLEDGE_OP_ADOPT,
+    HistoryDedupRecord, HistoryDedupStore, HistoryPortService, HydrationAdmission,
+    HydrationPortService, InMemoryHistoryDedupStore, KnowledgeAdmission, MemoryAdmission,
+    MemoryPortService, RemoteAdoptionService, RemoteExtractService, RemoteHistoryService,
+    RemoteHydrationService, RemoteKnowledgeFace, RemoteMemoryService, RemoteScopedKnowledgeFace,
+    RemoteServePorts, RemoteServePortsComposite, ScopedAdoptionAdmission, ScopedHistoryAdmission,
+    ScopedKnowledgeAdmission, HISTORY_OP_DIFF, HISTORY_OP_GET, HISTORY_OP_LIST, HISTORY_OP_PRUNE,
+    KNOWLEDGE_OP_ADOPT, KNOWLEDGE_OP_HYDRATE,
 };
 pub use transport::{
     loopback_transport_pair, LoopbackTransport, LoopbackTransportPair, Transport, TransportError,
@@ -509,6 +510,90 @@ pub(crate) fn knowledge_view_entry_valid(
         None if layers.len() == 1 => true,
         _ => false,
     }
+}
+
+/// Request-aware `knowledge.hydrate` success validation
+/// (spoke-knowledge-view hydration contract §Request-aware success
+/// validation): the session negotiated `spoke-knowledge-view`; the payload
+/// is the closed `{spans}` object; each span is a closed `{handle, text}`
+/// whose handle deep-equals one requested handle, at most once, in request
+/// order (a subsequence); each text's UTF-8 length equals the handle's
+/// `byte_size`; and a carried `digest` is recomputed over the text bytes.
+///
+/// The requested set is the caller's independent snapshot of the wire
+/// request: a duplicate requested identity is rejected because no success
+/// could bind to it unambiguously.
+pub fn knowledge_hydrate_response_valid(
+    payload: &Value,
+    handles: &[HydrationHandle],
+    negotiated: bool,
+) -> bool {
+    if !negotiated {
+        return false;
+    }
+    let Some(object) = payload.as_object() else {
+        return false;
+    };
+    if object.len() != 1 || !object.contains_key("spans") {
+        return false;
+    }
+    let Some(spans) = object.get("spans").and_then(Value::as_array) else {
+        return false;
+    };
+    let requested: Vec<Value> = handles
+        .iter()
+        .map(|handle| serde_json::to_value(handle).unwrap_or(Value::Null))
+        .collect();
+    for (index, handle) in requested.iter().enumerate() {
+        if requested[index + 1..].contains(handle) {
+            return false;
+        }
+    }
+    let mut cursor = 0usize;
+    for span in spans {
+        let Some(span) = span.as_object() else {
+            return false;
+        };
+        if span.len() != 2 || !span.contains_key("handle") || !span.contains_key("text") {
+            return false;
+        }
+        let Some(text) = span.get("text").and_then(Value::as_str) else {
+            return false;
+        };
+        let Some(returned) = span.get("handle") else {
+            return false;
+        };
+        let Some(index) = (cursor..requested.len()).find(|&i| &requested[i] == returned) else {
+            return false;
+        };
+        cursor = index + 1;
+        let requested_handle = &handles[index];
+        let Ok(byte_size) = u64::try_from(requested_handle.byte_size) else {
+            return false;
+        };
+        if byte_size != text.len() as u64 {
+            return false;
+        }
+        if let Some(digest) = &requested_handle.digest {
+            if sha256_hex(text.as_bytes()) != *digest.value {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Lowercase hex SHA-256 over the text bytes.
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
 }
 
 /// A pinned section handle: non-empty section/label, parent entry/revision

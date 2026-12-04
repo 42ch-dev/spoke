@@ -128,6 +128,11 @@ export {
   type KnowledgeViewSectionDigest,
   type ValidatedKnowledgeViewRequest,
 } from "./knowledge-view.js";
+export {
+  hydrateKnowledge,
+  MAX_HYDRATION_HANDLES,
+  validateKnowledgeHydrateRequest,
+} from "./knowledge-hydration.js";
 export { isStrictTimestamp } from "./timestamp.js";
 export {
   isRevisionInteger,
@@ -282,6 +287,8 @@ export type {
   AdoptionPorts,
   KnowledgeViewPort,
   KnowledgeViewPorts,
+  KnowledgeHydrationPort,
+  KnowledgeHydrationPorts,
 } from "./adapter/ports.js";
 
 export {

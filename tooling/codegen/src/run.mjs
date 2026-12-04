@@ -299,6 +299,7 @@ export function hoistTitledDefinitions(bundle, titles) {
       const { title } = node;
       if (definitions[title] === undefined) {
         definitions[title] = structuredClone(node);
+        savedDefinitions.add(definitions[title]);
       }
       for (const key of Object.keys(node)) delete node[key];
       node.$ref = `#/definitions/${title}`;

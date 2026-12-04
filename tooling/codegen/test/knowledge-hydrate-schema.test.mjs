@@ -126,3 +126,36 @@ test("hoist keeps the saved HydrationHandle definition intact", () => {
   assert.equal(bundle.definitions.HydrationHandle.$ref, undefined, "saved definition is not a self-ref");
   assert.equal(bundle.properties.repeated.$ref, "#/definitions/HydrationHandle", "inline use site is rewired");
 });
+
+test("hoist keeps a definition it inserts before visiting the definitions map", () => {
+  const inline = {
+    title: "HydrationHandle",
+    type: "object",
+    required: ["entry_id", "revision", "section_id", "label", "byte_size"],
+    properties: {
+      entry_id: { type: "string" },
+      revision: { type: "integer" },
+      section_id: { type: "string" },
+      label: { type: "string" },
+      byte_size: { type: "integer" },
+    },
+  };
+  // `definitions` is inserted after `properties`, so the clone lands in the map
+  // before the walk reaches it.
+  const bundle = {
+    $schema: "http://json-schema.org/draft-07/schema#",
+    $id: REQUEST_ID,
+    title: "KnowledgeHydrateRequest",
+    type: "object",
+    properties: {
+      handles: { type: "array", items: structuredClone(inline) },
+    },
+    definitions: { Unrelated: { type: "string" } },
+  };
+
+  hoistTitledDefinitions(bundle, ["HydrationHandle"]);
+
+  assert.deepEqual(bundle.definitions.HydrationHandle, inline, "inserted definition keeps its fields");
+  assert.equal(bundle.definitions.HydrationHandle.$ref, undefined, "inserted definition is not a self-ref");
+  assert.equal(bundle.properties.handles.items.$ref, "#/definitions/HydrationHandle", "inline use site is rewired");
+});

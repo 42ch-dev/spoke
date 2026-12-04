@@ -430,3 +430,119 @@ describe("hydrated span echo verification", () => {
     }
   });
 });
+
+describe("validated handle ownership", () => {
+  it("keeps the validated order and values when the caller mutates the request during a pending port call", async () => {
+    const intro = handle("intro");
+    const body: HydrationHandle = {
+      entry_id: "entry-a",
+      revision: 4,
+      section_id: "body",
+      label: "Body",
+      byte_size: 12,
+      byte_range: { start: 12, end: 24 },
+    };
+    const request = { handles: [intro, body] };
+    let release!: () => void;
+    const firstCallPending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const called: string[] = [];
+    const received: unknown[] = [];
+    const textBySection: Record<string, string> = {
+      intro: "Alpha intro.",
+      body: "Bravo intro.",
+    };
+    const port: KnowledgeHydrationPort = {
+      async readKnowledgeHydrationSpan(_principal, _scope, inspected) {
+        const ref = refOf(inspected);
+        called.push(ref);
+        received.push(inspected);
+        // Own the echo before mutating the port's copy. If the library handed
+        // over its verification baseline, this mutation would corrupt it and
+        // the untouched echo below would no longer match.
+        const echoed = structuredClone(inspected);
+        inspected.label = "mutated by port";
+        inspected.byte_size = 0;
+        if (inspected.byte_range !== undefined) {
+          inspected.byte_range.start = 99;
+        }
+        if (called.length === 1) {
+          await firstCallPending;
+        }
+        return spokeOk({ handle: echoed, text: textBySection[inspected.section_id] });
+      },
+    };
+
+    const pending = hydrateKnowledge(
+      { asKnowledgeHydration: () => port },
+      principal,
+      { scope_id: "scope-fixture" },
+      request,
+    );
+    // The first port call is suspended on the gate with its copy in hand.
+    intro.label = "mutated by caller";
+    body.section_id = "swapped";
+    request.handles[1] = { ...intro };
+    release();
+
+    const result = await pending;
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+    expect(received[0]).not.toBe(intro);
+    expect(received[1]).not.toBe(body);
+    expect(called).toEqual(["entry-a-r4/intro", "entry-a-r4/body"]);
+    expect(result.value.spans.map((span) => refOf(span.handle))).toEqual([
+      "entry-a-r4/intro",
+      "entry-a-r4/body",
+    ]);
+    expect(result.value.spans[0]?.handle).toEqual(handle("intro"));
+    expect(result.value.spans[1]?.handle).toEqual({
+      entry_id: "entry-a",
+      revision: 4,
+      section_id: "body",
+      label: "Body",
+      byte_size: 12,
+      byte_range: { start: 12, end: 24 },
+    });
+  });
+});
+
+describe("closed span projection", () => {
+  it("publishes only {handle, text} for a provider span carrying extra members", async () => {
+    const requested = handle("intro");
+    const providerSpan = {
+      handle: { ...requested },
+      text: "Alpha intro.",
+      source: "provider-local",
+      metadata: { cache: "hit" },
+    };
+    const port: KnowledgeHydrationPort = {
+      async readKnowledgeHydrationSpan() {
+        return spokeOk(providerSpan as unknown as KnowledgeHydrateSpan);
+      },
+    };
+
+    const result = await hydrateKnowledge(
+      { asKnowledgeHydration: () => port },
+      principal,
+      { scope_id: "scope-fixture" },
+      { handles: [requested] },
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+    expect(result.value.spans).toHaveLength(1);
+    const span = result.value.spans[0];
+    expect(span).toBeDefined();
+    expect(Object.keys(span as object)).toEqual(["handle", "text"]);
+    expect(span).not.toBe(providerSpan);
+    expect(span).toEqual({ handle: requested, text: "Alpha intro." });
+    expect(JSON.stringify(span)).toBe(
+      JSON.stringify({ handle: requested, text: "Alpha intro." }),
+    );
+  });
+});

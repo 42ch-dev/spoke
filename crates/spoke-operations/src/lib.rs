@@ -51,7 +51,7 @@ pub use knowledge_entry::{
     transition_knowledge_entry_status, AssertUniqueActiveKnowledgeEntryInput,
 };
 pub use knowledge_hydration::{
-    hydrate_knowledge, validate_knowledge_hydrate_request, MAX_HYDRATION_HANDLES,
+    hydrate_knowledge, validate_knowledge_hydration_request, MAX_HYDRATION_HANDLES,
 };
 pub use knowledge_view::{
     project_knowledge_view_entry, validate_knowledge_view_layers, validate_knowledge_view_request,

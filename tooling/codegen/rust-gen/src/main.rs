@@ -8,7 +8,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
-use typify::{TypeSpace, TypeSpaceSettings};
+use typify::{TypeSpace, TypeSpaceImpl, TypeSpaceSettings};
 
 const EXPECTED_SCHEMA_COUNT: usize = 136;
 
@@ -65,6 +65,23 @@ const PRESENCE_SENSITIVE_MAP_SCHEMAS: &[&str] = &[
     "data/narrative-shared-pack.schema.json",
     "ops/history-revisions-get-response.schema.json",
     "ops/knowledge-adopt-request.schema.json",
+];
+
+// Bundling inlines cross-document refs, so typify would redeclare a shared
+// canonical type in every module that references it. These modules must
+// compose with the single `data::HydrationHandle` the knowledge-view port
+// uses instead of a module-local twin.
+const CANONICAL_TYPE_REPLACEMENTS: &[(&str, &str, &str)] = &[
+    (
+        "ops/knowledge-hydrate-request.schema.json",
+        "HydrationHandle",
+        "crate::generated::data::HydrationHandle",
+    ),
+    (
+        "ops/knowledge-hydrate-response.schema.json",
+        "HydrationHandle",
+        "crate::generated::data::HydrationHandle",
+    ),
 ];
 
 // History replay returns the stored entity byte-for-byte, so the nested
@@ -3002,6 +3019,7 @@ fn generate_schema_rust(
     schema_path: &Path,
     schemas_dir: &Path,
     out_path: &Path,
+    rel_key: &str,
     presence_sensitive: bool,
     presence_sensitive_map: bool,
     about_boxed: bool,
@@ -3028,6 +3046,11 @@ fn generate_schema_rust(
 
     let mut settings = TypeSpaceSettings::default();
     settings.map_typespace_settings(|s| s.with_struct_builder(true));
+    for (schema_key, type_name, replace_type) in CANONICAL_TYPE_REPLACEMENTS {
+        if *schema_key == rel_key {
+            settings.with_replacement(*type_name, *replace_type, std::iter::empty::<TypeSpaceImpl>());
+        }
+    }
 
     let mut type_space = TypeSpace::new(&settings);
 
@@ -3286,6 +3309,7 @@ fn main() {
             schema_path,
             &schemas_dir,
             &out_path,
+            &rel_key,
             presence_sensitive,
             presence_sensitive_map,
             about_boxed,

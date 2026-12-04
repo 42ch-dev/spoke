@@ -20,7 +20,7 @@ SPOKE 是面向叙事产品的共享**线上方言（wire dialect）**：一套�
 
 ## Schema 清单与代码生成姿态
 
-线上清单为 **136 个已提交的 `*.schema.json`**：2 common + 28 data + 96 ops + 6 connect 信封 + 4 个叙事数据模型。可选 `spoke-memory` 族贡献其中 81 个（13 个数据模型 + 34 组请求/响应配对）。基线集成方使用其中的 **21** 个 schema 文件（2 common + 9 data + 10 基线 ops）：九个基线数据 schema 包含 `ToolDescriptor`，而 `CognitionRecord`、`MindState`、`RevisionSnapshot`、`AdoptionAnchor`、`Judgment`、叙事 `SlotItem` 以及三个 Pack 模型（`NarrativeParticipantPack`、`NarrativeDyadicPack`、`NarrativeSharedPack`）是九个可选的非记忆数据文件。`schemas/` 是唯一手写线上真源；生成的 TypeScript（`@42ch/spoke-schemas`）与 Rust（`spoke-schemas`）输出提交入库并镜像 schema 树。`pnpm run verify-codegen` 校验已提交的生成树：schema 数量、opaque JSON 类型契约、TypeScript typecheck 与 `cargo check --workspace`；schema 变更与重新生成输出落在同一提交。
+线上清单为 **136 个已提交的 `*.schema.json`**：2 common + 28 data + 96 ops + 6 connect 信封 + 4 个叙事数据模型。可选 `spoke-memory` 族贡献其中 81 个（13 个数据模型 + 34 组请求/响应配对）。基线集成方使用其中的 **21** 个 schema 文件（2 common + 9 data + 10 基线 ops）：九个基线数据 schema 包含 `ToolDescriptor`，而 `CognitionRecord`、`MindState`、`RevisionSnapshot`、`AdoptionAnchor`、`Judgment`、叙事 `SlotItem`、三个 Pack 模型（`NarrativeParticipantPack`、`NarrativeDyadicPack`、`NarrativeSharedPack`）以及 `KnowledgeViewEntry` 是十个可选的非记忆数据文件。`schemas/` 是唯一手写线上真源；生成的 TypeScript（`@42ch/spoke-schemas`）与 Rust（`spoke-schemas`）输出提交入库并镜像 schema 树。`pnpm run verify-codegen` 校验已提交的生成树：schema 数量、opaque JSON 类型契约、TypeScript typecheck 与 `cargo check --workspace`；schema 变更与重新生成输出落在同一提交。
 
 ## 扩展契约
 

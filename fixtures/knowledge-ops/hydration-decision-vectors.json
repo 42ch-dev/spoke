@@ -571,7 +571,10 @@
       "input": {
         "capabilities": ["spoke-knowledge-view"],
         "port": "present",
-        "provider_spans": [{ "ref": "entry-a-r4/intro", "text": "Alpha intro!" }],
+        "provider_spans": [
+          { "ref": "entry-a-r4/intro", "text": "Alpha intro!" },
+          { "ref": "entry-b-r5/summary" }
+        ],
         "request": {
           "handles": [
             {
@@ -585,6 +588,13 @@
                 "algorithm": "sha256",
                 "value": "2efe078510137aaa0b401926791f5f4d9760c0da34b950ec46198fc9c7f13a2a"
               }
+            },
+            {
+              "entry_id": "entry-b",
+              "revision": 5,
+              "section_id": "summary",
+              "label": "Summary",
+              "byte_size": 18
             }
           ]
         }

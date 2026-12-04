@@ -494,6 +494,48 @@ fn freezes_the_whole_request_fault_at_the_rejecting_call_bound() {
 }
 
 #[test]
+fn freezes_the_verification_fault_at_the_failing_call_bound() {
+    let fixture = HydrationFixture::load();
+    let vector = fixture.vector("hydrate.fault.digest-mismatch");
+    let handles = request_handles(vector);
+    let provider_spans = vector
+        .input
+        .get("provider_spans")
+        .and_then(Value::as_array)
+        .expect("digest-mismatch has no provider_spans");
+    let served: Vec<String> = provider_spans
+        .iter()
+        .map(|span| {
+            span["ref"]
+                .as_str()
+                .expect("provider span has no ref")
+                .to_string()
+        })
+        .collect();
+
+    // The second handle is servable: a walk that continued would consume a call.
+    assert_eq!(handles.len(), 2);
+    assert_eq!(handle_ref(&handles[0]), "entry-a-r4/intro");
+    assert_eq!(served, ["entry-a-r4/intro", "entry-b-r5/summary"]);
+    assert!(!success(vector));
+    assert!(spans(vector).is_empty());
+    assert_eq!(
+        error(vector)
+            .and_then(|error| error.get("details"))
+            .and_then(|details| details.get("field"))
+            .and_then(Value::as_str),
+        Some("digest")
+    );
+    assert_eq!(
+        provider_calls(vector),
+        ProviderCalls {
+            read: 1,
+            byte_reads: 1,
+        }
+    );
+}
+
+#[test]
 fn freezes_client_digest_verification_on_both_outcomes() {
     let fixture = HydrationFixture::load();
 

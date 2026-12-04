@@ -33,7 +33,7 @@ interface HydrationVector {
   expected: {
     success: boolean;
     error?: { code: string; details?: Record<string, unknown> };
-    spans?: string[];
+    spans: string[];
     provider_calls: { read: number; byte_reads: number };
   };
 }
@@ -147,6 +147,8 @@ describe("hydration decision-vector corpus", () => {
   it("keeps success and error exclusive with integer provider calls", () => {
     for (const entry of FIXTURE.vectors) {
       expect(typeof entry.expected.success, entry.id).toBe("boolean");
+      // Presence-exact: an omitted or null `spans` is corpus drift, not `[]`.
+      expect(Array.isArray(entry.expected.spans), entry.id).toBe(true);
       if (entry.expected.success) {
         expect(Object.hasOwn(entry.expected, "error"), entry.id).toBe(false);
       } else {
@@ -170,7 +172,7 @@ describe("hydration decision-vector corpus", () => {
     ]) {
       const entry = vector(id);
       expect(entry.expected.success, id).toBe(true);
-      expect(entry.expected.spans ?? [], id).toEqual([]);
+      expect(entry.expected.spans, id).toEqual([]);
       expect(entry.expected.provider_calls, id).toEqual({
         read: entry.input.request.handles.length,
         byte_reads: 0,
@@ -277,6 +279,25 @@ describe("hydration decision-vector corpus", () => {
       read: rejectedIndex + 1,
       byte_reads: rejectedIndex,
     });
+  });
+
+  it("freezes the verification-fault stop at the failing call bound", () => {
+    const entry = vector("hydrate.fault.digest-mismatch");
+    const handles = entry.input.request.handles;
+    const providerSpans = entry.input.provider_spans as { ref?: string }[];
+    const refs = providerSpans.map((span) => {
+      if (span.ref === undefined) throw new Error("provider span has no ref");
+      return span.ref;
+    });
+
+    // The second handle is servable: a walk that continued would consume a call.
+    expect(handles.length).toBe(2);
+    expect(handleRef(handles[0])).toBe("entry-a-r4/intro");
+    expect(refs).toEqual(["entry-a-r4/intro", "entry-b-r5/summary"]);
+    expect(refs).toContain(handleRef(handles[1]));
+    expect(entry.expected.success).toBe(false);
+    expect(entry.expected.spans).toEqual([]);
+    expect(entry.expected.provider_calls).toEqual({ read: 1, byte_reads: 1 });
   });
 
   it("freezes client digest verification on both outcomes", () => {

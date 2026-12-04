@@ -116,15 +116,18 @@ only; the landed services execute the same ids later.
     a Connect host without the hydration service face.
   - `scope_entry_ids`: omitted means every disclosable entry is in scope.
   - `disclosable_entry_ids`: a per-vector value replaces the corpus default.
-  - `provider_spans`: the stub provider's answer for the library walk. Omitted,
-    the stub answers every requested handle that names a catalog section with
-    the catalog text under the exact request handle and answers any other
-    handle with the absence carrier. When the array of
-    `{ref, text?, handle?}` entries is supplied it is the complete override
-    set: a listed entry returns its `text` (catalog text where not overridden)
-    under its explicit `handle`, or under the exact matching request handle
-    when no handle is given, and every unlisted reference is the absence
-    carrier. A catalog handle is never substituted for the requested one.
+  - `provider_spans`: the stub provider's answer for the library walk. The
+    stub stands in for `readKnowledgeHydrationSpan`: it receives the whole
+    requested `HydrationHandle` and answers under that exact handle, never a
+    reconstructed one. When omitted, the stub answers every requested handle
+    that names a catalog section with the catalog text under the exact request
+    handle and answers any other handle with the absence carrier. When the
+    array of `{ref, text?, handle?}` entries is supplied it is the complete
+    override set: a listed entry returns its `text` (catalog text where not
+    overridden) under its explicit `handle`, or under the exact matching
+    request handle when no handle is given, and every unlisted reference is the
+    absence carrier. A catalog handle is never substituted for the requested
+    one.
   - Authorization is a precondition in both cases: a handle must be in scope
     and disclosable, whether the stub answer comes from the default or from a
     supplied override. An override never grants authority.
@@ -140,9 +143,11 @@ only; the landed services execute the same ids later.
   records the pre-registration decision and has no executable form.
 - Harness ownership: Plan 1 owns the structure validator below and adds no
   execution harness. Plan 2 runs `hydrate-shape`, `hydrate-authorization`,
-  `hydrate-pinned`, `hydrate-fault` and `hydrate-traversal` through
-  `hydrateKnowledge` / `hydrate_knowledge`, `hydrate-capability` and the
-  dispatch half of `hydrate-connect` through both Connect responders, and
+  `hydrate-pinned`, `hydrate-fault`, `hydrate-traversal` and
+  `hydrate.capability.port-missing` through `hydrateKnowledge` /
+  `hydrate_knowledge` (the port-missing vector with an absent in-process
+  probe), `hydrate.capability.missing` and the dispatch half of
+  `hydrate-connect` through both Connect responders, and
   `hydrate.connect.client.*` through each stack's `RemoteAdapter`.
 ## Parity harnesses
 
@@ -470,7 +475,6 @@ node --input-type=module <<'NODE'
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { isDeepStrictEqual } from 'node:util';
 
 const fixture = JSON.parse(
   readFileSync('fixtures/knowledge-ops/hydration-decision-vectors.json', 'utf8'),
@@ -728,13 +732,13 @@ const writeBetween = byId.get('hydrate.pinned.write-between');
 assert.ok(writeBetween.input.request.handles[0].revision < fixture.subjects['entry-b'].revision);
 assert.deepEqual(writeBetween.expected.spans, ['entry-b-r5/summary']);
 
-for (const [id, field, sectionId] of [
-  ['hydrate.fault.digest-mismatch', 'digest', 'intro'],
-  ['hydrate.fault.size-mismatch', 'byte_size', 'body'],
-  ['hydrate.fault.handle-echo', 'handle', 'intro'],
+for (const [id, field, sectionId, providerSpans] of [
+  ['hydrate.fault.digest-mismatch', 'digest', 'intro', 2],
+  ['hydrate.fault.size-mismatch', 'byte_size', 'body', 1],
+  ['hydrate.fault.handle-echo', 'handle', 'intro', 1],
 ]) {
   const { input, expected } = byId.get(id);
-  assert.equal(input.provider_spans.length, 1, id);
+  assert.equal(input.provider_spans.length, providerSpans, id);
   assert.deepEqual(expected.error, {
     code: 'INVALID_PACKET_INPUT',
     details: {
@@ -746,6 +750,14 @@ for (const [id, field, sectionId] of [
   }, id);
   assert.deepEqual(expected.provider_calls, { read: 1, byte_reads: 1 }, id);
 }
+// A verification fault stops the walk: digest-mismatch requests a later
+// servable handle yet records exactly one call.
+const stalled = byId.get('hydrate.fault.digest-mismatch');
+assert.equal(stalled.input.request.handles.length, 2);
+assert.deepEqual(
+  stalled.input.provider_spans.map((span) => span.ref),
+  ['entry-a-r4/intro', 'entry-b-r5/summary'],
+);
 assert.deepEqual(byId.get('hydrate.fault.digest-match').expected.spans, ['entry-a-r4/intro']);
 assert.deepEqual(byId.get('hydrate.traversal.single-section').expected.spans, ['entry-a-r4/details']);
 const mixed = byId.get('hydrate.mixed.servable-unservable');
@@ -772,14 +784,13 @@ assert.deepEqual(
   orderHandles.map((handle) => refByHandleKey.get(handleKey(handle))),
   ['entry-a-r4/body', 'entry-a-r4/details'],
 );
-// Each returned span individually deep-equals its requested handle, so only order is at fault.
+// Each returned span carries text of its declared size; only order is at fault.
 const orderSpans = reversed.input.transport_spans.map((span) => {
   const handle = span.handle ?? orderHandles.find((candidate) => refByHandleKey.get(handleKey(candidate)) === span.ref);
   assert.ok(handle, `client.order: unmatched transport span ${span.ref}`);
   return { handle, text: span.text ?? sections.get(span.ref).section.text };
 });
 for (const span of orderSpans) {
-  assert.ok(orderHandles.some((handle) => isDeepStrictEqual(handle, span.handle)), `client.order: ${span.handle.section_id}`);
   assert.equal(Buffer.byteLength(span.text, 'utf8'), span.handle.byte_size, 'client.order');
 }
 assert.deepEqual(
@@ -792,14 +803,12 @@ assert.deepEqual(reversed.expected, {
   spans: [],
   provider_calls: noCall,
 });
-// provider-reject: the first handle is served with its exact request handle and text
-// of the declared length before the second call rejects.
+// provider-reject: the first handle's text has its declared length before the
+// second call rejects.
 const rejectVector = byId.get('hydrate.fault.provider-reject');
 const rejectHandles = rejectVector.input.request.handles;
 const firstRef = refByHandleKey.get(handleKey(rejectHandles[0]));
-const firstSpan = { handle: rejectHandles[0], text: sections.get(firstRef).section.text };
-assert.ok(isDeepStrictEqual(firstSpan.handle, rejectHandles[0]), 'provider-reject: echo');
-assert.equal(Buffer.byteLength(firstSpan.text, 'utf8'), firstSpan.handle.byte_size, 'provider-reject: size');
+assert.equal(Buffer.byteLength(sections.get(firstRef).section.text, 'utf8'), rejectHandles[0].byte_size, 'provider-reject: size');
 assert.equal(rejectVector.input.provider_reject.ref, refByHandleKey.get(handleKey(rejectHandles[1])));
 assert.deepEqual(rejectVector.expected, {
   success: false,

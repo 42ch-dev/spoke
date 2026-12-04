@@ -3646,6 +3646,7 @@ mod tests {
     async fn knowledge_hydrate_shape_precedes_the_raw_node_capability_gate() {
         let malformed = serde_json::json!({ "handles": [] });
         for negotiated in [
+            vec![CAPABILITY_SPOKE_BASELINE.to_owned()],
             vec![CAPABILITY_SPOKE_KNOWLEDGE.to_owned()],
             vec![
                 CAPABILITY_SPOKE_KNOWLEDGE.to_owned(),

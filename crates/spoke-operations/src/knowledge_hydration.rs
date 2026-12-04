@@ -610,6 +610,18 @@ mod tests {
         })
     }
 
+    fn labeled_handle(
+        entry: &str,
+        revision: u64,
+        section: &str,
+        label: &str,
+        text: &str,
+    ) -> Value {
+        let mut value = handle(entry, revision, section, text);
+        value["label"] = json!(label);
+        value
+    }
+
     fn request(handles: Vec<Value>) -> Value {
         json!({ "handles": handles })
     }
@@ -1034,6 +1046,7 @@ mod tests {
         let response = expect_ok(hydrate(&port, &scope(None), &request(vec![matched])));
         assert_eq!(response.spans.len(), 1);
         assert_eq!(response.spans[0].text, "Alpha intro.");
+        assert_eq!(port.reads(), 1);
         assert_eq!(port.byte_reads(), 1);
     }
 
@@ -1052,12 +1065,13 @@ mod tests {
             &rejecting,
             &scope(None),
             &request(vec![
-                handle(ENTRY, 4, "intro", "Alpha intro."),
-                handle(ENTRY, 4, "body", "Alpha body."),
-                handle(ENTRY, 4, "details", "Alpha details."),
+                labeled_handle(ENTRY, 4, "intro", "Intro", "Alpha intro."),
+                labeled_handle(ENTRY, 4, "body", "Body", "Alpha body."),
+                labeled_handle(ENTRY, 4, "details", "Details", "Alpha details."),
             ]),
         ));
         assert_eq!(reject.code, SpokeRejectCode::InternalError);
+        assert_eq!(reject.message, "fixture provider rejected the span");
         assert_eq!(
             reject.details,
             json!({ "reason": "fixture-provider-reject" })
@@ -1151,6 +1165,7 @@ mod tests {
             &[
                 (ENTRY, 4, "intro", "Alpha intro."),
                 ("entry-b", 5, "summary", "Béta summary 🙂"),
+                ("entry-private", 2, "notes", "Private notes."),
             ],
             &[ENTRY, "entry-b"],
         );
@@ -1158,10 +1173,10 @@ mod tests {
             &port,
             &scope(None),
             &request(vec![
-                handle(ENTRY, 4, "intro", "Alpha intro."),
-                handle(ENTRY, 4, "missing", "miss"),
-                handle("entry-b", 5, "summary", "Béta summary 🙂"),
-                handle("entry-private", 2, "notes", "Private notes."),
+                labeled_handle(ENTRY, 4, "intro", "Intro", "Alpha intro."),
+                labeled_handle(ENTRY, 4, "missing", "Missing", "miss"),
+                labeled_handle("entry-b", 5, "summary", "Summary", "Béta summary 🙂"),
+                labeled_handle("entry-private", 2, "notes", "Notes", "Private notes."),
             ]),
         ));
         let sections: Vec<String> = response

@@ -116,12 +116,21 @@ only; the landed services execute the same ids later.
     a Connect host without the hydration service face.
   - `scope_entry_ids`: omitted means every disclosable entry is in scope.
   - `disclosable_entry_ids`: a per-vector value replaces the corpus default.
-  - `provider_spans`: an array of `{ref, text?, handle?}` overrides; a
-    reference not listed is the absence carrier. `provider_reject` is a single
-    `{ref, error}` object naming the handle whose call rejects.
+  - `provider_spans`: the stub provider's answer for the library walk. Omitted,
+    the stub returns the matching catalog span for every requested handle that
+    names a catalog section, is in scope and is disclosable, and answers any
+    other handle with the absence carrier. When
+    the array of `{ref, text?, handle?}` entries is supplied it is the complete
+    override set: a listed entry returns its text and handle (catalog values
+    where not overridden) and every unlisted reference is the absence carrier.
+  - `provider_reject`: a single `{ref, error}` object naming the handle whose
+    call rejects; earlier handles take the `provider_spans` default.
   - `client: true` marks a client vector whose `transport_spans` is the
-    fake-transport success payload the client validates; each entry is a
-    `{ref, text?, handle?}` and an absent override takes the catalog value.
+    fake-transport success payload the client validates. Each entry is a
+    `{ref, handle?, text?}`: with no `handle` override a reference that matches
+    a requested handle materializes that exact request handle, an unmatched
+    reference takes the catalog handle, and `text` defaults to the catalog text.
+    Explicit overrides exist for fault injection.
 - `hydrate.connect.op-unsupported-preregistration` is `structure_only`: it
   records the pre-registration decision and has no executable form.
 - Harness ownership: Plan 1 owns the structure validator below and adds no
@@ -456,6 +465,7 @@ node --input-type=module <<'NODE'
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 
 const fixture = JSON.parse(
   readFileSync('fixtures/knowledge-ops/hydration-decision-vectors.json', 'utf8'),
@@ -617,11 +627,30 @@ for (const vector of fixture.vectors) {
       assert.deepEqual(expected.error, reject.error, id);
     } else if (expected.success) {
       assert.equal(read, handles.length, id);
-      assert.equal(byteReads, expected.spans.length, id);
     } else {
       assert.ok(read <= handles.length, id);
       assert.deepEqual(expected.spans, [], id);
     }
+    // byte_reads follows the stub model: a walked handle reads bytes exactly when it is
+    // in scope, disclosable and served by the stub; a rejecting handle reads none.
+    const disclosable = input.disclosable_entry_ids ?? fixture.disclosable_entry_ids;
+    const scoped = input.scope_entry_ids ?? disclosable;
+    const served = new Set(
+      (input.provider_spans ?? handles)
+        .map((entry) => entry.ref ?? refByHandleKey.get(handleKey(entry)))
+        .filter(Boolean),
+    );
+    const walked = reject ? handles.slice(0, rejectIndex) : handles.slice(0, read);
+    assert.equal(
+      byteReads,
+      walked.filter(
+        (handle) =>
+          scoped.includes(handle.entry_id) &&
+          disclosable.includes(handle.entry_id) &&
+          served.has(refByHandleKey.get(handleKey(handle))),
+      ).length,
+      id,
+    );
   }
 
   if (input.client) {
@@ -733,11 +762,25 @@ assert.deepEqual(unknownHandle.request.handles.map(handleKey), ['entry-a:4:intro
 assert.deepEqual(unknownHandle.transport_spans, [{ ref: 'entry-a-r4/body' }]);
 // Two individually valid spans in reversed order are refused by the subsequence rule.
 const reversed = byId.get('hydrate.connect.client.order');
+const orderHandles = reversed.input.request.handles;
 assert.deepEqual(
-  reversed.input.request.handles.map((handle) => refByHandleKey.get(handleKey(handle))),
+  orderHandles.map((handle) => refByHandleKey.get(handleKey(handle))),
   ['entry-a-r4/body', 'entry-a-r4/details'],
 );
-assert.deepEqual(reversed.input.transport_spans.map((span) => span.ref), ['entry-a-r4/details', 'entry-a-r4/body']);
+// Each returned span individually deep-equals its requested handle, so only order is at fault.
+const orderSpans = reversed.input.transport_spans.map((span) => {
+  const handle = span.handle ?? orderHandles.find((candidate) => refByHandleKey.get(handleKey(candidate)) === span.ref);
+  assert.ok(handle, `client.order: unmatched transport span ${span.ref}`);
+  return { handle, text: span.text ?? sections.get(span.ref).section.text };
+});
+for (const span of orderSpans) {
+  assert.ok(orderHandles.some((handle) => isDeepStrictEqual(handle, span.handle)), `client.order: ${span.handle.section_id}`);
+  assert.equal(Buffer.byteLength(span.text, 'utf8'), span.handle.byte_size, 'client.order');
+}
+assert.deepEqual(
+  orderSpans.map((span) => refByHandleKey.get(handleKey(span.handle))),
+  ['entry-a-r4/details', 'entry-a-r4/body'],
+);
 assert.deepEqual(reversed.expected, {
   success: false,
   error: transport,

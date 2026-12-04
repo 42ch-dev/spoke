@@ -134,6 +134,40 @@ describe("narrativePacksFromManifest", () => {
     }
   });
 
+  it("rejects unknown module_packs keys before mapping known Packs", () => {
+    const cases = [
+      { modulePacks: { Partcipant: [1] }, field: "module_packs.Partcipant" },
+      {
+        modulePacks: { participant: [1], Partcipant: [2] },
+        field: "module_packs.Partcipant",
+      },
+      {
+        modulePacks: { participant: [-1], Partcipant: [2] },
+        field: "module_packs.Partcipant",
+      },
+      { modulePacks: { zebra: [1], alpha: [2] }, field: "module_packs.alpha" },
+    ];
+
+    for (const { modulePacks, field } of cases) {
+      const manifest = {
+        ...manifestOf({ id: "unknown-pack-key", family: "adapter", expect: {} }),
+        module_packs: modulePacks,
+      } as unknown as HostCapabilityManifest;
+
+      const result = narrativePacksFromManifest(manifest);
+
+      expect(result.ok, JSON.stringify(modulePacks)).toBe(false);
+      if (result.ok) {
+        continue;
+      }
+      expect(result.code, JSON.stringify(modulePacks)).toBe("INVALID_INPUT");
+      expect(result.details, JSON.stringify(modulePacks)).toStrictEqual({
+        reason: "invalid_module_packs",
+        field,
+      });
+    }
+  });
+
   it("rejects a negative-integer extension restatement without a top-level member", () => {
     const manifest = manifestOf({
       id: "no-duplication-extension-negative",

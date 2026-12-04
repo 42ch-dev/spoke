@@ -113,8 +113,9 @@ function duplicateModulePacks(
  *
  * All three Pack keys are always present; an absent member or Pack maps to an
  * empty array (the explicit opt-out), a present member that is not a plain
- * object is rejected, and each array is copied exactly — same order, same
- * duplicates. No validator entry point is involved.
+ * object or carries a key outside the three Pack ids is rejected, and each
+ * array is copied exactly — same order, same duplicates. No validator entry
+ * point is involved.
  */
 export function narrativePacksFromManifest(
   manifest: HostCapabilityManifest,
@@ -131,6 +132,17 @@ export function narrativePacksFromManifest(
       "Host capability manifest rejected: invalid_module_packs",
       { reason: "invalid_module_packs", field: "module_packs" },
     );
+  }
+  if (member !== undefined) {
+    for (const key of Object.keys(member).sort(compareUtf8)) {
+      if (!NARRATIVE_PACK_IDS.some((pack) => pack === key)) {
+        return spokeReject(
+          SpokeRejectCode.INVALID_INPUT,
+          "Host capability manifest rejected: invalid_module_packs",
+          { reason: "invalid_module_packs", field: `module_packs.${key}` },
+        );
+      }
+    }
   }
   const declared: Record<NarrativePackId, number[]> = {
     participant: [],

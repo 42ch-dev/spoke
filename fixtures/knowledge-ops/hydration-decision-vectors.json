@@ -194,7 +194,7 @@
       },
       "expected": {
         "success": false,
-        "error": { "code": "INVALID_INPUT" },
+        "error": { "code": "INVALID_INPUT", "details": { "field": "handles" } },
         "spans": [],
         "provider_calls": { "read": 0, "byte_reads": 0 }
       }
@@ -220,7 +220,7 @@
       },
       "expected": {
         "success": false,
-        "error": { "code": "INVALID_INPUT" },
+        "error": { "code": "INVALID_INPUT", "details": { "field": "handles[0].byte_range" } },
         "spans": [],
         "provider_calls": { "read": 0, "byte_reads": 0 }
       }
@@ -980,11 +980,12 @@
             }
           ]
         },
-        "transport_spans": [{ "ref": "entry-a-r4/body" }, { "ref": "entry-a-r4/details" }]
+        "transport_spans": [{ "ref": "entry-a-r4/details" }, { "ref": "entry-a-r4/body" }]
       },
       "expected": {
-        "success": true,
-        "spans": ["entry-a-r4/body", "entry-a-r4/details"],
+        "success": false,
+        "error": { "code": "INTERNAL_ERROR", "details": { "kind": "transport" } },
+        "spans": [],
         "provider_calls": { "read": 0, "byte_reads": 0 }
       }
     },

@@ -92,22 +92,36 @@ only; the landed services execute the same ids later.
 - `input.request.handles` carries literal `HydrationHandle` values. `subjects`,
   `disclosable_entry_ids` and `section_catalogs` describe the stub provider
   state; `pruned_revisions` and `not_retained_revisions` are stub facts, not a
-  retention policy. An `expected.spans` entry is a `<catalog id>/<section id>`
-  fixture reference resolving to the catalog handle and text, not a wire member.
+  retention policy.
+- An `expected.spans` entry is a `<catalog id>/<section id>` fixture
+  reference, not a wire member. It expands to the catalog `text` under the
+  handle exactly as requested: the span echoes the request handle member for
+  member, including an omitted `byte_range` or `digest`. The catalog handle is
+  never substituted for the requested one.
 - Generic absence is the omission of the span: an absent handle yields
   `expected.success = true` with no span. A fault or refusal is
   `expected.success = false` with the exact `error.code` and `error.details`.
-  The contract fixes `details.field` only for an empty handle set and names
-  `handles[i].<member>` for a malformed member; other shape refusals carry the
-  code alone.
+  A shape violation carries `details.field` naming `handles` or
+  `handles[i].<member>` and never `details.reason`.
 - `expected.provider_calls.read` counts port calls and `byte_reads` counts
-  handles whose bytes the provider read. In a library vector `byte_reads`
-  equals the number of spans the provider returned, including a span that
-  then fails verification. Client vectors make no port call and record zeros.
-- `input.provider_spans` and `input.provider_reject` are stub provider
-  overrides keyed by span reference; `text` and `handle` replace the catalog
-  values. `input.transport_spans` is the fake-transport success payload a
-  client validates.
+  handles whose bytes the provider read. A library walk stops at the first
+  fault, so a refusal never carries spans and its `read` is bounded by the
+  handle count; exact counts are asserted only where the inputs fix them.
+  `byte_reads` counts spans the provider returned, including one that then
+  fails verification. Client vectors make no port call and record zeros.
+- Fixture input defaults:
+  - `capabilities`: the session's negotiated capabilities; `[]` is unnegotiated.
+  - `op`: defaults to `knowledge.hydrate`.
+  - `port`: `"present"` (default) or `"absent"`; `service_face: "absent"` marks
+    a Connect host without the hydration service face.
+  - `scope_entry_ids`: omitted means every disclosable entry is in scope.
+  - `disclosable_entry_ids`: a per-vector value replaces the corpus default.
+  - `provider_spans`: an array of `{ref, text?, handle?}` overrides; a
+    reference not listed is the absence carrier. `provider_reject` is a single
+    `{ref, error}` object naming the handle whose call rejects.
+  - `client: true` marks a client vector whose `transport_spans` is the
+    fake-transport success payload the client validates; each entry is a
+    `{ref, text?, handle?}` and an absent override takes the catalog value.
 - `hydrate.connect.op-unsupported-preregistration` is `structure_only`: it
   records the pre-registration decision and has no executable form.
 - Harness ownership: Plan 1 owns the structure validator below and adds no
@@ -552,7 +566,7 @@ for (const vector of fixture.vectors) {
   assert.ok(Array.isArray(expected.spans), id);
   const { read, byte_reads: byteReads } = expected.provider_calls;
   assert.ok(Number.isInteger(read) && read >= 0, id);
-  assert.ok(Number.isInteger(byteReads) && byteReads <= read, id);
+  assert.ok(Number.isInteger(byteReads) && byteReads >= 0 && byteReads <= read, id);
   if (expected.success) assert.equal(expected.error, undefined, id);
   else assert.ok(expected.error?.code, id);
 
@@ -596,10 +610,18 @@ for (const vector of fixture.vectors) {
       ? handles.findIndex((handle) => refByHandleKey.get(handleKey(handle)) === reject.ref)
       : -1;
     assert.ok(reject ? rejectIndex !== -1 : true, id);
-    // One call per handle until a reject stops the walk; one byte read per returned span.
-    assert.equal(read, reject ? rejectIndex + 1 : handles.length, id);
-    assert.equal(byteReads, expected.spans.length + (expected.success ? 0 : 1), id);
-    if (reject) assert.deepEqual(expected.error, reject.error, id);
+    // A reject stops the walk at its handle; without one a success walks every handle,
+    // and a verification fault may stop the walk at any handle.
+    if (reject) {
+      assert.equal(read, rejectIndex + 1, id);
+      assert.deepEqual(expected.error, reject.error, id);
+    } else if (expected.success) {
+      assert.equal(read, handles.length, id);
+      assert.equal(byteReads, expected.spans.length, id);
+    } else {
+      assert.ok(read <= handles.length, id);
+      assert.deepEqual(expected.spans, [], id);
+    }
   }
 
   if (input.client) {
@@ -624,9 +646,17 @@ assert.deepEqual(byId.get('hydrate.shape.malformed-handle').expected.error, {
   code: 'INVALID_INPUT',
   details: { field: 'handles[0].label' },
 });
+assert.deepEqual(byId.get('hydrate.shape.duplicate-handle').expected.error, {
+  code: 'INVALID_INPUT',
+  details: { field: 'handles' },
+});
+assert.deepEqual(byId.get('hydrate.shape.range-inconsistent').expected.error, {
+  code: 'INVALID_INPUT',
+  details: { field: 'handles[0].byte_range' },
+});
 for (const id of ['hydrate.shape.duplicate-handle', 'hydrate.shape.range-inconsistent']) {
-  assert.deepEqual(byId.get(id).expected.error, { code: 'INVALID_INPUT' });
-  assert.deepEqual(byId.get(id).expected.provider_calls, noCall);
+  assert.equal(Object.hasOwn(byId.get(id).expected.error.details, 'reason'), false, id);
+  assert.deepEqual(byId.get(id).expected.provider_calls, noCall, id);
 }
 assert.deepEqual(byId.get('hydrate.capability.missing').expected.error, { code: 'capability_missing' });
 assert.deepEqual(byId.get('hydrate.capability.missing').expected.provider_calls, noCall);
@@ -692,6 +722,7 @@ const transport = { code: 'INTERNAL_ERROR', details: { kind: 'transport' } };
 for (const id of [
   'hydrate.connect.client.unnegotiated-success',
   'hydrate.connect.client.unknown-handle',
+  'hydrate.connect.client.order',
   'hydrate.connect.client.digest-mismatch',
 ]) {
   assert.deepEqual(byId.get(id).expected.error, transport, id);
@@ -700,7 +731,19 @@ assert.deepEqual(byId.get('hydrate.connect.client.unnegotiated-success').input.c
 const unknownHandle = byId.get('hydrate.connect.client.unknown-handle').input;
 assert.deepEqual(unknownHandle.request.handles.map(handleKey), ['entry-a:4:intro']);
 assert.deepEqual(unknownHandle.transport_spans, [{ ref: 'entry-a-r4/body' }]);
-assert.deepEqual(byId.get('hydrate.connect.client.order').expected.spans, ['entry-a-r4/body', 'entry-a-r4/details']);
+// Two individually valid spans in reversed order are refused by the subsequence rule.
+const reversed = byId.get('hydrate.connect.client.order');
+assert.deepEqual(
+  reversed.input.request.handles.map((handle) => refByHandleKey.get(handleKey(handle))),
+  ['entry-a-r4/body', 'entry-a-r4/details'],
+);
+assert.deepEqual(reversed.input.transport_spans.map((span) => span.ref), ['entry-a-r4/details', 'entry-a-r4/body']);
+assert.deepEqual(reversed.expected, {
+  success: false,
+  error: transport,
+  spans: [],
+  provider_calls: noCall,
+});
 assert.equal(byId.get('hydrate.connect.client.digest-match').expected.success, true);
 const mismatch = byId.get('hydrate.connect.client.digest-mismatch').input;
 const [tampered] = mismatch.transport_spans;

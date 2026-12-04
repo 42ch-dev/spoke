@@ -5,9 +5,11 @@ import type {
   Finding,
   ForkId,
   HostCapabilityManifest,
+  HydrationHandle,
   KnowledgeAdoptRequest,
   KnowledgeAdoptResponse,
   KnowledgeEntry,
+  KnowledgeHydrateSpan,
   MemoryCandidatesDismissRequest,
   MemoryCandidatesDismissResponse,
   MemoryCandidatesGetRequest,
@@ -561,4 +563,32 @@ export interface KnowledgeViewPort {
  */
 export interface KnowledgeViewPorts {
   asKnowledgeView?: () => KnowledgeViewPort | undefined;
+}
+
+/**
+ * Standalone `spoke-knowledge-view` hydration boundary for pinned span reads.
+ *
+ * Independent of `HistoryPort`: the provider atomically re-authorizes the
+ * whole requested handle against current disclosure, the principal and the
+ * scope, then reads the pinned span or returns `undefined` (one generic
+ * absence). The library calls it exactly once per valid handle, in request
+ * order, and never authorizes, batches or caches on its behalf. Rust parity:
+ * `crates/spoke-operations/src/adapter/ports.rs` `KnowledgeHydrationPort`.
+ */
+export interface KnowledgeHydrationPort {
+  readKnowledgeHydrationSpan(
+    principal: Principal,
+    scope: Scope,
+    handle: HydrationHandle,
+  ): Promise<SpokeResult<KnowledgeHydrateSpan | undefined>>;
+}
+
+/**
+ * Availability probe for the standalone hydration family, mirroring
+ * `KnowledgeViewPorts`: adapters that serve hydration expose
+ * `asKnowledgeHydration` returning themselves; dynamically assembled
+ * boundaries omit it and the probe reads as `undefined`.
+ */
+export interface KnowledgeHydrationPorts {
+  asKnowledgeHydration?: () => KnowledgeHydrationPort | undefined;
 }

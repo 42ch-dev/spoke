@@ -15,6 +15,10 @@
  * schema package's job and is intentionally not duplicated here.
  */
 
+import canonicalize from "canonicalize";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
+
 import {
   decodeHistoryCursor,
   isRevisionInteger,
@@ -23,6 +27,7 @@ import {
   validateCognitionProjection,
   type HistoryCursorBinding,
 } from "@42ch/spoke-operations";
+import type { HydrationHandle } from "@42ch/spoke-schemas";
 
 type FieldKind =
   | "string"
@@ -1310,6 +1315,16 @@ export type SuccessContext =
       readonly layers: readonly ("l0" | "l1")[];
       readonly negotiated: boolean;
       readonly entryId?: string;
+    }
+  | {
+      /**
+       * `knowledge.hydrate` (spoke-knowledge-view): the success binds every
+       * returned span to the exact requested handle set, order and (when
+       * present) digest; an unnegotiated session can never accept one.
+       */
+      readonly kind: "knowledgeHydrate";
+      readonly handles: readonly HydrationHandle[];
+      readonly negotiated: boolean;
     };
 
 /** Largest integral magnitude allowed inside a generic patch `value` (`2^53 - 1`). */
@@ -1804,6 +1819,100 @@ export function isValidAdoptSuccessPayload(value: unknown): boolean {
   );
 }
 
+const HYDRATION_SPAN_MEMBERS: Readonly<Record<string, true>> = {
+  handle: true,
+  text: true,
+};
+const hydrationUtf8Encoder = new TextEncoder();
+
+function hydrationHandleIdentity(handle: HydrationHandle): string {
+  // JSON tuple is injective: a NUL inside one member cannot impersonate a
+  // member boundary.
+  return JSON.stringify([handle.entry_id, handle.revision, handle.section_id]);
+}
+
+/**
+ * Request-aware `knowledge.hydrate` success validation
+ * (spoke-knowledge-view hydration contract §Request-aware success
+ * validation): the session negotiated `spoke-knowledge-view`; the payload is
+ * the closed `{spans}` object; the bound request carries no duplicate
+ * `(entry_id, revision, section_id)` identity; each span is a closed
+ * `{handle, text}` whose handle deep-equals one requested handle, at most
+ * once, in request order (a subsequence); each text's UTF-8 length equals
+ * the handle's `byte_size`; and a carried `digest` is recomputed over the
+ * text bytes.
+ */
+export function isValidKnowledgeHydrateResponse(
+  value: unknown,
+  handles: readonly HydrationHandle[],
+  negotiated: boolean,
+): boolean {
+  if (!negotiated || !isRecord(value) || !("spans" in value)) {
+    return false;
+  }
+  if (!Object.keys(value).every((member) => member === "spans")) {
+    return false;
+  }
+  if (!Array.isArray(value.spans)) {
+    return false;
+  }
+  const requestedCanonical: string[] = [];
+  const requestedIdentities = new Set<string>();
+  for (const handle of handles) {
+    if (!isRecord(handle)) {
+      return false;
+    }
+    const identity = hydrationHandleIdentity(handle as HydrationHandle);
+    if (requestedIdentities.has(identity)) {
+      return false;
+    }
+    requestedIdentities.add(identity);
+    requestedCanonical.push(canonicalize(handle) as string);
+  }
+  let cursor = 0;
+  const returnedIdentities = new Set<string>();
+  for (const span of value.spans) {
+    if (
+      !isRecord(span) ||
+      !Object.keys(span).every(
+        (member) => HYDRATION_SPAN_MEMBERS[member] === true,
+      ) ||
+      !("handle" in span) ||
+      typeof span.text !== "string"
+    ) {
+      return false;
+    }
+    let index = -1;
+    for (let candidate = cursor; candidate < handles.length; candidate += 1) {
+      if (requestedCanonical[candidate] === canonicalize(span.handle)) {
+        index = candidate;
+        break;
+      }
+    }
+    if (index < 0) {
+      return false;
+    }
+    cursor = index + 1;
+    const handle = handles[index];
+    const identity = hydrationHandleIdentity(handle);
+    if (returnedIdentities.has(identity)) {
+      return false;
+    }
+    returnedIdentities.add(identity);
+    const bytes = hydrationUtf8Encoder.encode(span.text);
+    if (bytes.length !== handle.byte_size) {
+      return false;
+    }
+    if (
+      handle.digest !== undefined &&
+      bytesToHex(sha256(bytes)) !== handle.digest.value
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function isValidSuccessPayload(
   op: string,
   value: unknown,
@@ -1824,6 +1933,13 @@ export function isValidSuccessPayload(
       context?.requireRevisions === true,
       context?.knowledgeView?.layers,
       context?.knowledgeView?.negotiated === true,
+    );
+  }
+  if (successContext?.kind === "knowledgeHydrate") {
+    return isValidKnowledgeHydrateResponse(
+      value,
+      successContext.handles,
+      successContext.negotiated,
     );
   }
   if (successContext?.kind === "knowledgeView") {

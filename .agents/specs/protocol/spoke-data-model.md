@@ -103,7 +103,7 @@ Only **data-store** commits settled KnowledgeEntry state. Checker, assembler, an
 | `spoke-cognition` | MUST appear when the host serves closed cognition records, selection/projection or Memory cognition semantics on its advertised surface; exact served-surface conformance is in [`spoke-cognition-consumer-contract.md`](../cognition/spoke-cognition-consumer-contract.md) |
 | `spoke-history` | Optional declaration for a host serving revision snapshots and the history operation contract. Exact negotiated membership gates `history.revisions.get` and `history.revisions.prune`; neither `spoke-baseline` nor `spoke-knowledge` implies or replaces it |
 | `spoke-assemble-exclusion` | Optional declaration for a host serving capability-gated exact `(entry_id, revision)` exclusion on `assemble`. A valid non-empty `exclude_injected` requires exact negotiated membership and is refused with `capability_missing` otherwise; absent or empty lists stay baseline. When negotiated, every returned `AssembleEntry` carries `revision` |
-| `spoke-knowledge-view` | Optional declaration for a host serving knowledge view levels and provider-pinned section handles (normative contract: [`spoke-knowledge-view.md`](spoke-knowledge-view.md)). Gates `knowledge_view` on the two knowledge get/list carriers and `assemble`; a host that negotiated it emits `revision` exactly once on every returned `AssembleEntry`. Pinned byte hydration (`knowledge.hydrate`) is proposed, not part of this declaration |
+| `spoke-knowledge-view` | Optional declaration for a host serving knowledge view levels, provider-pinned section handles and pinned L2 hydration (normative contract: [`spoke-knowledge-view.md`](spoke-knowledge-view.md)). Gates `knowledge_view` on the two knowledge get/list carriers and `assemble`, and the whole `knowledge.hydrate` operation; a host that negotiated it emits `revision` exactly once on every returned `AssembleEntry` |
 | `spoke-knowledge-adoption` | Optional declaration for a host serving `knowledge.adopt` and the `AdoptionAnchor` contract. Declaring it requires also declaring `spoke-knowledge`; both exact strings are mandatory for adoption negotiation and dispatch |
 | `spoke-judgment` | Optional conformance-only declaration for a host validating or producing the `Judgment` envelope and conforming to its pure-validation and canonical-comparison contract. It has no Connect dispatch row or operation of its own |
 
@@ -849,7 +849,7 @@ Under either composing capability, an authorized candidate without a concrete `K
 
 ### Knowledge views (`spoke-knowledge-view`)
 
-The view surface is served by the knowledge get/list carriers and `assemble`; pinned byte hydration remains a proposed extension ([`2026-12-02-knowledge-view-hydration.md`](../../adr/proposed/architecture/2026-12-02-knowledge-view-hydration.md)). A host that has not negotiated `spoke-knowledge-view` refuses a view request with `capability_missing` before the handler runs. The full contract — request carrier, layer semantics, handle validation, refusal precedence and serving order — is [`spoke-knowledge-view.md`](spoke-knowledge-view.md); this section owns the wire shapes.
+The view surface is served by the knowledge get/list carriers, `assemble`, and the `knowledge.hydrate` L2 operation ([`spoke-knowledge-view.md`](spoke-knowledge-view.md)). A host that has not negotiated `spoke-knowledge-view` refuses a view request with `capability_missing` before the handler runs. The full contract — request carrier, layer semantics, handle validation, hydration, refusal precedence and serving order — is [`spoke-knowledge-view.md`](spoke-knowledge-view.md); this section owns the wire shapes.
 
 `knowledge_view?: { layers: KnowledgeViewLayer[] }` is a request member of the knowledge get/list carriers and of `AssembleRequest`; it is never placed on the shared `Scope`, which `check` also consumes. A knowledge get/list **without** `knowledge_view` keeps the full `KnowledgeEntry` / `KnowledgeEntry[]` response and its existing optional `revision`, whether or not `spoke-knowledge-view` is negotiated; only a view request returns the bare view payload described here. On `assemble`, `knowledge_view` requires `spoke-knowledge-view` in addition to `spoke-baseline` and adds the L0/L1 view members to every `AssembleEntry` while `snippet` keeps its baseline behavior; L2 remains hydration-only.
 
@@ -891,7 +891,7 @@ interface KnowledgeViewEntry {                 // L0
 
 #### Bare get/list responses
 
-Under `spoke-knowledge-view`, a knowledge get request carrying `knowledge_view` returns one bare `KnowledgeViewEntry`; a list request returns a bare `KnowledgeViewEntry[]`. There is no wrapper or response discriminator because the request identifies the shape. L0 contains identity, revision and optional summary only; `summary` copies `body.summary` verbatim when that member is present and a string, and is never trimmed, coerced or replaced by the assemble `snippet`. L1 adds handles and never section or descendant bodies. L2 would be served only by the proposed `knowledge.hydrate`; list, get and assemble never return it. A request names only the selected node and never implicitly traverses children. A section-less entry requested at L1 returns `outline: []` and succeeds.
+Under `spoke-knowledge-view`, a knowledge get request carrying `knowledge_view` returns one bare `KnowledgeViewEntry`; a list request returns a bare `KnowledgeViewEntry[]`. There is no wrapper or response discriminator because the request identifies the shape. L0 contains identity, revision and optional summary only; `summary` copies `body.summary` verbatim when that member is present and a string, and is never trimmed, coerced or replaced by the assemble `snippet`. L1 adds handles and never section or descendant bodies. L2 is served only by `knowledge.hydrate`; list, get and assemble never return it. A request names only the selected node and never implicitly traverses children. A section-less entry requested at L1 returns `outline: []` and succeeds.
 
 | Request | Outcome |
 |---|---|
@@ -909,7 +909,24 @@ Sections are provider-defined catalog data carried by a protocol-defined handle.
 - `digest`, when present, is `{algorithm: "sha256", value: <64 lowercase hex>}` over the exact UTF-8 section bytes and is independent of `byte_range`.
 - A handle is data, not a credential: anyone may construct one and it grants nothing. Hydration re-authorizes every handle against the entry's current disclosure and the caller's admitted scope before any byte is read; a handle to an entry the caller may not read answers a generic absence and never a newer revision.
 
-Pinned hydration is proposed, not served: `knowledge.hydrate` would take `{ handles: HydrationHandle[] }` and return `{ spans: [{ handle, text }] }` or a generic absence, gated on `spoke-knowledge-view` ([`2026-12-02-knowledge-view-hydration.md`](../../adr/proposed/architecture/2026-12-02-knowledge-view-hydration.md)). Until that operation is registered, L2 is refused by get/list/assemble with `details.reason = "unsupported_view_layer"`, and the unregistered `knowledge.hydrate` name is refused `op_unsupported` by core dispatch.
+Pinned hydration is served by `knowledge.hydrate` (`schemas/ops/knowledge-hydrate-request.schema.json` / `knowledge-hydrate-response.schema.json`), gated on `spoke-knowledge-view`:
+
+```ts
+interface KnowledgeHydrateRequest {
+  handles: HydrationHandle[];     // 1..1000; unique (entry_id, revision, section_id)
+}
+
+interface KnowledgeHydrateSpan {
+  handle: HydrationHandle;        // the exact requested handle, echoed member for member
+  text: string;                   // pinned UTF-8 section text
+}
+
+interface KnowledgeHydrateResponse {
+  spans: KnowledgeHydrateSpan[];  // servable handles only, in request order
+}
+```
+
+The complete handle set is validated before capability, admission or any port call; a violation is `INVALID_INPUT` with `details.field` and no partial result. A handle the host cannot serve is omitted from `spans` — one generic absence with no marker, code or count. A returned span is verified (echoed handle, UTF-8 length equal to `byte_size`, carried SHA-256 digest); a provider reject passes through unchanged and a verification fault is `INVALID_PACKET_INPUT` with `details = {entry_id, section_id, field, capability: "spoke-knowledge-view"}`. L2 stays refused by get/list/assemble with `details.reason = "unsupported_view_layer"`; the full serving, port and client contract is [`spoke-knowledge-view.md`](spoke-knowledge-view.md) §Pinned hydration.
 
 ---
 

@@ -10,7 +10,8 @@ use serde_json::{json, Map, Value};
 use spoke_operations::{
     assert_adoption_anchor_preserved, from_error_envelope, orchestrate_assemble,
     orchestrate_assemble_with_view, parse_tool_capability_id, project_knowledge_view_entry,
-    spoke_ok, spoke_reject, to_error_envelope, validate_knowledge_view_layers,
+    spoke_ok, spoke_reject, to_error_envelope, validate_knowledge_hydration_request,
+    validate_knowledge_view_layers,
     validate_knowledge_view_request, validate_source_anchor, AssembleCapabilities, BaselinePorts,
     CurrentViewPolicy, KnowledgeViewPort, KnowledgeViewSectionCatalog, ScopedKnowledgePort,
     SpokeReject, SpokeRejectCode, SpokeResult, ValidatedKnowledgeViewRequest,
@@ -43,7 +44,7 @@ use crate::remote::remote_adapter::{
 };
 use crate::remote::serve_ports::{
     exact_revision_u64, schema_versions_in_domain, RemoteServePorts, HISTORY_OP_DIFF,
-    HISTORY_OP_GET, HISTORY_OP_LIST,
+    HISTORY_OP_GET, HISTORY_OP_LIST, KNOWLEDGE_OP_HYDRATE,
 };
 use crate::remote::transport::Transport;
 use crate::remote::{
@@ -1983,6 +1984,25 @@ impl ConnectResponder {
         // same product map to `l2-computable` / `l5-fork`. All evaluate
         // against `negotiated_capabilities` (never a raw requirements-map
         // composition, which would deny the self-describing tools family).
+        // Hydration shape gate runs before the dispatch gate for this op
+        // only: authentication already passed, and a malformed, empty or
+        // oversized handle set answers `INVALID_INPUT` even when
+        // `spoke-knowledge-view` is unnegotiated (hydration contract
+        // §Serving order step 2).
+        if op == KNOWLEDGE_OP_HYDRATE {
+            let absent = Value::Null;
+            let payload = doc.get("payload").unwrap_or(&absent);
+            if let SpokeResult::Reject(reject) = validate_knowledge_hydration_request(payload) {
+                self.send_reverse_error_envelope(
+                    doc,
+                    reject.code.as_str(),
+                    &reject.message,
+                    reject.details.as_ref(),
+                )
+                .await?;
+                return Ok(());
+            }
+        }
         if !self.gate_allows(op, &negotiated) {
             // A `memory.*`, `history.*` or `knowledge.*` op with a
             // core-table row is a capability gap: the gate evaluates
@@ -2042,10 +2062,15 @@ impl ConnectResponder {
         // contract): the same gate → probe → serve/deny order as
         // `history.*`.
         if op.starts_with("knowledge.") {
+            let is_hydrate = op == KNOWLEDGE_OP_HYDRATE;
             let payload = doc
                 .get_mut("payload")
                 .map(Value::take)
                 .unwrap_or_else(|| json!({}));
+            if is_hydrate {
+                self.dispatch_hydration_invoke(doc, payload).await?;
+                return Ok(());
+            }
             self.dispatch_adoption_invoke(doc, payload).await?;
             return Ok(());
         }
@@ -2675,6 +2700,111 @@ impl ConnectResponder {
                     }
                     reject = history_depth_transport_reject();
                 }
+                self.send_reverse_error_envelope(
+                    doc,
+                    reject.code.as_str(),
+                    &reject.message,
+                    reject.details.as_ref(),
+                )
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Serve `knowledge.hydrate` through the optional injected
+    /// [`RemoteHydrationService`](crate::remote::RemoteHydrationService)
+    /// face (spoke-knowledge-view hydration contract §Service face). The
+    /// capability gate already passed; a negotiated host without the face
+    /// answers `CAPABILITY_PORT_MISSING` with `details.method`, never the
+    /// pre-registration `op_unsupported` branch. The op is read-only: a
+    /// zero budget answers the plain serve timeout before invocation, and
+    /// an expiry after invocation is a plain internal error — no
+    /// `OUTCOME_UNCERTAIN` and no dedup.
+    async fn dispatch_hydration_invoke(
+        &self,
+        doc: &Value,
+        payload: Value,
+    ) -> Result<(), ResponderError> {
+        let Some(op) = doc.get("op").and_then(Value::as_str) else {
+            self.send_reverse_error_envelope(
+                doc,
+                SpokeRejectCode::InvalidInput.as_str(),
+                "invalid hydration invoke: op must be a string",
+                None,
+            )
+            .await?;
+            return Ok(());
+        };
+        let Some(service) = self.ports.as_ref().and_then(|ports| ports.as_hydration()) else {
+            let mut details = Map::new();
+            details.insert(
+                "method".into(),
+                Value::String("readKnowledgeHydrationSpan".into()),
+            );
+            self.send_reverse_error_envelope(
+                doc,
+                SpokeRejectCode::CapabilityPortMissing.as_str(),
+                &format!("no hydration service configured for op {op}"),
+                Some(&details),
+            )
+            .await?;
+            return Ok(());
+        };
+        let Some(peer_id) = self.remote_peer_id() else {
+            self.send_reverse_error_envelope(
+                doc,
+                "op_unsupported",
+                &format!("no authenticated peer for op {op}"),
+                None,
+            )
+            .await?;
+            return Ok(());
+        };
+        let zero_budget = self.invoke_timeout.is_zero();
+        let bounded = if zero_budget {
+            None
+        } else {
+            let service = Arc::clone(&service);
+            let peer_id = peer_id.clone();
+            let op = op.to_string();
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            tokio::spawn(async move {
+                let _ = tx.send(service.invoke(&peer_id, &op, payload).await);
+            });
+            match tokio::time::timeout(self.invoke_timeout, rx).await {
+                Ok(Ok(result)) => Some(result),
+                // A dropped channel means the read-only service panicked
+                // during invocation; no mutation can be uncertain here.
+                Ok(Err(_)) => Some(SpokeResult::Reject(SpokeReject {
+                    code: SpokeRejectCode::InternalError,
+                    message: "hydration service failed after invocation: result channel dropped"
+                        .to_string(),
+                    details: None,
+                })),
+                Err(_) => None,
+            }
+        };
+        if self.state() == ConnectResponderState::Closed {
+            return Ok(());
+        }
+        let Some(result) = bounded else {
+            // The op is read-only: an expired budget — before or after
+            // invocation — keeps the signed serve timeout (INTERNAL_ERROR +
+            // `{kind:"timeout"}`), never OUTCOME_UNCERTAIN.
+            let reject = serve_timeout_reject(self.invoke_timeout);
+            self.send_reverse_error_envelope(
+                doc,
+                reject.code.as_str(),
+                &reject.message,
+                reject.details.as_ref(),
+            )
+            .await?;
+            return Ok(());
+        };
+        match result {
+            SpokeResult::Ok(value) => self.send_ok_response(doc, value).await?,
+            SpokeResult::Reject(reject) => {
                 self.send_reverse_error_envelope(
                     doc,
                     reject.code.as_str(),

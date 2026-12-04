@@ -51,6 +51,7 @@ use spoke_schemas::{
     AssembleRequest, AssembleResponse, ComputeRequest, ComputeResponse, ExtractRequest,
     ExtractResponse, Finding,
     HostCapabilityManifest, KnowledgeAdoptRequest, KnowledgeAdoptResponse, KnowledgeEntry,
+    KnowledgeHydrateRequest, KnowledgeHydrateResponse,
     KnowledgeViewEntry, KnowledgeViewEntryLayer, KnowledgeViewRequest,
     MemoryCandidatesDismissRequest, MemoryCandidatesDismissResponse, MemoryCandidatesGetRequest,
     MemoryCandidatesGetResponse, MemoryCandidatesListRequest, MemoryCandidatesListResponse,
@@ -2525,6 +2526,59 @@ impl RemoteAdapter {
             Err(error) => internal_error(
                 "transport",
                 format!("history.revisions.prune response decode failed: {error}"),
+            ),
+        }
+    }
+
+    /// Remote `knowledge.hydrate` (spoke-knowledge-view hydration contract
+    /// §Client method): request the pinned spans for the given handles. A
+    /// success binds to an independent snapshot of the wire request — an
+    /// unnegotiated session, an unknown, reordered or duplicated handle, a
+    /// byte-length mismatch or a carried-digest mismatch is a transport
+    /// fault, never a success.
+    pub async fn hydrate_knowledge(
+        &self,
+        request: &KnowledgeHydrateRequest,
+    ) -> SpokeResult<KnowledgeHydrateResponse> {
+        let payload = serde_json::to_value(request)
+            .expect("a typed KnowledgeHydrateRequest always serializes");
+        // Independent snapshot of the wire request, judged only after the
+        // invoke settles: transport and signed errors keep precedence, and
+        // an invalid handle set can never satisfy a success.
+        let snapshot = payload.clone();
+        let negotiated = self.negotiates(CAPABILITY_SPOKE_KNOWLEDGE_VIEW);
+        let response_payload = match self.invoke_op("knowledge.hydrate", payload).await {
+            Ok(ConnectInvokeResponse::Variant0 { payload, .. }) => payload,
+            Ok(ConnectInvokeResponse::Variant1 { error, .. }) => {
+                return SpokeResult::Reject(map_error_envelope(&error));
+            }
+            Err(error) => return internal_error(error.kind.as_str(), error.message),
+        };
+        let handles = match spoke_operations::validate_knowledge_hydration_request(&snapshot) {
+            SpokeResult::Ok(handles) => handles,
+            SpokeResult::Reject(_) => {
+                return internal_error(
+                    "transport",
+                    "knowledge.hydrate success cannot satisfy an invalid request handle set",
+                )
+            }
+        };
+        let validated = crate::remote::validated_knowledge_hydrate_response(
+            &response_payload,
+            &handles,
+            negotiated,
+        );
+        let Some(normalized) = validated else {
+            return internal_error(
+                "transport",
+                "knowledge.hydrate response does not match the requested handles",
+            );
+        };
+        match serde_json::from_value(normalized) {
+            Ok(response) => spoke_ok(response),
+            Err(error) => internal_error(
+                "transport",
+                format!("knowledge.hydrate response decode failed: {error}"),
             ),
         }
     }

@@ -22,6 +22,9 @@ export type { HistoryRevisionsPruneRequest } from './history-revisions-prune-req
 export type { HistoryRevisionsPruneResponse } from './history-revisions-prune-response';
 export type { KnowledgeAdoptRequest } from './knowledge-adopt-request';
 export type { KnowledgeAdoptResponse } from './knowledge-adopt-response';
+export type { KnowledgeHydrateRequest } from './knowledge-hydrate-request';
+export type { KnowledgeHydrateResponse } from './knowledge-hydrate-response';
+export type { KnowledgeHydrateSpan } from './knowledge-hydrate-response';
 export type { MemoryCandidatesDismissRequest } from './memory-candidates-dismiss-request';
 export type { MemoryCandidatesDismissResponse } from './memory-candidates-dismiss-response';
 export type { MemoryCandidatesGetRequest } from './memory-candidates-get-request';

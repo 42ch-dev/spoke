@@ -41,11 +41,12 @@ use crate::core::jcs::{
     respell_endpoint, respell_paths, EXACT_INTEGER_BOUND as ADOPT_EXACT_INTEGER_BOUND,
 };
 use spoke_operations::{
-    decode_history_cursor, jcs_sha256_hex, spoke_ok, spoke_reject, AdoptionPort, BaselinePorts,
-    ComputablePort, ForkTimelineQueryPort, HistoryCursorBinding, HistoryPort, HistoryPruneResult,
-    HistoryRevisionDiff, JsonPatchOp, KnowledgeViewPort, MemoryPort, ScopedKnowledgePort,
-    SpokeReject, SpokeRejectCode, SpokeResult, HISTORY_LIST_DEFAULT_LIMIT,
-    HISTORY_LIST_MAX_LIMIT,
+    decode_history_cursor, hydrate_knowledge, jcs_sha256_hex, spoke_ok, spoke_reject,
+    validate_knowledge_hydration_request, AdoptionPort, BaselinePorts, ComputablePort,
+    ForkTimelineQueryPort, HistoryCursorBinding, HistoryPort, HistoryPruneResult,
+    HistoryRevisionDiff, JsonPatchOp, KnowledgeHydrationPort, KnowledgeHydrationPorts,
+    KnowledgeViewPort, MemoryPort, ScopedKnowledgePort, SpokeReject, SpokeRejectCode, SpokeResult,
+    HISTORY_LIST_DEFAULT_LIMIT, HISTORY_LIST_MAX_LIMIT,
 };
 use spoke_schemas::data::revision_snapshot::RevisionSnapshotSnapshot;
 use spoke_schemas::integers::SCHEMA_VERSION_MAX;
@@ -2552,6 +2553,118 @@ where
     }
 }
 
+// ── `spoke-knowledge-view` hydration serving face (spoke-knowledge-view
+//    hydration contract §Service face) ─────────────────────────────────
+
+/// `knowledge.hydrate` wire op.
+pub const KNOWLEDGE_OP_HYDRATE: &str = "knowledge.hydrate";
+
+/// Admission context for the hydration face: the hydration request declares
+/// no scope, so only the authenticated connect peer maps to its admitted
+/// `(Principal, Scope)` — the same shape as [`HistoryAdmission`].
+pub type HydrationAdmission = HistoryAdmission;
+
+/// Connect-owned service face for pinned hydration: the responder calls
+/// `invoke` for a negotiated `knowledge.hydrate`. An absent face answers
+/// `CAPABILITY_PORT_MISSING` with the port method.
+#[async_trait]
+pub trait RemoteHydrationService: Send + Sync {
+    /// Serve one hydration invoke for the authenticated `peer_id`.
+    async fn invoke(
+        &self,
+        peer_id: &str,
+        op: &str,
+        payload: serde_json::Value,
+    ) -> SpokeResult<serde_json::Value>;
+}
+
+/// [`RemoteHydrationService`] over a standalone [`KnowledgeHydrationPort`]:
+/// foreign op → `CAPABILITY_PORT_MISSING`; raw handle-set shape gate;
+/// admission of the authenticated peer; then [`hydrate_knowledge`] — one
+/// authorization-bearing port call per valid handle, in request order.
+/// Read-only: no idempotency key, dedup or outcome uncertainty.
+pub struct HydrationPortService {
+    port: Arc<dyn KnowledgeHydrationPort + Send + Sync>,
+    admission: HydrationAdmission,
+}
+
+impl HydrationPortService {
+    /// Attach a provider port plus the peer admission context.
+    #[must_use]
+    pub fn new(
+        port: Arc<dyn KnowledgeHydrationPort + Send + Sync>,
+        admission: HydrationAdmission,
+    ) -> Self {
+        Self { port, admission }
+    }
+}
+
+/// Borrowed adapter: the blanket `KnowledgeHydrationPorts` impl requires a
+/// sized provider, while the service holds a trait object.
+struct HydrationPortRef<'a>(&'a dyn KnowledgeHydrationPort);
+
+impl KnowledgeHydrationPorts for HydrationPortRef<'_> {
+    fn as_knowledge_hydration(&self) -> Option<&dyn KnowledgeHydrationPort> {
+        Some(self.0)
+    }
+}
+
+#[async_trait]
+impl RemoteHydrationService for HydrationPortService {
+    async fn invoke(
+        &self,
+        peer_id: &str,
+        op: &str,
+        payload: serde_json::Value,
+    ) -> SpokeResult<serde_json::Value> {
+        if op != KNOWLEDGE_OP_HYDRATE {
+            return spoke_reject(
+                SpokeRejectCode::CapabilityPortMissing,
+                format!("unimplemented hydration op {op}"),
+                json!({ "method": "readKnowledgeHydrationSpan" })
+                    .as_object()
+                    .cloned(),
+            );
+        }
+        if let SpokeResult::Reject(reject) = validate_knowledge_hydration_request(&payload) {
+            return SpokeResult::Reject(reject);
+        }
+        let (principal, scope) = match (self.admission)(peer_id) {
+            SpokeResult::Ok(admitted) => admitted,
+            // Peer or scope outside admission is the hydration contract's
+            // `NOT_AUTHORIZED`, before any port call; a provider rejection
+            // below still passes through unchanged. Admission evidence (scope
+            // names, principal metadata) stays off the wire: the refusal is
+            // generic and carries no details, matching the TS stack.
+            SpokeResult::Reject(_) => {
+                return spoke_reject(
+                    SpokeRejectCode::NotAuthorized,
+                    "hydration admission denied the authenticated peer",
+                    None,
+                )
+            }
+        };
+        match hydrate_knowledge(
+            &HydrationPortRef(self.port.as_ref()),
+            &principal,
+            &scope,
+            &payload,
+        )
+        .await
+        {
+            SpokeResult::Ok(response) => match serde_json::to_value(response) {
+                Ok(value) => SpokeResult::Ok(value),
+                Err(error) => spoke_reject(
+                    SpokeRejectCode::InternalError,
+                    format!("hydration response serialize failed: {error}"),
+                    None,
+                ),
+            },
+            SpokeResult::Reject(reject) => SpokeResult::Reject(reject),
+        }
+    }
+}
+
 /// Responder ports face (D4 catalogue): per-family probes, capability-gated.
 /// `Option` probes mirror the operations-crate `ComputablePorts` /
 /// `ForkPorts` availability convention; every probe defaults to `None`, so a
@@ -2625,6 +2738,14 @@ pub trait RemoteServePorts: Send + Sync {
         None
     }
 
+    /// Optional `spoke-knowledge-view` service face (pinned hydration),
+    /// when provided. Absent means the host negotiated the view capability
+    /// without providing hydration — the responder answers
+    /// `CAPABILITY_PORT_MISSING` with `details.method`.
+    fn as_hydration(&self) -> Option<Arc<dyn RemoteHydrationService>> {
+        None
+    }
+
     /// Optional `spoke-knowledge-adoption` service face (adopt a shared
     /// `KnowledgeEntry` into a destination scope), when provided. Absent
     /// means the host declared `spoke-knowledge-adoption` without
@@ -2678,6 +2799,7 @@ pub struct RemoteServePortsComposite {
     extract: Option<Arc<dyn RemoteExtractService>>,
     memory: Option<Arc<dyn RemoteMemoryService>>,
     history: Option<Arc<dyn RemoteHistoryService>>,
+    hydration: Option<Arc<dyn RemoteHydrationService>>,
     adoption: Option<Arc<dyn RemoteAdoptionService>>,
 }
 
@@ -2713,6 +2835,7 @@ impl RemoteServePortsComposite {
             extract: None,
             memory: None,
             history: None,
+            hydration: None,
             adoption: None,
         }
     }
@@ -2774,6 +2897,14 @@ impl RemoteServePortsComposite {
         self
     }
 
+    /// Attach the optional `spoke-knowledge-view` hydration service face
+    /// (consuming builder).
+    #[must_use]
+    pub fn with_hydration(mut self, hydration: Arc<dyn RemoteHydrationService>) -> Self {
+        self.hydration = Some(hydration);
+        self
+    }
+
     /// Attach the optional `spoke-knowledge-adoption` service face
     /// (consuming builder).
     #[must_use]
@@ -2828,6 +2959,10 @@ impl RemoteServePorts for RemoteServePortsComposite {
 
     fn as_history(&self) -> Option<Arc<dyn RemoteHistoryService>> {
         self.history.clone()
+    }
+
+    fn as_hydration(&self) -> Option<Arc<dyn RemoteHydrationService>> {
+        self.hydration.clone()
     }
 
     fn as_adoption(&self) -> Option<Arc<dyn RemoteAdoptionService>> {

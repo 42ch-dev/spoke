@@ -34,6 +34,9 @@ async-trait.workspace = true
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", "sync"] }
 futures = "0.3"
 serde_jcs = "0.3"
+# Client digest verification over a hydrated span's UTF-8 text (hydration
+# contract §Client digest verification); same version as spoke-operations.
+sha2 = "0.11"
 base64 = "0.23"
 ed25519-dalek = "2"
 getrandom = "0.4"

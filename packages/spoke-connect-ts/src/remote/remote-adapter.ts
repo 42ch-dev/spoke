@@ -34,9 +34,12 @@ import type {
   Finding,
   ForkId,
   HostCapabilityManifest,
+  HydrationHandle,
   KnowledgeAdoptRequest,
   KnowledgeAdoptResponse,
   KnowledgeEntry,
+  KnowledgeHydrateRequest,
+  KnowledgeHydrateResponse,
   KnowledgeViewEntry,
   KnowledgeViewRequest,
   MemoryCandidatesDismissRequest,
@@ -126,6 +129,7 @@ import {
   spokeOk,
   spokeReject,
   toErrorEnvelope,
+  validateKnowledgeHydrateRequest,
   validateKnowledgeViewRequest,
   type AdoptionPort,
   type AdoptionPorts,
@@ -376,6 +380,15 @@ export const HISTORY_OPS = {
  */
 export const ADOPTION_OPS = {
   adoptKnowledgeEntry: "knowledge.adopt",
+} as const;
+
+/**
+ * Hydration method → `knowledge.hydrate` op (spoke-knowledge-view hydration
+ * contract §Client method). The adapter is a client surface only; it does
+ * not implement the provider port.
+ */
+export const HYDRATION_OPS = {
+  hydrateKnowledge: "knowledge.hydrate",
 } as const;
 
 /** Raw Ed25519 keypair material for the local connect peer. */
@@ -1222,6 +1235,47 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
     return this.#invokeMapped<KnowledgeAdoptResponse>(
       ADOPTION_OPS.adoptKnowledgeEntry,
       { ...request },
+    );
+  }
+
+  /**
+   * Remote `knowledge.hydrate`: request the pinned spans for the given
+   * handles. A success is bound to the request — an unnegotiated session,
+   * an unknown/reordered/duplicated handle, a byte-length mismatch or a
+   * carried-digest mismatch is a transport fault, never a success
+   * (spoke-knowledge-view hydration contract §Request-aware success
+   * validation).
+   */
+  async hydrateKnowledge(
+    request: KnowledgeHydrateRequest,
+  ): Promise<SpokeResult<KnowledgeHydrateResponse>> {
+    // Independent deep snapshot of the WHOLE request: the sent payload and
+    // the success binding must not observe later mutation of the caller's
+    // objects, and undeclared top-level members still reach the responder's
+    // closed-shape gate.
+    const snapshot = JSON.parse(
+      JSON.stringify(request),
+    ) as Record<string, unknown>;
+    const result = await this.#invokeMapped<KnowledgeHydrateResponse>(
+      HYDRATION_OPS.hydrateKnowledge,
+      snapshot,
+      {
+        kind: "knowledgeHydrate",
+        handles: snapshot.handles as HydrationHandle[],
+        negotiated: this.#knowledgeViewNegotiated(),
+      },
+    );
+    // Transport faults and signed error envelopes already returned above and
+    // keep their precedence. A success is additionally eligible only when
+    // the saved whole-request snapshot itself passes the request shape gate;
+    // a response for an empty, oversized, duplicate or undeclared-member
+    // request is never accepted.
+    if (!result.ok || validateKnowledgeHydrateRequest(snapshot).ok) {
+      return result;
+    }
+    return internalError(
+      "transport",
+      "response payload decode failed: the bound knowledge.hydrate request does not satisfy the request shape",
     );
   }
 

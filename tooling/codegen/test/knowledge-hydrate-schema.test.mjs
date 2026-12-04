@@ -1,0 +1,90 @@
+// Schema boundary pins for knowledge.hydrate (spoke-knowledge-view).
+//
+// The handle set is bounded at 1..1000 and validated whole before any port
+// call; examples must keep byte_size equal to the UTF-8 text length so the
+// published example is a valid pinned span.
+
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import Ajv from "ajv";
+
+const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "../../..");
+const SCHEMAS_ROOT = join(REPO_ROOT, "schemas");
+const VIEW_ID = "https://spoke42.invalid/schemas/data/knowledge-view.schema.json";
+const REQUEST_ID = "https://spoke42.invalid/schemas/ops/knowledge-hydrate-request.schema.json";
+const RESPONSE_ID = "https://spoke42.invalid/schemas/ops/knowledge-hydrate-response.schema.json";
+
+function collectSchemas(dir) {
+  return readdirSync(dir).flatMap((entry) => {
+    const fullPath = join(dir, entry);
+    if (statSync(fullPath).isDirectory()) {
+      return collectSchemas(fullPath);
+    }
+    return entry.endsWith(".schema.json") ? [fullPath] : [];
+  });
+}
+
+const AjvClass = Ajv.default ?? Ajv;
+const ajv = new AjvClass({ allErrors: true, strict: false, validateFormats: false });
+for (const file of collectSchemas(SCHEMAS_ROOT)) {
+  ajv.addSchema(JSON.parse(readFileSync(file, "utf8")));
+}
+
+const validateRequest = ajv.getSchema(REQUEST_ID);
+const validateResponse = ajv.getSchema(RESPONSE_ID);
+const viewSchema = ajv.getSchema(VIEW_ID);
+assert.ok(validateRequest, "request schema compiles");
+assert.ok(validateResponse, "response schema compiles");
+assert.ok(viewSchema, "view schema compiles");
+
+function handle(index) {
+  return {
+    entry_id: `ke_${index}`,
+    revision: 3,
+    section_id: `sec_${index}`,
+    label: `Section ${index}`,
+    byte_size: 0,
+  };
+}
+
+function request(count) {
+  return { handles: Array.from({ length: count }, (_, index) => handle(index)) };
+}
+
+function assertRefusedAtHandles(count) {
+  assert.equal(validateRequest(request(count)), false, `${count} handles must be refused`);
+  const paths = validateRequest.errors.map((error) => error.instancePath);
+  assert.ok(paths.includes("/handles"), `${count}-handle errors must name /handles: ${JSON.stringify(validateRequest.errors)}`);
+}
+
+test("accepts the 1..1000 handle bounds", () => {
+  assert.equal(validateRequest(request(1)), true, "1 handle validates");
+  assert.equal(validateRequest(request(1000)), true, "1000 handles validate");
+});
+
+test("refuses empty and over-limit sets at /handles", () => {
+  assertRefusedAtHandles(0);
+  assertRefusedAtHandles(1001);
+});
+
+test("published examples are valid and keep the pinned byte size", () => {
+  const requestExample = validateRequest.schema.examples[0];
+  const responseExample = validateResponse.schema.examples[0];
+  assert.equal(validateRequest(requestExample), true, "request example validates");
+  assert.equal(validateResponse(responseExample), true, "response example validates");
+
+  const pinned = requestExample.handles[0];
+  assert.deepEqual(responseExample.spans[0].handle, pinned, "span echoes the requested handle");
+
+  for (const span of responseExample.spans) {
+    assert.equal(
+      Buffer.byteLength(span.text, "utf8"),
+      span.handle.byte_size,
+      `example text ${JSON.stringify(span.text)} must match byte_size`,
+    );
+  }
+});

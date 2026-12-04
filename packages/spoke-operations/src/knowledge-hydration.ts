@@ -88,13 +88,14 @@ export function validateKnowledgeHydrateRequest(
   if (!isPlainObject(request)) {
     return shapeReject("handles", "knowledge hydrate request must be an object");
   }
-  for (const member of Object.keys(request)) {
-    if (member !== "handles") {
-      return shapeReject(
-        "handles",
-        "knowledge hydrate request carries no such member",
-      );
-    }
+  const unknownRequestMember = Object.keys(request)
+    .filter((member) => member !== "handles")
+    .sort()[0];
+  if (unknownRequestMember !== undefined) {
+    return shapeReject(
+      "handles",
+      "knowledge hydrate request carries no such member",
+    );
   }
   const handles = request.handles;
   if (!Array.isArray(handles)) {
@@ -120,13 +121,14 @@ export function validateKnowledgeHydrateRequest(
     if (!isPlainObject(handle)) {
       return shapeReject("handles", "hydration handle must be an object");
     }
-    for (const member of Object.keys(handle)) {
-      if (HANDLE_MEMBERS[member] !== true) {
-        return shapeReject(
-          `${field}.${member}`,
-          "hydration handle carries no such member",
-        );
-      }
+    const unknownMember = Object.keys(handle)
+      .filter((member) => HANDLE_MEMBERS[member] !== true)
+      .sort()[0];
+    if (unknownMember !== undefined) {
+      return shapeReject(
+        `${field}.${unknownMember}`,
+        "hydration handle carries no such member",
+      );
     }
     if (typeof handle.entry_id !== "string") {
       return shapeReject(

@@ -10,8 +10,8 @@
 
 use serde_json::{json, Value};
 use spoke_schemas::{
-    DyadicOpenLoop, DyadicSlotItem, NarrativeDyadicPack, NarrativeParticipantPack,
-    NarrativeSharedPack, OpenLoop, SlotItem, SlotItemProvenance,
+    DyadicOpenLoop, DyadicSlotItem, HostCapabilityManifest, NarrativeDyadicPack,
+    NarrativeParticipantPack, NarrativeSharedPack, OpenLoop, SlotItem, SlotItemProvenance,
 };
 
 fn round_trip<Root>(value: &Value) -> Value
@@ -479,4 +479,110 @@ fn legacy_provenance_references_and_shared_history_variant_are_unchanged() {
         }
         other => panic!("unexpected storyworld.history array variant: {other:?}"),
     }
+}
+
+/// A closed manifest carrying `module_packs`; the member is spliced raw so the
+/// test controls its JSON number spelling.
+fn manifest_with_packs(module_packs: &str) -> String {
+    format!(
+        r#"{{"schema_version":1,"host_id":"host_a","roles":["data-store"],"capabilities":["spoke-baseline"],"namespaces":["core"],"extensions":{{}},"module_packs":{module_packs}}}"#
+    )
+}
+
+#[test]
+fn module_packs_arrays_decode_integral_float_spellings() {
+    let decoded: HostCapabilityManifest = serde_json::from_str(&manifest_with_packs(
+        r#"{"participant":[1.0],"dyadic":[2e0],"shared":[0,9007199254740991]}"#,
+    ))
+    .expect("integral float spellings decode to the same Pack versions");
+    let packs = decoded.module_packs.expect("present member stays present");
+    assert_eq!(packs.participant.as_deref(), Some(&[1][..]));
+    assert_eq!(packs.dyadic.as_deref(), Some(&[2][..]));
+    assert_eq!(
+        packs.shared.as_deref(),
+        Some(&[0, 9_007_199_254_740_991][..])
+    );
+
+    let absent: HostCapabilityManifest = serde_json::from_str(
+        r#"{"schema_version":1,"host_id":"host_a","roles":["data-store"],"capabilities":["spoke-baseline"],"namespaces":["core"],"extensions":{}}"#,
+    )
+    .expect("absent member decodes");
+    assert!(
+        absent.module_packs.is_none(),
+        "absence is not an empty declaration"
+    );
+
+    let empty: HostCapabilityManifest =
+        serde_json::from_str(&manifest_with_packs(r#"{"participant":[]}"#))
+            .expect("explicit empty array decodes");
+    assert_eq!(
+        empty
+            .module_packs
+            .expect("present member")
+            .participant
+            .as_deref(),
+        Some(&[][..]),
+        "an explicit [] stays distinct from absence"
+    );
+}
+
+#[test]
+fn module_packs_member_is_strict_optional_in_both_generated_copies() {
+    use spoke_schemas::connect::connect_hello::HostCapabilityManifest as HelloManifest;
+
+    let null = manifest_with_packs("null");
+    assert!(
+        serde_json::from_str::<HostCapabilityManifest>(&null).is_err(),
+        "standalone manifest: a present null is not absence"
+    );
+    assert!(
+        serde_json::from_str::<HelloManifest>(&null).is_err(),
+        "hello-inlined manifest: a present null is not absence"
+    );
+
+    let absent = r#"{"schema_version":1,"host_id":"host_a","roles":["data-store"],"capabilities":["spoke-baseline"],"namespaces":["core"],"extensions":{}}"#;
+    assert!(
+        serde_json::from_str::<HostCapabilityManifest>(absent)
+            .expect("standalone manifest: absence decodes")
+            .module_packs
+            .is_none()
+    );
+    assert!(
+        serde_json::from_str::<HelloManifest>(absent)
+            .expect("hello-inlined manifest: absence decodes")
+            .module_packs
+            .is_none()
+    );
+
+    let empty = manifest_with_packs("{}");
+    assert!(
+        serde_json::from_str::<HostCapabilityManifest>(&empty)
+            .expect("standalone manifest: an empty object is a present member")
+            .module_packs
+            .is_some()
+    );
+    assert!(
+        serde_json::from_str::<HelloManifest>(&empty)
+            .expect("hello-inlined manifest: an empty object is a present member")
+            .module_packs
+            .is_some()
+    );
+}
+
+#[test]
+fn module_packs_arrays_refuse_members_outside_the_integer_domain() {
+    for member in ["1.5", "-1", "9007199254740992", "\"1\"", "true", "null"] {
+        let raw = manifest_with_packs(&format!(r#"{{"participant":[{member}]}}"#));
+        assert!(
+            serde_json::from_str::<HostCapabilityManifest>(&raw).is_err(),
+            "Pack member {member} must be refused"
+        );
+    }
+    assert!(
+        serde_json::from_str::<HostCapabilityManifest>(&manifest_with_packs(
+            r#"{"participant":null}"#
+        ))
+        .is_err(),
+        "an explicit null array is not an absent member"
+    );
 }

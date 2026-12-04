@@ -1,20 +1,20 @@
 # ADR: Versioned Pack discovery in the host capability manifest
 
-Status: proposed — the member, the router composition, the per-peer routing and the older-peer reject are decided; no manifest member, reader or router implements them yet
+Status: implemented — module_packs discovery, exact per-peer routing and older-peer reject are the standing contract
 Date: 2026-12-02
 Scope: host manifest Pack declaration and multi-peer router composition for the three Narrative Packs
 
 ## Problem
 
-The three Narrative Pack schemas select a container schema by its stored `pack_version`, and validation refuses a version the host does not serve. Today the set of served versions is supplied by the validation caller and never appears on the wire: a host can interpret Participant 1 and Dyadic 1, but another host cannot discover that, and a multi-peer router cannot compose Peers by the dialects they serve.
+Before this decision, the set of served Pack versions was supplied by the validation caller and never appeared on the wire: a host could interpret Participant 1 and Dyadic 1, but another host could not discover that, and a multi-peer router could not compose peers by the dialects they served.
 
-`narrative-modules` says only that a host accepts the `modules` bag. It is a broad capability gate, not a statement of which Pack dialects or versions live inside it, so it cannot answer the question a sender has before writing a container. Per-Pack capability flags would say a Pack is supported but carry no version, and a version is what a reader selects a schema by.
+`narrative-modules` said only that a host accepted the `modules` bag. It was a broad capability gate, not a statement of which Pack dialects or versions lived inside it, so it could not answer the question a sender had before writing a container. Per-Pack capability flags would say a Pack was supported but carried no version, and a version was what a reader selected a schema by.
 
-The alternative of leaving discovery out of band worked while one host validated its own data. It fails as soon as two hosts exchange containers: the sender cannot know which stored versions the receiver reads, the receiver cannot state which ones it refuses rather than silently preserves, and router composition by dialect has no input.
+Leaving discovery out of band worked while one host validated its own data. It failed as soon as two hosts exchanged containers: the sender could not know which stored versions the receiver read, the receiver could not state which ones it refused rather than silently preserved, and router composition by dialect had no input.
 
-## Proposal
+## Decision
 
-`HostCapabilityManifest` gains an optional member:
+`HostCapabilityManifest` carries an optional `module_packs` member:
 
 ```json
 "module_packs": { "participant": [1], "dyadic": [1], "shared": [1] }
@@ -42,11 +42,11 @@ The composed `module_packs` of a multi-peer router is a per-Pack, per-integer-ve
 
 A `port.knowledge.put` request derives its `(Pack, version)` requirement from the recognized Narrative Pack containers it carries: each one whose stored `pack_version` passes the schema-version gate contributes a pair; a recognized container with a stored version outside the gate (for example `pack_version: 0`) contributes nothing.
 
-When the requirement is non-empty, selection adds one hard filter: a peer is eligible only when its cached authenticated manifest lists, under `module_packs`, every pair by exact integer equality. The filter is terminal: when no candidate survives, the router returns the existing terminal `no_capable_peer` reject and never retries another peer. A peer whose manifest lacks the member is undeclaring: never eligible for a requirement-bearing request and unaffected for every other one. When the requirement is empty, selection is the baseline router's and the selected peer's validator owns the refusal (`invalid_pack_version`) or opted-out preservation. Read operations are not constrained, because returning a stored container is not interpreting it. The requirement derivation, filter order and reject payload are owned by `.agents/specs/adapters/spoke-remote-adapter.md`.
+When the requirement is non-empty, selection adds one hard filter: a peer is eligible only when its cached authenticated manifest lists, under `module_packs`, every pair by exact integer equality. The filter is terminal: when no candidate survives, the router returns the existing terminal `no_capable_peer` reject and never retries another peer. A peer whose manifest lacks the member is undeclaring: never eligible for a requirement-bearing request and unaffected for every other one. When the requirement is empty, selection is the baseline router's and the selected peer's validator owns the refusal (`invalid_pack_version`) or opted-out preservation. Read operations are not constrained, because returning a stored container is not interpreting it. The requirement derivation is a pure function beside the validator in both languages; the Pack filter is the last hard filter and runs before role preference.
 
 **Older peers: reject, fail-closed.**
 
-The manifest schema is closed. A receiver that validates the hello against it rejects a manifest carrying a member it does not know; the handshake fails and no session is established. No ignore rule and no compatibility shim is introduced for this member, matching the mixed-version policy of `protocol_version`. The sender never trims its manifest, so declaring `module_packs` is a host configuration decision with a stated cost (see § Risks).
+The manifest schema is closed. A receiver that validates the hello against it rejects a manifest carrying a member it does not know; the handshake fails and no session is established. No ignore rule and no compatibility shim is introduced for this member, matching the mixed-version policy of `protocol_version`. The sender never trims its manifest, so declaring `module_packs` is a host configuration decision with a stated cost (see § Consequences).
 
 ## Alternatives considered
 
@@ -83,23 +83,20 @@ The manifest schema is closed. A receiver that validates the hello against it re
 
 - **Ignore the unknown member under an explicit compatibility rule.** Rejected. An ignoring receiver drops the member from its cached manifest, maps the sender to the all-empty `declared_packs` and treats a declaring peer as undeclaring — the silent disagreement this ADR refuses. A rejected handshake tells the declaring sender immediately. Changing codegen to tolerate unknown members would contradict the closed schema, would not reach already-shipped Rust peers, and would buy exactly that silent disagreement.
 
-## Acceptance criteria
+## Consequences
 
-- A manifest without `module_packs` passes structural schema validation unchanged and stays byte-identical through hello signing and canonicalization; the absent member does not exempt the manifest from the no-duplication helper. A manifest with it passes structural schema validation only when every key is one of the three Pack ids — each key is optional — and every value is an array of exact integers in `[0, 2^53-1]`.
+- The schema and generated TypeScript/Rust types implement the member. An omitted member and an empty object remain valid; a present `null` and unknown Pack keys are refused. A manifest without the member stays byte-identical through hello signing and canonicalization.
 - Integer equality is exact: `1` matches a stored `1`, while `"1"` and any prefix spelling do not.
 - A Pack declared with a non-empty served-version list drives `unsupported_pack_version` for a recognized container whose stored `pack_version` passes the schema-version gate but is not listed; a stored `pack_version` outside the gate never raises it and follows `invalid_pack_version`, or opted-out preservation. An omitted Pack key, an explicit empty array, or a member absent from the manifest opts the Pack out, preserving the container verbatim and refusing nothing on version grounds.
 - A manifest whose `extensions.<ns>.<key>` value has Pack-declaration shape is rejected with `INVALID_INPUT` and `reason = "duplicate_module_packs"`, whether or not it carries `module_packs`; non-declaration shapes are accepted.
 - The host adapter obtains `declared_packs` only through the helper and propagates its reject; pure validation stays manifest-free.
 - Composed `module_packs` is the per-Pack, per-integer-version union of the connected peers, with no provider-specific field.
 - A `port.knowledge.put` request with a non-empty derived requirement — recognized Pack containers whose stored `pack_version` passes the schema-version gate — selects only peers whose cached manifest lists every requested `(Pack, version)` by exact integer equality; when none does, the router rejects terminally with the existing `no_capable_peer` reject and does not retry. A recognized container with a stored `pack_version` outside the gate contributes no pair, and a request whose requirement is empty selects exactly as the baseline router.
-- A hello whose manifest carries `module_packs` fails the handshake against the closed manifest schema without the member; a manifest without the member remains byte-identical through hello signing and canonicalization.
+- A hello whose manifest carries `module_packs` fails the handshake against a closed manifest schema without the member. The Rust decoder and schema validation enforce the reject. The baseline TypeScript hello path performs no schema validation, accepts the signed hello and caches the manifest with the member; this asymmetry is tracked as `I-000257`. The sender never trims its manifest.
 - No new capability flag is introduced; `narrative-modules` remains the only bag gate.
-
-## Risks
-
 - Advertised support is a claim, not proof: a host can list a version its validator does not implement, and the member cannot check that. The cost is borne by the sender that trusts it, and a conformance check remains a product or test duty.
 - The version list must be maintained across releases; a stale list either refuses readable data or advertises a version the host no longer reads.
 - A partially declared host (for example, Participant declared and Dyadic not) silently preserves Dyadic containers, so a sender can mistake preservation for support. The declaration is the only signal, and the bag's round-trip guarantee keeps the alternative safe.
-- **Older peers (fail-closed).** The reject of a hello carrying `module_packs` is enforced by the Rust decoder (`#[serde(deny_unknown_fields)]` on the generated `ConnectHello` manifest) and by schema validation only. The baseline TypeScript hello path performs no schema validation: it accepts the signed hello and caches the manifest with the member present, where the baseline router never reads it. This asymmetry predates the member and applies to every optional manifest member; it is disclosed, not fixed. The cost is concrete: a host that declares `module_packs` cannot establish a session with a baseline Rust peer, and must leave the member off until its peers are upgraded.
+- A host that declares `module_packs` cannot establish a session with a baseline Rust peer whose closed schema lacks the member, and must leave the member off until its peers are upgraded.
 - A composed union entry is backed by at least one connected peer but not by every peer; a consumer that needs a per-peer promise reads the per-peer manifests rather than the composed view.
 - Extending the manifest no-duplication rule touches an existing validated surface; a manifest that legitimately carried a Pack-declaration-shaped value in `extensions` before this member existed becomes invalid.

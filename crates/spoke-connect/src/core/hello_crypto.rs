@@ -352,6 +352,195 @@ mod tests {
             .expect("verify golden responder hello role-aware");
     }
 
+    // ── Narrative `module_packs` parity (Task 5) ─────────────────────────
+
+    /// The `with_module_packs` block of the shared fixture: the same key
+    /// pair / nonce / host manifest with the optional member present
+    /// (non-empty Pack arrays).
+    fn golden_with_module_packs() -> serde_json::Value {
+        serde_json::from_str::<serde_json::Value>(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/golden-hello.json"
+        )))
+        .expect("golden-hello.json parses")
+        .get("with_module_packs")
+        .cloned()
+        .expect("with_module_packs block")
+    }
+
+    fn golden_with_module_packs_manifest() -> HostCapabilityManifest {
+        serde_json::from_value(golden_with_module_packs()["manifest"].clone())
+            .expect("with_module_packs manifest parses")
+    }
+
+    #[test]
+    fn golden_with_module_packs_bytes_and_signature_match_fixture() {
+        let case = golden_with_module_packs();
+        let manifest = golden_with_module_packs_manifest();
+        let hello = sign_hello_ed25519(&golden_seed(), golden().nonce.as_str(), &manifest, None)
+            .expect("sign with-module_packs golden hello");
+        assert_eq!(
+            hello.signature.as_str(),
+            case["signature_b64u"].as_str().expect("signature_b64u")
+        );
+        let bytes = canonical_hello_bytes(
+            golden().peer_id.as_str(),
+            golden().nonce.as_str(),
+            &manifest,
+            None,
+        )
+        .expect("jcs");
+        let jcs_hex = case["jcs_hex"].as_str().expect("jcs_hex");
+        assert_eq!(hex(&bytes), jcs_hex);
+        // The member is INSIDE the signed host object: the bytes must differ
+        // from the absent-member vector (which stays byte-identical).
+        assert_ne!(jcs_hex, golden().jcs_hex.as_str());
+        verify_hello_ed25519(&golden_pubkey(), golden().peer_id.as_str(), &hello, None)
+            .expect("verify with-member golden hello");
+    }
+
+    /// Inbound parity: peers may spell an integral Pack version as `1.0` /
+    /// `1e0`. Decoding must canonicalize to the same typed integer so the
+    /// pinned TypeScript signature still verifies over the signed host object.
+    #[test]
+    fn received_hello_decodes_integral_float_pack_spellings() {
+        let case = golden_with_module_packs();
+        let raw_manifest = case["manifest"].to_string();
+        let participant = raw_manifest.replace("\"participant\":[1]", "\"participant\":[1.0]");
+        let dyadic = participant.replace("\"dyadic\":[2]", "\"dyadic\":[2e0]");
+        assert_ne!(participant, raw_manifest, "participant spelling replaced");
+        assert_ne!(dyadic, participant, "dyadic spelling replaced");
+
+        let envelope = format!(
+            r#"{{"protocol_version":1,"peer_id":"{}","nonce":"{}","host":{dyadic},"signature":"{}","extensions":{{}}}}"#,
+            golden().peer_id.as_str(),
+            golden().nonce.as_str(),
+            case["signature_b64u"].as_str().expect("signature_b64u"),
+        );
+        let received: ConnectHello = serde_json::from_str(&envelope)
+            .expect("raw integral float spellings decode into the typed hello");
+        let packs = received.host.module_packs.as_ref().expect("member present");
+        assert_eq!(packs.participant.as_deref(), Some(&[1][..]));
+        assert_eq!(packs.dyadic.as_deref(), Some(&[2][..]));
+
+        let wire = serde_json::to_string(&received.host).expect("serialize manifest");
+        assert!(
+            wire.contains("\"participant\":[1]"),
+            "typed canonicalization restores the integer spelling: {wire}"
+        );
+        verify_hello_ed25519(&golden_pubkey(), golden().peer_id.as_str(), &received, None)
+            .expect("pinned signature verifies after typed canonicalization");
+    }
+
+    /// The `with_empty_module_packs` block: a wire-legal explicit empty Pack
+    /// array must survive typed decode/encode, so the bytes pinned from the
+    /// TypeScript signer still verify at a Rust peer.
+    #[test]
+    fn golden_with_empty_module_packs_keeps_the_empty_array_on_the_wire() {
+        let case: serde_json::Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/golden-hello.json"
+        )))
+        .expect("golden-hello.json parses");
+        let case = case
+            .get("with_empty_module_packs")
+            .cloned()
+            .expect("with_empty_module_packs block");
+        let manifest: HostCapabilityManifest = serde_json::from_value(case["manifest"].clone())
+            .expect("with_empty_module_packs manifest parses");
+
+        // Typed re-serialization keeps `[]` instead of dropping the key.
+        let wire = serde_json::to_string(&manifest).expect("serialize manifest");
+        assert!(
+            wire.contains("\"participant\":[]"),
+            "explicit empty Pack array must stay present: {wire}"
+        );
+
+        let hello = sign_hello_ed25519(&golden_seed(), golden().nonce.as_str(), &manifest, None)
+            .expect("sign empty-array golden hello");
+        assert_eq!(
+            hello.signature.as_str(),
+            case["signature_b64u"].as_str().expect("signature_b64u"),
+            "the Rust signer reproduces the TypeScript-signed bytes"
+        );
+        verify_hello_ed25519(&golden_pubkey(), golden().peer_id.as_str(), &hello, None)
+            .expect("verify empty-array golden hello");
+
+        // Inbound path: the production verifier consumes a decoded
+        // `ConnectHello` envelope, not a locally signed struct. Build that
+        // envelope from the fixture's raw host plus the pinned TypeScript
+        // signature and verify it after deserialization.
+        let envelope = serde_json::json!({
+            "protocol_version": 1,
+            "peer_id": golden().peer_id.as_str(),
+            "nonce": golden().nonce.as_str(),
+            "host": case["manifest"].clone(),
+            "signature": case["signature_b64u"].clone(),
+            "extensions": {},
+        });
+        let received: ConnectHello =
+            serde_json::from_value(envelope).expect("received hello envelope decodes");
+        assert_eq!(
+            received
+                .host
+                .module_packs
+                .as_ref()
+                .and_then(|packs| packs.participant.as_deref()),
+            Some(&[][..]),
+            "the received envelope keeps the explicit empty Pack array"
+        );
+        verify_hello_ed25519(&golden_pubkey(), golden().peer_id.as_str(), &received, None)
+            .expect("pinned TypeScript signature verifies on the decoded hello envelope");
+    }
+
+    /// Forward compatibility of the current contract: the
+    /// `older-peer-closed-schema-rejects-member` vector's host was rejected by
+    /// the pre-member closed schema, and the production manifest type must
+    /// accept it today while refusing members outside its closed grammar.
+    #[test]
+    fn current_manifest_type_accepts_module_packs_and_rejects_unknown_members() {
+        let vectors: serde_json::Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/narrative/module-packs-decision-vectors.json"
+        )))
+        .expect("parse narrative module Pack vectors");
+        let vector = vectors["vectors"]
+            .as_array()
+            .expect("vectors array")
+            .iter()
+            .find(|vector| vector["id"] == "older-peer-closed-schema-rejects-member")
+            .expect("older_peer closed-schema vector");
+
+        let decoded: HostCapabilityManifest =
+            serde_json::from_value(vector["manifest"].clone())
+                .expect("current manifest type accepts the older-peer host");
+        let packs = decoded
+            .module_packs
+            .expect("the accepted host keeps its module_packs member");
+        assert_eq!(packs.participant.as_deref(), Some(&[1][..]));
+        assert_eq!(packs.dyadic.as_deref(), Some(&[2][..]));
+        assert_eq!(packs.shared.as_deref(), Some(&[2][..]));
+
+        // The production type is closed: the same valid host plus an unknown
+        // member must be refused, not silently dropped.
+        let mut unknown = vector["manifest"].clone();
+        unknown["future_member"] = serde_json::json!(true);
+        let err = serde_json::from_value::<HostCapabilityManifest>(unknown)
+            .expect_err("the product manifest type must reject an unknown member");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected rejection: {err}"
+        );
+
+        // The absent-member golden host still decodes as no member at all.
+        let absent: HostCapabilityManifest = serde_json::from_value(golden().manifest.clone())
+            .expect("current manifest type accepts the absent-member golden host");
+        assert!(
+            absent.module_packs.is_none(),
+            "absent member must decode as None, not an empty declaration"
+        );
+    }
+
     #[test]
     fn sign_then_verify_round_trip() {
         let secret = [7u8; 32];

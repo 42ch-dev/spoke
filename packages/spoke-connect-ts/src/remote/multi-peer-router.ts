@@ -9,7 +9,9 @@ import type {
   ToolDescriptor,
 } from "@42ch/spoke-schemas";
 import {
+  NARRATIVE_PACK_IDS,
   SpokeRejectCode,
+  narrativePackRequirement,
   parseToolCapabilityId,
   spokeOk,
   spokeReject,
@@ -153,6 +155,54 @@ function unionTools(
   );
 }
 
+/**
+ * Checked projection of one advertised Pack: only arrays of exact integers in
+ * the closed `[0, 2^53-1]` domain contribute. The dial caches the raw
+ * manifest (I-000257), so a declared Pack member is not a runtime guarantee —
+ * a non-array, or an entry outside the domain, contributes nothing and never
+ * throws.
+ */
+function advertisedVersions(claimed: unknown): number[] {
+  const versions: number[] = [];
+  if (Array.isArray(claimed)) {
+    for (const version of claimed) {
+      if (
+        typeof version === "number" &&
+        Number.isSafeInteger(version) &&
+        version >= 0
+      ) {
+        versions.push(version);
+      }
+    }
+  }
+  return versions;
+}
+
+/**
+ * Per-Pack, per-version union of the connected peers' advertised Packs
+ * (D18 decision 1): versions deduplicated ascending in frozen Pack order, a
+ * Pack with no version omitted, and the whole member omitted when no Pack
+ * survives. Advisory discovery summary — never a routing input; selection
+ * re-checks each candidate's own manifest.
+ */
+function composeModulePacks(
+  advertised: readonly (HostCapabilityManifest["module_packs"])[],
+): HostCapabilityManifest["module_packs"] {
+  const composed: NonNullable<HostCapabilityManifest["module_packs"]> = {};
+  for (const pack of NARRATIVE_PACK_IDS) {
+    const versions = new Set<number>();
+    for (const member of advertised) {
+      for (const version of advertisedVersions(member?.[pack])) {
+        versions.add(version);
+      }
+    }
+    if (versions.size > 0) {
+      composed[pack] = [...versions].sort((a, b) => a - b);
+    }
+  }
+  return Object.keys(composed).length > 0 ? composed : undefined;
+}
+
 function noCapablePeer(op: string, reason: string): SpokeReject {
   return spokeReject(
     SpokeRejectCode.CAPABILITY_PORT_MISSING,
@@ -186,6 +236,13 @@ export interface SelectablePeer {
  *    are preferred over peers without it; never rejects for lacking it.
  * 5. Deterministic tie-break: lowest `peer_id` in lexicographic UTF-8 byte
  *    order (§4) — no clock, no random, no health score.
+ *
+ * The assemble-exclusion, cognition and Narrative Pack conjuncts also run
+ * between steps 3 and 4. The Pack filter is the last hard filter: when the
+ * payload's `entry` carries recognized Pack containers, the cached manifest
+ * MUST list every requested `(Pack, version)` by exact integer equality — an
+ * omitted member, an omitted Pack or a non-listing array excludes the peer,
+ * an empty array included (explicit opt-out).
  *
  * Returns a `no_capable_peer` reject (§5) when the op has no capability
  * mapping or no candidate survives the hard gates — terminal, stable, no
@@ -289,6 +346,26 @@ export function selectPeerForOp(
     }
   }
 
+  const packRequirement = narrativePackRequirement(payload["entry"]);
+  if (packRequirement.length > 0) {
+    survivors = survivors.filter((candidate) =>
+      packRequirement.every(([pack, version]) =>
+        advertisedVersions(candidate.manifest.module_packs?.[pack]).includes(
+          version,
+        ),
+      ),
+    );
+    if (survivors.length === 0) {
+      return noCapablePeer(
+        op,
+        "no peer serves narrative Pack versions " +
+          packRequirement
+            .map(([pack, version]) => `${pack}@${version}`)
+            .join(", "),
+      );
+    }
+  }
+
   const preferredRole = PREFERRED_ROLE[op];
   if (preferredRole !== undefined) {
     const roleMatched = survivors.filter((candidate) =>
@@ -376,8 +453,10 @@ export class MultiPeerRouter implements BaselinePorts {
     entry: KnowledgeEntry,
     expectedBaseRevision: number | null,
   ): Promise<SpokeResult<KnowledgeEntry>> {
-    return this.#delegate("port.knowledge.put", {}, (peer) =>
-      peer.putKnowledgeEntry(entry, expectedBaseRevision),
+    return this.#delegate(
+      "port.knowledge.put",
+      { entry, expected_base_revision: expectedBaseRevision },
+      (peer) => peer.putKnowledgeEntry(entry, expectedBaseRevision),
     );
   }
 
@@ -442,12 +521,16 @@ export class MultiPeerRouter implements BaselinePorts {
 
   async getHostCapabilityManifest(): Promise<SpokeResult<HostCapabilityManifest>> {
     const connected = this.#connectedPeers();
+    const modulePacks = composeModulePacks(
+      connected.map((peer) => peer.manifest.module_packs),
+    );
     const composed: HostCapabilityManifest = {
       schema_version: 1,
       host_id: this.#hostId,
       capabilities: unionOf(connected.map((peer) => peer.manifest.capabilities)),
       roles: unionOf(connected.map((peer) => peer.manifest.roles)),
       namespaces: unionOf(connected.map((peer) => peer.manifest.namespaces)),
+      ...(modulePacks === undefined ? {} : { module_packs: modulePacks }),
       tools: unionTools(connected.map((peer) => peer.manifest.tools ?? [])),
       extensions: { router: { peers: connected.map((peer) => peer.peerId) } },
     };

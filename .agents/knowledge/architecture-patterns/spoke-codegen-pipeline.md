@@ -1,7 +1,7 @@
 ---
 module: tooling / codegen pipeline
 date: 2026-09-17
-last_updated: 2026-12-03
+last_updated: 2026-12-04
 problem_type: architecture_pattern
 category: architecture-patterns
 severity: medium
@@ -71,13 +71,14 @@ The generated barrels publish the schema title plus an explicit list of contract
 
 ## Presence-sensitive optional arrays
 
-Typify maps an optional array to `Vec<T>` plus `skip_serializing_if = "Vec::is_empty"`, so an explicitly present `[]` serializes as absent. That is the canonical form for value objects, but it is wrong where sealed bytes are compared or counted. Three narrow rules exist across the generators; none generalizes to "all optional arrays".
+Typify maps an optional array to `Vec<T>` plus `skip_serializing_if = "Vec::is_empty"`, so an explicitly present `[]` serializes as absent. That is the canonical form for value objects, but it is wrong where sealed bytes are compared or counted. Four narrow rules exist across the generators; none generalizes to "all optional arrays".
 
 1. **Module-wide (six byte-bound schemas)** — `PRESENCE_SENSITIVE_SCHEMAS` lists `data/memory-export-chunk`, `ops/memory-capture-request`, `ops/memory-exports-get-response`, `ops/memory-imports-stage-request`, `ops/memory-records-create-request`, `ops/memory-records-update-request`. In those modules *every* optional array becomes `Option<Vec<T>>` decoded through `deserialize_presence_sensitive_array`, so absent, `[]` and non-empty stay distinct while an explicit `null` stays invalid. Builders keep `Vec`-taking setters and wrap `Some`.
 2. **Field-wide (`Content.cognition` only)** — `normalize_content_cognition_arrays` rewrites the `cognition` field of every inlined `Content` clone (typify names the owner `Content` or `SharedNN`), covering 15 carrier modules and 17 clone types. Unrelated optional arrays in the same struct keep the `Vec` + `is_empty` shape.
 3. **Field-wide view outline (three view carriers)** — `normalizeViewLayerEmission` in `tooling/codegen/src/run.mjs` targets `outline` plus `HydrationHandle` in `data/knowledge-view`, `data/assemble-packet` and `ops/assemble-response`, so a section-less L1 entry keeps a present `outline: []`. The same input normalization narrows response `layers` to the canonical tuple typify can express; `normalize_view_outline_arrays` in `tooling/codegen/rust-gen/src/main.rs` preserves the Rust outline presence. AJV and the receivers enforce the cross-field presence/order rules.
+4. **Exact-owner signed-host arrays (`HostCapabilityManifestModulePacks`)** — `MODULE_PACKS_ARRAY_SCHEMAS` names the standalone manifest and hello-inlined outputs; `MODULE_PACKS_ARRAY_FIELDS` names `participant`, `dyadic` and `shared`. For each listed schema, preflight requires all three fields in the optional-array set of the exact `HostCapabilityManifestModulePacks` owner before rewriting them to `Option<Vec<i64>>`. Selection uses exact owner equality, and the existing selected-vs-intended plus builder/setter checks remain active. Missing, required, renamed-owner and sibling-supplied fields fail generation. Unrelated optional arrays such as `tools` keep their default `Vec` shape.
 
-Why only there: chunk digests and Content byte accounting hash the sealed bytes, `Content.cognition: []` (an explicit recorded empty set) is a different fact from "no cognition recorded", and a section-less L1 `outline: []` is a different fact from an L0 card with no outline member. Everywhere else the canonical absent form governs — typify's skip makes `[]` serialize as absent, matching the schema rule that absent is never serialized as an empty array, and read paths normalize `[]` to absent outside the presence-sensitive carriers.
+Why only there: chunk digests and Content byte accounting hash the sealed bytes, `Content.cognition: []` (an explicit recorded empty set) is a different fact from "no cognition recorded", a section-less L1 `outline: []` is a different fact from an L0 card with no outline member, and hello JCS signs the host object. Dropping a schema-legal `module_packs.<pack>: []` changes the signed bytes and makes a TypeScript-signed hello fail Rust verification. Everywhere else the canonical absent form governs — typify's skip makes `[]` serialize as absent, matching the schema rule that absent is never serialized as an empty array, and read paths normalize `[]` to absent outside the presence-sensitive carriers.
 
 A schema-level `minItems` is not the tool for this: presence, not cardinality, carries the fact.
 

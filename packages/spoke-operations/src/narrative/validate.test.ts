@@ -8,7 +8,10 @@ import type {
   NarrativeContainerPartition,
   NarrativeValidationContext,
 } from "./validate.js";
-import { validateNarrativeModule } from "./validate.js";
+import {
+  narrativePackRequirement,
+  validateNarrativeModule,
+} from "./validate.js";
 import type { NarrativeModule, NarrativePackId } from "./slot-item.js";
 
 type RejectExpect = {
@@ -169,5 +172,39 @@ describe("validateNarrativeModule", () => {
 
     // A complete context with empty arrays stays an explicit opt-out.
     expect(validateNarrativeModule({}, contextWithout()).ok).toBe(true);
+  });
+});
+
+const MODULE_PACK_VECTORS = JSON.parse(
+  readFileSync(
+    join(
+      dirname(fileURLToPath(import.meta.url)),
+      "../../../../fixtures/narrative/module-packs-decision-vectors.json",
+    ),
+    "utf8",
+  ),
+) as {
+  vectors: Array<{
+    id: string;
+    family: string;
+    payload?: { entry?: unknown };
+    expect: { requirement?: unknown };
+  }>;
+};
+
+describe("narrativePackRequirement", () => {
+  it("derives every routing vector's requirement from its entry", () => {
+    const routing = MODULE_PACK_VECTORS.vectors.filter(
+      (vector) => vector.family === "routing",
+    );
+    expect(routing.length).toBeGreaterThan(0);
+
+    for (const vector of routing) {
+      expect(vector.expect.requirement, vector.id).toBeDefined();
+      expect(
+        narrativePackRequirement(vector.payload?.entry),
+        vector.id,
+      ).toEqual(vector.expect.requirement);
+    }
   });
 });

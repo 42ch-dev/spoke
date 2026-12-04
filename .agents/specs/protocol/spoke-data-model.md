@@ -70,7 +70,7 @@ Schema: `schemas/data/host-capability-manifest.schema.json`.
 |-------|------|-----------|
 | `authority` | object | Closed scope pointer for data-store OCC — see §Authority |
 | `tools` | ToolDescriptor[] | Optional self-describing tool ABIs — see §Tools |
-| `module_packs` | object | Optional Narrative Pack version declaration — decided wire contract, not yet implemented; see §Module packs |
+| `module_packs` | object | Optional Narrative Pack version declaration — see §Module packs |
 
 #### Host roles (open vocabulary)
 
@@ -143,7 +143,7 @@ Manifest `extensions` MUST NOT duplicate `roles`, `capabilities`, `namespaces` o
 
 #### Module packs (optional)
 
-Decided wire contract, not yet implemented: the closed schema does not yet define this property, so today's schema validation and Rust decoder reject a manifest that carries it.
+`module_packs` is an optional closed object. The schema and generated TypeScript/Rust types accept an omitted member or an object whose keys are the three Pack ids; a present `null` and unknown Pack keys are refused.
 
 `module_packs` declares which Narrative Pack dialects and versions inside the `modules` bag (§Narrative Pack dialects) the host interprets. `narrative-modules` stays the broad bag gate.
 

@@ -165,6 +165,14 @@ const ABOUT_BOXED_SCHEMAS: &[&str] = &[
 const NEVER_BOXED_ABOUT_TYPES: &[&str] =
     &["String", "Self", "Vec", "Box", "Option", "Result"];
 
+/// Per-module presence decoder emitted by the optional-array rewrite.
+const PRESENCE_ARRAY_DECODER: &str = "deserialize_presence_sensitive_array";
+
+/// Shared exact-integer array decoder for modules whose members are bounded
+/// integers (Narrative Pack advertisements): integral float spellings decode,
+/// while `null`, negative, fractional and above-maximum members are refused.
+const INTEGER_ARRAY_DECODER: &str = "crate::integers::deserialize_present_integer_array";
+
 const PRESENCE_ARRAY_HELPER: &str = r#"
 /// Presence-sensitive array decode: `Some` keeps an explicitly present array
 /// (including `[]`) distinct from an absent member, while an explicit `null`
@@ -479,6 +487,14 @@ fn bounded_field_path(
         }
         (name, WIRE_OPTION_U64) if REVISION_FIELDS.contains(&name) => {
             Some("crate::integers::deserialize_optional_revision")
+        }
+        // `HostCapabilityManifest.module_packs` is an optional object, not a
+        // nullable one: absence stays `None`, but a present `null` is outside
+        // the schema domain (`type: object`) (spoke-data-model §Narrative
+        // module packs). The generic presence decoder is the same strict
+        // optional shape used by other non-nullable members.
+        ("module_packs", ":: std :: option :: Option < HostCapabilityManifestModulePacks >") => {
+            Some("crate::presence::deserialize_present_option")
         }
         // Pinned section byte facts. typify emits a bare `i64` for the
         // `[0, 2^53]` schema domain, so the generated handle would otherwise
@@ -1329,6 +1345,63 @@ fn normalize_scope_arrays(rust: &str) -> Result<String, String> {
     )
 }
 
+/// Schemas whose emitted output must carry the three Pack advertisement
+/// arrays: the standalone manifest and the hello-inlined copy.
+const MODULE_PACKS_ARRAY_SCHEMAS: &[&str] = &[
+    "data/host-capability-manifest.schema.json",
+    "connect/connect-hello.schema.json",
+];
+
+/// The Pack advertisement arrays, required independently by the presence rule.
+const MODULE_PACKS_ARRAY_FIELDS: [&str; 3] = ["participant", "dyadic", "shared"];
+
+/// Emitted owner of the Pack advertisement member in both listed schemas.
+const MODULE_PACKS_OWNER: &str = "HostCapabilityManifestModulePacks";
+
+/// Narrative Pack advertisement presence: a wire-legal explicit `[]` is the
+/// host's opt-out (`module_packs.<pack>: []`), so the typed decoder must keep
+/// it distinct from an absent Pack key — otherwise the hello signer's and
+/// verifier's JCS bytes disagree. Applies to the standalone manifest and the
+/// hello-inlined copy of the same struct.
+fn is_module_packs_array(owner: &str, name: &str, _type_text: &str) -> bool {
+    owner == MODULE_PACKS_OWNER && MODULE_PACKS_ARRAY_FIELDS.contains(&name)
+}
+
+/// Narrative Pack advertisement presence rule (see [`is_module_packs_array`]).
+///
+/// Fail-closed: the emitted manifest of every listed schema must carry all
+/// three Pack arrays as `serde(default)` optional `Vec`s on the exact owner
+/// before the rewrite runs. A dropped or renamed field, a field emitted
+/// without `serde(default)`, a renamed owner, or a separate suffix-matching
+/// struct supplying a field all fail generation instead of silently skipping
+/// or splitting the rewrite. The rewrite itself keeps
+/// [`normalize_arrays_matching`]'s builder/setter coverage checks.
+fn normalize_module_packs_arrays(rust: &str) -> Result<String, String> {
+    let (optional, _required) = struct_array_fields(rust);
+    // Fields of the exact owner only: a suffix-matching sibling must not
+    // complete the member.
+    let owner_fields: BTreeSet<&str> = optional
+        .iter()
+        .filter(|(owner, _name, _type_text)| owner == MODULE_PACKS_OWNER)
+        .map(|(_owner, name, _type_text)| name.as_str())
+        .collect();
+    for field in MODULE_PACKS_ARRAY_FIELDS {
+        if !owner_fields.contains(field) {
+            return Err(format!(
+                "module_packs presence: expected optional array field {field} on {MODULE_PACKS_OWNER}"
+            ));
+        }
+    }
+    normalize_arrays_with_decoder(
+        rust,
+        is_module_packs_array,
+        "module_packs presence",
+        true,
+        INTEGER_ARRAY_DECODER,
+        false,
+    )
+}
+
 /// L1 outline presence: an entry with no sections carries `outline: []`, which
 /// must survive typed round-trip instead of collapsing into absence. Keyed on
 /// the field and its handle element type so it applies wherever an outline is
@@ -1356,6 +1429,20 @@ fn normalize_arrays_matching(
     matches: fn(&str, &str, &str) -> bool,
     rule: &str,
     require_any: bool,
+) -> Result<String, String> {
+    normalize_arrays_with_decoder(rust, matches, rule, require_any, PRESENCE_ARRAY_DECODER, true)
+}
+
+/// [`normalize_arrays_matching`] with the decoder named in every rewritten
+/// attribute. `emit_helper` controls the per-module presence helper, which a
+/// rule pointing at a shared crate decoder does not consume.
+fn normalize_arrays_with_decoder(
+    rust: &str,
+    matches: fn(&str, &str, &str) -> bool,
+    rule: &str,
+    require_any: bool,
+    decoder: &str,
+    emit_helper: bool,
 ) -> Result<String, String> {
     // Intended arrays, read from the generator's own emitted shapes: every
     // selected `serde(default)` `Vec` wire field. Required arrays must stay
@@ -1406,7 +1493,9 @@ fn normalize_arrays_matching(
             continue;
         }
         keys.insert((owner, name.to_string()));
-        out.push_str("# [serde (default , deserialize_with = \"deserialize_presence_sensitive_array\" , skip_serializing_if = \"::std::option::Option::is_none\")] pub ");
+        out.push_str(&format!(
+            "# [serde (default , deserialize_with = \"{decoder}\" , skip_serializing_if = \"::std::option::Option::is_none\")] pub "
+        ));
         out.push_str(name);
         out.push_str(" : :: std :: option :: Option < :: std :: vec :: Vec <");
         out.push_str(&after[open + 1..close]);
@@ -1515,7 +1604,7 @@ fn normalize_arrays_matching(
     with_setters.push_str(rest);
     // Two presence rules may select fields in the same module; the shared
     // decode helper is emitted once.
-    if !with_setters.contains("fn deserialize_presence_sensitive_array") {
+    if emit_helper && !with_setters.contains("fn deserialize_presence_sensitive_array") {
         with_setters.push_str(PRESENCE_ARRAY_HELPER);
     }
 
@@ -2917,6 +3006,7 @@ fn generate_schema_rust(
     about_boxed: bool,
     stored_timestamps: bool,
     narrative_wire_members: bool,
+    module_packs_arrays: bool,
 ) -> Result<(), String> {
     let content = fs::read_to_string(schema_path)
         .map_err(|err| format!("failed to read {}: {err}", schema_path.display()))?;
@@ -3074,6 +3164,20 @@ fn generate_schema_rust(
         )
     })?;
 
+    // The Pack advertisement arrays keep an explicit `[]` opt-out on the typed
+    // path, so a TypeScript-signed hello with an empty Pack array verifies at a
+    // Rust peer.
+    let rust = if module_packs_arrays {
+        normalize_module_packs_arrays(&rust).map_err(|err| {
+            format!(
+                "module_packs presence normalization failed for {}: {err}",
+                schema_path.display()
+            )
+        })?
+    } else {
+        rust
+    };
+
     // Every generated L1 outline keeps an explicitly present `[]` distinct from
     // absence, including the packet copy inlined into the assemble response.
     let rust = normalize_view_outline_arrays(&rust).map_err(|err| {
@@ -3175,6 +3279,7 @@ fn main() {
         let about_boxed = ABOUT_BOXED_SCHEMAS.contains(&rel_key.as_str());
         let stored_timestamps = STORED_TIMESTAMP_SCHEMAS.contains(&rel_key.as_str());
         let narrative_wire_members = NARRATIVE_WIRE_SCHEMAS.contains(&rel_key.as_str());
+        let module_packs_arrays = MODULE_PACKS_ARRAY_SCHEMAS.contains(&rel_key.as_str());
 
         match generate_schema_rust(
             schema_path,
@@ -3185,6 +3290,7 @@ fn main() {
             about_boxed,
             stored_timestamps,
             narrative_wire_members,
+            module_packs_arrays,
         ) {
             Ok(()) => {
                 generated_files.insert(out_path.clone());
@@ -3830,6 +3936,21 @@ mod tests {
     }
 
     #[test]
+    fn module_packs_member_is_not_nullable() {
+        let source = "pub struct HostCapabilityManifest { # [serde (skip_serializing_if = \"::std::option::Option::is_none\")] pub module_packs : :: std :: option :: Option < HostCapabilityManifestModulePacks > , }";
+        let output = enforce_bounded_wire_fields(source, "host-capability-manifest.schema.json")
+            .expect("annotates the optional object");
+        assert!(
+            output.contains(
+                "deserialize_with = \"crate::presence::deserialize_present_option\""
+            ) && output.contains(
+                "pub module_packs : :: std :: option :: Option < HostCapabilityManifestModulePacks >"
+            ),
+            "absent module_packs must stay optional while a present null is refused: {output}"
+        );
+    }
+
+    #[test]
     fn digest_algorithm_enum_decodes_only_the_string_form() {
         let source = "# [doc = \"Named digest algorithm. Only sha256 is defined.\"] # [derive (:: serde :: Deserialize , :: serde :: Serialize , Clone , Copy , Debug , Eq , Hash , Ord , PartialEq , PartialOrd)] pub enum SourceAnchorSpanDigestAlgorithm { # [serde (rename = \"sha256\")] Sha256 , } impl :: std :: fmt :: Display for SourceAnchorSpanDigestAlgorithm { fn fmt (& self , f : & mut :: std :: fmt :: Formatter < '_ >) -> :: std :: fmt :: Result { match * self { Self :: Sha256 => f . write_str (\"sha256\") , } } }";
         let output = rewrite_string_only_digest_algorithm(source).expect("rewrites");
@@ -4024,8 +4145,18 @@ mod tests {
         let schema_path = dir.join("fixture.schema.json");
         fs::write(&schema_path, schema.to_string()).expect("write schema");
         let out = dir.join("fixture.rs");
-        generate_schema_rust(&schema_path, &dir, &out, false, false, false, false, false)
-            .expect("generates");
+        generate_schema_rust(
+            &schema_path,
+            &dir,
+            &out,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+        )
+        .expect("generates");
         let rust = fs::read_to_string(&out).expect("read output");
         let _ = fs::remove_dir_all(&dir);
         let compact = rust.split_whitespace().collect::<String>();
@@ -4176,5 +4307,109 @@ mod tests {
         );
         let error = normalize_narrative_wire_members(&source).expect_err("bare DateTime must fail");
         assert!(error.contains("DateTime"), "{error}");
+    }
+
+    fn integer_array_rewrote(rewritten: &str, field_name: &str) -> bool {
+        rewritten.contains(&format!(
+            "# [serde (default , deserialize_with = \"crate::integers::deserialize_present_integer_array\" , \
+             skip_serializing_if = \"::std::option::Option::is_none\")] pub {field_name} : \
+             :: std :: option :: Option <"
+        ))
+    }
+
+    #[test]
+    fn module_packs_presence_rewrites_all_three_arrays() {
+        let source = module_with_owner(
+            MODULE_PACKS_OWNER,
+            &[
+                (OPTIONAL_ATTR, "participant"),
+                (OPTIONAL_ATTR, "dyadic"),
+                (OPTIONAL_ATTR, "shared"),
+            ],
+        );
+        let rewritten = normalize_module_packs_arrays(&source).expect("complete member rewrites");
+        for field in MODULE_PACKS_ARRAY_FIELDS {
+            assert!(integer_array_rewrote(&rewritten, field), "{field} not rewritten");
+        }
+        assert!(
+            !rewritten.contains("fn deserialize_presence_sensitive_array"),
+            "a shared integer decoder must not emit the per-module presence helper"
+        );
+    }
+
+    #[test]
+    fn module_packs_presence_fails_closed_on_a_missing_pack_array() {
+        let source = module_with_owner(
+            MODULE_PACKS_OWNER,
+            &[(OPTIONAL_ATTR, "participant"), (OPTIONAL_ATTR, "dyadic")],
+        );
+        let error = normalize_module_packs_arrays(&source)
+            .expect_err("a missing Pack array must fail generation");
+        assert!(error.contains("shared"), "{error}");
+    }
+
+    #[test]
+    fn module_packs_presence_fails_closed_on_a_required_pack_array() {
+        // `shared` emitted without `serde(default)` cannot be selected by the
+        // optional-array rewrite; the member must not become half plain.
+        let source = module_with_owner(
+            MODULE_PACKS_OWNER,
+            &[
+                (OPTIONAL_ATTR, "participant"),
+                (OPTIONAL_ATTR, "dyadic"),
+                ("pub ", "shared"),
+            ],
+        );
+        let error = normalize_module_packs_arrays(&source)
+            .expect_err("a required Pack array must fail generation");
+        assert!(error.contains("shared"), "{error}");
+        assert!(error.contains("optional"), "{error}");
+    }
+
+    #[test]
+    fn module_packs_presence_fails_closed_on_a_renamed_inlined_owner() {
+        let source = module_with_owner(
+            "RenamedModulePacks",
+            &[
+                (OPTIONAL_ATTR, "participant"),
+                (OPTIONAL_ATTR, "dyadic"),
+                (OPTIONAL_ATTR, "shared"),
+            ],
+        );
+        let error = normalize_module_packs_arrays(&source)
+            .expect_err("a renamed inlined owner must fail generation");
+        assert!(error.contains(MODULE_PACKS_OWNER), "{error}");
+    }
+
+    #[test]
+    fn module_packs_presence_fails_closed_on_a_suffix_matching_sibling() {
+        // A renamed owner that keeps the suffix must not pass, and a sibling
+        // struct must not complete a field missing from the exact owner.
+        let renamed = module_with_owner(
+            "InlinedHostCapabilityManifestModulePacks",
+            &[
+                (OPTIONAL_ATTR, "participant"),
+                (OPTIONAL_ATTR, "dyadic"),
+                (OPTIONAL_ATTR, "shared"),
+            ],
+        );
+        let error = normalize_module_packs_arrays(&renamed)
+            .expect_err("a suffix-retaining owner rename must fail generation");
+        assert!(error.contains("participant"), "{error}");
+
+        let sibling = format!(
+            "{}{}",
+            module_with_owner(
+                MODULE_PACKS_OWNER,
+                &[(OPTIONAL_ATTR, "participant"), (OPTIONAL_ATTR, "dyadic")],
+            ),
+            module_with_owner(
+                "InlinedHostCapabilityManifestModulePacks",
+                &[(OPTIONAL_ATTR, "shared")],
+            ),
+        );
+        let error = normalize_module_packs_arrays(&sibling)
+            .expect_err("a sibling struct must not supply the missing field");
+        assert!(error.contains("shared"), "{error}");
     }
 }

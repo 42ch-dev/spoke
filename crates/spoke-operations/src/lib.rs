@@ -57,13 +57,15 @@ pub use knowledge_view::{
 };
 pub use mind_state::validate_mind_state;
 pub use narrative::{
-    is_open_loop_status_transition, transition_open_loop_status, validate_narrative_module,
-    validate_open_loop, validate_open_loop_items, validate_slot_item, validate_slot_items,
-    KnownMentalSlots, KnownSlotInventory, NarrativeContainerPartition, NarrativeDeclaredPacks,
-    NarrativeModule, NarrativeModulePartition, NarrativePackId, NarrativeValidationContext,
-    OpenLoopRecord, SlotItemScope, DYADIC_PACK_VERSION, DYADIC_RESERVED_METADATA,
-    NARRATIVE_PACK_IDS, NARRATIVE_PACK_INVENTORY, PARTICIPANT_PACK_VERSION,
-    PARTICIPANT_RESERVED_METADATA, SHARED_PACK_VERSION, SHARED_RESERVED_METADATA,
+    is_open_loop_status_transition, narrative_pack_requirement, narrative_packs_from_manifest,
+    transition_open_loop_status, validate_narrative_module, validate_open_loop,
+    validate_open_loop_items, validate_slot_item, validate_slot_items, KnownMentalSlots,
+    KnownSlotInventory, NarrativeContainerPartition, NarrativeDeclaredPacks, NarrativeModule,
+    NarrativeModulePartition, NarrativePackId, NarrativePackRequirement,
+    NarrativeValidationContext, OpenLoopRecord, SlotItemScope, DYADIC_PACK_VERSION,
+    DYADIC_RESERVED_METADATA, NARRATIVE_PACK_IDS, NARRATIVE_PACK_INVENTORY,
+    PARTICIPANT_PACK_VERSION, PARTICIPANT_RESERVED_METADATA, SHARED_PACK_VERSION,
+    SHARED_RESERVED_METADATA,
 };
 /// OpenLoop lifecycle status enum consumed by the transition helpers.
 pub use spoke_schemas::OpenLoopStatus;

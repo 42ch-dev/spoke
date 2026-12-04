@@ -5694,11 +5694,32 @@ describe("connectResponder hydration serving (M5)", () => {
       expect(result.ok).toBe(false);
       if (result.ok) return;
       expect(result.code).toBe(SpokeRejectCode.NOT_FOUND);
+      expect(result.message).toBe("gone");
       expect(result.details).toEqual({
         reason: "provider-gone",
         entry_id: "entry-a",
       });
       expect(calls).toEqual([HANDLE]);
+    } finally {
+      client.close();
+      responder.close();
+    }
+  });
+
+  it("forwards an undeclared top-level member to the responder closed-shape gate", async () => {
+    const calls: HydrationHandle[] = [];
+    const { responder, client } = await dialHydration({
+      capabilities: [VIEW],
+      hydration: service(stubPort(() => "alpha", calls)),
+    });
+    try {
+      const request: KnowledgeHydrateRequest = { handles: [HANDLE] };
+      (request as unknown as Record<string, unknown>).extra = true;
+      const result = await client.hydrateKnowledge(request);
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INVALID_INPUT);
+      expect(calls).toEqual([]);
     } finally {
       client.close();
       responder.close();

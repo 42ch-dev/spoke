@@ -1248,17 +1248,19 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
   async hydrateKnowledge(
     request: KnowledgeHydrateRequest,
   ): Promise<SpokeResult<KnowledgeHydrateResponse>> {
-    // Independent deep snapshot: the sent payload and the success binding
-    // must not observe later mutation of the caller's handle objects.
-    const handles = JSON.parse(
-      JSON.stringify(request.handles),
-    ) as HydrationHandle[];
+    // Independent deep snapshot of the WHOLE request: the sent payload and
+    // the success binding must not observe later mutation of the caller's
+    // objects, and undeclared top-level members still reach the responder's
+    // closed-shape gate.
+    const snapshot = JSON.parse(
+      JSON.stringify(request),
+    ) as Record<string, unknown>;
     return this.#invokeMapped<KnowledgeHydrateResponse>(
       HYDRATION_OPS.hydrateKnowledge,
-      { handles },
+      snapshot,
       {
         kind: "knowledgeHydrate",
-        handles,
+        handles: snapshot.handles as HydrationHandle[],
         negotiated: this.#knowledgeViewNegotiated(),
       },
     );

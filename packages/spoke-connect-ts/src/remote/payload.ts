@@ -1826,7 +1826,9 @@ const HYDRATION_SPAN_MEMBERS: Readonly<Record<string, true>> = {
 const hydrationUtf8Encoder = new TextEncoder();
 
 function hydrationHandleIdentity(handle: HydrationHandle): string {
-  return `${handle.entry_id}\u0000${handle.revision}\u0000${handle.section_id}`;
+  // JSON tuple is injective: a NUL inside one member cannot impersonate a
+  // member boundary.
+  return JSON.stringify([handle.entry_id, handle.revision, handle.section_id]);
 }
 
 /**

@@ -3243,6 +3243,34 @@ describe("hydration remote (M5)", () => {
     }
   });
 
+  it("keeps distinct NUL-bearing handle identities apart", () => {
+    const entryNul: HydrationHandle = {
+      entry_id: "a\u00001",
+      revision: 2,
+      section_id: "3",
+      label: "Entry",
+      byte_size: 1,
+    };
+    const sectionNul: HydrationHandle = {
+      entry_id: "a",
+      revision: 1,
+      section_id: "2\u00003",
+      label: "Section",
+      byte_size: 1,
+    };
+    expect(
+      isValidSuccessPayload(
+        "knowledge.hydrate",
+        { spans: [{ handle: entryNul, text: "x" }] },
+        {
+          kind: "knowledgeHydrate",
+          handles: [entryNul, sectionNul],
+          negotiated: true,
+        },
+      ),
+    ).toBe(true);
+  });
+
   it("accepts requested spans in request order as a subsequence", async () => {
     const intro = handle("intro", "alpha");
     const body = handle("body", "beta");

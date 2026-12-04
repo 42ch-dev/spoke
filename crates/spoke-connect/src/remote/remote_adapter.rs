@@ -2542,13 +2542,10 @@ impl RemoteAdapter {
     ) -> SpokeResult<KnowledgeHydrateResponse> {
         let payload = serde_json::to_value(request)
             .expect("a typed KnowledgeHydrateRequest always serializes");
-        // Independent snapshot of the wire request: a malformed or
-        // non-echoable snapshot is ineligible for any success, but it never
-        // short-circuits the invoke — transport and signed errors settle
-        // first, exactly as a remote peer would answer them.
-        let snapshot = payload
-            .get("handles")
-            .and_then(|handles| serde_json::from_value::<Vec<spoke_schemas::HydrationHandle>>(handles.clone()).ok());
+        // Independent snapshot of the wire request, judged only after the
+        // invoke settles: transport and signed errors keep precedence, and
+        // an invalid handle set can never satisfy a success.
+        let snapshot = payload.clone();
         let negotiated = self.negotiates(CAPABILITY_SPOKE_KNOWLEDGE_VIEW);
         let response_payload = match self.invoke_op("knowledge.hydrate", payload).await {
             Ok(ConnectInvokeResponse::Variant0 { payload, .. }) => payload,
@@ -2557,13 +2554,20 @@ impl RemoteAdapter {
             }
             Err(error) => return internal_error(error.kind.as_str(), error.message),
         };
-        let validated = snapshot.as_deref().and_then(|handles| {
-            crate::remote::validated_knowledge_hydrate_response(
-                &response_payload,
-                handles,
-                negotiated,
-            )
-        });
+        let handles = match spoke_operations::validate_knowledge_hydration_request(&snapshot) {
+            SpokeResult::Ok(handles) => handles,
+            SpokeResult::Reject(_) => {
+                return internal_error(
+                    "transport",
+                    "knowledge.hydrate success cannot satisfy an invalid request handle set",
+                )
+            }
+        };
+        let validated = crate::remote::validated_knowledge_hydrate_response(
+            &response_payload,
+            &handles,
+            negotiated,
+        );
         let Some(normalized) = validated else {
             return internal_error(
                 "transport",

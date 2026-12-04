@@ -71,6 +71,16 @@ A corpus that lands before its executable harness is still guarded, and the guar
 
 The corpus also pins the interface echo: a port returns the exact handle it was passed, member for member, and verification names the echoed `handle` before length and digest, so a substituted handle is the reported first fault rather than a downstream size or digest mismatch.
 
+### Actual coverage of the decision-vector pair
+
+The two guards are behavioral twins, not line-for-line identical, and the difference is worth knowing before trusting the pair as parity proof.
+
+- **Identical:** both load the fixture once, assert the fixture header and the frozen group/id table, assert `expected.success` and `expected.error` exclusivity, parse provider-call counts as non-negative exact integers including `0.0` spellings, assert the whole `{read, byte_reads}` key set, and drive the same shapes: generic absence, port refusal, shape-before-gate, per-handle authorization partitions, provider-reject stop bound, verification-fault stop bound, and both client digest outcomes. Both keep the later servable handle in the stop-witness vectors so a walk that continued would consume another call.
+- **TypeScript-only assertion:** the digest-mismatch stop witness explicitly asserts that the second requested handle is the later servable span (`expect(refs).toContain(handleRef(handles[1]))`).
+- **Rust gap:** `knowledge_hydration_decision_vectors.rs` asserts the served-ref list and the exact `read` / `byte_reads` bound for that vector, but never asserts that `handles[1]` is the later servable handle. A corpus edit that pointed the second provider span at a different servable section — leaving the second requested handle unservable — would keep the Rust guard green while the TS guard fails. The Rust stop witness therefore pins "the walk stopped after one call" but not "a later handle was actually servable"; the identity half of the stop witness lives only in TypeScript until that assertion is added.
+
+`hydrate.fault.handle-echo` and `hydrate.fault.size-mismatch` are listed in both group tables, so a missing or misnamed vector fails, but neither guard drives their expected error explicitly: the behavioral verification tests stop at the digest fault. The echo and byte-length rules are therefore table-covered, not behavior-covered, in both languages; the TypeScript and Rust operation unit suites (`knowledge-hydration.test.ts`, `knowledge_hydration.rs` tests) are where those two refusals are exercised.
+
 ## Why this matters
 
 - **Drift prevention:** with N languages hardcoding the same constant, any change requires N coordinated edits. With a SSOT + sync gate, one edit + `--write` propagates.

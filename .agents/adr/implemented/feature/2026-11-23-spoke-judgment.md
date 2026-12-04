@@ -15,11 +15,11 @@ Four decisions had no other home:
 3. The capability form. If `spoke-judgment` were a Connect operation it would need a dispatch row, request/response envelopes, and protocol-level behavior — but judgment is data plus a conformance obligation, not a protocol action.
 4. The validation input. The existing wire schemas decode into generated typed structs. Validating a decoded struct reports violations as opaque decode errors (`additionalProperties: false` violations, type mismatches) with no stable field path, and reserved-member locations inside `verdict.detail` no longer exist as data once decoded.
 
-## Proposal
+## Decision
 
 1. **Dedicated `JudgmentRef`.** A closed four-field reference (`kind`, `id`, optional `namespace`, conditional positive `revision`) used by `Judgment.target` and every `Judgment.evidence[]` item. It reuses nothing from the cognition family.
 2. **`verdict` as closed core plus open detail.** Required non-empty `outcome`, optional `confidence` in `[0, 1]`, optional product `detail` object whose direct members must not duplicate protocol envelope locations (reserved names: `target`, `evidence`, `judgment_kind`, `outcome`).
-3. **`spoke-judgment` as a manifest-only data/conformance capability.** A host that validates or produces `Judgment` advertises the flag in `HostCapabilityManifest.capabilities`; the capability defines no Connect dispatch row and no `op`. Tools whose payloads carry `Judgment` are declared via `ToolDescriptor` and gated on exact membership of their own `tools.<ns>.<tool_id>` string in `negotiated_capabilities`, exactly as before.
+3. **`spoke-judgment` as a manifest-only data/conformance capability.** A host that validates or produces `Judgment` advertises the flag in `HostCapabilityManifest.capabilities`; the capability defines no Connect dispatch row and no `op`. Tools whose payloads carry `Judgment` are declared via `ToolDescriptor` and gated on exact membership of their own `tools.<ns>.<tool_id>` string in `negotiated_capabilities`.
 4. **Evidence revision pinning.** Every evidence item is a `JudgmentEvidenceRef` — a `JudgmentRef` narrowed to a required positive `revision` — so evidence always names the exact revision relied on. The target's `revision` stays optional.
 5. **`validateJudgment` on the undecoded wire value.** Rust takes `&serde_json::Value`; TypeScript takes the generated structural `Judgment` type, which at runtime is the same undecoded value. Every shape violation rejects `INVALID_INPUT` with `details.field` carrying the exact logical field path (dotted members, bracketed array indices). A sibling helper `judgmentsEqualCanonical` / `judgments_equal_canonical` compares RFC 8785 canonical bytes and covers the complete envelope including `verdict.detail`, `extensions`, and present empty arrays and objects.
 
@@ -33,14 +33,17 @@ Four decisions had no other home:
 - **Pin the target revision as well.** Judgments on live or drifting targets are legitimate (a product may assess "the current thing"); evidence is different — the exact revisions a judgment relies on must be named for the claim to be re-interpretable. The asymmetry is deliberate.
 - **Validate a decoded typed struct (or run a JSON Schema validator at the gate).** Decoding first turns contract refusals into opaque errors without stable field paths — and reserved-member violations cannot be reported at all once `detail` is decoded into product shape. A schema validator at the boundary does not produce the shared `SpokeResult` / `SpokeRejectCode` reject envelope the operations library guarantees in both languages. Hand-written helpers over the wire value keep the refusal vocabulary (`INVALID_INPUT` + `details.field`) deterministic and language-identical.
 
-## Acceptance criteria
+## Consequences
+
+As delivered, these invariants hold:
 
 - `schemas/data/judgment.schema.json` defines `Judgment`, `JudgmentRef`, `JudgmentEvidenceRef`, `Verdict` with the field set above; both type packages are generated from it.
 - `@42ch/spoke-operations` exports `validateJudgment(judgment: Judgment): SpokeResult<void>` and `judgmentsEqualCanonical(left, right): SpokeResult<boolean>`; `spoke-operations` exports the behaviorally identical snake_case `validate_judgment(&Value)` and `judgments_equal_canonical(&Judgment, &Judgment)`.
 - Every shape violation on either side rejects `INVALID_INPUT` with `details.field` set to the logical field path; conformance suites on both sides cover the closed-envelope violations, reserved `detail` members, empty `evidence`, and canonical equality/inequality.
 - No Connect dispatch row, `op`, or envelope exists for `spoke-judgment`; `tools.*` gating is unchanged and tests tool-id membership only.
 
-## Risks
+
+Costs and how they are borne:
 
 - The reserved `detail` member list is a minimal fixed set; products wanting a same-named concept inside `detail` must rename. Cost: a naming constraint, in exchange for one authority site per protocol location.
 - Open vocabularies (`judgment_kind`, `verdict.outcome`) mean the protocol guarantees envelope interoperability, not semantic interoperability; readers must know the producer's vocabulary. The four core `judgment_kind` values mitigate, not remove, this.

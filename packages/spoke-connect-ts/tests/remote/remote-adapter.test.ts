@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
 
 import type {
   ExtractRequest,
   CheckRequest,
   ConnectInvokeRequest,
   HostCapabilityManifest,
+  HydrationHandle,
   KnowledgeAdoptRequest,
   KnowledgeEntry,
   KnowledgeViewRequest,
@@ -79,6 +81,7 @@ async function dial(
     hostAllowlist?: readonly string[];
     hostManifest?: HostCapabilityManifest;
     hostResponseOverride?: (request: ConnectInvokeRequest) => unknown;
+    opCapabilityRequirements?: Record<string, string>;
     attachToken?: boolean;
     clientTransport?: (clientEnd: Transport) => Transport;
   } = {},
@@ -106,6 +109,7 @@ async function dial(
     hostManifest: options.hostManifest,
     delay: options.hostDelay,
     responseOverride: options.hostResponseOverride,
+    opCapabilityRequirements: options.opCapabilityRequirements,
   });
   const capabilityToken =
     options.attachToken === true
@@ -3143,4 +3147,155 @@ describe("knowledge view remote (M4)", () => {
     }
   });
 
+});
+
+describe("hydration remote (M5)", () => {
+  const VIEW = "spoke-knowledge-view";
+
+  function hydrationManifest(
+    hostId: string,
+    negotiated: boolean,
+  ): HostCapabilityManifest {
+    const base = schemaConformantManifest();
+    const capabilities = negotiated
+      ? ([...new Set([...base.capabilities, "spoke-knowledge", VIEW])] as [
+          string,
+          ...string[],
+        ])
+      : base.capabilities;
+    return { ...base, host_id: hostId, capabilities };
+  }
+
+  function sha256Hex(text: string): string {
+    return createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex");
+  }
+
+  function handle(sectionId: string, text: string): HydrationHandle {
+    return {
+      entry_id: "entry-a",
+      revision: 2,
+      section_id: sectionId,
+      label: sectionId,
+      byte_size: Buffer.byteLength(text, "utf8"),
+      digest: { algorithm: "sha256", value: sha256Hex(text) },
+    };
+  }
+
+  function successOverride(
+    spans: readonly { handle: HydrationHandle; text: string }[],
+  ) {
+    return (request: ConnectInvokeRequest) => ({
+      session_id: request.session_id,
+      sequence: request.sequence,
+      request_id: request.request_id,
+      payload: { spans },
+      extensions: {},
+    });
+  }
+
+  async function dialHydration(options: {
+    negotiated?: boolean;
+    spans: readonly { handle: HydrationHandle; text: string }[];
+  }) {
+    const negotiated = options.negotiated ?? true;
+    return dial(ToyWorldAdapter.withCommittedFixtures(), {
+      clientManifest: hydrationManifest("hydration-client", negotiated),
+      hostManifest: hydrationManifest("hydration-host", negotiated),
+      hostResponseOverride: successOverride(options.spans),
+      ...(negotiated
+        ? {}
+        : { opCapabilityRequirements: { "knowledge.hydrate": "spoke-baseline" } }),
+    });
+  }
+
+  it("accepts a matching span for the requested handle and digest", async () => {
+    const intro = handle("intro", "alpha");
+    const { client, host } = await dialHydration({
+      spans: [{ handle: intro, text: "alpha" }],
+    });
+    try {
+      const result = await client.hydrateKnowledge({ handles: [intro] });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.spans).toEqual([{ handle: intro, text: "alpha" }]);
+    } finally {
+      client.close();
+      host.close();
+    }
+  });
+
+  it("rejects a success whose text disagrees with the carried digest", async () => {
+    const intro = handle("intro", "alpha");
+    const { client, host } = await dialHydration({
+      spans: [{ handle: intro, text: "bravo" }],
+    });
+    try {
+      const result = await client.hydrateKnowledge({ handles: [intro] });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
+      expect(result.details?.kind).toBe("transport");
+    } finally {
+      client.close();
+      host.close();
+    }
+  });
+
+  it("rejects a success carrying a handle the request never named", async () => {
+    const intro = handle("intro", "alpha");
+    const { client, host } = await dialHydration({
+      spans: [{ handle: handle("body", "alpha"), text: "alpha" }],
+    });
+    try {
+      const result = await client.hydrateKnowledge({ handles: [intro] });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
+      expect(result.details?.kind).toBe("transport");
+    } finally {
+      client.close();
+      host.close();
+    }
+  });
+
+  it("rejects spans that are not a subsequence of the request order", async () => {
+    const intro = handle("intro", "alpha");
+    const body = handle("body", "beta");
+    const { client, host } = await dialHydration({
+      spans: [
+        { handle: body, text: "beta" },
+        { handle: intro, text: "alpha" },
+      ],
+    });
+    try {
+      const result = await client.hydrateKnowledge({
+        handles: [intro, body],
+      });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
+      expect(result.details?.kind).toBe("transport");
+    } finally {
+      client.close();
+      host.close();
+    }
+  });
+
+  it("rejects a success payload for an unnegotiated session", async () => {
+    const intro = handle("intro", "alpha");
+    const { client, host } = await dialHydration({
+      negotiated: false,
+      spans: [{ handle: intro, text: "alpha" }],
+    });
+    try {
+      const result = await client.hydrateKnowledge({ handles: [intro] });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.code).toBe(SpokeRejectCode.INTERNAL_ERROR);
+      expect(result.details?.kind).toBe("transport");
+    } finally {
+      client.close();
+      host.close();
+    }
+  });
 });

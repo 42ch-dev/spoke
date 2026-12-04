@@ -172,6 +172,8 @@ export function requiredCapability(op: string): string | undefined {
       return CAPABILITY_SPOKE_HISTORY;
     case "knowledge.adopt":
       return CAPABILITY_SPOKE_KNOWLEDGE_ADOPTION;
+    case "knowledge.hydrate":
+      return CAPABILITY_SPOKE_KNOWLEDGE_VIEW;
     case "memory.exports.create":
     case "memory.exports.get":
     case "memory.imports.stage":
@@ -186,8 +188,10 @@ export function requiredCapability(op: string): string | undefined {
 /**
  * Whether `op` falls under a core-reserved prefix with no registered
  * row. `knowledge.*` is a reserved-product prefix owned by this core
- * decision (spoke-knowledge-adoption contract §Connect operation):
- * `knowledge.adopt` is its single registered operation — an op that
+ * decision (spoke-knowledge-adoption contract §Connect operation;
+ * spoke-knowledge-view hydration contract §Connect contract):
+ * `knowledge.adopt` and `knowledge.hydrate` are its registered operations
+ * — an op that
  * starts with `knowledge.` and has no core-table row is an unknown
  * reserved name, refused `op_unsupported` by every dispatch surface
  * BEFORE the product custom-map (`op_capability_requirements` and

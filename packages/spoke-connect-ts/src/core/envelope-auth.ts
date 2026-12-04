@@ -197,6 +197,12 @@ const REQUEST_REVISION_PATHS: Readonly<Record<string, readonly RevisionPath[]>> 
   "history.revisions.list": [],
   "history.revisions.prune": [["payload", "keep"]],
   "knowledge.adopt": [["payload", "source_revision"]],
+  "knowledge.hydrate": [
+    ["payload", "handles", "revision"],
+    ["payload", "handles", "byte_size"],
+    ["payload", "handles", "byte_range", "start"],
+    ["payload", "handles", "byte_range", "end"],
+  ],
   "memory.candidates.dismiss": [["payload", "expected_revision"]],
   "memory.candidates.review": [["payload", "expected_revision"]],
   "memory.grants.revoke": [["payload", "expected_revision"]],
@@ -268,6 +274,12 @@ const RESPONSE_REVISION_PATHS: Readonly<Record<string, readonly RevisionPath[]>>
   "knowledge.adopt": [
     ["payload", "entry", "adoption_anchor", "source_revision"],
     ["payload", "entry", "revision"],
+  ],
+  "knowledge.hydrate": [
+    ["payload", "spans", "handle", "revision"],
+    ["payload", "spans", "handle", "byte_size"],
+    ["payload", "spans", "handle", "byte_range", "start"],
+    ["payload", "spans", "handle", "byte_range", "end"],
   ],
   "memory.candidates.get": [["payload", "candidate", "revision"]],
   "memory.candidates.list": [["payload", "candidates", "revision"]],

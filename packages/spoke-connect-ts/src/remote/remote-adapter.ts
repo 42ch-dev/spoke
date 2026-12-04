@@ -37,6 +37,8 @@ import type {
   KnowledgeAdoptRequest,
   KnowledgeAdoptResponse,
   KnowledgeEntry,
+  KnowledgeHydrateRequest,
+  KnowledgeHydrateResponse,
   KnowledgeViewEntry,
   KnowledgeViewRequest,
   MemoryCandidatesDismissRequest,
@@ -376,6 +378,15 @@ export const HISTORY_OPS = {
  */
 export const ADOPTION_OPS = {
   adoptKnowledgeEntry: "knowledge.adopt",
+} as const;
+
+/**
+ * Hydration method → `knowledge.hydrate` op (spoke-knowledge-view hydration
+ * contract §Client method). The adapter is a client surface only; it does
+ * not implement the provider port.
+ */
+export const HYDRATION_OPS = {
+  hydrateKnowledge: "knowledge.hydrate",
 } as const;
 
 /** Raw Ed25519 keypair material for the local connect peer. */
@@ -1222,6 +1233,28 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
     return this.#invokeMapped<KnowledgeAdoptResponse>(
       ADOPTION_OPS.adoptKnowledgeEntry,
       { ...request },
+    );
+  }
+
+  /**
+   * Remote `knowledge.hydrate`: request the pinned spans for the given
+   * handles. A success is bound to the request — an unnegotiated session,
+   * an unknown/reordered/duplicated handle, a byte-length mismatch or a
+   * carried-digest mismatch is a transport fault, never a success
+   * (spoke-knowledge-view hydration contract §Request-aware success
+   * validation).
+   */
+  async hydrateKnowledge(
+    request: KnowledgeHydrateRequest,
+  ): Promise<SpokeResult<KnowledgeHydrateResponse>> {
+    return this.#invokeMapped<KnowledgeHydrateResponse>(
+      HYDRATION_OPS.hydrateKnowledge,
+      { ...request },
+      {
+        kind: "knowledgeHydrate",
+        handles: request.handles,
+        negotiated: this.#knowledgeViewNegotiated(),
+      },
     );
   }
 

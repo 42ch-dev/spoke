@@ -23,6 +23,8 @@
 //! [`connect_multi_peer_router`] — capability-selected async `BaselinePorts`
 //! over N registered per-peer adapters, frozen multi-peer routing contract).
 
+use std::collections::HashSet;
+
 use serde::Deserialize;
 use serde_json::Value;
 use spoke_operations::{SpokeReject, SpokeRejectCode};
@@ -520,67 +522,136 @@ pub(crate) fn knowledge_view_entry_valid(
 /// order (a subsequence); each text's UTF-8 length equals the handle's
 /// `byte_size`; and a carried `digest` is recomputed over the text bytes.
 ///
-/// The requested set is the caller's independent snapshot of the wire
-/// request: a duplicate requested identity is rejected because no success
-/// could bind to it unambiguously.
+/// Exact-integer members (`revision`, `byte_size`, `byte_range.start`,
+/// `byte_range.end`) compare by value across integral int/float spellings;
+/// a duplicate `(entry_id, revision, section_id)` identity on either side
+/// is rejected even when labels differ or the response returns no span.
 pub fn knowledge_hydrate_response_valid(
     payload: &Value,
     handles: &[HydrationHandle],
     negotiated: bool,
 ) -> bool {
+    validated_knowledge_hydrate_response(payload, handles, negotiated).is_some()
+}
+
+/// [`knowledge_hydrate_response_valid`] plus the normalized payload: on
+/// success every integral-float spelling of the four exact-integer handle
+/// members is respelled as the equal integer, so the typed decode cannot
+/// reject a handle the request already accepted.
+pub fn validated_knowledge_hydrate_response(
+    payload: &Value,
+    handles: &[HydrationHandle],
+    negotiated: bool,
+) -> Option<Value> {
     if !negotiated {
-        return false;
+        return None;
     }
-    let Some(object) = payload.as_object() else {
-        return false;
-    };
-    if object.len() != 1 || !object.contains_key("spans") {
-        return false;
+    // A duplicate requested identity makes every success ambiguous, whether
+    // or not the response carries any span.
+    let mut requested_identities = HashSet::with_capacity(handles.len());
+    for handle in handles {
+        if !requested_identities.insert((
+            handle.entry_id.as_str(),
+            handle.revision,
+            handle.section_id.as_str(),
+        )) {
+            return None;
+        }
     }
-    let Some(spans) = object.get("spans").and_then(Value::as_array) else {
-        return false;
-    };
+    let payload = normalize_hydration_integers(payload)?;
+    let spans = payload.get("spans")?.as_array()?;
     let requested: Vec<Value> = handles
         .iter()
-        .map(|handle| serde_json::to_value(handle).unwrap_or(Value::Null))
-        .collect();
-    for (index, handle) in requested.iter().enumerate() {
-        if requested[index + 1..].contains(handle) {
-            return false;
-        }
-    }
+        .map(|handle| serde_json::to_value(handle).ok())
+        .collect::<Option<Vec<_>>>()?;
+    let mut returned_identities = HashSet::with_capacity(spans.len());
     let mut cursor = 0usize;
     for span in spans {
-        let Some(span) = span.as_object() else {
-            return false;
-        };
-        if span.len() != 2 || !span.contains_key("handle") || !span.contains_key("text") {
-            return false;
-        }
-        let Some(text) = span.get("text").and_then(Value::as_str) else {
-            return false;
-        };
-        let Some(returned) = span.get("handle") else {
-            return false;
-        };
-        let Some(index) = (cursor..requested.len()).find(|&i| &requested[i] == returned) else {
-            return false;
-        };
+        let span = span.as_object()?;
+        let text = span.get("text")?.as_str()?;
+        let returned = span.get("handle")?;
+        let index = (cursor..requested.len()).find(|&i| &requested[i] == returned)?;
         cursor = index + 1;
         let requested_handle = &handles[index];
-        let Ok(byte_size) = u64::try_from(requested_handle.byte_size) else {
-            return false;
-        };
+        if !returned_identities.insert((
+            requested_handle.entry_id.as_str(),
+            requested_handle.revision,
+            requested_handle.section_id.as_str(),
+        )) {
+            return None;
+        }
+        let byte_size = u64::try_from(requested_handle.byte_size).ok()?;
         if byte_size != text.len() as u64 {
-            return false;
+            return None;
         }
         if let Some(digest) = &requested_handle.digest {
             if sha256_hex(text.as_bytes()) != *digest.value {
-                return false;
+                return None;
             }
         }
     }
-    true
+    Some(payload)
+}
+
+/// The closed `{spans:[{handle,text}]}` shape with the four exact-integer
+/// handle members normalized from integral-float spellings to integers.
+fn normalize_hydration_integers(payload: &Value) -> Option<Value> {
+    let object = payload.as_object()?;
+    if object.len() != 1 || !object.contains_key("spans") {
+        return None;
+    }
+    let spans = object.get("spans")?.as_array()?;
+    let mut normalized = Vec::with_capacity(spans.len());
+    for span in spans {
+        let span = span.as_object()?;
+        if span.len() != 2 || !span.contains_key("handle") || !span.contains_key("text") {
+            return None;
+        }
+        let text = span.get("text")?;
+        if !text.is_string() {
+            return None;
+        }
+        let mut handle = span.get("handle")?.clone();
+        normalize_handle_integer_members(&mut handle)?;
+        let mut span_object = serde_json::Map::with_capacity(2);
+        span_object.insert("handle".into(), handle);
+        span_object.insert("text".into(), text.clone());
+        normalized.push(Value::Object(span_object));
+    }
+    let mut out = serde_json::Map::with_capacity(1);
+    out.insert("spans".into(), Value::Array(normalized));
+    Some(Value::Object(out))
+}
+
+fn normalize_handle_integer_members(handle: &mut Value) -> Option<()> {
+    let object = handle.as_object_mut()?;
+    for member in ["revision", "byte_size"] {
+        normalize_integral_member(object.get_mut(member)?)?;
+    }
+    if let Some(range) = object.get_mut("byte_range") {
+        let range = range.as_object_mut()?;
+        for member in ["start", "end"] {
+            normalize_integral_member(range.get_mut(member)?)?;
+        }
+    }
+    Some(())
+}
+
+fn normalize_integral_member(value: &mut Value) -> Option<()> {
+    let number = value.as_number()?;
+    if number.is_u64() || number.is_i64() {
+        return Some(());
+    }
+    let float = number.as_f64()?;
+    if !float.is_finite()
+        || float.fract() != 0.0
+        || float < 0.0
+        || float > crate::core::jcs::EXACT_INTEGER_BOUND as f64
+    {
+        return None;
+    }
+    *value = Value::from(float as u64);
+    Some(())
 }
 
 /// Lowercase hex SHA-256 over the text bytes.

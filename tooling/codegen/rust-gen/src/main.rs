@@ -4174,6 +4174,7 @@ mod tests {
             &schema_path,
             &dir,
             &out,
+            "fixture.schema.json",
             false,
             false,
             false,

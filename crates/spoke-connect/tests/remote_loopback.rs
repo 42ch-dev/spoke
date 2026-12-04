@@ -44,17 +44,18 @@ use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use serde::Serialize;
 use serde_json::{json, Value};
 use spoke_connect::core::{
-    derive_peer_id_from_ed25519_pubkey, sign_hello_ed25519, verify_hello_ed25519, CapabilityClaims,
-    CapabilityTokenProof, CoreInvokeError,
+    derive_peer_id_from_ed25519_pubkey, required_capability, reserved_prefix_op,
+    sign_hello_ed25519, verify_hello_ed25519, CapabilityClaims, CapabilityTokenProof,
+    CoreInvokeError, CAPABILITY_SPOKE_KNOWLEDGE_VIEW,
 };
 use spoke_connect::remote::{
     connect_multi_peer_router, connect_remote_adapter, connect_responder, loopback_transport_pair,
     reset_accepted_server_hellos_for_test, ConnectResponder, ConnectResponderOptions,
-    HistoryPortService, LoopbackTransport, LoopbackTransportPair, MultiPeerRouterOptions,
-    RemoteAdapter, RemoteAdapterError, RemoteAdapterOptions, RemoteAdapterState,
-    RemoteExtractService, RemoteHistoryService, RemoteIdentity, RemoteKnowledgeFace,
-    RemoteScopedKnowledgeFace, RemoteServePorts, RemoteServePortsComposite, ToolHandler, Transport,
-    TransportError,
+    HistoryPortService, HydrationAdmission, HydrationPortService, LoopbackTransport,
+    LoopbackTransportPair, MultiPeerRouterOptions, RemoteAdapter, RemoteAdapterError,
+    RemoteAdapterOptions, RemoteAdapterState, RemoteExtractService, RemoteHistoryService,
+    RemoteHydrationService, RemoteIdentity, RemoteKnowledgeFace, RemoteScopedKnowledgeFace,
+    RemoteServePorts, RemoteServePortsComposite, ToolHandler, Transport, TransportError,
 };
 use spoke_fixture_toy_world::ToyWorldAdapter;
 use spoke_operations::{
@@ -62,7 +63,8 @@ use spoke_operations::{
     parse_tool_capability_id, spoke_ok, spoke_reject, BaselinePorts, CheckRunInput, ComputablePort,
     ExtractRunInput, ExtractionPort, ExtractionResult, FindingPort, ForkTimelineQueryPort,
     HistoryPort, HistoryPruneResult, HistoryRevisionDiff, HistoryRevisionList, HostManifestPort,
-    KnowledgeEntryPort, KnowledgeQueryPort, KnowledgeViewPort, KnowledgeViewSection,
+    KnowledgeEntryPort, KnowledgeHydrationPort, KnowledgeQueryPort, KnowledgeViewPort,
+    KnowledgeViewSection,
     KnowledgeViewSectionCatalog,
     RelationPort, RuleQueryPort, ScopeQueryPort, ScopedKnowledgePort, SpokeReject, SpokeRejectCode,
     SpokeResult,
@@ -74,9 +76,10 @@ use spoke_schemas::connect::ConnectSession;
 use spoke_schemas::host_capability_manifest::ExtensionKey;
 use spoke_schemas::{
     AssembleRequest, AssembleResponse, CheckRequest, ComputeRequest, ComputeResponse,
-    ExtractRequest, ExtractResponse, Finding, HostCapabilityManifest, KnowledgeEntry,
-    KnowledgeViewLayer, KnowledgeViewRequest, Principal, ProjectRequest,
-    ProjectResponse, Relation, RevisionSnapshot, Rule, Scope, TimelineEvent, UpsertRequest,
+    ExtractRequest, ExtractResponse, Finding, HostCapabilityManifest, HydrationHandle,
+    KnowledgeEntry, KnowledgeHydrateSpan, KnowledgeViewLayer, KnowledgeViewRequest, Principal,
+    ProjectRequest, ProjectResponse, Relation, RevisionSnapshot, Rule, Scope, TimelineEvent,
+    UpsertRequest,
 };
 use tokio::sync::Notify;
 
@@ -13017,4 +13020,463 @@ async fn assemble_view_starts_no_catalog_read_after_the_budget_expires() {
     );
 
     responder.close();
+}
+
+// ── Knowledge hydration serving (M5) ─────────────────────────────────────
+
+fn sha256_hex(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let digest = Sha256::digest(text.as_bytes());
+    let mut out = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn hydration_handle(section_id: &str, text: &str) -> HydrationHandle {
+    serde_json::from_value(json!({
+        "entry_id": "entry-a",
+        "revision": 2,
+        "section_id": section_id,
+        "label": section_id,
+        "byte_size": text.len(),
+        "digest": { "algorithm": "sha256", "value": sha256_hex(text) },
+    }))
+    .expect("valid HydrationHandle")
+}
+
+fn hydration_principal() -> Principal {
+    serde_json::from_value(json!({
+        "principal_id": "prn_hydration",
+        "extensions": {},
+    }))
+    .expect("valid Principal")
+}
+
+fn hydration_admission() -> HydrationAdmission {
+    let scope = scope_of("toy-scope-001");
+    Arc::new(move |_| spoke_ok((hydration_principal(), scope.clone())))
+}
+
+/// Deterministic hydration provider: serves the seeded text per section and
+/// records every call in request order.
+struct StubHydrationPort {
+    texts: HashMap<String, String>,
+    calls: Mutex<Vec<String>>,
+    reject: Option<SpokeReject>,
+}
+
+impl StubHydrationPort {
+    fn new(texts: &[(&str, &str)]) -> Arc<Self> {
+        Arc::new(Self {
+            texts: texts
+                .iter()
+                .map(|(section, text)| ((*section).to_owned(), (*text).to_owned()))
+                .collect(),
+            calls: Mutex::new(Vec::new()),
+            reject: None,
+        })
+    }
+
+    fn rejecting(reject: SpokeReject) -> Arc<Self> {
+        Arc::new(Self {
+            texts: HashMap::new(),
+            calls: Mutex::new(Vec::new()),
+            reject: Some(reject),
+        })
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().expect("hydration calls lock").clone()
+    }
+}
+
+#[async_trait]
+impl KnowledgeHydrationPort for StubHydrationPort {
+    async fn read_knowledge_hydration_span(
+        &self,
+        _principal: &Principal,
+        _scope: &Scope,
+        handle: &HydrationHandle,
+    ) -> SpokeResult<Option<KnowledgeHydrateSpan>> {
+        self.calls
+            .lock()
+            .expect("hydration calls lock")
+            .push(handle.section_id.to_string());
+        if let Some(reject) = &self.reject {
+            return SpokeResult::Reject(reject.clone());
+        }
+        match self.texts.get(&*handle.section_id) {
+            Some(text) => spoke_ok(Some(KnowledgeHydrateSpan {
+                handle: handle.clone(),
+                text: text.clone(),
+            })),
+            None => spoke_ok(None),
+        }
+    }
+}
+
+fn hydration_ports(
+    port: Arc<StubHydrationPort>,
+    admission: HydrationAdmission,
+) -> Arc<RemoteServePortsComposite> {
+    Arc::new(
+        RemoteServePortsComposite::new(
+            Arc::new(ToyWorldAdapter::with_committed_fixtures()),
+            None,
+            None,
+        )
+        .with_hydration(Arc::new(HydrationPortService::new(
+            port as Arc<dyn KnowledgeHydrationPort + Send + Sync>,
+            admission,
+        ))),
+    )
+}
+
+async fn start_hydration_responder(
+    ports: Arc<RemoteServePortsComposite>,
+    capabilities: &[&str],
+) -> (Arc<ConnectResponder>, LoopbackTransportPair, [u8; 32], String) {
+    let ports: Arc<dyn RemoteServePorts + Send + Sync> = ports;
+    let (responder, pair, seed) = start_raw_ke_responder(ports, capabilities).await;
+    let session =
+        raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", capabilities)).await;
+    (responder, pair, seed, session)
+}
+
+#[test]
+fn knowledge_hydrate_registers_on_the_view_capability_and_preserves_reserved_names() {
+    assert_eq!(
+        required_capability("knowledge.hydrate"),
+        Some(CAPABILITY_SPOKE_KNOWLEDGE_VIEW)
+    );
+    assert!(!reserved_prefix_op("knowledge.hydrate"));
+    assert!(reserved_prefix_op("knowledge.archive"));
+}
+
+#[tokio::test]
+async fn knowledge_hydrate_shape_gate_precedes_the_capability_gate() {
+    let port = StubHydrationPort::new(&[("intro", "alpha")]);
+    let (responder, pair, seed, session) =
+        start_hydration_responder(hydration_ports(Arc::clone(&port), hydration_admission()), &[])
+            .await;
+
+    // Empty handle set on an unnegotiated session: shape wins, zero calls.
+    let response = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "hydrate-empty",
+        "knowledge.hydrate",
+        json!({ "handles": [] }),
+    )
+    .await;
+    assert_eq!(response["error"]["code"], "INVALID_INPUT", "{response}");
+    assert_eq!(response["error"]["details"]["field"], "handles", "{response}");
+    assert!(port.calls().is_empty(), "{response}");
+
+    // A malformed member is the same first refusal.
+    let response = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        1,
+        "hydrate-malformed",
+        "knowledge.hydrate",
+        json!({ "handles": [{ "entry_id": "entry-a" }] }),
+    )
+    .await;
+    assert_eq!(response["error"]["code"], "INVALID_INPUT", "{response}");
+    assert!(port.calls().is_empty(), "{response}");
+
+    responder.close();
+}
+
+#[tokio::test]
+async fn knowledge_hydrate_unnegotiated_valid_request_answers_capability_missing() {
+    let port = StubHydrationPort::new(&[("intro", "alpha")]);
+    let (responder, pair, seed, session) =
+        start_hydration_responder(hydration_ports(Arc::clone(&port), hydration_admission()), &[])
+            .await;
+
+    let response = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "hydrate-unnegotiated",
+        "knowledge.hydrate",
+        json!({ "handles": [hydration_handle("intro", "alpha")] }),
+    )
+    .await;
+    assert_eq!(response["error"]["code"], "capability_missing", "{response}");
+    assert!(port.calls().is_empty(), "{response}");
+
+    responder.close();
+}
+
+#[tokio::test]
+async fn knowledge_hydrate_service_missing_answers_capability_port_missing() {
+    let ports: Arc<dyn RemoteServePorts + Send + Sync> = Arc::new(RemoteServePortsComposite::new(
+        Arc::new(ToyWorldAdapter::with_committed_fixtures()),
+        None,
+        None,
+    ));
+    let capabilities = [CAPABILITY_SPOKE_KNOWLEDGE_VIEW];
+    let (responder, pair, seed) = start_raw_ke_responder(ports, &capabilities).await;
+    let session =
+        raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &capabilities)).await;
+
+    let response = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "hydrate-service-missing",
+        "knowledge.hydrate",
+        json!({ "handles": [hydration_handle("intro", "alpha")] }),
+    )
+    .await;
+    assert_eq!(
+        response["error"]["code"], "CAPABILITY_PORT_MISSING",
+        "{response}"
+    );
+    assert_eq!(
+        response["error"]["details"]["method"], "readKnowledgeHydrationSpan",
+        "{response}"
+    );
+
+    responder.close();
+}
+
+#[tokio::test]
+async fn knowledge_hydrate_admission_refusal_is_not_authorized_with_zero_calls() {
+    let port = StubHydrationPort::new(&[("intro", "alpha")]);
+    let admission: HydrationAdmission = Arc::new(|_| {
+        spoke_reject(
+            SpokeRejectCode::NotFound,
+            "peer is not admitted to any scope",
+            None,
+        )
+    });
+    let (responder, pair, seed, session) = start_hydration_responder(
+        hydration_ports(Arc::clone(&port), admission),
+        &[CAPABILITY_SPOKE_KNOWLEDGE_VIEW],
+    )
+    .await;
+
+    let response = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "hydrate-not-authorized",
+        "knowledge.hydrate",
+        json!({ "handles": [hydration_handle("intro", "alpha")] }),
+    )
+    .await;
+    assert_eq!(response["error"]["code"], "NOT_AUTHORIZED", "{response}");
+    assert!(port.calls().is_empty(), "{response}");
+
+    responder.close();
+}
+
+#[tokio::test]
+async fn knowledge_hydrate_provider_refusal_stops_the_walk() {
+    let port = StubHydrationPort::rejecting(SpokeReject {
+        code: SpokeRejectCode::NotFound,
+        message: "no such span".to_owned(),
+        details: None,
+    });
+    let (responder, pair, seed, session) = start_hydration_responder(
+        hydration_ports(Arc::clone(&port), hydration_admission()),
+        &[CAPABILITY_SPOKE_KNOWLEDGE_VIEW],
+    )
+    .await;
+
+    let response = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "hydrate-provider-reject",
+        "knowledge.hydrate",
+        json!({
+            "handles": [
+                hydration_handle("intro", "alpha"),
+                hydration_handle("body", "beta"),
+            ],
+        }),
+    )
+    .await;
+    assert_eq!(response["error"]["code"], "NOT_FOUND", "{response}");
+    assert_eq!(port.calls(), vec!["intro".to_owned()], "{response}");
+
+    responder.close();
+}
+
+#[tokio::test]
+async fn knowledge_hydrate_serves_requested_spans_and_omits_absence() {
+    let port = StubHydrationPort::new(&[("intro", "alpha")]);
+    let (responder, pair, seed, session) = start_hydration_responder(
+        hydration_ports(Arc::clone(&port), hydration_admission()),
+        &[CAPABILITY_SPOKE_KNOWLEDGE_VIEW],
+    )
+    .await;
+
+    let response = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "hydrate-mixed",
+        "knowledge.hydrate",
+        json!({
+            "handles": [
+                hydration_handle("intro", "alpha"),
+                hydration_handle("body", "beta"),
+            ],
+        }),
+    )
+    .await;
+    assert!(response.get("error").is_none(), "{response}");
+    let spans = response["payload"]["spans"].as_array().expect("span array");
+    assert_eq!(spans.len(), 1, "{response}");
+    assert_eq!(spans[0]["handle"]["section_id"], "intro", "{response}");
+    assert_eq!(spans[0]["text"], "alpha", "{response}");
+    assert_eq!(
+        port.calls(),
+        vec!["intro".to_owned(), "body".to_owned()],
+        "{response}"
+    );
+
+    responder.close();
+}
+
+#[tokio::test]
+async fn knowledge_hydrate_provider_verification_fault_is_invalid_packet_input() {
+    // The provider echoes the requested handle but serves text of the same
+    // byte length with another content, so the carried digest cannot match.
+    let port = StubHydrationPort::new(&[("intro", "alphb")]);
+    let (responder, pair, seed, session) = start_hydration_responder(
+        hydration_ports(Arc::clone(&port), hydration_admission()),
+        &[CAPABILITY_SPOKE_KNOWLEDGE_VIEW],
+    )
+    .await;
+
+    let response = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "hydrate-digest-fault",
+        "knowledge.hydrate",
+        json!({ "handles": [hydration_handle("intro", "alpha")] }),
+    )
+    .await;
+    assert_eq!(
+        response["error"]["code"], "INVALID_PACKET_INPUT",
+        "{response}"
+    );
+    assert_eq!(response["error"]["details"]["field"], "digest", "{response}");
+
+    responder.close();
+}
+
+struct PanickingHydrationService;
+
+#[async_trait]
+impl RemoteHydrationService for PanickingHydrationService {
+    async fn invoke(&self, _peer_id: &str, _op: &str, _payload: Value) -> SpokeResult<Value> {
+        panic!("hydration service exploded");
+    }
+}
+
+#[tokio::test]
+async fn knowledge_hydrate_service_throw_answers_internal_error() {
+    let ports: Arc<dyn RemoteServePorts + Send + Sync> = Arc::new(
+        RemoteServePortsComposite::new(
+            Arc::new(ToyWorldAdapter::with_committed_fixtures()),
+            None,
+            None,
+        )
+        .with_hydration(Arc::new(PanickingHydrationService)),
+    );
+    let capabilities = [CAPABILITY_SPOKE_KNOWLEDGE_VIEW];
+    let (responder, pair, seed) = start_raw_ke_responder(ports, &capabilities).await;
+    let session =
+        raw_handshake(&pair.client, seed, &ke_remote_manifest("test-client", &capabilities)).await;
+
+    let response = raw_invoke(
+        &pair.client,
+        seed,
+        &session,
+        0,
+        "hydrate-throw",
+        "knowledge.hydrate",
+        json!({ "handles": [hydration_handle("intro", "alpha")] }),
+    )
+    .await;
+    assert_eq!(response["error"]["code"], "INTERNAL_ERROR", "{response}");
+
+    responder.close();
+}
+
+#[test]
+fn knowledge_hydrate_response_valid_binds_every_request_aware_rule() {
+    let alpha = hydration_handle("intro", "alpha");
+    let beta = hydration_handle("body", "beta");
+    let requested = vec![alpha.clone(), beta.clone()];
+    let payload = |spans: Vec<Value>| json!({ "spans": spans });
+    let valid = |value: &Value, handles: &[HydrationHandle]| {
+        spoke_connect::remote::knowledge_hydrate_response_valid(value, handles, true)
+    };
+
+    assert!(valid(&payload(vec![json!({ "handle": alpha, "text": "alpha" })]), &requested));
+    // Digest mismatch at equal byte length.
+    assert!(!valid(&payload(vec![json!({ "handle": alpha, "text": "alphb" })]), &requested));
+    // Byte-length mismatch.
+    assert!(!valid(&payload(vec![json!({ "handle": alpha, "text": "alpha!" })]), &requested));
+    // Unknown returned handle.
+    let other = hydration_handle("other", "alpha");
+    assert!(!valid(&payload(vec![json!({ "handle": other, "text": "alpha" })]), &requested));
+    // Reordered spans are not a subsequence of the request order.
+    assert!(!valid(
+        &payload(vec![
+            json!({ "handle": beta, "text": "beta" }),
+            json!({ "handle": alpha, "text": "alpha" }),
+        ]),
+        &requested,
+    ));
+    // Each requested handle has at most one span.
+    assert!(!valid(
+        &payload(vec![
+            json!({ "handle": alpha, "text": "alpha" }),
+            json!({ "handle": alpha, "text": "alpha" }),
+        ]),
+        &requested,
+    ));
+    // A duplicate requested identity can never bind a success.
+    assert!(!valid(
+        &payload(vec![json!({ "handle": alpha, "text": "alpha" })]),
+        &[alpha.clone(), alpha.clone()],
+    ));
+    // Closed payload and span members.
+    assert!(!valid(
+        &json!({ "spans": [{ "handle": alpha, "text": "alpha", "extra": 1 }] }),
+        &requested,
+    ));
+    assert!(!valid(&json!({ "spans": [], "extra": 1 }), &requested));
+    // An unnegotiated session can never accept a success.
+    assert!(!spoke_connect::remote::knowledge_hydrate_response_valid(
+        &payload(vec![json!({ "handle": alpha, "text": "alpha" })]),
+        &requested,
+        false,
+    ));
+    // Omission is the contract: all-absent succeeds.
+    assert!(valid(&json!({ "spans": [] }), &requested));
 }

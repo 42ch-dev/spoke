@@ -18,6 +18,6 @@ glob = "0.3"
 # the 0.10.2 refresh narrowed closed vocabularies to whichever const registered
 # first. Stay on 0.10.1 (the release that produced the shipped baseline) until
 # duplicate titles are made structurally unique; tests below pin the behavior.
-typify = "=0.10.1"
+typify = "=0.10.2"
 serde_json = "1"
 schemars = "0.8"

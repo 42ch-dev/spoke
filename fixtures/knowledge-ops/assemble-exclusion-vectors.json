@@ -2,52 +2,6 @@
   "fixture": "assemble-exclusion",
   "version": 1,
   "description": "Provider-neutral contract vectors for candidate revisions, section handles, knowledge views, exact exclusion, ordering, capability composition, Connect pre-handler refusal, and peer-admitted assemble scope.",
-  "decision_sources": {
-    "Q1": {
-      "compass": ["D9", "D14"],
-      "adrs": [
-        {
-          "path": ".agents/adr/implemented/architecture/2026-12-02-assemble-injected-entry-exclusion.md",
-          "sections": ["Decision", "Verified behavior"]
-        },
-        {
-          "path": ".agents/adr/implemented/architecture/2026-12-02-knowledge-view-levels.md",
-          "sections": ["Decision"]
-        }
-      ],
-      "issues": ["I-000211 (1)", "I-000212"]
-    },
-    "Q2": {
-      "compass": ["D11"],
-      "adrs": [
-        {
-          "path": ".agents/adr/implemented/architecture/2026-12-02-knowledge-view-levels.md",
-          "sections": ["Decision"]
-        }
-      ],
-      "issues": ["I-000211 (2)"]
-    },
-    "Q3": {
-      "compass": ["D12"],
-      "adrs": [
-        {
-          "path": ".agents/adr/implemented/architecture/2026-12-02-knowledge-view-levels.md",
-          "sections": ["Decision"]
-        }
-      ],
-      "issues": ["I-000211 (3)"]
-    },
-    "Q4": {
-      "compass": ["D10", "D13"],
-      "adrs": [
-        {
-          "path": ".agents/adr/implemented/architecture/2026-12-02-assemble-injected-entry-exclusion.md",
-          "sections": ["Decision", "Verified behavior"]
-        }
-      ],
-      "issues": ["I-000211 (4)", "I-000212"]
-    }
-  },
   "groups": {
     "candidate-revision": {
       "decisions": ["Q1"],

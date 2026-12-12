@@ -65,10 +65,10 @@ import { isAllowlisted, dispatchAllowed, requiredCapability, CAPABILITY_SPOKE_BA
 
 isAllowlisted(["12D3KooW..."], peerId);         // fail-closed：空 allowlist 拒绝全部
 dispatchAllowed("check", ["spoke-baseline"]);   // 核心 op 能力 ⊆ 协商能力
-requiredCapability("check");                    // 核心 op 返回 "spoke-baseline"；产品 op 返回 null
+requiredCapability("check");                    // 返回 "spoke-baseline"；产品 port op 返回 undefined
 ```
 
-dispatch gate 把核心 op 映射到所需能力（`upsert`、`promote`、`relate`、`check`、`assemble`、`project`、`compute`），未知 op 一律关闭（fail closed）。
+`requiredCapability` 读取完整核心表：基线操作返回 `spoke-baseline`，`project` / `compute` 返回 `l2-computable`，`extract` 返回 `ke-extraction`，`memory.*` 返回对应的 memory 族标志，`history.revisions.*` 返回 `spoke-history`，`knowledge.adopt` 返回 `spoke-knowledge-adoption`，`knowledge.hydrate` 返回 `spoke-knowledge-view`。产品 `port.*` 操作返回 `undefined`；`tools.<namespace>.<tool_id>` 操作返回自身的字符串。dispatch gate 对未知 op 一律关闭（fail closed）。
 
 ## Capability token（能力令牌）
 
@@ -160,11 +160,11 @@ import { NoiseXX, NoiseTransport, createNoiseStaticKeypair } from "@42ch/spoke-c
 
 ## RemoteAdapter 与路由
 
-`./remote` 子路径把远端 connect 对等节点变成一个可即插即用的异步 `BaselinePorts` 面：`connectRemoteAdapter` 经消费方实现的 `Transport` 拨号（软件包附带接口与仅测试用的回环对），`connectMultiPeerRouter` 在同一个 port 面之后组合 N 个已注册 adapter，并按能力选择。见[通过 Transport 使用 RemoteAdapter](/zh/how-to/connect-remote-adapter)与[跨多个对等节点路由](/zh/how-to/multi-peer-routing)。
+`./remote` 子路径把远端 connect 对等节点变成一个可即插即用的异步 `BaselinePorts` 面：`connectRemoteAdapter` 经消费方实现的 `Transport` 拨号（软件包附带接口与仅测试用的回环对），`connectMultiPeerRouter` 在同一个 port 面之后组合 N 个已注册 adapter，并按能力选择。见 [通过 Transport 使用 RemoteAdapter](/zh/how-to/connect-remote-adapter) 与 [跨多个对等节点路由](/zh/how-to/multi-peer-routing)。
 
 ## 对端互操作
 
-TypeScript 客户端与 Rust 参考实现（crates.io 上的 `spoke-connect`）及每个原生绑定讲同一套会话核心规则 —— 共享契约见[connect 线上参考](/zh/reference/connect)。Rust 侧对端请 `cargo add spoke-connect`，并参考[crate README](https://github.com/42ch-dev/spoke/blob/main/crates/spoke-connect/README.md)中的两节点示例。
+TypeScript 客户端与 Rust 参考实现（crates.io 上的 `spoke-connect`）及每个原生绑定讲同一套会话核心规则 —— 共享契约见 [connect 线上参考](/zh/reference/connect)。Rust 侧对端请运行 `cargo add spoke-connect`，并参考 [crate README](https://github.com/42ch-dev/spoke/blob/main/crates/spoke-connect/README.md) 中的两节点示例。
 
 ## 下一步
 

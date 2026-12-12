@@ -21,6 +21,9 @@ The adapter port types are sliced by capability. Pick the alias that matches the
 | `spoke-baseline` + `l5-fork` | baseline + `ForkTimelineQueryPort` | `ForkAdapter` |
 | `spoke-baseline` + `ke-extraction` | standalone `ExtractionPort` | none — the port is passed to `orchestrateExtract` directly |
 | `spoke-baseline` + `spoke-memory` | standalone `MemoryPort` (+ `MemoryPorts` probe) | none — the port is your provider boundary and the connect serving seam entry point |
+| `spoke-baseline` + `spoke-history` | standalone `HistoryPort` (+ `HistoryPorts` probe) | none — the port is your provider boundary and the connect serving seam entry point |
+| `spoke-baseline` + `spoke-knowledge-adoption` | standalone `AdoptionPort` (+ `AdoptionPorts` probe); connect also requires `spoke-knowledge` | none — the port is called directly by your service layer |
+| `spoke-baseline` + `spoke-knowledge-view` | standalone `KnowledgeViewPort` (+ `KnowledgeViewPorts` probe); `KnowledgeHydrationPort` (+ `KnowledgeHydrationPorts` probe) for `knowledge.hydrate` | none — L0/L1 section catalogs and L2 pinned spans |
 | `spoke-baseline` + `l2-computable` + `l5-fork` | full composition | `FullAdapter` |
 
 The aliases name the same port intersections as `BaselinePorts` / `ComputablePorts` / `ForkPorts` / `FullPorts`. Import them from the operations package:
@@ -44,6 +47,14 @@ import type {
   ExtractionPort,
   MemoryPort,
   MemoryPorts,
+  HistoryPort,
+  HistoryPorts,
+  AdoptionPort,
+  AdoptionPorts,
+  KnowledgeViewPort,
+  KnowledgeViewPorts,
+  KnowledgeHydrationPort,
+  KnowledgeHydrationPorts,
 } from "@42ch/spoke-operations";
 ```
 
@@ -170,6 +181,88 @@ Provider duties stay in your adapter's transaction layer: grant coverage and non
 
 Declaring `spoke-memory-reflection` or `spoke-memory-transfer` requires `spoke-memory`; a host that declares only `spoke-memory` answers the reflection and transfer ops with `capability_missing` before any handler runs. See the [Memory reference](/reference/memory) for the op table and the [family spec](https://github.com/42ch-dev/spoke/blob/main/.agents/specs/memory/spoke-memory.md) for per-op grants, fields, and errors.
 
+### HistoryPort — optional `spoke-history`
+
+```ts
+getHistorySnapshot(
+  principal: Principal,
+  scope: Scope,
+  entityKind: string,
+  entityId: string,
+  revision: number,
+): Promise<SpokeResult<RevisionSnapshot>>;
+pruneHistory(
+  principal: Principal,
+  scope: Scope,
+  entityKind: string,
+  entityId: string,
+  keep: number,
+): Promise<SpokeResult<HistoryPruneResult>>;
+listHistoryRevisions(
+  principal: Principal,
+  scope: Scope,
+  entityKind: string,
+  entityId: string,
+  limit: number,
+  cursor?: string,
+): Promise<SpokeResult<HistoryRevisionList>>;
+diffHistoryRevisions(
+  principal: Principal,
+  scope: Scope,
+  entityKind: string,
+  entityId: string,
+  fromRevision: number,
+  toRevision: number,
+): Promise<SpokeResult<HistoryRevisionDiff>>;
+```
+
+`HistoryPort` is the standalone `spoke-history` boundary for revision replay and explicit pruning. The provider owns checkpoints, reconstruction, and the refusals: `HISTORY_ENTITY_UNSUPPORTED` for a kind it does not serve, `HISTORY_TRUNCATED` below the retained floor, and `HISTORY_NOT_RETAINED` above it when the revision cannot be reconstructed. `principal` is the authenticated admission context and `scope` is required; over connect the serving face resolves both before the port runs, and the idempotency key stays a connect-layer concern. Expose the `HistoryPorts` probe (`asHistory()` / `as_history()`); connect serving adapts the port through `HistoryPortService`.
+
+### AdoptionPort — optional `spoke-knowledge-adoption`
+
+```ts
+adoptKnowledgeEntry(
+  principal: Principal,
+  scope: Scope,
+  request: KnowledgeAdoptRequest,
+): Promise<SpokeResult<KnowledgeAdoptResponse>>;
+```
+
+`AdoptionPort` adopts a shared `KnowledgeEntry` into a destination scope and writes the resolved `adoption_anchor`. The provider owns source visibility (one generic `NOT_FOUND` for a missing, out-of-scope, or owner-private source), retirement-chain resolution, the copy rules, create-only OCC, anchor repeat rules, and the destination write's atomicity. Declaring `spoke-knowledge-adoption` also declares `spoke-knowledge`; connect dispatch requires both. Expose the `AdoptionPorts` probe (`asAdoption()` / `as_adoption()`); connect serving adapts the port through `AdoptionPortService`.
+
+### KnowledgeViewPort — optional `spoke-knowledge-view`
+
+```ts
+getKnowledgeViewSectionCatalog(
+  entryId: string,
+  revision: number,
+): Promise<SpokeResult<KnowledgeViewSectionCatalog>>;
+```
+
+The provider-owned section catalog behind L0 cards and L1 outlines. One call is keyed by exactly one pinned `(entry_id, revision)`; the provider owns section identities, labels, text, byte ranges, digests, deterministic outline order, and any document parsing. The library reads the catalog only after the entry has been authorized, disclosed, and scope-filtered. Expose the `KnowledgeViewPorts` probe (`asKnowledgeView()` / `as_knowledge_view()`).
+
+### KnowledgeHydrationPort — optional `spoke-knowledge-view` pinned hydration
+
+```ts
+readKnowledgeHydrationSpan(
+  principal: Principal,
+  scope: Scope,
+  handle: HydrationHandle,
+): Promise<SpokeResult<KnowledgeHydrateSpan | undefined>>;
+```
+
+The L2 delivery boundary for `knowledge.hydrate`. The provider atomically re-authorizes the whole handle against current disclosure, the admitted principal, and the scope inside the call, then reads the pinned span or returns `undefined` without reading bytes. The library calls the port exactly once per valid handle, in request order; authorization happens inside that provider call. Expose the `KnowledgeHydrationPorts` probe (`asKnowledgeHydration()` / `as_knowledge_hydration()`).
+
+### Orchestrator or direct port?
+
+The `orchestrate*` entrypoints cover the baseline families, `l2-computable`, `l5-fork`, and `ke-extraction`. The remaining optional families use the call paths below:
+
+- `HistoryPort`, `AdoptionPort`, and `MemoryPort` are typed provider ports. Call their methods from your service layer; connect serving exposes them through `RemoteMemoryService` and adapts them with `HistoryPortService` / `AdoptionPortService`.
+- Pinned hydration is the pure `hydrateKnowledge(ports, principal, scope, request)` walk over `KnowledgeHydrationPort`.
+- `KnowledgeViewPort` is read by `orchestrateAssemble` and the fork assemble path when the request carries a `knowledge_view`; the scoped get/list reads project the same catalog through their connect service face.
+
+See the [Knowledge view reference](/reference/knowledge-view) for the layer, handle, and refusal contract.
+
 ## 3. Keep the adapter I/O-bound
 
 The operations library is pure relative to host I/O: storage access, LLM calls, ranking, retrieval, and transport binding are supplied by your product through these injected ports. The adapter implements the ports; the library runs the gates. The reference `ToyWorldAdapter` in [`fixtures/toy-world/`](https://github.com/42ch-dev/spoke/tree/main/fixtures/toy-world) demonstrates the pattern — see [Walk the ToyWorld reference adapter](/how-to/walk-toy-world) for the walkthrough.
@@ -187,3 +280,4 @@ The operations library is pure relative to host I/O: storage access, LLM calls, 
 - [Data model reference](/reference/data-model) — the wire objects your ports persist.
 - [Ops wire reference](/reference/ops) — request/response envelope shapes.
 - [Memory reference](/reference/memory) — the optional `spoke-memory` family, its op table, and provider guidance.
+- [Knowledge view reference](/reference/knowledge-view) — L0 cards, L1 outlines, and pinned L2 hydration.

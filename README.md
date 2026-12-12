@@ -58,7 +58,9 @@ pnpm add @42ch/spoke-connect
 cargo add spoke-connect
 ```
 
-Pin every package to the same SemVer. Install details and binding channels: [Package quick-start](https://spoke.42ch.dev/packages/quick-start).
+The TypeScript client exposes four subpaths: `.` (identity, JCS, framing, session core), `./node` (the WebSocket `connectClient`), `./noise` (the opt-in Noise XX transport), and `./remote` (`RemoteAdapter`, `connectResponder`, `connectMultiPeerRouter`, and the message-oriented `Transport` seam). The Rust reference keeps the session core and libp2p node; its `remote-adapter` feature adds `remote::{connect_remote_adapter, connect_responder, connect_multi_peer_router}` over the same consumer `Transport` contract.
+
+Pin every package to the same SemVer. Install details and binding channels: [Package quick-start](https://spoke.42ch.dev/packages/quick-start). Remote consumers: [RemoteAdapter over a Transport](https://spoke.42ch.dev/how-to/connect-remote-adapter).
 
 ## A first promote
 
@@ -121,10 +123,11 @@ All published packages share one lockstep SemVer.
 | `ke-ownership` | owner and disclosure fields plus `Scope.viewpoint` |
 | `spoke-connect` | signed hello, session, invoke and auth envelopes |
 | `spoke-knowledge` | scoped KnowledgeEntry get/put/list serving on the connect face |
+| `spoke-knowledge-scoped` | an optional request-declared `Scope` on `port.knowledge.get` / `put`; both peers must declare the flag, and an unnegotiated scope is refused with `op_unsupported` |
 | `spoke-assemble-exclusion` | exact `(entry_id, revision)` injected-entry exclusion on `assemble`, with capability-gated `revision` composition on returned entries |
-| `spoke-knowledge-view` | L0 cards and L1 hydration-handle outlines on scoped get/list and `assemble`, with pinned `revision` composition; baseline get/list and packet entries stay unchanged |
+| `spoke-knowledge-view` | L0 cards and L1 hydration-handle outlines on scoped get/list and `assemble`, plus L2 byte delivery through `knowledge.hydrate`, with pinned `revision` composition; baseline get/list and packet entries stay unchanged |
 | `spoke-memory` | 13 memory models and 34 `memory.*` ops, with reflection and transfer sub-flags |
-| `spoke-history` | `RevisionSnapshot` plus the `history.revisions.get` / `history.revisions.prune` ops |
+| `spoke-history` | `RevisionSnapshot` plus the `history.revisions.get` / `history.revisions.list` / `history.revisions.diff` / `history.revisions.prune` ops |
 | `spoke-knowledge-adoption` | `AdoptionAnchor` plus `knowledge.adopt`; also requires `spoke-knowledge` |
 | `spoke-judgment` | the `Judgment` data envelope — a manifest-only data capability that declares no op of its own |
 
@@ -141,10 +144,12 @@ The site is organised by job:
 | Check field names and required sets | [Data model](https://spoke.42ch.dev/reference/data-model) |
 | Write or read an op envelope | [Ops wire](https://spoke.42ch.dev/reference/ops) |
 | Serve per-subject memory | [Memory](https://spoke.42ch.dev/reference/memory) |
+| Project L0/L1 knowledge views and hydrate L2 | [Knowledge view reference](https://spoke.42ch.dev/reference/knowledge-view) |
 | Replay a revision or bound stored history | [History](https://spoke.42ch.dev/reference/history) |
 | Adopt a shared entry into a collection | [Knowledge adoption](https://spoke.42ch.dev/reference/knowledge-adoption) |
 | Validate a verdict payload | [Judgment](https://spoke.42ch.dev/reference/judgment) |
 | Open a cross-process session | [Connect](https://spoke.42ch.dev/reference/connect) |
+| Wire a remote peer through `RemoteAdapter` | [RemoteAdapter over a Transport](https://spoke.42ch.dev/how-to/connect-remote-adapter) |
 | Understand the layer model | [Concepts](https://spoke.42ch.dev/explanation/concepts) |
 | Publish ontology vocabulary | [Domain profiles](https://spoke.42ch.dev/explanation/domain-profiles) |
 

@@ -12,7 +12,7 @@ In-repo golden-parity smoke for the **`42ch.Spoke.Connect`** packable project (g
 ```
 
 ```xml
-<PackageReference Include="42ch.Spoke.Connect" Version="0.7.1" />
+<PackageReference Include="42ch.Spoke.Connect" Version="X.Y.Z" />
 ```
 
 See [`PACKAGE.md`](../PACKAGE.md) and [`docs/how-to/connect-native-bindings.md`](../../../../../docs/how-to/connect-native-bindings.md).
@@ -34,15 +34,15 @@ See [`PACKAGE.md`](../PACKAGE.md) and [`docs/how-to/connect-native-bindings.md`]
 
 ## What's here
 
-|| Path | Contents |
-||------|----------|
-|| `../42ch.Spoke.Connect.csproj` | Packable net8.0 library — PackageId `42ch.Spoke.Connect`, compiles `../generated/**/*.cs`, packs `runtimes/<rid>/native/*` |
-|| `../generated/spoke_connect.cs` | Generated binding (regenerate only when the FFI surface changes) |
-|| `Smoke.csproj` | net8.0 console — `ProjectReference` to the packable project |
-|| `Program.cs` / `tests/GoldenParity.cs` | Golden-parity checks across the exported surface |
-||| `tests/ToolLoopbackSmoke.cs` | Tool faces over the loopback pair (D15/D16) — runs in the default `dotnet run` on the committed production binding, no smoke host needed |
-||| `tests/PortsLoopbackSmoke.cs` | Optional-port dialer ops + responder ports serving over the loopback pair (D16) — runs in the default `dotnet run` on the committed production binding, no smoke host needed |
-||| `tests/LoopbackShared.cs` | Shared loopback harness (fixture load, callback transport, asserts) |
+| Path | Contents |
+|------|----------|
+| `../42ch.Spoke.Connect.csproj` | Packable net8.0 library — PackageId `42ch.Spoke.Connect`, compiles `../generated/**/*.cs`, packs `runtimes/<rid>/native/*` |
+| `../generated/spoke_connect.cs` | Generated binding (regenerate only when the FFI surface changes) |
+| `Smoke.csproj` | net8.0 console — `ProjectReference` to the packable project |
+| `Program.cs` / `tests/GoldenParity.cs` | Golden-parity checks across the exported surface |
+| `tests/ToolLoopbackSmoke.cs` | Tool faces over the loopback pair (D15/D16) — runs in the default `dotnet run` on the committed production binding, no smoke host needed |
+| `tests/PortsLoopbackSmoke.cs` | Optional-port dialer ops + responder ports serving over the loopback pair (D16) — runs in the default `dotnet run` on the committed production binding, no smoke host needed |
+| `tests/LoopbackShared.cs` | Shared loopback harness (fixture load, callback transport, asserts) |
 
 ## Tool + ports faces over the loopback pair (default)
 

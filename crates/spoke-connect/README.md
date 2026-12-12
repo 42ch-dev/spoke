@@ -24,7 +24,7 @@ invocation.
 | Messaging | `request-response` — hello exchange and op invocation |
 | Peer info | `identify` (carries the remote public key used to verify hello signatures) |
 
-libp2p is pinned to a single version (`=0.57.0`) with a minimal feature set:
+libp2p is pinned to a single version (`=0.57.1`) with a minimal feature set:
 `noise`, `yamux`, `tcp`, `tokio`, `identify`, `request-response`, `json`,
 `macros`, `ed25519`.
 
@@ -49,7 +49,7 @@ peering](https://spoke.42ch.dev/reference/connect#discovery-and-peering)).
    `peer_nonce` is the initiator's nonce (dial binding). Top-level
    `extensions` and `signature` are excluded in both roles.
 3. The object is canonicalized with **RFC 8785 JCS** — implemented by
-   [`serde_jcs`](https://crates.io/crates/serde_jcs) (0.2.0): generic over
+   [`serde_jcs`](https://crates.io/crates/serde_jcs) (0.3): generic over
    serde `Serialize`, so the generated `spoke-schemas` manifest serializes
    directly with no `serde_json::Value` round-trip; small dependency tree
    (`ryu-js`, `serde`, `serde_json`); MIT/Apache-2.0.
@@ -291,6 +291,42 @@ node_b.shutdown().await.expect("shutdown b");
 field type of `ConnectHello.host` and `ConnectConfig.local_manifest` (see
 [Sessions and op invocation](#sessions-and-op-invocation)).
 
+## Remote adapter (`remote-adapter`)
+
+The non-default `remote-adapter` feature adds the message-oriented remote surface over a consumer-supplied `Transport` — one connect envelope per `send` / `recv` / `close` call:
+
+```rust
+use std::sync::Arc;
+use spoke_connect::remote::{
+    connect_remote_adapter, loopback_transport_pair, RemoteAdapterOptions, RemoteIdentity,
+};
+use spoke_operations::HostManifestPort;
+
+async fn dial() -> Result<(), spoke_connect::remote::RemoteAdapterError> {
+    let pair = loopback_transport_pair();
+    let adapter = connect_remote_adapter(RemoteAdapterOptions {
+        transport: Arc::new(pair.client),
+        local_identity: RemoteIdentity { seed: local_seed },
+        local_manifest,
+        remote_pubkey,
+        allowlist: vec![remote_peer_id],
+        invoke_timeout_ms: None,
+        capability_token: None,
+    })
+    .await?;
+
+    let _manifest = adapter.get_host_capability_manifest().await;
+    Ok(())
+}
+```
+
+- `connect_remote_adapter(RemoteAdapterOptions)` — dial and return a live `RemoteAdapter` implementing the async `BaselinePorts` surface plus the knowledge, memory, history, adoption, hydration and tool faces. Options carry the consumer `Transport`, local seed and manifest, the remote key, the allowlist, an optional invoke timeout, and an optional capability token.
+- `connect_responder(ConnectResponderOptions)` — the accept side: handshake, `port.*` serving through `RemoteServePorts`, and optional history / adoption / hydration / extract / memory seams. An absent ports face answers `port.*` with the dispatch deny.
+- `connect_multi_peer_router(MultiPeerRouterOptions)` — capability-selected async `BaselinePorts` over registered per-peer adapters, with the documented lowest-`peer_id` tie-break.
+- `Transport` plus the in-repo `loopback_transport_pair()` (tests and binding smokes only); product transports stay in consumer repositories.
+
+`RemoteAdapter` also exposes `extract`, `hydrate_knowledge`, the scoped knowledge get/put methods, and `register_tool_handler` / `invoke_tool` for reverse tool invokes. The full contract — options, serving order, refusal vocabulary and router selection — is [RemoteAdapter over a Transport](https://spoke.42ch.dev/how-to/connect-remote-adapter) and the spec at [`.agents/specs/adapters/spoke-remote-adapter.md`](../../.agents/specs/adapters/spoke-remote-adapter.md). The TypeScript equivalent is the `@42ch/spoke-connect/remote` subpath.
+
 ## Binding facade
 
 The session core (`src/core/`) is the pure, synchronous, language-portable
@@ -476,7 +512,7 @@ async/foreign-runtime mechanism — is deferred: node start/listen/shutdown and
 
 | Language | Embedding path | Publish channel | Priority | Rationale |
 |----------|----------------|-----------------|----------|-----------|
-| C# | Native binding (uniffi) | **GitHub Packages NuGet** (`42ch.Spoke.Connect`) | First target — **landed** | Desktop/server hosts; generated binding + net8.0 golden-parity smoke via a vendored `uniffi-bindgen-cs` fork retargeted to uniffi 0.32 (fork dropped when a bindgen-cs tag targets 0.32+); the community pipeline's latest tag (v0.11.0+v0.31.0) targets uniffi 0.31 and cannot read the 0.32 cdylib metadata |
+| C# | Native binding (uniffi) | **GitHub Packages NuGet** (`42ch.Spoke.Connect`) | First target — **landed** | Desktop/server hosts; generated binding + net8.0 golden-parity smoke via a vendored `uniffi-bindgen-cs` fork retargeted to uniffi 0.32 (fork dropped when a bindgen-cs tag targets 0.32+); the community pipeline's latest tag (v0.11.0+v0.31.0) targets uniffi 0.31 and cannot read the 0.32 cdylib metadata; package detail: [`bindings/csharp/PACKAGE.md`](bindings/csharp/PACKAGE.md) |
 | Go | Native binding (uniffi) | **Go modules** (`go get …/bindings/go@vX.Y.Z`) | Second — **landed** | Server/CLI hosts; community `uniffi-bindgen-go` pipeline |
 | Python | Native binding (uniffi) | **PyPI** (`pip install spoke-connect`) | Third — **landed** | Platform wheels + golden-parity smoke via first-party uniffi 0.32 bindgen; `publish-pypi` on `release.yml` |
 | **Swift (iOS / macOS)** | Native binding (uniffi) | **SPM git** (root `Package.swift` + `vX.Y.Z` tags) | Fourth — **landed** | Product `SpokeConnect`; macOS golden-parity smoke; [`bindings/swift/README.md`](bindings/swift/README.md) |

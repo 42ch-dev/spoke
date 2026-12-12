@@ -38,14 +38,18 @@ Connect session clients ship alongside the wire/operations packages at the same 
 pnpm add @42ch/spoke-connect@X.Y.Z
 ```
 
-- **`@42ch/spoke-connect`** — TypeScript language-native client.
+- **`@42ch/spoke-connect`** — the isomorphic core: identity, crypto, JCS, and session core.
+- **`@42ch/spoke-connect/node`** — the Node `connectClient` (dials a WebSocket and completes the handshake).
+- **`@42ch/spoke-connect/noise`** — the opt-in Noise XX transport subpath for direct libp2p-noise interoperability.
 - **`@42ch/spoke-connect/remote`** — the RemoteAdapter subpath: dial a remote peer over a consumer `Transport` and route across multiple peers (see [RemoteAdapter over a Transport](/how-to/connect-remote-adapter)).
 
 ```bash
 cargo add spoke-connect@X.Y.Z
+cargo add spoke-connect@X.Y.Z --features remote-adapter
 ```
 
 - **`spoke-connect`** — Rust reference crate (libp2p transport + uniffi binding surface).
+- **`spoke-connect` with `remote-adapter`** — the Rust RemoteAdapter and multi-peer router surface; consumers add `async-trait` to implement the `Transport` seam (see [RemoteAdapter over a Transport](/how-to/connect-remote-adapter)).
 
 Native bindings for host languages (C# NuGet `42ch.Spoke.Connect`, Kotlin Maven `dev.42ch:spoke-connect`, Swift SPM `SpokeConnect`, Go module `github.com/42ch-dev/spoke/crates/spoke-connect/bindings/go`, Python PyPI `spoke-connect`) and for C and C++ (hand-written C ABI, git) embed the shared session core via FFI — see [Native bindings](/how-to/connect-native-bindings) and [Connect from C and C++](/how-to/connect-cpp-binding).
 

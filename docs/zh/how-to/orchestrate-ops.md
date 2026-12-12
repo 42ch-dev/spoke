@@ -4,7 +4,7 @@ title: 编排操作（Orchestrate operations）
 
 # 编排操作（Orchestrate operations）
 
-操作库为每个 op 族暴露**一个编排器**。承载持久化的基线编排器接收你的 adapter（[实现 Adapter](/zh/how-to/implement-adapter) 中的 port 实现）与线上请求，运行协议门禁，经你的 ports 加载与持久化数据，并返回 `SpokeResult` —— 预期的拒绝从不抛异常。每个编排器都是异步入口：调用时用 `await`（TypeScript），或在 `async fn` 内 `.await`（Rust）。基线调用也可以原样运行在[通过 Transport 使用 RemoteAdapter](/zh/how-to/connect-remote-adapter)或[多对等节点路由器](/zh/how-to/multi-peer-routing)之上 —— 两者都可直接作为 `BaselinePorts` 实现接入。可选的抽取路径接收独立的 `ExtractionPort` 与异步抽取器回调，经该 port 加载被引用的输入，运行一次抽取器，并返回 `provisional` 候选，供随后经 `promote` 准入持久存储；经 connect 的抽取[以整操作远程 op 委派](/zh/reference/connect#远程抽取-remote-extraction-ke-extraction)。
+操作库为每条具备编排路径的 op 族暴露**一个编排器**：基线族、`l2-computable`、`l5-fork`、`ke-extraction` 与工具调用路径（`orchestrateInvokeTool`）。承载持久化的基线编排器接收你的 adapter（[实现 Adapter](/zh/how-to/implement-adapter) 中的 port 实现）与线上请求，运行协议门禁，经你的 ports 加载与持久化数据，并返回 `SpokeResult` —— 预期的拒绝从不抛异常。每个编排器都是异步入口：调用时用 `await`（TypeScript），或在 `async fn` 内 `.await`（Rust）。基线调用也可以原样运行在[通过 Transport 使用 RemoteAdapter](/zh/how-to/connect-remote-adapter)或[多对等节点路由器](/zh/how-to/multi-peer-routing)之上 —— 两者都可直接作为 `BaselinePorts` 实现接入。可选的抽取路径接收独立的 `ExtractionPort` 与异步抽取器回调，经该 port 加载被引用的输入，运行一次抽取器，并返回 `provisional` 候选，供随后经 `promote` 准入持久存储；经 connect 的抽取[以整操作远程 op 委派](/zh/reference/connect#远程抽取-remote-extraction-ke-extraction)。
 
 <img class="diagram-light" alt="从源材料到 KnowledgeEntry、检查输出与组装上下文" src="/diagrams/protocol-pipeline.light.svg">
 <img class="diagram-dark" alt="从源材料到 KnowledgeEntry、检查输出与组装上下文" src="/diagrams/protocol-pipeline.dark.svg">
@@ -22,6 +22,16 @@ title: 编排操作（Orchestrate operations）
 | `orchestrateCompute(ports, request)` —— `l2-computable` | `ComputeRequest` | `ComputeResponse` | 校验 → `ComputablePort.compute` |
 | `orchestrateForkCheck` / `orchestrateForkAssemble` —— `l5-fork` | fork 作用域请求 | 同形状响应 | 要求 `scope.fork_id` → fork 时间轴读取 |
 | `orchestrateExtract(ports, request, runExtractor)` —— `ke-extraction` | `ExtractRequest` | `ExtractResponse` | 校验 → `ExtractionPort.loadExtractionInput` → `runExtractor` → `provisional` 门禁 |
+
+### 直连 port 与服务族
+
+这些可选面位于编排器表之外：
+
+- `MemoryPort`、`HistoryPort` 与 `AdoptionPort` 是类型化提供方 port。服务层调用其方法；connect 服务经 `RemoteMemoryService` 暴露它们，并以 `HistoryPortService` / `AdoptionPortService` 适配。
+- 固定 L2 hydration 是对 `KnowledgeHydrationPort` 的纯 `hydrateKnowledge(ports, principal, scope, request)` 遍历；经 connect 由 `knowledge.hydrate` 提供。
+- `KnowledgeViewPort` 经编排的 assemble 路径进入：请求携带 `knowledge_view` 时，`orchestrateAssemble` 与 fork assemble 路径读取它；受作用域约束的 get/list 读取经各自 connect 服务面投影它。
+
+层、handle 与拒绝契约见[知识视图参考](/zh/reference/knowledge-view)；各知识族契约见[记忆](/zh/reference/memory)、[历史](/zh/reference/history)与[知识采纳](/zh/reference/knowledge-adoption)。
 
 ## Upsert —— 创建或更新条目
 
@@ -175,7 +185,7 @@ if (!result.ok) {
 }
 ```
 
-线上响应遵循与请求/响应信封相同的单一失败方言：响应要么是成功载荷，要么是 `{ "error": ErrorEnvelope }` —— 两者永不共存。库的拒绝可映射为你传输层携带的 `ErrorEnvelope` 形状。
+请求/响应信封共享同一失败方言：响应只携带成功载荷或 `{ "error": ErrorEnvelope }` 分支之一。`knowledge.hydrate` 是成功侧例外：其成功 schema 是裸的闭合 `{ "spans": [...] }` 对象，失败仍走共享的 `{ "error": ErrorEnvelope }` 分支。库的拒绝可映射为你传输层携带的 `ErrorEnvelope` 形状。
 
 ## 纯度边界
 

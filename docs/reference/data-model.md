@@ -36,6 +36,7 @@ The atomic knowledge-base unit. Required: `schema_version`, `entry_id`, `entry_t
 | `status` | open string | Core list (documented, not enforced): `provisional`, `confirmed`, `deprecated`, `merged`, `deleted` |
 | `body` | closed object | `summary?`, `tags[]?`, `attributes[]?` (BodyAttribute); `state?` / `computable?` (ComputableFieldMap) under `l2-computable` |
 | `source_anchor` | SourceAnchor, optional | Provenance pointer |
+| `adoption_anchor` | AdoptionAnchor, optional | Adoption provenance (`spoke-knowledge-adoption`); present when the entry is an adopted copy and points at the resolved terminal live source. A normal put preserves it unchanged or refuses `ADOPTION_ANCHOR_IMMUTABLE` |
 | `revision` | integer ≥ 0 | Optimistic concurrency revision |
 | `created_at` / `updated_at` | Timestamp | |
 | `extensions` | ExtensionMap, required | |
@@ -133,7 +134,7 @@ Host self-description for in-process collaboration. Required: `schema_version`, 
 |-------|------|-------|
 | `host_id` | string ≥ 1 char | Stable host identity, opaque to the protocol |
 | `roles` | string[], min 1, unique | Open vocabulary. Core list (documented, not enforced): `data-store`, `input-source`, `checker`, `assembler`, `computable-engine` |
-| `capabilities` | string[], min 1, unique | Open string capability flags. Core list (documented, not enforced): `spoke-baseline`, `spoke-knowledge`, `l2-computable`, `l5-fork`, `spoke-cognition`, `narrative-modules`, `ke-extraction`, `ke-ownership`, `spoke-connect`, `spoke-memory`, `spoke-memory-reflection`, `spoke-memory-transfer`. A manifest that exposes tools also lists each `tools.<ns>.<tool_id>` capability id |
+| `capabilities` | string[], min 1, unique | Open string capability flags. Core vocabulary (documented, not enforced, as listed by the schema): `spoke-baseline`, `spoke-knowledge`, `l2-computable`, `spoke-cognition`, `spoke-history`, `spoke-knowledge-adoption`, `spoke-judgment`. Every other flag is an open string declared by its family; the roster lives in [Protocol reference §Capability flags](/reference/protocol#capability-flags). A manifest that exposes tools also lists each `tools.<ns>.<tool_id>` capability id |
 | `namespaces` | string[], min 1, unique; keys `^[a-z][a-z0-9_-]*$` | Extension namespace keys this host owns in a collaboration context |
 | `authority` | `{ scope_key }`, optional | Explicit single-writer authority scope; when absent with `data-store` in roles, implicit authority is this manifest's `host_id` |
 | `extensions` | ExtensionMap, required | Deployment metadata — distinct surface from KnowledgeEntry `extensions` |
@@ -287,6 +288,22 @@ The optional `ke-ownership` capability carries ownership facts on the KnowledgeE
 
 The three Scope-bearing remote ops — `port.scope.list_knowledge_entries`, `port.scope.list_timeline_events`, `port.fork.list_timeline_events` — require `ke-ownership` in addition to their row capability when the request's Scope carries a non-empty `viewpoint`. See the [connect reference](/reference/connect#the-ownership-gate-ke-ownership).
 
+## Optional envelopes and Pack containers
+
+The remaining data schemas are optional envelopes and module-bag value shapes. Each keeps a closed envelope and is documented where its family is:
+
+| Object | Role | Detail |
+|--------|------|--------|
+| `RevisionSnapshot` | Stored entity state at one revision, with `entity_kind` selecting the `KnowledgeEntry` or `Relation` variant | [History reference](/reference/history#revisionsnapshot) |
+| `AdoptionAnchor` | Terminal-source provenance on an adopted `KnowledgeEntry`; carried by `KnowledgeEntry.adoption_anchor` | [Knowledge adoption reference](/reference/knowledge-adoption#adoptionanchor) |
+| `Judgment` | Declared verdict about a target, backed by evidence that pins exact revisions | [Judgment reference](/reference/judgment) |
+| `SlotItem` | Closed structured-item envelope whose identity is `item_key`, unique within `(holder entry, module namespace, slot)`; content stays in the product `extensions` payload | [Protocol reference](/reference/protocol#the-three-columns) |
+| `NarrativeParticipantPack` | Container for a holder's own narrative facets, carried as a value of the `modules.mental` bag | [Domain profiles](/explanation/domain-profiles) |
+| `NarrativeDyadicPack` | Container for one participant's narrative state toward one named counterpart, carried as the `modules.relational` value | [Domain profiles](/explanation/domain-profiles) |
+| `NarrativeSharedPack` | Container for state held by a group or world entry, carried as the `modules.shared` value | [Domain profiles](/explanation/domain-profiles) |
+
+The three Pack containers and `SlotItem` belong to the `narrative-modules` capability: the protocol freezes reserved metadata and slot names, while any other key is an extension slot preserved verbatim. Structured items use the closed `SlotItem` envelope, and `NarrativeDyadicPack` items add the required `counterparty_entry_id`.
+
 ## Open vocabulary
 
 `entry_type`, `relation_type`, statuses, severities, and `kind` values are **open strings with documented core lists** — the schema keeps them open, and the core lists serve as reference values. Products emit their own values; Domain Profiles document published vocabulary (for example the profile-only `entry_type: "beat"`); adapters round-trip unknown values verbatim.
@@ -307,4 +324,5 @@ The three Scope-bearing remote ops — `port.scope.list_knowledge_entries`, `por
 - [Concepts](/explanation/concepts) — the layers each object belongs to.
 - [Domain profiles](/explanation/domain-profiles) — open-string vocabulary published over these shapes.
 - [MindState reference](/reference/mind-state) — the derivative L5 temporal record (`spoke-cognition`).
+- [Knowledge view reference](/reference/knowledge-view) — `KnowledgeViewEntry`, `HydrationHandle` and `knowledge.hydrate`.
 - [Cognition (`spoke-cognition`)](#cognition-spoke-cognition) — record shapes, `q` and metrics, filter grammar, projections and the Memory carrier.

@@ -20,6 +20,7 @@ If a page contradicts `schemas/`, the schema wins.
 
 - Building an adapter or orchestrating ops: /how-to/implement-adapter, /how-to/orchestrate-ops
 - Checking a wire object or op envelope: /reference/data-model, /reference/ops
+- Browsing or hydrating pinned knowledge sections: /reference/knowledge-view
 - Adding or verifying a capability flag: /reference/protocol, /explanation/concepts
 - Serving or consuming memory: /reference/memory
 - Opening a cross-process session: /reference/connect, /how-to/connect-ts-client
@@ -37,7 +38,8 @@ If a page contradicts `schemas/`, the schema wins.
 - [Data model](https://spoke.42ch.dev/reference/data-model): Field tables for KnowledgeEntry, Relation, SourceAnchor, Finding, AssemblePacket, HostCapabilityManifest, Rule, TimelineEvent, cognition records, ownership governance.
 - [MindState](https://spoke.42ch.dev/reference/mind-state): Derivative L5 mental-state record and its deltas.
 - [Memory](https://spoke.42ch.dev/reference/memory): 34 `memory.*` ops, 13 data models, grants, receipts, digests.
-- [Ops wire](https://spoke.42ch.dev/reference/ops): Scope, upsert, promote, relate, check, assemble, project, compute, extract envelopes.
+- [Ops wire](https://spoke.42ch.dev/reference/ops): Scope, baseline, computable, extraction, memory, history, adoption and hydration envelopes.
+- [Knowledge views](https://spoke.42ch.dev/reference/knowledge-view): L0 cards, L1 hydration-handle outlines, and pinned L2 delivery through `knowledge.hydrate`.
 - [Connect](https://spoke.42ch.dev/reference/connect): Six envelopes, identity, signatures, ordering, dispatch gate, RemoteAdapter and bindings.
 - [History](https://spoke.42ch.dev/reference/history): `spoke-history` exact-revision replay and checkpoint pruning.
 - [Knowledge adoption](https://spoke.42ch.dev/reference/knowledge-adoption): `spoke-knowledge-adoption` atomic write-once copy with an immutable adoption anchor.
@@ -48,7 +50,7 @@ If a page contradicts `schemas/`, the schema wins.
 - [Implement an adapter](https://spoke.42ch.dev/how-to/implement-adapter): Port families by capability, OCC and persistence rules.
 - [Orchestrate operations](https://spoke.42ch.dev/how-to/orchestrate-ops): `orchestrate*` entrypoints and injected callbacks.
 - [TypeScript client](https://spoke.42ch.dev/how-to/connect-ts-client): `@42ch/spoke-connect` session, hello and invoke.
-- [RemoteAdapter over Transport](https://spoke.42ch.dev/how-to/connect-remote-adapter): Baseline ports proxied over a message-oriented transport.
++- [RemoteAdapter over Transport](https://spoke.42ch.dev/how-to/connect-remote-adapter): Adapter ports and optional capability families proxied over a message-oriented transport.
 - [Remote tools](https://spoke.42ch.dev/how-to/connect-remote-tools): `tools.<ns>.<tool_id>` descriptors and invoke.
 - [Multi-peer routing](https://spoke.42ch.dev/how-to/multi-peer-routing): Router selection across peer sessions.
 - [Native bindings](https://spoke.42ch.dev/how-to/connect-native-bindings): C#, Kotlin, Swift, Go, Python and C/C++ surfaces.

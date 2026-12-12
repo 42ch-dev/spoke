@@ -36,6 +36,11 @@ SPOKE 以**线上术语**定义词汇 —— 下面的每个概念都是协议�
 - **`spoke-knowledge`** —— 三个 connect 知识 port 操作（`port.knowledge.get`、`port.knowledge.put`、`port.scope.list_knowledge_entries`），位于独立 `ScopedKnowledgePort` 与逐对等节点作用域准入之后，并在 `negotiated_capabilities` 中显式声明。`spoke-knowledge-scoped` 是配套标志：请求可在知识 get/put 上自报作用域，仅当双方都声明该标志时才会发送，响应方对未协商的声明予以拒绝，而不是在错误的作用域上服务 —— 见 [Connect 参考](/zh/reference/connect)。
 - **`spoke-connect`** —— 可选跨进程交互信封族。
 - **`spoke-memory`** —— 按主体记忆：十三个模型与 34 个 `memory.*` 操作，位于独立 `MemoryPort` 之后，另有可选的 `spoke-memory-reflection` 与 `spoke-memory-transfer` 子标志 —— 见 [记忆参考](/zh/reference/memory)。
+- **`spoke-assemble-exclusion`** —— `assemble` 上精确 `(entry_id, revision)` 的注入条目排除，外加每个返回条目上的 `revision`。
+- **`spoke-knowledge-view`** —— 渐进式检索：受作用域约束读取与 `assemble` 上的 L0 浏览卡片与由固定 `HydrationHandle` 组成的 L1 大纲，以及经 `knowledge.hydrate` 交付的 L2 section 文本 —— 见[知识视图参考](/zh/reference/knowledge-view)。
+- **`spoke-history`** —— 位于独立 `HistoryPort` 之后的修订重放、有界列表、确定性 JSON Patch diff 与显式裁剪 —— 见[历史参考](/zh/reference/history)。
+- **`spoke-knowledge-adoption`** —— `knowledge.adopt`：对共享条目的一次原子、只写一次复制，在已解析的终端来源上留下不可变的 `adoption_anchor`；还需 `spoke-knowledge` —— 见[知识采纳参考](/zh/reference/knowledge-adoption)。
+- **`spoke-judgment`** —— `Judgment` 评估信封，含纯校验与 RFC 8785 规范比较；自身不声明操作 —— 见 [Judgment 参考](/zh/reference/judgment)。
 
 connect 家族的会话生命周期、信封认证与能力路由在 [Connect 架构](/zh/explanation/connect) 中说明。
 
@@ -76,6 +81,7 @@ connect 家族的会话生命周期、信封认证与能力路由在 [Connect �
 - **Scope** —— `check` / `assemble` 的共享 ops 选择器：必填不透明 `scope_id` 加可选细化（`entry_ids`、`entry_types`、`timeline_scale`、`fork_id`、`viewpoint`、`cognition` 等）；`viewpoint` 是 `ke-ownership` 读取方选择器，`cognition` 是 `spoke-cognition` 的选择/投影载体。
 - **注入条目排除** —— `assemble` 的 `exclude_injected`（`spoke-assemble-exclusion`）让调用方按精确 `(entry_id, revision)` 对丢弃已注入的条目：精确对排除，过期对不匹配任何内容，重复对等同于单一对。排除在授权与认知投影之后、`max_entries` 之前运行，因此包预算只覆盖幸存条目。在任一组合能力（`spoke-assemble-exclusion` 或 `spoke-knowledge-view`）下，每个返回条目恰好携带一次当前 `revision`，调用方无需猜测；能力门控的候选缺少 `revision` 时整个操作失败关闭。
 - **知识视图** —— 受作用域约束的 get/list 读取与 `assemble` 在 `spoke-knowledge-view` 下接受 `knowledge_view: { layers }`。`l0` 是浏览卡片（身份、固定 `revision`、原样 `summary`），`l1` 增加由 `HydrationHandle` 组成的 `outline`（section id、label、精确 UTF-8 `byte_size`、可选的半开 `byte_range`（长度等于 `byte_size`）与 sha256 `digest`），`l2` 在此以 `invalid_input` / `details.reason = "unsupported_view_layer"` 拒绝。声明视图但未协商该标志时，在任何准入之前返回 `capability_missing`。未请求视图时 get/list 保持基线；在已协商组合能力下 assemble 条目只增加 `revision`，只有两个能力都未协商时 packet 字节才保持不变。
+- **固定 hydration** —— `knowledge.hydrate` 在一次调用中为 1–1000 个 handle 提供 L2。每个响应 span 回显其 handle，并按请求顺序携带固定修订的 section 文本；宿主无法服务的 handle 作为单一通用缺失被省略，因此保留状态、披露状态与存在状态都不会泄漏。提供者在自己的单方法调用内重新授权每个 handle，调用方校验回显、字节长度与可选 digest。视图只指定它想要的 section：获取其他 section 需要请求其 handle，绝不展开容器。
 - **Extensions** —— 每个持久对象上的 `extensions.<namespace>` 产品字段袋；adapter 原样往返未知 namespace。
 - **Modules** —— KnowledgeEntry、AssemblePacket 与 TimelineEvent 上的可选 `modules.*` 字段袋（能力标志 `narrative-modules`），用于跨产品功能方言。
 
@@ -91,3 +97,4 @@ connect 家族的会话生命周期、信封认证与能力路由在 [Connect �
 - [MindState 参考](/zh/reference/mind-state) —— 派生 L5 时间视图（`spoke-cognition`）。
 - [认知记录](/zh/reference/data-model#cognition-spoke-cognition) —— `q`、指标、过滤语法与投影规则。
 - [记忆参考](/zh/reference/memory) —— 可选 `spoke-memory` 族，以及它如何与既定知识并列。
+- [知识视图参考](/zh/reference/knowledge-view) —— 分层、固定 handle、`knowledge.hydrate` 与提供者 port。

@@ -31,7 +31,7 @@ namespaces) is asserted separately.
 | `space-freeze.json` | 12 | 8 | 4 | 0 |
 | `space-create.json` | 11 | 0 | 11 | 0 |
 | `subject-fencing.json` | 5 | 2 | 3 | 0 |
-| `cursor-invalidation.json` | 2 | 0 | 2 | 0 |
+| `cursor-invalidation.json` | 4 | 0 | 4 | 0 |
 | `transfer-chunks.json` | 8 | 4 | 4 | 0 |
 | `staging-import.json` | 6 | 4 | 2 | 0 |
 | `profile-admission.json` | 3 | 0 | 3 | 0 |
@@ -39,7 +39,7 @@ namespaces) is asserted separately.
 | `classification.json` | 8 | 7 | 1 | 8 |
 | `recall-budget.json` | 6 | 5 | 1 | 6 |
 
-Totals: 89 cases — 34 engine, 55 wire, 14 variable.
+Totals: 91 cases — 34 engine, 57 wire, 14 variable.
 
 `space-create.json` is the executable contract for `memory.spaces.create`
 (§7.0.6): the caller-named `space_id`, the one-transaction space row plus the
@@ -226,7 +226,7 @@ test rejects un-namespaced references anywhere in a request payload or directive
 
   | Class | Meaning | Violation handling |
   |-------|---------|--------------------|
-  | `cooperative` (default for this corpus's dual-provider run) | A provider built in this iteration; its Task 3 notes require identity remap on empty targets, revisions from 1, and the source bundle's `engine_policy_version` | The directives set `inconclusive_on_violation: false` / `inconclusive_on_mismatch: false`, so a policy violation **fails** the case. The mandatory `stale: true` assertion is therefore always reached, and an implementer who skips the provider notes produces a failing case, not a skipped one |
+  | `cooperative` (default for this corpus's dual-provider run) | A provider that declares identity remap on empty targets, revisions starting at 1, and the source bundle's `engine_policy_version` | The directives set `inconclusive_on_violation: false` / `inconclusive_on_mismatch: false`, so a policy violation **fails** the case. The mandatory `stale: true` assertion is therefore always reached, and a provider that omits the declared policy produces a failing case rather than a skipped one |
   | `third-party` | An external adopter that declares no policy or cannot satisfy the preconditions | The same directives set `true`: a violation records `inconclusive` with reason — honest coverage, never a false pass |
 
   The integrity test enforces the pairing: a policy directive without
@@ -293,7 +293,7 @@ test rejects un-namespaced references anywhere in a request payload or directive
   restores it completely. Because the restore erases the dedup record, a request
   repeated afterwards is a **fresh execution, not a replay**, which is what lets
   a case re-run a byte-identical request — same `idempotency_key` included —
-  against genuinely identical state. The Task 3 harness must implement both; a
+  against genuinely identical state. The harness must implement both; a
   harness that does not must record the case `inconclusive` — never a failure and
   never a cross-request rationalization. Steps may otherwise carry only
   `memory.*` ops.

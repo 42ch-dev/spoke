@@ -26,7 +26,7 @@ A docs page that contradicts `schemas/` is a docs bug. Do not generate code from
 1. `/reference/protocol` — schema inventory, capability flags, `extensions` and `modules` contract.
 2. `/reference/data-model` — object fields. Read the object before writing a literal.
 3. `/reference/ops` — request and response envelopes, `Scope`, `ErrorEnvelope`.
-4. The capability reference you need: `/reference/memory`, `/reference/mind-state`, `/reference/connect`, `/reference/history`, `/reference/knowledge-adoption`, `/reference/judgment`.
+4. The capability reference you need: `/reference/memory`, `/reference/mind-state`, `/reference/connect`, `/reference/history`, `/reference/knowledge-adoption`, `/reference/judgment`, `/reference/knowledge-view`.
 5. `/how-to/implement-adapter` and `/how-to/orchestrate-ops` — ports and `orchestrate*` sequences.
 6. `/explanation/concepts` — layers and dual-concern pairs, when a name looks ambiguous.
 
@@ -41,6 +41,8 @@ A docs page that contradicts `schemas/` is a docs bug. Do not generate code from
 | Replay or bound stored history | `/reference/history` | `/reference/connect` |
 | Adopt a shared entry | `/reference/knowledge-adoption` | `/reference/data-model` |
 | Validate a verdict payload | `/reference/judgment` | `/reference/ops` |
+| Read a browsing card or an outline | `/reference/knowledge-view` | `/reference/data-model` |
+| Serve or fetch pinned section text | `/reference/knowledge-view` | `/reference/connect` |
 | Open a cross-process session | `/reference/connect` | `/how-to/connect-ts-client` |
 | Proxy adapter ports over a transport | `/how-to/connect-remote-adapter` | `/reference/connect` |
 | Call or expose a remote tool | `/reference/connect` | `/how-to/connect-remote-tools` |
@@ -63,6 +65,11 @@ A docs page that contradicts `schemas/` is a docs bug. Do not generate code from
 | `spoke-connect` | the six connect envelopes |
 | `spoke-memory` | 13 memory models and 34 `memory.*` ops; `spoke-memory-reflection` and `spoke-memory-transfer` are sub-flags |
 | `spoke-knowledge-scoped` | the optional `scope` member on `port.knowledge.get` / `port.knowledge.put`; declare it on both peers before sending a declared scope |
+| `spoke-assemble-exclusion` | exact `(entry_id, revision)` `exclude_injected` pairs on `assemble`, plus `revision` on every returned entry |
+| `spoke-knowledge-view` | `knowledge_view: { layers }` on the scoped get/list reads and `assemble` (L0 card, L1 handle outline), plus `knowledge.hydrate` for L2 spans |
+| `spoke-history` | the four `history.revisions.*` ops and the `HistoryPort` replay/prune contract |
+| `spoke-knowledge-adoption` | `knowledge.adopt` and the immutable `KnowledgeEntry.adoption_anchor`; also requires `spoke-knowledge` |
+| `spoke-judgment` | the `Judgment` data envelope and its pure validation and canonical comparison; no operation of its own |
 
 ## Common traps
 
@@ -74,6 +81,8 @@ A docs page that contradicts `schemas/` is a docs bug. Do not generate code from
 - Ops results are `SpokeResult`. Branch on `ok` and `SpokeRejectCode`, never on thrown exception types.
 - Adapter writes are optimistic-concurrency controlled: `expectedBaseRevision: null` means create; a number must equal the stored revision.
 - Op dispatch rejects before any handler runs. Unknown or unnegotiated tools, static `port.*` families, `extract`, a viewpoint-bearing Scope without `ke-ownership`, and a declared `scope` on knowledge get/put without `spoke-knowledge-scoped` answer `op_unsupported`. `capability_missing` answers a known `memory.*` op whose family is not negotiated, and a cognition-bearing request (`Scope.cognition` or `cognition_filter`) without `spoke-cognition`. Do not emulate a family you did not declare.
+- `knowledge.hydrate` refuses in one fixed order: envelope authentication and exact-integer checks, then the raw request shape gate (an empty, oversized or duplicate-handle set is `INVALID_INPUT` even on an unnegotiated session), then `capability_missing` for an unnegotiated flag, then `CAPABILITY_PORT_MISSING` with `details.method = "readKnowledgeHydrationSpan"` for a missing service face, then `NOT_AUTHORIZED` for a refused admission. Never reorder these into one capability lookup.
+- An unservable hydration handle is a generic absence: its span is omitted with no marker, code or count. A malformed span, an echoed-handle mismatch, a byte-length mismatch or a digest mismatch is `INVALID_PACKET_INPUT`, never a partial success.
 
 ## Machine-readable bundle
 

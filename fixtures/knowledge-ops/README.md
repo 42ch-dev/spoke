@@ -129,8 +129,11 @@ canonical result per vector id:
 
 - `packages/spoke-operations/src/assemble/assemble-exclusion-vectors.test.ts`
   and `crates/spoke-operations/src/adapter/orchestrate.rs`
-  (`assemble_exclusion_vectors` test module) run the 24 `assemble`-surface
-  vectors through `orchestrateAssemble` / `orchestrate_assemble`.
+  (`assemble_exclusion_vectors` test module) run the 24 executable
+  `assemble`-surface vectors — the 26 rows tagged `assemble` minus the two
+  knowledge-view rows (`view.l2.assemble`, `composition.both-view-request`)
+  that the view suite below owns — through `orchestrateAssemble` /
+  `orchestrate_assemble`.
 - `packages/spoke-connect-ts/tests/remote/responder.test.ts` and
   `crates/spoke-connect/tests/remote_loopback.rs` run the 11 Connect-surface
   vectors through the responder; the `remote-adapter` vector runs through

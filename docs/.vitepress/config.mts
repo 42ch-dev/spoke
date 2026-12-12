@@ -75,6 +75,7 @@ const enSidebar = [
       { text: 'History', link: '/reference/history' },
       { text: 'Knowledge adoption', link: '/reference/knowledge-adoption' },
       { text: 'Judgment', link: '/reference/judgment' },
+      { text: 'Knowledge views', link: '/reference/knowledge-view' },
       { text: 'Ops wire', link: '/reference/ops' },
       { text: 'Connect', link: '/reference/connect' },
     ],
@@ -167,6 +168,7 @@ const zhSidebar = [
       { text: '历史（History）', link: '/zh/reference/history' },
       { text: '知识采纳（Knowledge adoption）', link: '/zh/reference/knowledge-adoption' },
       { text: '判定（Judgment）', link: '/zh/reference/judgment' },
+      { text: '知识视图（Knowledge views）', link: '/zh/reference/knowledge-view' },
       { text: '操作线上（Ops wire）', link: '/zh/reference/ops' },
       { text: 'connect', link: '/zh/reference/connect' },
     ],
@@ -243,6 +245,8 @@ export default defineConfig({
     zh: {
       label: '简体中文',
       lang: 'zh-CN',
+      description:
+        'SPOKE —— Standardized Programmable Ontology Knowledge Engine。集成方文档：教程、操作指南、参考与讲解。',
       themeConfig: {
         nav: zhNav,
         sidebar: zhSidebar,

@@ -65,10 +65,10 @@ import { isAllowlisted, dispatchAllowed, requiredCapability, CAPABILITY_SPOKE_BA
 
 isAllowlisted(["12D3KooW..."], peerId);         // fail-closed: empty allowlist rejects all
 dispatchAllowed("check", ["spoke-baseline"]);   // core-op capability ⊆ negotiated capabilities
-requiredCapability("check");                    // "spoke-baseline" for core ops; null for product ops
+requiredCapability("check");                    // "spoke-baseline"; undefined for product port ops
 ```
 
-The dispatch gate maps core ops to required capabilities (`upsert`, `promote`, `relate`, `check`, `assemble`, `project`, `compute`) and fails closed on unknown ops.
+`requiredCapability` reads the full core table: `spoke-baseline` for the baseline ops, `l2-computable` for `project` / `compute`, `ke-extraction` for `extract`, the memory family flags for `memory.*`, `spoke-history` for `history.revisions.*`, `spoke-knowledge-adoption` for `knowledge.adopt`, and `spoke-knowledge-view` for `knowledge.hydrate`. Product `port.*` ops return `undefined`; a `tools.<namespace>.<tool_id>` op returns its own string. The dispatch gate fails closed on an unknown op.
 
 ## Capability tokens
 

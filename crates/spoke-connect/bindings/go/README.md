@@ -121,10 +121,10 @@ CGO_ENABLED=1 go test -v ./crates/spoke-connect/bindings/go/Smoke/
 
 Expected: all seven tests PASS — the five golden tests (`derive_peer_id`,
 hello signature, verify, tamper rejection, `protocol_version == 1`),
-`TestToolLoopbackFfiPair` (tool faces over the loopback pair, D15/D16: dialer
+`TestToolLoopbackFfiPair` (tool faces over the loopback pair: dialer
 `invoke_tool` served by a responder foreign `ToolHandler`, responder reverse
 invoke served by a dialer-side handler, unregistered-tool `op_unsupported`
-deny, handler-thrown reject passthrough, the error rows — an unknown reject code downgraded to `INTERNAL_ERROR`, a foreign (non-Rejected) fault contained to `INTERNAL_ERROR` with the serve loop surviving — and post-close `Closed` state), and `TestPortsLoopbackFfiPair` (optional-port dialer ops + responder ports face over the loopback pair, D16: baseline + optional serving round-trips through a foreign `PortsHandler`, application-reject passthrough, the error rows — capability-gate deny, absent-ports fail-closed deny, foreign-fault containment with serve-loop survival — and malformed-JSON pre-validation). The
+deny, handler-thrown reject passthrough, the error rows — an unknown reject code downgraded to `INTERNAL_ERROR`, a foreign (non-Rejected) fault contained to `INTERNAL_ERROR` with the serve loop surviving — and post-close `Closed` state), and `TestPortsLoopbackFfiPair` (optional-port dialer ops + responder ports face over the loopback pair: baseline + optional serving round-trips through a foreign `PortsHandler`, application-reject passthrough, the error rows — capability-gate deny, absent-ports fail-closed deny, foreign-fault containment with serve-loop survival — and malformed-JSON pre-validation). The
 tool and ports tests run on the **committed production binding + native** — every face
 is on `ffi,remote-adapter`; no `-tags smokehost`.
 
@@ -138,9 +138,9 @@ is on `ffi,remote-adapter`; no `-tags smokehost`.
 > Fixture note: the loopback seeds are exactly 32 bytes and derive the
 > fixture's golden pubkey / peer_id via the in-crate oracle
 > (`crates/spoke-connect/src/test_support/mod.rs` → `loopback_oracle`,
-> `tests/common/loopback_oracle_impl.rs`). `seed_host_hex` was corrected
-> 33 → 32 bytes and `pubkey_client_hex` added for the D16 tool-pair smokes
-> (shared fixture `Smoke/fixtures/loopback-smoke.json`).
+> `tests/common/loopback_oracle_impl.rs`). `seed_host_hex` is exactly 32 bytes;
+> `pubkey_client_hex` supplies the matching client public key for the tool-pair
+> smokes (shared fixture `Smoke/fixtures/loopback-smoke.json`).
 
 `Smoke/loopback_remote_adapter_test.go` (smoke-host put/get round-trip) is
 gated with `-tags smokehost` and requires bindings regenerated from a smoke

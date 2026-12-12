@@ -15,6 +15,9 @@ Cartographer Mira arrives at Harbor Town at dawn; a consistency rule flags an op
 - Harbor Town carries optional `l2-computable` `body.state` / `body.computable` (tide and cargo); the dawn moment records `computable_logs`.
 - Two `HostCapabilityManifest` hosts (`host_tw_primary` / `host_tw_peer`) declare pairwise-disjoint `namespaces[]` for in-process collaboration.
 - Six `conn_tw_*` fixtures demonstrate a two-host connect exchange under the optional `spoke-connect` capability: signed hellos in both directions, a session snapshot, an invoke request wrapping the real `op_tw_check_request` payload, plus success and error invoke responses.
+- A `spoke-cognition` false-belief pair — `mind_tw_bo_pre_transfer` / `mind_tw_bo_post_transfer`, `evt_tw_hidden_transfer`, and `cognition_tw_hidden_transfer` — keeps Bo's attributed belief unchanged across an unobserved transfer.
+- An ownership sample (`op_tw_ownership_check_request.json`) carries a `viewpoint`-bearing Scope over an `owner-private` reading and a public entry.
+- A `spoke-memory` slice (`mem_tw_*`) covers space, subjects, grants, capture, candidate review, recall, and a whole-space export.
 
 ## What the adapter implements
 
@@ -26,6 +29,9 @@ Cartographer Mira arrives at Harbor Town at dawn; a consistency rule flags an op
 | `HostManifestPort` | Self manifest from `host_tw_primary.json`; peer list from in-memory `host_tw_peer.json` (exclude self, dedupe by `host_id`, ascending sort) |
 | `ComputablePort` | Wire-valid `ProjectResponse` / `ComputeResponse` synthesized from committed op fixtures (echo request `session_id` / `entry_id`) |
 | `ForkTimelineQueryPort` | Seeded timeline events filtered by `scope.fork_id` |
+| `KnowledgeViewPort` | One `summary` section per fixture entry whose `body.summary` is non-empty, keyed by the pinned `(entry_id, revision)` |
+
+`ToyWorldAdapter` also exposes the standalone `KnowledgeViewPort` probe (`asKnowledgeView()` / `impl KnowledgeViewPort`). The memory, cognition, and ownership fixtures exercise those wire shapes directly.
 
 ## TypeScript side
 
@@ -50,6 +56,11 @@ The conformance harness (`tests/`) drives the same adapter source:
 - `toy-world-conformance.test.ts` — validates every committed fixture against the schemas (AJV).
 - `toy-world-adapter.test.ts` — exercises port orchestration over the seeded graph (Vitest).
 - `toy-world-ops-exercise.test.ts` — walks the op families against the adapter.
+- `toy-world-ownership.test.ts` — filters the private reading by viewpoint and checks the ownership samples.
+- `toy-world-memory.test.ts` — validates the `mem_tw_*` samples and drives the memory helpers (`validateMemoryCapture`, `grantCovers`, `validateMemoryRecall`, JCS digests).
+- `toy-world-extract.test.ts` — runs `orchestrateExtract` against the committed extraction samples.
+
+Provider-neutral corpora live outside the toy graph: `fixtures/knowledge-ops/` (assemble exclusion and view/hydration decisions), `fixtures/history-conformance/`, `fixtures/adoption-conformance/`, `fixtures/memory-conformance/`, and `fixtures/judgment-conformance/`. Each corpus README maps its cases to the executable runners in both stacks.
 
 ## Rust side
 

@@ -4,7 +4,7 @@ title: Orchestrate operations
 
 # Orchestrate operations
 
-The operations library exposes one **orchestrator per op family**. The persistence-bearing baseline orchestrators take your adapter (the port implementation from [Implement an adapter](/how-to/implement-adapter)) plus the wire request, run the protocol gates, load and persist data through your ports, and return a `SpokeResult` — never a throw for expected rejects. Every orchestrator is an async entrypoint: call it with `await` (TypeScript) or `.await` inside an `async fn` (Rust). The baseline calls run unchanged against a [RemoteAdapter over a consumer Transport](/how-to/connect-remote-adapter) or a [multi-peer router](/how-to/multi-peer-routing) — either drops in as the `BaselinePorts` implementation. The optional extraction path takes its own standalone `ExtractionPort` plus the async extractor callback, loads the referenced input through that port, runs the extractor once, and returns provisional candidates for later admission through `promote`; extraction over connect is [delegated as a whole-operation remote op](/reference/connect#remote-extraction-ke-extraction).
+The operations library exposes one **orchestrator per op family that has an orchestration path**: the baseline families, `l2-computable`, `l5-fork`, `ke-extraction`, and the tool invoke path (`orchestrateInvokeTool`). The persistence-bearing baseline orchestrators take your adapter (the port implementation from [Implement an adapter](/how-to/implement-adapter)) plus the wire request, run the protocol gates, load and persist data through your ports, and return a `SpokeResult` — never a throw for expected rejects. Every orchestrator is an async entrypoint: call it with `await` (TypeScript) or `.await` inside an `async fn` (Rust). The baseline calls run unchanged against a [RemoteAdapter over a consumer Transport](/how-to/connect-remote-adapter) or a [multi-peer router](/how-to/multi-peer-routing) — either drops in as the `BaselinePorts` implementation. The optional extraction path takes its own standalone `ExtractionPort` plus the async extractor callback, loads the referenced input through that port, runs the extractor once, and returns provisional candidates for later admission through `promote`; extraction over connect is [delegated as a whole-operation remote op](/reference/connect#remote-extraction-ke-extraction).
 
 <img class="diagram-light" alt="Source material to KnowledgeEntry, check output and assembled context" src="/diagrams/protocol-pipeline.light.svg">
 <img class="diagram-dark" alt="Source material to KnowledgeEntry, check output and assembled context" src="/diagrams/protocol-pipeline.dark.svg">
@@ -22,6 +22,16 @@ The operations library exposes one **orchestrator per op family**. The persisten
 | `orchestrateCompute(ports, request)` — `l2-computable` | `ComputeRequest` | `ComputeResponse` | validate → `ComputablePort.compute` |
 | `orchestrateForkCheck` / `orchestrateForkAssemble` — `l5-fork` | fork-scoped requests | same response shapes | require `scope.fork_id` → fork timeline reads |
 | `orchestrateExtract(ports, request, runExtractor)` — `ke-extraction` | `ExtractRequest` | `ExtractResponse` | validate → `ExtractionPort.loadExtractionInput` → `runExtractor` → provisional gate |
+
+### Direct port and service families
+
+These optional surfaces sit beside the orchestrator table:
+
+- `MemoryPort`, `HistoryPort`, and `AdoptionPort` are typed provider ports. Your service layer calls their methods; connect serving exposes them through `RemoteMemoryService` and adapts them with `HistoryPortService` / `AdoptionPortService`.
+- Pinned L2 hydration is the pure `hydrateKnowledge(ports, principal, scope, request)` walk over `KnowledgeHydrationPort`; `knowledge.hydrate` serves it over connect.
+- `KnowledgeViewPort` enters through the orchestrated assemble path: `orchestrateAssemble` and the fork assemble path read it when the request carries a `knowledge_view`, and the scoped get/list reads project it through their connect service face.
+
+The [Knowledge view reference](/reference/knowledge-view) owns the layer, handle, and refusal contract; [Memory](/reference/memory), [History](/reference/history), and [Knowledge adoption](/reference/knowledge-adoption) own their family contracts.
 
 ## Upsert — create or update entries
 
@@ -175,7 +185,7 @@ if (!result.ok) {
 }
 ```
 
-The wire responses follow the same one-failure dialect as the request/response envelopes: a response is either the success payload or `{ "error": ErrorEnvelope }` — never both. The library's rejects map to `ErrorEnvelope` shapes your transport carries.
+The request/response envelopes share one failure dialect: a response carries exactly one of the success payload or the `{ "error": ErrorEnvelope }` branch. `knowledge.hydrate` is the success-side exception: its success schema is the bare closed `{ "spans": [...] }` object, and its failures use the shared `{ "error": ErrorEnvelope }` branch. The library's rejects map to `ErrorEnvelope` shapes your transport carries.
 
 ## The purity boundary
 

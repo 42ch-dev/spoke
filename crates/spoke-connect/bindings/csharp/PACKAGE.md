@@ -18,7 +18,7 @@ Add the GitHub Packages NuGet source once per solution (`nuget.config`):
 Authenticate to GitHub Packages (PAT with `read:packages`, or `GITHUB_TOKEN` in Actions), then:
 
 ```xml
-<PackageReference Include="42ch.Spoke.Connect" Version="0.7.1" />
+<PackageReference Include="42ch.Spoke.Connect" Version="X.Y.Z" />
 ```
 
 ## Usage

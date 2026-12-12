@@ -15,6 +15,9 @@ title: 通读 ToyWorld 参考适配器
 - Harbor Town 携带可选 `l2-computable` 的 `body.state` / `body.computable`（潮汐与货物）；黎明时刻记录 `computable_logs`。
 - 两个 `HostCapabilityManifest` 主机（`host_tw_primary` / `host_tw_peer`）声明两两不相交的 `namespaces[]`，用于进程内协作。
 - 六个 `conn_tw_*` fixture 在可选 `spoke-connect` 能力下演示一次两主机 connect 交换：双向签名握手、一份会话快照、一个包装真实 `op_tw_check_request` 载荷的 invoke 请求，以及成功与错误两条 invoke 响应分支。
+- 一组 `spoke-cognition` 错误信念对 —— `mind_tw_bo_pre_transfer` / `mind_tw_bo_post_transfer`、`evt_tw_hidden_transfer` 与 `cognition_tw_hidden_transfer` —— 在未被观察的转移前后保持 Bo 的归属信念不变。
+- 一个归属样例（`op_tw_ownership_check_request.json`）携带 `viewpoint` 作用域，覆盖一条 `owner-private` 条目与一条公开条目。
+- 一段 `spoke-memory` 切片（`mem_tw_*`）覆盖空间、主体、授权、捕获、候选审核、召回与整空间导出。
 
 ## adapter 实现了什么
 
@@ -26,6 +29,9 @@ title: 通读 ToyWorld 参考适配器
 | `HostManifestPort` | 自身清单来自 `host_tw_primary.json`；对端列表来自内存中的 `host_tw_peer.json`（排除自身、按 `host_id` 去重、升序排序） |
 | `ComputablePort` | 由已提交 op fixture 合成的线上有效 `ProjectResponse` / `ComputeResponse`（回显请求 `session_id` / `entry_id`） |
 | `ForkTimelineQueryPort` | 按 `scope.fork_id` 过滤的已播种时间轴事件 |
+| `KnowledgeViewPort` | 为 `body.summary` 非空的每个 fixture 条目提供一个 `summary` section，按固定的 `(entry_id, revision)` 索引 |
+
+`ToyWorldAdapter` 还暴露独立的 `KnowledgeViewPort` 探测（`asKnowledgeView()` / `impl KnowledgeViewPort`）。memory、cognition 与 ownership fixture 直接练习这些线上形状。
 
 ## TypeScript 侧
 
@@ -50,6 +56,11 @@ const baseline = asBaselineOnly(adapter); // 基线动态边界
 - `toy-world-conformance.test.ts` —— 用 AJV 对照 schema 校验每个已提交 fixture。
 - `toy-world-adapter.test.ts` —— 在已播种图上练习 port 编排（Vitest）。
 - `toy-world-ops-exercise.test.ts` —— 对 adapter 走通各 op 族。
+- `toy-world-ownership.test.ts` —— 按 viewpoint 过滤私有阅读，并检查归属样例。
+- `toy-world-memory.test.ts` —— 校验 `mem_tw_*` 样例，并驱动 memory 辅助函数（`validateMemoryCapture`、`grantCovers`、`validateMemoryRecall`、JCS 摘要）。
+- `toy-world-extract.test.ts` —— 对已提交抽取样例运行 `orchestrateExtract`。
+
+提供方无关的语料位于 toy 图之外：`fixtures/knowledge-ops/`（assemble 排除与 view/hydration 决策）、`fixtures/history-conformance/`、`fixtures/adoption-conformance/`、`fixtures/memory-conformance/` 与 `fixtures/judgment-conformance/`。每份语料的 README 把用例映射到两个技术栈中的可执行 runner。
 
 ## Rust 侧
 

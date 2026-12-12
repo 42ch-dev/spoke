@@ -19,11 +19,11 @@ title: 操作线上参考（Ops wire）
 | `check` | `CheckRequest` | `CheckResponse` | 在一个 `Scope` 上运行检查器；返回 `Finding[]`（规则经 `rule_refs` 和/或内嵌 `rules[]`） |
 | `assemble` | `AssembleRequest` | `AssembleResponse` | 为 `Scope` 返回 `AssemblePacket`（仅结构） |
 
-每个操作都有配对的请求与响应 schema。可选族各自增加配对：`l2-computable` 下的 `project` / `compute`、`ke-extraction` 下的 `extract`，以及 34 个操作的 `spoke-memory` 族。
+每个操作都有配对的请求与响应 schema。可选族各自增加配对：`l2-computable` 下的 `project` / `compute`、`ke-extraction` 下的 `extract`、`spoke-history` 下的四个 `history.revisions.*`、`spoke-knowledge-adoption` 下的 `knowledge.adopt`、`spoke-knowledge-view` 下的 `knowledge.hydrate`，以及 34 个操作的 `spoke-memory` 族。
 
 ## 单一失败方言
 
-每个响应都是成功载荷或 `{ "error": ErrorEnvelope }` 的 `oneOf` —— 成功与错误分支互斥：
+基线族与多数可选族把每个响应声明为成功载荷或 `{ "error": ErrorEnvelope }` 的 `oneOf`，成功与错误分支互斥。`knowledge.hydrate` 是例外：其声明的成功体是不带错误分支的封闭 `{ spans }` 对象，拒绝经签名 connect 错误信封或进程内 `SpokeResult` 拒绝路径传递，详见[知识视图参考的固定 hydration 一节](/zh/reference/knowledge-view)。
 
 | ErrorEnvelope 字段 | 类型 | 说明 |
 |---------------------|------|------|
@@ -150,6 +150,16 @@ title: 操作线上参考（Ops wire）
 
 基线与组合：两个组合能力都未协商时，get/list 返回完整 `KnowledgeEntry`，assemble packet 字节保持不变。在已协商视图能力但未请求视图时，get/list 仍返回完整条目，assemble 条目只增加 `revision`；`summary`、`layers` 与 `outline` 需要视图请求。服务顺序见连接参考中的知识视图门控一节。
 
+### Hydration（`knowledge.hydrate`）
+
+`knowledge.hydrate` 提供 L2：输入是携带 1–1000 个唯一 `HydrationHandle` 的封闭 `KnowledgeHydrateRequest`，成功体为 `{ spans }`，其中每个 span 是按请求顺序排列的一个可服务 handle 的 `{ handle, text }`。
+
+| 请求成员 | 类型 | 说明 |
+|----------|------|------|
+| `handles` | `HydrationHandle[]` | 1–1000 个 handle，按 `(entry_id, revision, section_id)` 唯一；请求顺序即服务顺序 |
+
+宿主无法服务的 handle 从 `spans` 中省略 —— 这是唯一的通用缺失，不带标记、代码或计数。拒绝保持首次拒绝即胜出的顺序：请求形状（`INVALID_INPUT`）、能力（`capability_missing`）、hydration 服务面（`CAPABILITY_PORT_MISSING`，`details.method = "readKnowledgeHydrationSpan"`）、准入（`NOT_AUTHORIZED`），然后每个 handle 一次提供方调用。回显 handle、UTF-8 长度或 digest 不匹配时，整个请求以 `INVALID_PACKET_INPUT` 与 `details = { entry_id, section_id, field, capability: "spoke-knowledge-view" }` 拒绝。参见[知识视图参考的固定 hydration 一节](/zh/reference/knowledge-view)。
+
 ## 可选操作（`ke-extraction`）
 
 `extract` 是 `ke-extraction` 能力标志下的可选操作族，由既有 `input-source` 角色的主机提供；五个基线操作族保持不变。它从被引用的源材料提议 `provisional` 候选 KnowledgeEntry。
@@ -211,4 +221,7 @@ title: 操作线上参考（Ops wire）
 - [数据模型参考](/zh/reference/data-model) —— 这些信封携带的对象。
 - [认知记录](/zh/reference/data-model#cognition-spoke-cognition) —— 记录形状、`q`、封闭过滤语法与投影。
 - [connect 参考](/zh/reference/connect) —— ops 信封作为不透明 invoke 载荷被包装。
+- [知识视图参考](/zh/reference/knowledge-view) —— 分层、section handle、`knowledge.hydrate` 与视图 port 表面。
+- [历史参考](/zh/reference/history) —— 四个 `history.revisions.*` 操作及其提供方 port。
+- [知识采纳参考](/zh/reference/knowledge-adoption) —— `knowledge.adopt` 与不可变的 `adoption_anchor`。
 - [记忆参考](/zh/reference/memory) —— 可选 `spoke-memory` 族的 34 个操作、能力划分与提供方指引。

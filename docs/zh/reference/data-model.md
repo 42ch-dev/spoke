@@ -36,6 +36,7 @@ title: 数据模型参考
 | `status` | 开放字符串 | 核心列表（记录在案，不强制）：`provisional`、`confirmed`、`deprecated`、`merged`、`deleted` |
 | `body` | 封闭对象 | `summary?`、`tags[]?`、`attributes[]?`（BodyAttribute）；`l2-computable` 下另有 `state?` / `computable?`（ComputableFieldMap） |
 | `source_anchor` | SourceAnchor，可选 | 溯源指针 |
+| `adoption_anchor` | AdoptionAnchor，可选 | 采纳溯源（`spoke-knowledge-adoption`）；条目为采纳副本时存在，指向已解析的终端活跃来源。普通 put 必须原样保留它，否则以 `ADOPTION_ANCHOR_IMMUTABLE` 拒绝 |
 | `revision` | 整数 ≥ 0 | 乐观并发修订号 |
 | `created_at` / `updated_at` | Timestamp | |
 | `extensions` | ExtensionMap，必填 | |
@@ -133,7 +134,7 @@ title: 数据模型参考
 |------|------|------|
 | `host_id` | 字符串 ≥ 1 字符 | 稳定主机标识，对协议不透明 |
 | `roles` | 字符串数组，≥1，去重 | 开放词汇。核心列表（记录在案，不强制）：`data-store`、`input-source`、`checker`、`assembler`、`computable-engine` |
-| `capabilities` | 字符串数组，≥1，去重 | 开放字符串能力标志。核心列表（记录在案，不强制）：`spoke-baseline`、`l2-computable`、`l5-fork`、`spoke-cognition`、`narrative-modules`、`ke-extraction`、`ke-ownership`、`spoke-connect`、`spoke-memory`、`spoke-memory-reflection`、`spoke-memory-transfer`。暴露工具的 manifest 还会列出每个 `tools.<ns>.<tool_id>` 能力 id |
+| `capabilities` | 字符串数组，≥1，去重 | 开放字符串能力标志。schema 列出的核心词汇（记录在案，不强制）：`spoke-baseline`、`spoke-knowledge`、`l2-computable`、`spoke-cognition`、`spoke-history`、`spoke-knowledge-adoption`、`spoke-judgment`。其余标志由各自能力族声明为开放字符串，完整名单见[协议参考的能力标志一节](/zh/reference/protocol#能力标志)。暴露工具的 manifest 还会列出每个 `tools.<ns>.<tool_id>` 能力 id |
 | `namespaces` | 字符串数组，≥1，去重；键 `^[a-z][a-z0-9_-]*$` | 该主机在协作上下文中拥有的扩展 namespace 键 |
 | `authority` | `{ scope_key }`，可选 | 显式单写者权限作用域；缺省且 `roles` 含 `data-store` 时，隐式权限为该 manifest 的 `host_id` |
 | `extensions` | ExtensionMap，必填 | 部署元数据 —— 与 KnowledgeEntry `extensions` 是不同表面 |
@@ -285,6 +286,22 @@ title: 数据模型参考
 
 三个带 Scope 的远程操作 —— `port.scope.list_knowledge_entries`、`port.scope.list_timeline_events`、`port.fork.list_timeline_events` —— 在请求 Scope 携带非空 `viewpoint` 时，除行能力外还要求 `ke-ownership`。见 [connect 参考](/zh/reference/connect#归属门禁-the-ownership-gate-ke-ownership)。
 
+## 可选信封与 Pack 容器
+
+其余数据 schema 是可选信封与模块袋值形状。它们各自保持封闭信封，并在所属能力族的页面中详述：
+
+| 对象 | 作用 | 详情 |
+|------|------|------|
+| `RevisionSnapshot` | 单个修订的已存实体状态，由 `entity_kind` 选择 `KnowledgeEntry` 或 `Relation` 变体 | [历史参考](/zh/reference/history#revisionsnapshot) |
+| `AdoptionAnchor` | 采纳副本上的终端来源溯源，由 `KnowledgeEntry.adoption_anchor` 携带 | [知识采纳参考](/zh/reference/knowledge-adoption#adoptionanchor) |
+| `Judgment` | 关于目标的声明式裁决，由固定精确修订的证据支撑 | [Judgment 参考](/zh/reference/judgment) |
+| `SlotItem` | 封闭结构化条目信封，身份为 `item_key`，在 `(持有者条目, 模块 namespace, slot)` 内唯一；内容保留在产品 `extensions` 载荷中 | [协议参考](/zh/reference/protocol#三列模型) |
+| `NarrativeParticipantPack` | 持有者自身叙事侧面的容器，作为 `modules.mental` 袋的值携带 | [领域画像](/zh/explanation/domain-profiles) |
+| `NarrativeDyadicPack` | 一名参与者对某个具名对手方叙事状态的容器，作为 `modules.relational` 值携带 | [领域画像](/zh/explanation/domain-profiles) |
+| `NarrativeSharedPack` | 群体或世界条目所持状态的容器，作为 `modules.shared` 值携带 | [领域画像](/zh/explanation/domain-profiles) |
+
+三个 Pack 容器与 `SlotItem` 属于 `narrative-modules` 能力：协议冻结保留元数据与 slot 名称，其他键为原样保留的扩展 slot。结构化条目使用封闭的 `SlotItem` 信封，`NarrativeDyadicPack` 条目额外要求 `counterparty_entry_id`。
+
 ## 开放词汇
 
 `entry_type`、`relation_type`、statuses、severities 与 `kind` 都是**带记录在案核心列表的开放字符串** —— schema 保持开放，核心列表作为参考值。产品发布自己的值；Domain Profile（领域画像）记录已发布词汇（例如画像独有的 `entry_type: "beat"`）；adapter 原样往返未知值。
@@ -304,5 +321,6 @@ title: 数据模型参考
 - [操作线上参考（Ops wire）](/zh/reference/ops) —— `Scope` 与读取这些对象的 ops。
 - [核心概念](/zh/explanation/concepts) —— 每个对象所属的层。
 - [领域画像（Domain Profiles）](/zh/explanation/domain-profiles) —— 在这些形状之上发布的开放字符串词汇。
-- [MindState 参考](/zh/reference/mind-state) —— 派生 L5 时间记录（`spoke-cognition`）。
+- [MindState 参考](/zh/reference/mind-state) —— 派生的 L5 时间记录（`spoke-cognition`）。
+- [知识视图参考](/zh/reference/knowledge-view) —— `KnowledgeViewEntry`、`HydrationHandle` 与 `knowledge.hydrate`。
 - [认知（`spoke-cognition`）](#cognition-spoke-cognition) —— 记录形状、`q` 与指标、过滤语法、投影与记忆载体。

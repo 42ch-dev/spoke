@@ -179,6 +179,12 @@ Each operation maps to the capability it requires on the session's `negotiated_c
 | `port.knowledge.get`, `port.knowledge.put` declaring a `scope` | The row capability **plus** `spoke-knowledge-scoped` |
 | `assemble` carrying a non-empty `exclude_injected` | The row capability **plus** `spoke-assemble-exclusion` |
 | `port.knowledge.get`, `port.scope.list_knowledge_entries`, `assemble` declaring a `knowledge_view` | The row capability **plus** `spoke-knowledge-view` |
+| `knowledge.hydrate` | `spoke-knowledge-view` |
+| `knowledge.adopt` | `spoke-knowledge-adoption` **plus** `spoke-knowledge`; neither flag alone satisfies the gate |
+| `history.revisions.get`, `.list`, `.diff`, `.prune` | `spoke-history`; a request whose Scope carries `scope.cognition` additionally needs `spoke-cognition` |
+| `memory.*` — the 26 core ops | `spoke-memory` |
+| `memory.reflections.state`, `.list`, `.generate` | `spoke-memory` **plus** `spoke-memory-reflection` |
+| `memory.exports.create`, `.get`, `memory.imports.stage`, `.activate`, `.discard` | `spoke-memory` **plus** `spoke-memory-transfer` |
 | `assemble` (or any listed op) carrying its declared cognition carrier | The row capability **plus** `spoke-cognition` |
 | Product-defined operations | The capability the product documents |
 
@@ -204,22 +210,46 @@ The RemoteAdapter proxies each `BaselinePorts` method as a connect invoke with a
 | `project` | `port.computable.project` | `{ "session_id": string, "entry_id": string, "state": ComputableFieldMap }` | `ProjectResponse` |
 | `compute` | `port.computable.compute` | `{ "session_id": string, "entry_id": string, "computable": ComputableFieldMap, "settle": boolean }` | `ComputeResponse` |
 | `listForkTimelineEvents` | `port.fork.list_timeline_events` | `{ "scope": { "scope_id": string, "fork_id": string } }` | `TimelineEvent[]` |
+| `getKnowledgeEntryView` | `port.knowledge.get` | `{ "entry_id": string, "knowledge_view": KnowledgeViewRequest }` | `KnowledgeViewEntry` |
+| `listKnowledgeEntriesView` | `port.scope.list_knowledge_entries` | `{ "scope": Scope, "knowledge_view": KnowledgeViewRequest }` | `KnowledgeViewEntry[]` |
 | `getHostCapabilityManifest` | *(none — session cache)* | — | The remote hello `host`, cached at establish; no round-trip |
 
-The optional `l2-computable` (`project` / `compute`) and `l5-fork` (`listForkTimelineEvents`) families ship in the same catalogue, capability-gated like the baseline rows — see [Optional port families](#optional-port-families) for the declare / serve / drive / deny contract across the library and the native bindings.
+The optional `l2-computable` (`project` / `compute`) and `l5-fork` (`listForkTimelineEvents`) families ship in the same catalogue, capability-gated like the baseline rows — see [Optional port families](#optional-port-families) for the declare / serve / drive / deny contract across the library and the native bindings. The two view rows reuse the baseline knowledge ops and differ only in the request carrier and the replaced response shape; their contract lives in [Knowledge view reference](/reference/knowledge-view).
+
+### Whole-operation service faces (RemoteAdapter)
+
+Four optional families are whole operations rather than `port.*` methods. Each sends its typed request object unwrapped and takes no method-name argument, and each is gated on its own negotiated capability:
+
+| Family | `op` | TypeScript method | Rust method |
+|--------|------|-------------------|-------------|
+| Adoption | `knowledge.adopt` | `adoptKnowledgeEntry(principal, scope, request)` | `adopt_knowledge_entry(&Principal, &Scope, &KnowledgeAdoptRequest)` |
+| Hydration | `knowledge.hydrate` | `hydrateKnowledge(request)` | `hydrate_knowledge(&KnowledgeHydrateRequest)` |
+| History | `history.revisions.get` / `.list` / `.diff` / `.prune` | `getHistorySnapshot` / `listHistoryRevisions` / `diffHistoryRevisions` / `pruneHistory`, each `(principal, scope, …)` | `get_history_snapshot` / `list_history_revisions` / `diff_history_revisions` / `prune_history`, each `(&Principal, &Scope, …)` |
+| Memory | the 34 `memory.*` ops | one method per op, camelCase — `describe(principal, request)`, `capture(principal, request)`, `recall(principal, request)`, `stageImport(principal, request)`, `generateReflection(principal, request)`, … | one method per op, snake_case — `describe(principal, request)`, `capture(principal, request)`, `recall(principal, request)`, `stage_import(principal, request)`, `generate_reflection(principal, request)`, … |
+
+The history methods take `(principal, scope, …)`; adoption and memory methods take `(principal, …)`. The remote adapters use the principal argument for local provider compatibility while the wire payload carries the request and the authenticated peer supplies the identity. The hydration method takes the request object alone and no principal, scope or method name.
 
 ## Optional port families
 
-Two optional families extend the port catalogue beyond `spoke-baseline`: `l2-computable` (`project` / `compute` sessions) and `l5-fork` (fork-branch timeline queries). They follow the same port pattern as the baseline rows — a manifest-declared capability, a responder-served provider face, and a RemoteAdapter proxy method — with one extra rule: **the family must be negotiated**. Both manifests must declare it in `capabilities[]`, so the session's `negotiated_capabilities` (the both-hello intersection) contains it; the responder's dispatch gate evaluates the negotiated set, and a family only one side declared is denied like an unknown op.
+Optional families extend the port catalogue beyond `spoke-baseline`. They follow the same port pattern as the baseline rows — a manifest-declared capability, a responder-served provider face, and a RemoteAdapter proxy or service method — with one extra rule: **the family must be negotiated**. Both manifests must declare it in `capabilities[]`, so the session's `negotiated_capabilities` (the both-hello intersection) contains it; the responder's dispatch gate evaluates the negotiated set, and a family only one side declared is denied like an unknown op.
 
 ### Declare
 
-| Family | Capability | Ops | Provider face |
-|--------|------------|-----|---------------|
-| Computable sessions | `l2-computable` | `project` / `compute` | `ComputablePort` |
-| Fork timelines | `l5-fork` | `listForkTimelineEvents` | `ForkTimelineQueryPort` |
+| Family | Capability | Ops / surface | Provider face | TypeScript client | Rust client | FFI |
+|--------|------------|---------------|---------------|-------------------|-------------|-----|
+| Computable sessions | `l2-computable` | `project` / `compute` | `ComputablePort` | `project` / `compute` | `project` / `compute` | `project` / `compute` callbacks |
+| Fork timelines | `l5-fork` | `listForkTimelineEvents` | `ForkTimelineQueryPort` | `listForkTimelineEvents` | `list_fork_timeline_events` | `list_fork_timeline_events` callback |
+| Declared request scope | `spoke-knowledge-scoped` | optional `scope` on `port.knowledge.get` / `port.knowledge.put` | `ScopedKnowledgePort` | `getKnowledgeEntryInScope` / `putKnowledgeEntryInScope` | `get_knowledge_entry_in_scope` / `put_knowledge_entry_in_scope` | `get_scoped_knowledge_entry` / `put_scoped_knowledge_entry` callbacks |
+| Extraction | `ke-extraction` | `extract` | `ExtractionPort` | `extract` | `extract` | `extract` callback |
+| Ownership gate | `ke-ownership` | viewpoint conjunct on the three Scope-bearing reads | inline in the knowledge faces | no extra method | no extra method | inline |
+| History | `spoke-history` | the four `history.revisions.*` ops | `HistoryPort` | `getHistorySnapshot` / `listHistoryRevisions` / `diffHistoryRevisions` / `pruneHistory` | `get_history_snapshot` / `list_history_revisions` / `diff_history_revisions` / `prune_history` | None |
+| Adoption | `spoke-knowledge-adoption` (+ `spoke-knowledge`) | `knowledge.adopt` | `AdoptionPort` | `adoptKnowledgeEntry` | `adopt_knowledge_entry` | None |
+| Knowledge views | `spoke-knowledge-view` | view members on the three reads; `knowledge.hydrate` | `KnowledgeViewPort` / `KnowledgeHydrationPort` | `getKnowledgeEntryView` / `listKnowledgeEntriesView` / `hydrateKnowledge` | `get_knowledge_entry_view` / `list_knowledge_entries_view` / `hydrate_knowledge` | None |
+| Memory | `spoke-memory` (+ `spoke-memory-reflection` / `spoke-memory-transfer`) | the 34 `memory.*` ops | `MemoryPort` | one method per op | one method per op | None |
 
 The provider faces are the operations-crate contracts (`@42ch/spoke-operations`); the composed `FullPorts` type is `BaselinePorts & ComputablePort & ForkTimelineQueryPort`.
+
+**FFI boundary.** The native bindings expose the baseline, scoped-knowledge, computable, fork, extraction and tool callbacks listed below. They expose no history, adoption, knowledge-view or hydration, memory, or reflection/transfer callback, so those families are available through the TypeScript client and the Rust reference only; a binding consumer reaches them by embedding one of those clients.
 
 ### Serve (responder)
 
@@ -230,6 +260,8 @@ The responder serves a `port.*` invoke through its injected `ports` provider. Op
 | TypeScript — `connectResponder({ ports })` | `RemoteServePorts` with `baseline?: BaselinePorts`, `knowledge?: RemoteKnowledgeFace`, and optional service faces; `withKnowledge(ports, face)` composes a mixed host and `knowledgeOnlyServePorts(face)` serves knowledge alone |
 | Rust — `ConnectResponderOptions.ports` | `Arc<dyn RemoteServePorts>` with `as_baseline()` / `as_knowledge()` probes; `RemoteServePortsComposite::with_knowledge` composes a mixed host and `knowledge_only` serves knowledge alone |
 | FFI — `connect_responder_ffi` `ports` argument | Optional foreign-callback `PortsHandler` implementing the port catalogue below plus the `extract` service face; see the callback table below |
+
+The TypeScript `RemoteServePorts` exposes `asHistory`, `asAdoption`, `asHydration` and `asKnowledgeView`; its responder options add `Partial<RemoteExtractService>` and `Partial<RemoteMemoryService>`. `HistoryPortService`, `AdoptionPortService`, `HydrationPortService` and `MemoryPortService` adapt the matching provider ports to those seams. The Rust responder exposes the corresponding `as_*` probes and service implementations. The FFI responder has no counterpart for the history, adoption, hydration, view or memory faces.
 
 | FFI `PortsHandler` method | Family | Serves op |
 |---------------------------|--------|-----------|
@@ -406,6 +438,9 @@ The session-core rules — allowlist, `peer_id` derive and reverse, hello crypto
 - [Open your first connect session](/tutorials/first-connect-session) — the flow end to end.
 - [Connect from the TypeScript client](/how-to/connect-ts-client) — the language-native client surface.
 - [RemoteAdapter over a Transport](/how-to/connect-remote-adapter) — dial a remote peer over a consumer `Transport` and call its `BaselinePorts` surface.
+- [Knowledge view reference](/reference/knowledge-view) — L0/L1 views, pinned handles and `knowledge.hydrate`.
+- [History reference](/reference/history) — the four `history.revisions.*` ops and their port.
+- [Knowledge adoption reference](/reference/knowledge-adoption) — `knowledge.adopt`, repeat outcomes and idempotency.
 - [Route across multiple peers](/how-to/multi-peer-routing) — the router recipe over N registered adapters.
 - [Expose and invoke remote tools](/how-to/connect-remote-tools) — advertise, register, discover, and reverse-invoke tools over a session.
 - [Connect from native bindings](/how-to/connect-native-bindings) — the FFI bindings with install pins.

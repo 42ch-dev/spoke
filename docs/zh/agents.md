@@ -26,7 +26,7 @@ title: 面向 Agent
 1. `/zh/reference/protocol` —— schema 清单、能力标志、`extensions` 与 `modules` 契约。
 2. `/zh/reference/data-model` —— 对象字段。写任何字面量前先读该对象。
 3. `/zh/reference/ops` —— 请求与响应信封、`Scope`、`ErrorEnvelope`。
-4. 需要的能力参考：`/zh/reference/memory`、`/zh/reference/mind-state`、`/zh/reference/connect`。
+4. 需要的能力参考：`/zh/reference/memory`、`/zh/reference/mind-state`、`/zh/reference/connect`、`/zh/reference/history`、`/zh/reference/knowledge-adoption`、`/zh/reference/judgment`、`/zh/reference/knowledge-view`。
 5. `/zh/how-to/implement-adapter` 与 `/zh/how-to/orchestrate-ops` —— port 与 `orchestrate*` 序列。
 6. `/zh/explanation/concepts` —— 名称有歧义时，查分层与双关注对。
 
@@ -38,6 +38,11 @@ title: 面向 Agent
 | 调用 op | `/zh/reference/ops` | `/zh/how-to/orchestrate-ops` |
 | 新增能力标志 | `/zh/reference/protocol` | `/zh/explanation/concepts` |
 | 提供 memory 服务 | `/zh/reference/memory` | `/zh/how-to/implement-adapter` |
+| 重放或限定已存历史 | `/zh/reference/history` | `/zh/reference/connect` |
+| 采纳共享条目 | `/zh/reference/knowledge-adoption` | `/zh/reference/data-model` |
+| 校验裁决载荷 | `/zh/reference/judgment` | `/zh/reference/ops` |
+| 读取浏览卡片或大纲 | `/zh/reference/knowledge-view` | `/zh/reference/data-model` |
+| 服务或获取固定 section 文本 | `/zh/reference/knowledge-view` | `/zh/reference/connect` |
 | 建立跨进程会话 | `/zh/reference/connect` | `/zh/how-to/connect-ts-client` |
 | 通过传输代理 adapter port | `/zh/how-to/connect-remote-adapter` | `/zh/reference/connect` |
 | 调用或暴露远程工具 | `/zh/reference/connect` | `/zh/how-to/connect-remote-tools` |
@@ -60,6 +65,11 @@ title: 面向 Agent
 | `spoke-connect` | 六个 connect 信封 |
 | `spoke-knowledge-scoped` | `port.knowledge.get` / `port.knowledge.put` 上可选的 `scope` 成员；声明并发送作用域前须在双方都声明该标志 |
 | `spoke-memory` | 13 个 memory 模型与 34 个 `memory.*` ops；`spoke-memory-reflection` 与 `spoke-memory-transfer` 为子标志 |
+| `spoke-assemble-exclusion` | `assemble` 上精确 `(entry_id, revision)` 的 `exclude_injected` 对，以及每个返回条目上的 `revision` |
+| `spoke-knowledge-view` | 受作用域约束的 get/list 读取与 `assemble` 上的 `knowledge_view: { layers }`（L0 卡片、L1 handle 大纲），以及用于 L2 span 的 `knowledge.hydrate` |
+| `spoke-history` | 四个 `history.revisions.*` op 与 `HistoryPort` 的重放/裁剪契约 |
+| `spoke-knowledge-adoption` | `knowledge.adopt` 与不可变的 `KnowledgeEntry.adoption_anchor`；还需 `spoke-knowledge` |
+| `spoke-judgment` | `Judgment` 数据信封及其纯校验与规范比较；自身不声明操作 |
 
 ## 常见陷阱
 
@@ -71,6 +81,8 @@ title: 面向 Agent
 - ops 结果是 `SpokeResult`。按 `ok` 与 `SpokeRejectCode` 分支，不要按抛出的异常类型分支。
 - adapter 写入受乐观并发控制：`expectedBaseRevision: null` 表示创建；数字必须等于已存 revision。
 - op 分发会在任何处理器运行前拒绝。未知或未协商的工具、静态 `port.*` 能力族、`extract`，以及携带 viewpoint 但未协商 `ke-ownership` 的 Scope 应答 `op_unsupported`。`capability_missing` 应答已登记但能力族未协商的 `memory.*` op，以及未协商 `spoke-cognition` 却携带认知负载的请求（`Scope.cognition` 或 `cognition_filter`）。不要模拟未声明的能力族。
+- `knowledge.hydrate` 按一个固定顺序拒绝：信封认证与精确整数检查，然后是原始请求形状门（为空、超限或重复 handle 集合在未协商会话上同样是 `INVALID_INPUT`），然后是未协商标志的 `capability_missing`，然后是缺失服务面的 `CAPABILITY_PORT_MISSING`（`details.method = "readKnowledgeHydrationSpan"`），最后是准入被拒的 `NOT_AUTHORIZED`。不要把这些合并成一次能力查询。
+- 无法服务的 hydration handle 是通用缺失：其 span 被省略，不带标记、代码或计数。形态错误的 span、回显 handle 不匹配、字节长度不匹配或 digest 不匹配都是 `INVALID_PACKET_INPUT`，绝不是部分成功。
 
 ## 机器可读包
 

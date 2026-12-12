@@ -231,8 +231,8 @@ importers:
         specifier: ^16.1.1
         version: 16.1.1(@types/json-schema@7.0.15)
       glob:
-        specifier: ^15.0.0
-        version: 15.0.0
+        specifier: ^15.0.3
+        version: 15.0.3
       json-schema-to-typescript:
         specifier: ^16.0.0
         version: 16.0.0
@@ -1199,8 +1199,8 @@ packages:
   birpc@2.9.0:
     resolution: {integrity: sha512-KrayHS5pBi69Xi9JmvoqrIgYGDkD6mcSe/i6YKi3w5kekCLzrX4+nawcXqrj2tIp50Kw/mT/s3p+GVK0A0sKxw==}
 
-  brace-expansion@5.0.13:
-    resolution: {integrity: sha512-Vh3dmFbc4wZeox7M9I/0L9GfFd83Su4+yCck/OF9Gi/P/dAHn0RT7X4K9R7gMNMhDck3DvhR6QXsnQdjjgwNvQ==}
+  brace-expansion@5.1.4:
+    resolution: {integrity: sha512-67xbBmHsLUybwUsV3GakzDq/IcaE7bdwqj3BVasf47RkxthHS8jWUTDVydoODGiIUJbsgqDlII9SAIA83YlfHQ==}
     engines: {node: 20 || >=22}
 
   bundle-require@5.1.0:
@@ -1365,8 +1365,8 @@ packages:
     engines: {node: ^18.19 || >=20.6}
     hasBin: true
 
-  glob@15.0.0:
-    resolution: {integrity: sha512-tiRK5MxAsWTadBLU7T3r2hanLM785BdqH9cfQ9wSTQNU+yULR5gTNiHjB1jpp88qIbX1U+rdrCUXhNv9A2G91g==}
+  glob@15.0.3:
+    resolution: {integrity: sha512-jS0UFLp3y/7+mmgtCmiEx/MVMXZFkDZrXXBOKwRD12dDrFCH6LAu0m1Px+irJN2ZMkS6GDpl+SWNNbujFicajg==}
     engines: {node: 20 || >=22}
 
   hast-util-to-html@9.0.5:
@@ -1465,8 +1465,8 @@ packages:
   micromark-util-types@2.0.2:
     resolution: {integrity: sha512-Yw0ECSpJoViF1qTU4DC6NwtC4aWGt1EkzaQB8KPPyCRR8z9TWeV0HbEFGTO+ZY1wB22zmxnJqhPyTpOVCpeHTA==}
 
-  minimatch@11.0.9:
-    resolution: {integrity: sha512-KCFkfyjqerNlSstjlhIGNXIKZGA/6O4V4RlhZ+Dsr621SPPw0mzlypE9D9ZOoPiVefHID+j7/XuMMlqfD/F60Q==}
+  minimatch@11.0.12:
+    resolution: {integrity: sha512-dGyog28vhmnAFXZovYZ1g2HRZoWBXiVSkNSttBGkPU/1u33JN7ZX/iY+xsXbrDcTkkFfeG9kLrJ89IuHZvoxRg==}
     engines: {node: 20 || >=22}
 
   minimist@1.2.8:
@@ -1516,8 +1516,8 @@ packages:
     resolution: {integrity: sha512-haREypq7xkM7ErfgIyA0z+Bj4AGKlMSdlQE2jvJo6huWD1EdkKYV+G/T4nq0YEF2vgTT8kqMFKo1uHn950r4SQ==}
     engines: {node: '>=12'}
 
-  path-scurry@4.1.0:
-    resolution: {integrity: sha512-V/lmmLwmIUkQzwMR7vAvmTfFH6Pq3QLJryRRO7QSEH5ZpjxpWXA5hGVH1fVnUaT8q8qb1J08NGaaTu501JLRnA==}
+  path-scurry@4.1.1:
+    resolution: {integrity: sha512-OUNyapo6VSWqXnt5z4+jhcd6/f8wYPXsxSPPkZXCI6fNHj+2AQk4wmc1KzDMVTKdSMNFjUbTOQGam3WNMIQ+LQ==}
     engines: {node: 20 || >=22}
 
   pathe@2.0.3:
@@ -2631,7 +2631,7 @@ snapshots:
 
   birpc@2.9.0: {}
 
-  brace-expansion@5.0.13:
+  brace-expansion@5.1.4:
     dependencies:
       balanced-match: 4.0.4
 
@@ -2799,10 +2799,10 @@ snapshots:
       git-cliff-windows-arm64: 2.14.2
       git-cliff-windows-x64: 2.14.2
 
-  glob@15.0.0:
+  glob@15.0.3:
     dependencies:
-      minimatch: 11.0.9
-      path-scurry: 4.1.0
+      minimatch: 11.0.12
+      path-scurry: 4.1.1
 
   hast-util-to-html@9.0.5:
     dependencies:
@@ -2908,10 +2908,10 @@ snapshots:
 
   micromark-util-types@2.0.2: {}
 
-  minimatch@11.0.9:
+  minimatch@11.0.12:
     dependencies:
       '@isaacs/nonrecursive-glob-match': 1.1.0
-      brace-expansion: 5.0.13
+      brace-expansion: 5.1.4
 
   minimist@1.2.8: {}
 
@@ -2955,7 +2955,7 @@ snapshots:
 
   path-key@4.0.0: {}
 
-  path-scurry@4.1.0: {}
+  path-scurry@4.1.1: {}
 
   pathe@2.0.3: {}
 

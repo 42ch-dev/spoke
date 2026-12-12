@@ -154,8 +154,8 @@ importers:
         specifier: ^2.4.0
         version: 2.4.0
       '@noble/ed25519':
-        specifier: ^3.2.0
-        version: 3.2.0
+        specifier: ^3.3.0
+        version: 3.3.0
       '@noble/hashes':
         specifier: ^2.4.0
         version: 2.4.0
@@ -558,8 +558,8 @@ packages:
     resolution: {integrity: sha512-P4/62zrgfH33CneE3Dn4WhJVA22YUU0eR51wKIan4NVRvwsA0YnPTwWGpNbpuacSujmSFLvyzpyuR30+fbq2Ew==}
     engines: {node: '>= 20.19.0'}
 
-  '@noble/ed25519@3.2.0':
-    resolution: {integrity: sha512-criDgRlnUA09hchYrTy/JUWPIEap5rZxQe6wDWzRx51oWWpDRcUpuNzlgPxDJaOK6AsW9c0wKcj3rKRv6t+bPQ==}
+  '@noble/ed25519@3.3.0':
+    resolution: {integrity: sha512-cnL66ozGwxl0KJqFXpcJ4xqsdl0wlYhqRFqcBlq4rqc/OTJKA6iTW/X9zk1gw1k2OBS+n2ItflVn7+MoiKRYjA==}
 
   '@noble/hashes@2.4.0':
     resolution: {integrity: sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA==}
@@ -2161,7 +2161,7 @@ snapshots:
     dependencies:
       '@noble/hashes': 2.4.0
 
-  '@noble/ed25519@3.2.0': {}
+  '@noble/ed25519@3.3.0': {}
 
   '@noble/hashes@2.4.0': {}
 

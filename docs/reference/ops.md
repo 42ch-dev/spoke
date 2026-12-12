@@ -19,11 +19,11 @@ The ops layer defines transport-agnostic request/response envelopes for core Kno
 | `check` | `CheckRequest` | `CheckResponse` | Run checker(s) over a `Scope`; returns `Finding[]` (rules via `rule_refs` and/or embedded `rules[]`) |
 | `assemble` | `AssembleRequest` | `AssembleResponse` | Return an `AssemblePacket` for a `Scope` (structure only) |
 
-Each operation has a paired request and response schema. Optional families add their own pairs: `project` / `compute` under `l2-computable`, `extract` under `ke-extraction`, and the 34-op `spoke-memory` family.
+Each operation has a paired request and response schema. Optional families add their own pairs: `project` / `compute` under `l2-computable`, `extract` under `ke-extraction`, the four `history.revisions.*` ops under `spoke-history`, `knowledge.adopt` under `spoke-knowledge-adoption`, `knowledge.hydrate` under `spoke-knowledge-view`, and the 34-op `spoke-memory` family.
 
 ## One failure dialect
 
-Every response is a `oneOf` of the success payload or `{ "error": ErrorEnvelope }` — success and error branches are mutually exclusive:
+The baseline families and most optional families declare each response as a `oneOf` of the success payload or `{ "error": ErrorEnvelope }`, so success and error branches are mutually exclusive. `knowledge.hydrate` is the exception: its declared success body is the bare closed `{ spans }` object with no error branch, and its refusals travel the signed Connect error envelope or the in-process `SpokeResult` reject described in [Knowledge view reference §Pinned hydration](/reference/knowledge-view).
 
 | ErrorEnvelope field | Type | Notes |
 |---------------------|------|-------|
@@ -150,6 +150,16 @@ Refusals keep capability and shape order: a declared `knowledge_view` without th
 
 Baseline and composition: when neither composing capability is negotiated, get/list return the full `KnowledgeEntry` and assemble packet bytes are unchanged. Without a requested view under a negotiated view capability, get/list still return the full entry and assemble entries gain only `revision`; `summary`, `layers` and `outline` require the view request. See [Connect reference §The knowledge-view gate](/reference/connect#the-knowledge-view-gate-spoke-knowledge-view) for the serving order.
 
+### Hydration (`knowledge.hydrate`)
+
+`knowledge.hydrate` serves L2: a closed `KnowledgeHydrateRequest` carrying 1–1000 unique `HydrationHandle`s in, and the success body `{ spans }` out, where each span is `{ handle, text }` for one servable handle in request order.
+
+| Request member | Type | Notes |
+|---------------|------|-------|
+| `handles` | `HydrationHandle[]` | 1–1000 handles, unique on `(entry_id, revision, section_id)`; request order is the serving order |
+
+A handle the host cannot serve is omitted from `spans` — the one generic absence, with no marker, code or count. Refusals keep first-refusal-wins order: request shape (`INVALID_INPUT`), then capability (`capability_missing`), then the hydration service face (`CAPABILITY_PORT_MISSING` with `details.method = "readKnowledgeHydrationSpan"`), then admission (`NOT_AUTHORIZED`), then one provider call per handle. An echoed-handle, UTF-8 length or digest mismatch rejects the whole request with `INVALID_PACKET_INPUT` and `details = { entry_id, section_id, field, capability: "spoke-knowledge-view" }`. See [Knowledge view reference §Pinned hydration](/reference/knowledge-view).
+
 ## Optional op (`ke-extraction`)
 
 `extract` is an optional op family under the `ke-extraction` capability flag, provided by hosts in the existing `input-source` role; the five baseline op families stay unchanged. It proposes provisional `KnowledgeEntry` candidates from referenced source material.
@@ -211,4 +221,7 @@ Thirty-four ops across three capability flags for per-subject memory. Every op h
 - [Data model reference](/reference/data-model) — the objects these envelopes carry.
 - [Cognition records](/reference/data-model#cognition-spoke-cognition) — record shapes, `q`, the closed filter grammar and projections.
 - [Connect reference](/reference/connect) — ops envelopes wrapped as opaque invoke payloads.
+- [Knowledge view reference](/reference/knowledge-view) — layers, section handles, `knowledge.hydrate` and the view port surface.
+- [History reference](/reference/history) — the four `history.revisions.*` ops and their provider port.
+- [Knowledge adoption reference](/reference/knowledge-adoption) — `knowledge.adopt` and the immutable `adoption_anchor`.
 - [Memory reference](/reference/memory) — the optional `spoke-memory` family's 34 ops, capability split, and provider guidance.

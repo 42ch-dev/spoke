@@ -129,7 +129,7 @@ adapter.close();
 
 ## 4. 调用 `BaselinePorts` 方法
 
-adapter 实现与本地 adapter 相同的异步 `BaselinePorts` 六族 —— 知识条目、关系、作用域查询、findings、rules 与主机清单视图 —— 因此 `orchestrate*` 调用在调用方侧原样运行：
+adapter 实现与本地 adapter 相同的异步 `BaselinePorts` 面 —— 知识条目 get/put、关系、时间轴查询、findings、rules 与主机清单视图 —— 因此 `orchestrate*` 调用在调用方侧原样运行。三个知识操作（`getKnowledgeEntry`、`putKnowledgeEntry`、`listKnowledgeEntries`）要求 `spoke-knowledge`；其余基线行要求 `spoke-baseline`。
 
 ```ts
 import { orchestrateUpsert } from "@42ch/spoke-operations";
@@ -158,7 +158,7 @@ const got = await adapter.getKnowledgeEntry(entry.entry_id);
 
 ### 可选 port 族
 
-在基线六族之外，adapter 还交付可选的 `l2-computable`（`project` / `compute`）与 `l5-fork`（`listForkTimelineEvents`）面。它们就是同一已建立会话上的普通 port 方法 —— demo 客户端在真实 WebSocket 上驱动全部三个往返（`examples/connect-demo/client/src/main.ts`）：
+在基线行之外，adapter 还交付可选的 `l2-computable`（`project` / `compute`）与 `l5-fork`（`listForkTimelineEvents`）面。它们就是同一已建立会话上的普通 port 方法 —— demo 客户端在真实 WebSocket 上驱动全部三个往返（`examples/connect-demo/client/src/main.ts`）：
 
 ```ts
     const projectedResult = requireOk(
@@ -191,6 +191,25 @@ const got = await adapter.getKnowledgeEntry(entry.entry_id);
 该族必须**已协商**：双方 manifest 都在 `capabilities[]` 中声明它，于是会话的 `negotiated_capabilities` 包含它。demo 以自身 manifest 的声明来门控可选步骤 —— 协商集是交集，因此未声明该族的服务器会响亮地拒绝，而不是被静默跳过。拒绝经共享的分派拒绝行映射：线上码 `op_unsupported` / `capability_missing` → 带 `details.wire_code` 的 `CAPABILITY_PORT_MISSING` 拒绝（见下节 6）。
 
 Rust adapter 以 `project` / `compute` / `list_fork_timeline_events` 暴露同样的面；FFI 上同样的方法位于 `RemoteAdapterFFI`（各语言的命名风格见[符号对照表](/zh/how-to/remote-adapter-native-binding#各绑定符号对照表)）。在响应方侧服务这些族 —— 库的 `ports` 选项、Rust `RemoteServePorts` 接缝、以及带外回调 `PortsHandler` —— 见[可选 port 族](/zh/reference/connect#可选-port-族)。
+
+### 知识视图、hydration、history、adoption 与 memory
+
+这些可选族作为普通 adapter 方法搭载在同一已建立会话上。响应方必须注入匹配的提供方，且双方都协商该能力后，invoke 才会得到服务。
+
+| 面 | TypeScript | Rust | `op` | 能力 |
+|----|------------|------|------|------|
+| L0/L1 读取 | `getKnowledgeEntryView(entryId, knowledgeView, scope?)` | `get_knowledge_entry_view(entry_id, knowledge_view, scope)` | `port.knowledge.get` | `spoke-knowledge` + `spoke-knowledge-view` |
+| L0/L1 列表 | `listKnowledgeEntriesView(scope, knowledgeView)` | `list_knowledge_entries_view(scope, knowledge_view)` | `port.scope.list_knowledge_entries` | `spoke-knowledge` + `spoke-knowledge-view` |
+| L2 hydration | `hydrateKnowledge(request)` | `hydrate_knowledge(&request)` | `knowledge.hydrate` | `spoke-knowledge-view` |
+| History | `getHistorySnapshot`、`pruneHistory`、`listHistoryRevisions`、`diffHistoryRevisions` | `get_history_snapshot`、`prune_history`、`list_history_revisions`、`diff_history_revisions` | `history.revisions.get` / `.prune` / `.list` / `.diff` | `spoke-history` |
+| Adoption | `adoptKnowledgeEntry(principal, scope, request)` | `adopt_knowledge_entry(&principal, &scope, request)` | `knowledge.adopt` | `spoke-knowledge-adoption` + `spoke-knowledge` |
+| Memory | 34 个 `MemoryPort` 方法（`describe`、`capture`、`recall`、`createSpace` 等） | 同名 snake_case 方法 | `memory.*` | `spoke-memory`；反思与传输操作另需 `spoke-memory-reflection` / `spoke-memory-transfer` |
+
+`getKnowledgeEntryView` 遵循可选作用域标记规则：非 null 的 `scope` 还要求已协商 `spoke-knowledge-scoped`。两个视图方法都把 `knowledge_view: { layers }` 附加到普通知识读取上。`l2` 在该载体中通过 schema 校验，但这些读取会以 `invalid_input` 与 `details.reason = "unsupported_view_layer"` 拒绝它；L2 的获取路径是 `hydrateKnowledge`，它发送带 `{ handles }` 的 `knowledge.hydrate` 请求并返回 `{ spans }`。客户端把 hydrate 成功绑定到请求的独立快照：未协商的会话、未知、乱序或重复的 handle、字节长度不匹配或携带摘要不匹配都结算为 `details.kind = "transport"` 的传输故障。
+
+History 与 adoption 方法实现独立的 `HistoryPort` 与 `AdoptionPort` 接口。`principal` 与 `scope` 是本地准入口径：线上携带已认证的对等节点身份，两者由服务方主机提供，`pruneHistory` 自行附加线上要求的 `idempotency_key`。memory 面是每个 `memory.*` 操作一个方法（26 个核心、3 个反思、5 个传输）；服务方主机拥有提供方与族门禁。
+
+FFI 门面 `RemoteAdapterFFI` 承载基线 port 方法、`project` / `compute`、`list_fork_timeline_events`、`extract` 与工具方法。视图、hydration、history、adoption 与 memory 方法随 TypeScript 与 Rust adapter 面发布；层、handle 与拒绝契约见[知识视图参考](/zh/reference/knowledge-view)。
 
 ## 5. 远程抽取与归属门禁
 

@@ -179,6 +179,12 @@ RemoteAdapter（TypeScript `./remote` 子路径、Rust `remote-adapter` feature�
 | 声明 `scope` 的 `port.knowledge.get`、`port.knowledge.put` | 该行能力**外加** `spoke-knowledge-scoped` |
 | 携带非空 `exclude_injected` 的 `assemble` | 该行能力**外加** `spoke-assemble-exclusion` |
 | 声明 `knowledge_view` 的 `port.knowledge.get`、`port.scope.list_knowledge_entries`、`assemble` | 该行能力**外加** `spoke-knowledge-view` |
+| `knowledge.hydrate` | `spoke-knowledge-view` |
+| `knowledge.adopt` | `spoke-knowledge-adoption` **外加** `spoke-knowledge`；任一标志单独都不满足门禁 |
+| `history.revisions.get`、`.list`、`.diff`、`.prune` | `spoke-history`；Scope 携带 `scope.cognition` 的请求还需 `spoke-cognition` |
+| `memory.*` —— 26 个核心 op | `spoke-memory` |
+| `memory.reflections.state`、`.list`、`.generate` | `spoke-memory` **外加** `spoke-memory-reflection` |
+| `memory.exports.create`、`.get`、`memory.imports.stage`、`.activate`、`.discard` | `spoke-memory` **外加** `spoke-memory-transfer` |
 | 携带其声明认知载体的 `assemble`（或任何已列出 op） | 该行能力**外加** `spoke-cognition` |
 | 产品自定义操作 | 产品文档化的能力 |
 
@@ -204,22 +210,46 @@ RemoteAdapter 把每个 `BaselinePorts` 方法代理为一个 connect invoke，�
 | `project` | `port.computable.project` | `{ "session_id": string, "entry_id": string, "state": ComputableFieldMap }` | `ProjectResponse` |
 | `compute` | `port.computable.compute` | `{ "session_id": string, "entry_id": string, "computable": ComputableFieldMap, "settle": boolean }` | `ComputeResponse` |
 | `listForkTimelineEvents` | `port.fork.list_timeline_events` | `{ "scope": { "scope_id": string, "fork_id": string } }` | `TimelineEvent[]` |
+| `getKnowledgeEntryView` | `port.knowledge.get` | `{ "entry_id": string, "knowledge_view": KnowledgeViewRequest }` | `KnowledgeViewEntry` |
+| `listKnowledgeEntriesView` | `port.scope.list_knowledge_entries` | `{ "scope": Scope, "knowledge_view": KnowledgeViewRequest }` | `KnowledgeViewEntry[]` |
 | `getHostCapabilityManifest` | *（无 —— 会话缓存）* | —— | 建立时缓存的远端握手 `host`；无往返 |
 
-可选 `l2-computable`（`project` / `compute`）与 `l5-fork`（`listForkTimelineEvents`）族随同目录交付，与基线行一样按能力门控 —— 库与原生绑定两侧的声明 / 服务 / 驱动 / 拒绝契约见[可选 port 族](#可选-port-族)。
+可选 `l2-computable`（`project` / `compute`）与 `l5-fork`（`listForkTimelineEvents`）族随同目录交付，与基线行一样按能力门控 —— 库与原生绑定两侧的声明 / 服务 / 驱动 / 拒绝契约见[可选 port 族](#可选-port-族)。两个视图行复用基线知识操作，只在请求载体与被替换的响应形状上不同；其契约见[知识视图参考](/zh/reference/knowledge-view)。
+
+### 整操作服务面（RemoteAdapter）
+
+四个可选族是整操作而非 `port.*` 方法。每个都直接发送未包装的类型化请求对象，不接受方法名参数，并按各自协商出的能力门控：
+
+| 族 | `op` | TypeScript 方法 | Rust 方法 |
+|----|------|-----------------|-----------|
+| 采纳 | `knowledge.adopt` | `adoptKnowledgeEntry(principal, scope, request)` | `adopt_knowledge_entry(&Principal, &Scope, &KnowledgeAdoptRequest)` |
+| Hydration | `knowledge.hydrate` | `hydrateKnowledge(request)` | `hydrate_knowledge(&KnowledgeHydrateRequest)` |
+| 历史 | `history.revisions.get` / `.list` / `.diff` / `.prune` | `getHistorySnapshot` / `listHistoryRevisions` / `diffHistoryRevisions` / `pruneHistory`，均为 `(principal, scope, …)` | `get_history_snapshot` / `list_history_revisions` / `diff_history_revisions` / `prune_history`，均为 `(&Principal, &Scope, …)` |
+| 记忆 | 34 个 `memory.*` op | 每个 op 一个 camelCase 方法 —— `describe(principal, request)`、`capture(principal, request)`、`recall(principal, request)`、`stageImport(principal, request)`、`generateReflection(principal, request)` 等 | 每个 op 一个 snake_case 方法 —— `describe(principal, request)`、`capture(principal, request)`、`recall(principal, request)`、`stage_import(principal, request)`、`generate_reflection(principal, request)` 等 |
+
+历史方法接受 `(principal, scope, …)`；采纳与记忆方法接受 `(principal, …)`。远端 adapter 使用 principal 参数保持与本地 provider 的兼容性，线上载荷携带请求，身份由已认证对等节点提供。hydration 方法只接受请求对象，不接受 principal、scope 或方法名。
 
 ## 可选 port 族
 
-两个可选族把 port 目录扩展到 `spoke-baseline` 之外：`l2-computable`（`project` / `compute` 会话）与 `l5-fork`（分支时间线查询）。它们遵循与基线行相同的 port 模式 —— manifest 声明的能力、由响应方服务的 provider 面、以及 RemoteAdapter 代理方法 —— 外加一条规则：**该族必须被协商**。双方 manifest 都必须在 `capabilities[]` 中声明它，于是会话的 `negotiated_capabilities`（双方握手交集）包含它；响应方的 dispatch gate 评估协商集，只有一侧声明的族与未知 op 一样被拒绝。
+可选族把 port 目录扩展到 `spoke-baseline` 之外。它们遵循与基线行相同的 port 模式 —— manifest 声明的能力、由响应方服务的 provider 面、以及 RemoteAdapter 代理或服务方法 —— 外加一条规则：**该族必须被协商**。双方 manifest 都必须在 `capabilities[]` 中声明它，于是会话的 `negotiated_capabilities`（双方握手交集）包含它；响应方的 dispatch gate 评估协商集，只有一侧声明的族与未知 op 一样被拒绝。
 
 ### 声明
 
-| 族 | 能力 | Ops | Provider 面 |
-|----|------|-----|-------------|
-| 可计算会话 | `l2-computable` | `project` / `compute` | `ComputablePort` |
-| 分支时间线 | `l5-fork` | `listForkTimelineEvents` | `ForkTimelineQueryPort` |
+| 族 | 能力 | Ops / 表面 | Provider 面 | TypeScript 客户端 | Rust 客户端 | FFI |
+|----|------|------------|-------------|-------------------|-------------|-----|
+| 可计算会话 | `l2-computable` | `project` / `compute` | `ComputablePort` | `project` / `compute` | `project` / `compute` | `project` / `compute` 回调 |
+| 分支时间线 | `l5-fork` | `listForkTimelineEvents` | `ForkTimelineQueryPort` | `listForkTimelineEvents` | `list_fork_timeline_events` | `list_fork_timeline_events` 回调 |
+| 声明式请求作用域 | `spoke-knowledge-scoped` | `port.knowledge.get` / `port.knowledge.put` 上的可选 `scope` | `ScopedKnowledgePort` | `getKnowledgeEntryInScope` / `putKnowledgeEntryInScope` | `get_knowledge_entry_in_scope` / `put_knowledge_entry_in_scope` | `get_scoped_knowledge_entry` / `put_scoped_knowledge_entry` 回调 |
+| 抽取 | `ke-extraction` | `extract` | `ExtractionPort` | `extract` | `extract` | `extract` 回调 |
+| 归属门禁 | `ke-ownership` | 三个带 Scope 读取上的 viewpoint 合取 | 内联于知识面 | 无额外方法 | 无额外方法 | 内联 |
+| 历史 | `spoke-history` | 四个 `history.revisions.*` op | `HistoryPort` | `getHistorySnapshot` / `listHistoryRevisions` / `diffHistoryRevisions` / `pruneHistory` | `get_history_snapshot` / `list_history_revisions` / `diff_history_revisions` / `prune_history` | 无 |
+| 采纳 | `spoke-knowledge-adoption`（外加 `spoke-knowledge`） | `knowledge.adopt` | `AdoptionPort` | `adoptKnowledgeEntry` | `adopt_knowledge_entry` | 无 |
+| 知识视图 | `spoke-knowledge-view` | 三个读取上的视图成员；`knowledge.hydrate` | `KnowledgeViewPort` / `KnowledgeHydrationPort` | `getKnowledgeEntryView` / `listKnowledgeEntriesView` / `hydrateKnowledge` | `get_knowledge_entry_view` / `list_knowledge_entries_view` / `hydrate_knowledge` | 无 |
+| 记忆 | `spoke-memory`（外加 `spoke-memory-reflection` / `spoke-memory-transfer`） | 34 个 `memory.*` op | `MemoryPort` | 每个 op 一个方法 | 每个 op 一个方法 | 无 |
 
 Provider 面是 operations crate 的契约（`@42ch/spoke-operations`）；组合类型 `FullPorts` 即 `BaselinePorts & ComputablePort & ForkTimelineQueryPort`。
+
+**FFI 边界。** 原生绑定暴露下方列出的基线、带作用域知识、可计算、分支、抽取与工具回调。它们不暴露历史、采纳、知识视图或 hydration、记忆，以及反思或传输回调，因此这些族只能经 TypeScript 客户端与 Rust 参考实现使用；绑定使用者通过嵌入其中一个客户端来访问。
 
 ### 服务（响应方）
 
@@ -230,6 +260,8 @@ Provider 面是 operations crate 的契约（`@42ch/spoke-operations`）；组�
 | TypeScript —— `connectResponder({ ports })` | `RemoteServePorts`，含 `baseline?: BaselinePorts`、`knowledge?: RemoteKnowledgeFace` 与可选服务面；`withKnowledge(ports, face)` 组合混合主机，`knowledgeOnlyServePorts(face)` 单独服务知识 |
 | Rust —— `ConnectResponderOptions.ports` | `Arc<dyn RemoteServePorts>`，带 `as_baseline()` / `as_knowledge()` 探测；`RemoteServePortsComposite::with_knowledge` 组合混合主机，`knowledge_only` 单独服务知识 |
 | FFI —— `connect_responder_ffi` 的 `ports` 参数 | 可选的带外回调 `PortsHandler`，实现下方 port 目录外加 `extract` 服务面；见下方回调表 |
+
+TypeScript 的 `RemoteServePorts` 暴露 `asHistory`、`asAdoption`、`asHydration` 与 `asKnowledgeView`；响应方选项还加入 `Partial<RemoteExtractService>` 与 `Partial<RemoteMemoryService>`。`HistoryPortService`、`AdoptionPortService`、`HydrationPortService` 与 `MemoryPortService` 将对应的 provider port 适配到这些服务面。Rust 响应方提供相应的 `as_*` 探测与服务实现。FFI 响应方没有历史、采纳、hydration、视图或记忆面的对应物。
 
 | FFI `PortsHandler` 方法 | 族 | 服务的 op |
 |-------------------------|----|-----------|
@@ -406,6 +438,9 @@ RemoteAdapter 在已建立的会话上像任何基线方法一样代理这三个
 - [开启你的首个 connect 会话](/zh/tutorials/first-connect-session) —— 端到端流程。
 - [从 TypeScript 客户端连接](/zh/how-to/connect-ts-client) —— 语言原生客户端面。
 - [通过 Transport 使用 RemoteAdapter](/zh/how-to/connect-remote-adapter) —— 经消费方 `Transport` 拨号远端对等节点并调用其 `BaselinePorts` 面。
+- [知识视图参考](/zh/reference/knowledge-view) —— L0/L1 视图、固定 handle 与 `knowledge.hydrate`。
+- [历史参考](/zh/reference/history) —— 四个 `history.revisions.*` op 及其 port。
+- [知识采纳参考](/zh/reference/knowledge-adoption) —— `knowledge.adopt`、重复结果与幂等性。
 - [跨多个对等节点路由](/zh/how-to/multi-peer-routing) —— 管理 N 个已注册 adapter 的路由器配方。
 - [暴露并调用远程工具](/zh/how-to/connect-remote-tools) —— 在会话上通告、注册、发现并反向调用工具。
 - [从原生绑定连接](/zh/how-to/connect-native-bindings) —— 带安装固定的 FFI 绑定。

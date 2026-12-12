@@ -6,7 +6,7 @@ title: 版本与发布
 
 SPOKE 在所有 workspace 软件包与 Rust 消费方 crate 上发布**单一锁步 SemVer**，集成方在 TypeScript 与 Rust 产物间只固定一个版本。发布物为带注释的 git 标签 `vX.Y.Z`，物化为 GitHub Releases；每个不含 `-rc.` 预发布段的标签都会发布到 npm 与 crates.io。
 
-本页为[英文原页](/release/versioning)（English）的中文概览。规范说明（specs）保持英文原文并作为 SSOT（单一事实来源）；完整细节见文末「规范参考」。
+本页为[英文原页](/release/versioning)（English）的中文概览。规范说明（specs）保持英文原文并作为 SSOT（单一事实来源）。
 
 ## 固定什么
 

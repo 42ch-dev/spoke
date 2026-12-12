@@ -19,7 +19,7 @@
 
 ## 你能得到什么
 
-- **一套线上方言** —— 31 个数据 schema（18 个非 Memory 数据对象外加 13 个可选 Memory 模型）与 5 个基线 op 族，以 133 个已提交的 JSON Schema 为唯一事实来源。
+- **一套线上方言** —— 32 个数据 schema（19 个非 Memory 数据对象外加 13 个可选 Memory 模型）与 5 个基线 op 族，以 136 个已提交的 JSON Schema 为唯一事实来源。
 - **两侧的类型化客户端** —— npm 上的 `@42ch/spoke-schemas` 与 crates.io 上的 `spoke-schemas`，由同一份 schema 生成。
 - **作为库的协议行为** —— `@42ch/spoke-operations` / `spoke-operations` 提供纯校验器、按能力切片的 adapter port，以及 `orchestrate*` 入口。
 - **可选能力族** —— 可计算 body 状态、分支、认知、跨产品模块、抽取、归属、记忆、签名的跨进程 connect、修订历史、知识采纳，以及判定。
@@ -58,7 +58,9 @@ pnpm add @42ch/spoke-connect
 cargo add spoke-connect
 ```
 
-所有包固定到同一 SemVer。安装细节与绑定渠道：[软件包快速开始](https://spoke.42ch.dev/zh/packages/quick-start)。
+TypeScript 客户端提供 4 个子路径：`.`（身份派生、JCS、分帧与会话核心）、`./node`（基于 WebSocket 的 `connectClient`）、`./noise`（可选的 Noise XX 传输）与 `./remote`（`RemoteAdapter`、`connectResponder`、`connectMultiPeerRouter`，以及面向消息的 `Transport` 接口）。Rust 参考实现保留会话核心与 libp2p 节点；启用 `remote-adapter` feature 后，`remote::{connect_remote_adapter, connect_responder, connect_multi_peer_router}` 复用同一份消费方 `Transport` 契约。
+
+所有包固定到同一 SemVer。安装细节与绑定渠道：[软件包快速开始](https://spoke.42ch.dev/zh/packages/quick-start)。远端消费方：[通过 Transport 使用 RemoteAdapter](https://spoke.42ch.dev/zh/how-to/connect-remote-adapter)。
 
 ## 第一次 promote
 
@@ -121,10 +123,11 @@ if (result.ok) {
 | `ke-ownership` | owner 与 disclosure 字段，以及 `Scope.viewpoint` |
 | `spoke-connect` | 签名 hello、会话、invoke 与认证信封 |
 | `spoke-knowledge` | 在 connect 服务面上提供受作用域约束的 KnowledgeEntry get/put/list |
+| `spoke-knowledge-scoped` | `port.knowledge.get` / `put` 上可选的请求级 `Scope` 声明；双方都要声明该标志，未协商时以 `op_unsupported` 拒绝该作用域 |
 | `spoke-assemble-exclusion` | `assemble` 上的精确 `(entry_id, revision)` 注入条目排除，返回条目上能力门控的 `revision` 组合 |
-| `spoke-knowledge-view` | 受作用域约束的 get/list 与 `assemble` 上的 L0 卡片和 L1 hydration handle 大纲，并组合固定 `revision`；基线 get/list 与 packet 条目保持不变 |
+| `spoke-knowledge-view` | 受作用域约束的 get/list 与 `assemble` 上的 L0 卡片和 L1 hydration handle 大纲，以及经 `knowledge.hydrate` 交付的 L2 字节，并组合固定 `revision`；基线 get/list 与 packet 条目保持不变 |
 | `spoke-memory` | 13 个记忆模型与 34 个 `memory.*` ops，含 reflection 与 transfer 子标志 |
-| `spoke-history` | `RevisionSnapshot` 以及 `history.revisions.get` / `history.revisions.prune` ops |
+| `spoke-history` | `RevisionSnapshot` 以及 `history.revisions.get` / `history.revisions.list` / `history.revisions.diff` / `history.revisions.prune` ops |
 | `spoke-knowledge-adoption` | `AdoptionAnchor` 以及 `knowledge.adopt`；同时要求声明 `spoke-knowledge` |
 | `spoke-judgment` | `Judgment` 数据信封 —— 仅作清单声明的数据能力，不声明自身的 op |
 
@@ -141,10 +144,12 @@ if (result.ok) {
 | 核对字段名与必填集合 | [数据模型](https://spoke.42ch.dev/zh/reference/data-model) |
 | 编写或读取 op 信封 | [Ops 线上](https://spoke.42ch.dev/zh/reference/ops) |
 | 提供按主体的记忆服务 | [记忆（Memory）](https://spoke.42ch.dev/zh/reference/memory) |
+| 投影 L0/L1 知识视图并交付 L2 hydration | [知识视图参考](https://spoke.42ch.dev/zh/reference/knowledge-view) |
 | 回放某个 revision 或裁剪已存历史 | [历史（History）](https://spoke.42ch.dev/zh/reference/history) |
 | 采纳共享条目到个人集合 | [知识采纳（Knowledge adoption）](https://spoke.42ch.dev/zh/reference/knowledge-adoption) |
 | 校验判定载荷 | [判定（Judgment）](https://spoke.42ch.dev/zh/reference/judgment) |
 | 建立跨进程会话 | [Connect](https://spoke.42ch.dev/zh/reference/connect) |
+| 通过 `RemoteAdapter` 连接远端对等节点 | [通过 Transport 使用 RemoteAdapter](https://spoke.42ch.dev/zh/how-to/connect-remote-adapter) |
 | 理解分层模型 | [核心概念](https://spoke.42ch.dev/zh/explanation/concepts) |
 | 发布本体词汇 | [领域画像](https://spoke.42ch.dev/zh/explanation/domain-profiles) |
 

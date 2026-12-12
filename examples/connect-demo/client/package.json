@@ -18,11 +18,11 @@
   "dependencies": {
     "@42ch/spoke-connect": "workspace:*",
     "@42ch/spoke-schemas": "workspace:*",
-    "ws": "^8.23.0"
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@42ch/spoke-demo-server": "workspace:*",
-    "@types/node": "^26.6.10",
+    "@types/node": "^26.6.11",
     "@types/ws": "^8.18.2",
     "@typescript/native": "npm:typescript@^7.0.2",
     "typescript": "npm:@typescript/typescript6@^6.0.2",

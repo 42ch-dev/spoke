@@ -6,7 +6,7 @@ title: 软件包快速开始
 
 SPOKE 在**锁步 SemVer** 下发布消费方软件包 —— 生成的线上类型、手写操作库，以及 Connect 会话客户端（语言原生客户端、Rust 参考实现与原生绑定）。将您使用的所有面固定到同一个 `X.Y.Z`。
 
-本页为[英文原页](/packages/quick-start)（English）的中文概览。规范说明（specs）保持英文原文并作为 SSOT（单一事实来源）；完整细节见文末「规范参考」。
+本页为[英文原页](/packages/quick-start)（English）的中文概览。规范说明（specs）保持英文原文并作为 SSOT（单一事实来源）。
 
 ## TypeScript（npm）
 
@@ -40,14 +40,18 @@ Connect 会话客户端与线上/操作软件包在同一锁步 SemVer 下发布
 pnpm add @42ch/spoke-connect@X.Y.Z
 ```
 
-- **`@42ch/spoke-connect`** —— TypeScript 语言原生客户端。
+- **`@42ch/spoke-connect`** —— 同构核心：身份、密码学、JCS 与会话核心。
+- **`@42ch/spoke-connect/node`** —— Node 版 `connectClient`（拨号 WebSocket 并完成握手）。
+- **`@42ch/spoke-connect/noise`** —— 可选的 Noise XX 传输子路径，用于直接的 libp2p-noise 互操作。
 - **`@42ch/spoke-connect/remote`** —— RemoteAdapter 子路径：经消费方 `Transport` 拨号远端对等节点并跨多个对等节点路由（见[通过 Transport 使用 RemoteAdapter](/zh/how-to/connect-remote-adapter)）。
 
 ```bash
 cargo add spoke-connect@X.Y.Z
+cargo add spoke-connect@X.Y.Z --features remote-adapter
 ```
 
 - **`spoke-connect`** —— Rust 参考实现（libp2p 传输 + uniffi 绑定面）。
+- **`spoke-connect` 的 `remote-adapter` feature** —— Rust RemoteAdapter 与多对等节点路由器面；实现 `Transport` 接缝时，消费方需添加 `async-trait`（见[通过 Transport 使用 RemoteAdapter](/zh/how-to/connect-remote-adapter)）。
 
 原生绑定宿主语言（C# NuGet `42ch.Spoke.Connect`、Kotlin Maven `dev.42ch:spoke-connect`、Swift SPM `SpokeConnect`、Go 模块 `github.com/42ch-dev/spoke/crates/spoke-connect/bindings/go`、Python PyPI `spoke-connect`）与 C 和 C++（手写 C ABI，git）经 FFI 嵌入共享会话核心 —— 见[原生绑定](/zh/how-to/connect-native-bindings)与[从 C 与 C++ 连接](/zh/how-to/connect-cpp-binding)。
 
@@ -68,9 +72,9 @@ git clone --branch vX.Y.Z --depth 1 https://github.com/42ch-dev/spoke.git
 ## 集成路径
 
 1. 从 schemas 软件包导入线上类型。
-2. 在一个 adapter 类型上为所声明能力实现 port 族（`BaselineAdapter` … `FullAdapter`）。
-3. 调用匹配的编排器（`orchestrateUpsert`、`orchestratePromote`、`orchestrateExtract` 等）—— 纯门禁运行，承载持久化的路径经您的 ports 写入。可选的 `ke-extraction` 路径接收独立的 `ExtractionPort` 与异步抽取器回调，返回 `provisional` 候选，供随后经 `promote` 准入持久存储。
-4. 走一遍已提交的 "Mira at Harbor" 图与 `fixtures/toy-world/` 中的参考 `ToyWorldAdapter`（TypeScript adapter 与 Rust fixture crate）。
+2. 在一个 adapter 类型上为所声明能力实现 port 族，组合别名从 `BaselineAdapter` 到 `FullAdapter`。
+3. 调用匹配的编排器（`orchestrateUpsert`、`orchestratePromote`、`orchestrateExtract` 等）—— 纯门禁运行，承载持久化的路径经 ports 写入。可选的 `ke-extraction` 路径接收独立的 `ExtractionPort` 与异步抽取器回调，返回 `provisional` 候选，供随后经 `promote` 准入持久存储。
+4. 走一遍已提交的「Mira at Harbor」图与 `fixtures/toy-world/` 中的参考 `ToyWorldAdapter`（TypeScript adapter 与 Rust fixture crate）。
 
 ## 版本策略
 

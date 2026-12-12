@@ -204,7 +204,7 @@ void connectResponder({
 
 ## 5. 运行 demo
 
-demo 在两个终端中通过真实 WebSocket 运行（构建集见[demo README](https://github.com/42ch-dev/spoke/blob/main/examples/connect-demo/README.md)）：
+demo 在两个终端中通过真实 WebSocket 运行（构建集见 [demo README](https://github.com/42ch-dev/spoke/blob/main/examples/connect-demo/README.md)）：
 
 ```bash
 node examples/connect-demo/server/dist/main.js --port 8787

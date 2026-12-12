@@ -21,6 +21,9 @@ adapter port 类型按能力切片。选择与你的主机所声明能力匹配�
 | `spoke-baseline` + `l5-fork` | 基线 + `ForkTimelineQueryPort` | `ForkAdapter` |
 | `spoke-baseline` + `ke-extraction` | 独立的 `ExtractionPort` | 无 —— 该 port 直接传给 `orchestrateExtract` |
 | `spoke-baseline` + `spoke-memory` | 独立的 `MemoryPort`（外加 `MemoryPorts` 探测） | 无 —— 该 port 即你的提供方边界与 connect 服务接缝入口 |
+| `spoke-baseline` + `spoke-history` | 独立的 `HistoryPort`（外加 `HistoryPorts` 探测） | 无 —— 该 port 即你的提供方边界与 connect 服务接缝入口 |
+| `spoke-baseline` + `spoke-knowledge-adoption` | 独立的 `AdoptionPort`（外加 `AdoptionPorts` 探测）；connect 还要求 `spoke-knowledge` | 无 —— 由你的服务层直接调用该 port |
+| `spoke-baseline` + `spoke-knowledge-view` | 独立的 `KnowledgeViewPort`（外加 `KnowledgeViewPorts` 探测）；`knowledge.hydrate` 另需 `KnowledgeHydrationPort`（外加 `KnowledgeHydrationPorts` 探测） | 无 —— 承载 L0/L1 section catalog 与 L2 固定 span |
 | `spoke-baseline` + `l2-computable` + `l5-fork` | 完整组合 | `FullAdapter` |
 
 这些别名与 `BaselinePorts` / `ComputablePorts` / `ForkPorts` / `FullPorts` 命名相同的 port 交集。从操作包导入：
@@ -44,6 +47,14 @@ import type {
   ExtractionPort,
   MemoryPort,
   MemoryPorts,
+  HistoryPort,
+  HistoryPorts,
+  AdoptionPort,
+  AdoptionPorts,
+  KnowledgeViewPort,
+  KnowledgeViewPorts,
+  KnowledgeHydrationPort,
+  KnowledgeHydrationPorts,
 } from "@42ch/spoke-operations";
 ```
 
@@ -170,6 +181,88 @@ capture(principal: Principal, request: MemoryCaptureRequest): Promise<SpokeResul
 
 声明 `spoke-memory-reflection` 或 `spoke-memory-transfer` 需要同时声明 `spoke-memory`；仅声明 `spoke-memory` 的主机在任何处理器运行之前以 `capability_missing` 拒绝反思与传输操作。操作表见 [记忆参考](/zh/reference/memory)，逐操作授权、字段与错误见[族规格](https://github.com/42ch-dev/spoke/blob/main/.agents/specs/memory/spoke-memory.md)。
 
+### HistoryPort —— 可选 `spoke-history`
+
+```ts
+getHistorySnapshot(
+  principal: Principal,
+  scope: Scope,
+  entityKind: string,
+  entityId: string,
+  revision: number,
+): Promise<SpokeResult<RevisionSnapshot>>;
+pruneHistory(
+  principal: Principal,
+  scope: Scope,
+  entityKind: string,
+  entityId: string,
+  keep: number,
+): Promise<SpokeResult<HistoryPruneResult>>;
+listHistoryRevisions(
+  principal: Principal,
+  scope: Scope,
+  entityKind: string,
+  entityId: string,
+  limit: number,
+  cursor?: string,
+): Promise<SpokeResult<HistoryRevisionList>>;
+diffHistoryRevisions(
+  principal: Principal,
+  scope: Scope,
+  entityKind: string,
+  entityId: string,
+  fromRevision: number,
+  toRevision: number,
+): Promise<SpokeResult<HistoryRevisionDiff>>;
+```
+
+`HistoryPort` 是 `spoke-history` 的独立边界，承载修订回放与显式裁剪。提供方负责检查点、重建与拒绝：不服务的实体类型返回 `HISTORY_ENTITY_UNSUPPORTED`，低于保留下限返回 `HISTORY_TRUNCATED`，高于下限但无法重建返回 `HISTORY_NOT_RETAINED`。`principal` 是已认证的准入口径，`scope` 必填；经 connect 服务时，服务面在 port 运行前解析两者，幂等键留在 connect 层。暴露 `HistoryPorts` 探测（`asHistory()` / `as_history()`）；connect 服务经 `HistoryPortService` 适配该 port。
+
+### AdoptionPort —— 可选 `spoke-knowledge-adoption`
+
+```ts
+adoptKnowledgeEntry(
+  principal: Principal,
+  scope: Scope,
+  request: KnowledgeAdoptRequest,
+): Promise<SpokeResult<KnowledgeAdoptResponse>>;
+```
+
+`AdoptionPort` 把共享 `KnowledgeEntry` 采纳到目标作用域，并写入解析后的 `adoption_anchor`。提供方负责源可见性（缺失、越界或 owner-private 的源统一返回 `NOT_FOUND`）、退役链解析、复制规则、仅创建的 OCC、锚点重复规则，以及目标写入的原子性。声明 `spoke-knowledge-adoption` 同时声明 `spoke-knowledge`；connect 分派要求两者都存在。暴露 `AdoptionPorts` 探测（`asAdoption()` / `as_adoption()`）；connect 服务经 `AdoptionPortService` 适配该 port。
+
+### KnowledgeViewPort —— 可选 `spoke-knowledge-view`
+
+```ts
+getKnowledgeViewSectionCatalog(
+  entryId: string,
+  revision: number,
+): Promise<SpokeResult<KnowledgeViewSectionCatalog>>;
+```
+
+提供方拥有的 section catalog，支撑 L0 卡片与 L1 大纲。一次调用只对应一个固定的 `(entry_id, revision)`；section 标识、label、文本、字节范围、摘要、确定性大纲顺序与文档解析均由提供方负责。库只在条目通过授权、披露与作用域过滤之后读取 catalog。暴露 `KnowledgeViewPorts` 探测（`asKnowledgeView()` / `as_knowledge_view()`）。
+
+### KnowledgeHydrationPort —— 可选 `spoke-knowledge-view` 固定 hydration
+
+```ts
+readKnowledgeHydrationSpan(
+  principal: Principal,
+  scope: Scope,
+  handle: HydrationHandle,
+): Promise<SpokeResult<KnowledgeHydrateSpan | undefined>>;
+```
+
+`knowledge.hydrate` 的 L2 交付边界。提供方在调用内针对当前披露、已准入主体与作用域，对整个 handle 做原子重授权，然后读取固定 span；无法提供时返回 `undefined` 且不读取字节。库对每个合法 handle 按请求顺序恰好调用一次；授权在提供方调用内完成。暴露 `KnowledgeHydrationPorts` 探测（`asKnowledgeHydration()` / `as_knowledge_hydration()`）。
+
+### 编排器还是直连 port？
+
+`orchestrate*` 入口覆盖基线族、`l2-computable`、`l5-fork` 与 `ke-extraction`。其余可选族使用以下调用路径：
+
+- `HistoryPort`、`AdoptionPort` 与 `MemoryPort` 是类型化提供方 port。由服务层调用其方法；connect 服务经 `RemoteMemoryService` 暴露它们，并以 `HistoryPortService` / `AdoptionPortService` 适配。
+- 固定 hydration 是对 `KnowledgeHydrationPort` 的纯 `hydrateKnowledge(ports, principal, scope, request)` 遍历。
+- 请求携带 `knowledge_view` 时，`orchestrateAssemble` 与 fork assemble 路径会读取 `KnowledgeViewPort`；受作用域约束的 get/list 读取经各自 connect 服务面投影同一 catalog。
+
+层、handle 与拒绝契约见[知识视图参考](/zh/reference/knowledge-view)。
+
 ## 3. 让 adapter 保持 I/O 边界
 
 操作库相对主机 I/O 是纯函数：存储访问、LLM 调用、排序（ranking）、检索（retrieval）与传输绑定都由你的产品经这些注入 ports 提供。adapter 实现 ports；库执行门禁。参考 `ToyWorldAdapter` 位于 [`fixtures/toy-world/`](https://github.com/42ch-dev/spoke/tree/main/fixtures/toy-world)，完整讲解见[通读 ToyWorld 参考适配器](/zh/how-to/walk-toy-world)。
@@ -187,3 +280,4 @@ capture(principal: Principal, request: MemoryCaptureRequest): Promise<SpokeResul
 - [数据模型参考](/zh/reference/data-model) —— 你的 ports 持久化的线上对象。
 - [操作线上参考（Ops wire）](/zh/reference/ops) —— 请求/响应信封形状。
 - [记忆参考](/zh/reference/memory) —— 可选 `spoke-memory` 族、其操作表与提供方指引。
+- [知识视图参考](/zh/reference/knowledge-view) —— L0 卡片、L1 大纲与固定 L2 hydration。

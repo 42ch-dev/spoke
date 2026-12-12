@@ -22,6 +22,7 @@ const ORDER = [
   "reference/data-model.md",
   "reference/mind-state.md",
   "reference/ops.md",
+  "reference/knowledge-view.md",
   "reference/memory.md",
   "reference/connect.md",
   "reference/history.md",

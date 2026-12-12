@@ -11,7 +11,7 @@ SPOKE 是面向叙事产品的共享**线上方言（wire dialect）**：一套�
 | 列 | 内容 |
 |----|------|
 | **数据线上（Data wire）** | 十九个数据对象：KnowledgeEntry、Relation、SourceAnchor、Finding、AssemblePacket、HostCapabilityManifest、Rule、TimelineEvent、CognitionRecord、MindState、ToolDescriptor、RevisionSnapshot、AdoptionAnchor、Judgment、SlotItem、NarrativeParticipantPack、NarrativeDyadicPack、NarrativeSharedPack、KnowledgeViewEntry（[`schemas/data/`](https://github.com/42ch-dev/spoke/tree/main/schemas/data)），共享定义在 [`schemas/common/`](https://github.com/42ch-dev/spoke/tree/main/schemas/common)；可选 `spoke-memory` 族在同一编写规则下增加十三个记忆模型 |
-| **操作线上（Ops wire）** | 五个基线操作族 —— upsert、extract→promote、relate、check、assemble —— 以传输无关的请求/响应信封承载（[`schemas/ops/`](https://github.com/42ch-dev/spoke/tree/main/schemas/ops)），`l2-computable` 下另有可选 `project` / `compute`，`ke-extraction` 下另有可选 `extract`，以及 34 个操作的 `spoke-memory` 族 |
+| **操作线上（Ops wire）** | 五个基线操作族 —— upsert、extract→promote、relate、check、assemble —— 以传输无关的请求/响应信封承载（[`schemas/ops/`](https://github.com/42ch-dev/spoke/tree/main/schemas/ops)），`l2-computable` 下另有可选 `project` / `compute`，`ke-extraction` 下另有可选 `extract`，`spoke-history` 下的四个 `history.revisions.*` 操作，`spoke-knowledge-adoption` 下的 `knowledge.adopt`，`spoke-knowledge-view` 下的 `knowledge.hydrate`，以及 34 个操作的 `spoke-memory` 族 |
 | **操作库（Operations library）** | 在生成的线上类型之上的手写行为层：纯函数生命周期辅助、按能力切片的 adapter ports 与注入式编排（TypeScript `@42ch/spoke-operations`；Rust `spoke-operations`，锁步 SemVer） |
 
 ## connect 信封族（可选加入）
@@ -47,7 +47,7 @@ SPOKE 是面向叙事产品的共享**线上方言（wire dialect）**：一套�
 | `spoke-knowledge` | 三个 connect 知识 port 操作（`port.knowledge.get`、`port.knowledge.put`、`port.scope.list_knowledge_entries`），经独立 `ScopedKnowledgePort` 服务并带逐对等节点作用域准入。该标志必须在 `negotiated_capabilities` 中显式出现；`spoke-baseline` 只授权基线操作 |
 | `spoke-knowledge-scoped` | `port.knowledge.get` / `port.knowledge.put` 上可选的请求声明 `Scope`：仅当双方都声明该标志时对等节点才会发送，响应方对未协商的声明以 `op_unsupported` 拒绝而非忽略 |
 | `spoke-assemble-exclusion` | `assemble` 上的精确 `(entry_id, revision)` 注入条目排除（`exclude_injected`），外加每个返回条目上能力门控的 `revision` 组合；缺省或为空的列表不增加载荷相关的分派要求，形状合法的非空列表在未协商该标志时，在任何提供者或处理器副作用之前以 `capability_missing` 拒绝 |
-| `spoke-knowledge-view` | 受作用域约束的 get/list 读取与 `assemble` 上的 L0 卡片和 L1 hydration handle 大纲，并采用与 `spoke-assemble-exclusion` 相同的 `revision` 组合规则；声明的视图要求该标志已协商，畸形层集合为 `invalid_input`，已协商的 `l2` 为 `invalid_input` 且 `details.reason = "unsupported_view_layer"` |
+| `spoke-knowledge-view` | 受作用域约束的 get/list 读取与 `assemble` 上的 L0 卡片和 L1 hydration handle 大纲，并采用与 `spoke-assemble-exclusion` 相同的 `revision` 组合规则；声明的视图要求该标志已协商，畸形层集合为 `invalid_input`，已协商的 `l2` 为 `invalid_input` 且 `details.reason = "unsupported_view_layer"`。该标志同时门控 `knowledge.hydrate`：输入 1–1000 个唯一 handle，输出 `{ spans }`，无法服务的 handle 作为单一通用缺失被省略，畸形响应以 `INVALID_PACKET_INPUT` 拒绝。见[知识视图参考](/zh/reference/knowledge-view) |
 | `spoke-connect` | 可选交互信封族；讲该协议的主机在 `HostCapabilityManifest.capabilities` 中列出该标志 |
 | `spoke-memory` | 可选按主体记忆族：十三个模型与 34 个 `memory.*` 操作，外加独立 `MemoryPort`。两个可选的子标志 —— `spoke-memory-reflection`（3 个反思操作）与 `spoke-memory-transfer`（5 个导出/导入操作）—— 均要求 `spoke-memory`。见 [记忆参考](/zh/reference/memory) |
 | `spoke-history` | 可选修订历史族：`RevisionSnapshot` 外加 `history.revisions.get` / `history.revisions.list` / `history.revisions.diff` / `history.revisions.prune` 操作。见 [历史参考](/zh/reference/history) |
@@ -74,5 +74,6 @@ schema 解码后，未知谓词、已知但未实现的视图/维度/指标过�
 - [认知记录](/zh/reference/data-model#cognition-spoke-cognition) —— `q`、可选指标、过滤语法与投影。
 - [MindState 参考](/zh/reference/mind-state) —— 派生 L5 时间视图（`spoke-cognition`）。
 - [记忆参考](/zh/reference/memory) —— 可选 `spoke-memory` 族：模型、操作、能力标志与提供方指引。
+- [知识视图参考](/zh/reference/knowledge-view) —— L0/L1 视图、固定 handle 与 `knowledge.hydrate`。
 - [核心概念](/zh/explanation/concepts) —— 九层模型与能力标志如何映射。
 - [`schemas/README.md`](https://github.com/42ch-dev/spoke/blob/main/schemas/README.md) —— schema 文件清单。

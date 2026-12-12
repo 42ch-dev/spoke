@@ -3015,6 +3015,65 @@ fn replace_shared_timestamp(type_text: &str) -> Option<String> {
     Some(out)
 }
 
+// typify 0.10.2 emits `const` fields as single-value enums and registers them
+// by title. An open field with the same title then inherits that restricted
+// type. Keep const validation in JSON Schema and restore the pre-0.10.2 Rust
+// shapes used by the published wire types. Const discriminators inside union
+// branches retain their singleton enum so typify keeps tagged variants.
+fn normalize_const_keywords(value: &mut Value, direct_branch: bool) {
+    match value {
+        Value::Object(object) => {
+            if let Some(constant) = object.get("const").cloned() {
+                object.remove("const");
+                if direct_branch {
+                    object.insert("enum".to_string(), Value::Array(vec![constant]));
+                }
+            }
+            for (keyword, child) in object {
+                if matches!(keyword.as_str(), "allOf") {
+                    if let Value::Array(parts) = child {
+                        for part in parts {
+                            normalize_const_keywords(part, direct_branch);
+                        }
+                    }
+                } else if matches!(keyword.as_str(), "oneOf" | "anyOf") {
+                    if let Value::Array(branches) = child {
+                        for branch in branches {
+                            normalize_const_keywords(branch, true);
+                        }
+                    }
+                } else if matches!(keyword.as_str(), "properties" | "patternProperties") {
+                    if let Value::Object(properties) = child {
+                        for property in properties.values_mut() {
+                            normalize_const_property(property, direct_branch);
+                        }
+                    }
+                } else {
+                    normalize_const_keywords(child, false);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for child in items {
+                normalize_const_keywords(child, false);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn normalize_const_property(value: &mut Value, direct_branch: bool) {
+    if let Value::Object(object) = value {
+        if let Some(constant) = object.remove("const") {
+            if direct_branch {
+                object.insert("enum".to_string(), Value::Array(vec![constant]));
+            }
+            return;
+        }
+    }
+    normalize_const_keywords(value, false);
+}
+
 fn generate_schema_rust(
     schema_path: &Path,
     schemas_dir: &Path,
@@ -3029,7 +3088,10 @@ fn generate_schema_rust(
 ) -> Result<(), String> {
     let content = fs::read_to_string(schema_path)
         .map_err(|err| format!("failed to read {}: {err}", schema_path.display()))?;
-    let schema: RootSchema = serde_json::from_str(&content).map_err(|err| {
+    let mut schema_json: Value = serde_json::from_str(&content)
+        .map_err(|err| format!("invalid JSON Schema in {}: {err}", schema_path.display()))?;
+    normalize_const_keywords(&mut schema_json, false);
+    let schema: RootSchema = serde_json::from_value(schema_json.clone()).map_err(|err| {
         format!(
             "invalid JSON Schema in {}: {err}",
             schema_path.display()
@@ -3037,13 +3099,6 @@ fn generate_schema_rust(
     })?;
     // The scoped timestamp rewrite fails closed on schema/construct drift, so it
     // reads the same dereferenced tree the types were compiled from.
-    let schema_json: Value = serde_json::from_str(&content).map_err(|err| {
-        format!(
-            "invalid JSON Schema in {}: {err}",
-            schema_path.display()
-        )
-    })?;
-
     let mut settings = TypeSpaceSettings::default();
     settings.map_typespace_settings(|s| s.with_struct_builder(true));
     for (schema_key, type_name, replace_type) in CANONICAL_TYPE_REPLACEMENTS {
@@ -4121,6 +4176,80 @@ mod tests {
     }
 
     // typify reuses the first type registered under a title without checking
+    // its shape. SPOKE titles repeated const positions identically, so a typify
+    // release that turns `const` into a single-variant enum silently narrows
+    // every later occurrence of that title. Generation must keep the closed set
+    // the schemas declare instead of the first const that happens to register.
+    #[test]
+    fn normalize_const_keywords_preserves_union_discriminators() {
+        let mut schema = serde_json::json!({
+            "oneOf": [
+                {"type": "object", "properties": {"mode": {"const": "all", "type": "string"}}},
+                {"type": "object", "properties": {"mode": {"const": "selected", "type": "string"}}}
+            ]
+        });
+        normalize_const_keywords(&mut schema, false);
+        assert_eq!(
+            schema,
+            serde_json::json!({
+                "oneOf": [
+                    {"type": "object", "properties": {"mode": {"enum": ["all"], "type": "string"}}},
+                    {"type": "object", "properties": {"mode": {"enum": ["selected"], "type": "string"}}}
+                ]
+            })
+        );
+    }
+
+    #[test]
+    fn normalize_const_keywords_preserves_allof_discriminators() {
+        let mut schema = serde_json::json!({
+            "oneOf": [{
+                "allOf": [
+                    {"properties": {"mode": {"const": "all", "type": "string"}}},
+                    {"properties": {"status": {"const": "done", "type": "string"}}}
+                ]
+            }]
+        });
+        normalize_const_keywords(&mut schema, false);
+        assert_eq!(
+            schema,
+            serde_json::json!({
+                "oneOf": [{
+                    "allOf": [
+                        {"properties": {"mode": {"enum": ["all"], "type": "string"}}},
+                        {"properties": {"status": {"enum": ["done"], "type": "string"}}}
+                    ]
+                }]
+            })
+        );
+    }
+
+    #[test]
+    fn normalize_const_keywords_preserves_sibling_validation() {
+        let mut schema = serde_json::json!({
+            "type": "object",
+            "required": ["kind"],
+            "properties": {
+                "kind": {"const": "evidence", "type": "string", "minLength": 1, "title": "Kind"},
+                "values": {"type": "array", "items": {"const": true}}
+            },
+            "const": {"kind": "evidence"}
+        });
+        normalize_const_keywords(&mut schema, false);
+        assert_eq!(
+            schema,
+            serde_json::json!({
+                "type": "object",
+                "required": ["kind"],
+                "properties": {
+                    "kind": {"type": "string", "minLength": 1, "title": "Kind"},
+                    "values": {"type": "array", "items": {}}
+                }
+            })
+        );
+    }
+
+    // typify reuses the first type registered under the title without checking
     // its shape. SPOKE titles repeated const positions identically, so a typify
     // release that turns `const` into a single-variant enum silently narrows
     // every later occurrence of that title. Generation must keep the closed set

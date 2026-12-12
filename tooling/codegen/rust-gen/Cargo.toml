@@ -12,12 +12,6 @@ path = "src/main.rs"
 
 [dependencies]
 glob = "0.3"
-# 0.10.2 turns every `const` property into a single-variant enum. SPOKE titles
-# repeated const positions identically (kind/status/retry_class), and typify
-# reuses the first type registered under a name without checking its shape, so
-# the 0.10.2 refresh narrowed closed vocabularies to whichever const registered
-# first. Stay on 0.10.1 (the release that produced the shipped baseline) until
-# duplicate titles are made structurally unique; tests below pin the behavior.
 typify = "=0.10.2"
 serde_json = "1"
 schemars = "0.8"

@@ -5623,6 +5623,7 @@ impl<'de> ::serde::Deserialize<'de> for PayloadDigest {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(tag = "visibility", content = "context_id")]
 pub enum PlacementScope {
+    #[doc = "OneOf\n\nShared visibility: no context_id (§6.6)."]
     #[serde(rename = "shared")]
     Shared,
     #[doc = "OneOf\n\nContext placement: context_id required (§6.6)."]

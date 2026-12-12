@@ -1688,8 +1688,10 @@ impl ProvenanceFilter {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(tag = "mode", deny_unknown_fields)]
 pub enum ReadSelection {
+    #[doc = "OneOf\n\nEvery record of the subject regardless of placement or provenance. Requires an unrestricted grant (§6.5)."]
     #[serde(rename = "subject_all")]
     SubjectAll,
+    #[doc = "OneOf\n\nOnly scope.visibility = shared records. Requires shared access."]
     #[serde(rename = "shared_only")]
     SharedOnly,
     #[doc = "OneOf\n\nRecords whose placement context_id is in context_ids, plus shared records iff include_shared. Requires coverage of every listed context (shared access when include_shared)."]
@@ -5199,6 +5201,7 @@ impl ::std::convert::From<bool> for Shared49 {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(tag = "visibility", content = "context_id")]
 pub enum Shared5 {
+    #[doc = "OneOf\n\nShared visibility: no context_id (§6.6)."]
     #[serde(rename = "shared")]
     Shared,
     #[doc = "OneOf\n\nContext placement: context_id required (§6.6)."]

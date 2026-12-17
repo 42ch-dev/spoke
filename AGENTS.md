@@ -8,9 +8,9 @@ Normative entry: [`.agents/specs/protocol/spoke-protocol.md`](.agents/specs/prot
 
 ## Harness
 
-Morning Star consumer. Harness SSOT: [`.mstar/AGENTS.md`](.mstar/AGENTS.md).
+Morning Star consumer. Harness SSOT: [`.agents/AGENTS.md`](.agents/AGENTS.md).
 
-**Process vs results:** process paths under `.mstar/` (plans, iterations, status, notes, sdd, archived) are gitignored; shared results are `.agents/specs/`, `.agents/adr/`, and `.agents/knowledge/`. See harness AGENTS for the full table.
+**Process vs results:** process paths under `.mstar/` (plans, iterations, workflows, sdd, reviews, notes, archived, `store.db`, `planboard.md`) are gitignored; shared results are `.agents/AGENTS.md`, `.agents/specs/`, `.agents/adr/`, `.agents/knowledge/`, and `.agents/skills/`. Repository issues and milestones live in the machine-local collaboration store reported by `mstar harness paths`. See harness AGENTS for the full table.
 
 **Git-shared records (HARD):** tracked specs, knowledge, and root docs MUST NOT contain Morning Star iteration ids (e.g. the `v0-iterNNN` family), `iteration:v0-iterNNN` source tags. Use capability, feature, or date naming instead. Commit messages, PR titles/bodies, and other git-visible prose follow the same ban (branch names used for local orchestration may keep harness prefixes).
 
@@ -86,5 +86,5 @@ Do not put plan progress or residual detail in this file.
 
 1. Current user instruction  
 2. This file  
-3. `.mstar/AGENTS.md`  
+3. `.agents/AGENTS.md`  
 4. `mstar-*` skills

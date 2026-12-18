@@ -1774,11 +1774,11 @@ export class RemoteAdapter implements BaselinePorts, MemoryPort, HistoryPort, Ad
       }
       // Two-branch served payload (contract E3): `knowledge.adopt` returns
       // its provider refusal as `{error, extensions?}` — a successful port
-      // outcome, not a transport error (qc2 QC2-21 / F-030; Rust
+      // outcome, not a transport error (Rust
       // `invoke_mapped<KnowledgeAdoptResponse>` decodes both branches).
       if (op === ADOPTION_OPS.adoptKnowledgeEntry) {
         // A payload carrying BOTH branch shapes is neither: the typed Rust
-        // untagged decode refuses it (qc1 F-032).
+        // untagged decode refuses it.
         if (carriesAdoptFailureMember(response.payload)) {
           if (!isAdoptFailurePayload(response.payload)) {
             return internalError(

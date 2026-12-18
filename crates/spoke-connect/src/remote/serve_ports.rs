@@ -448,7 +448,7 @@ pub trait HistoryDedupStore: Send + Sync {
     /// single-flight rule keeps compiling and still cannot
     /// double-invoke within the process — a `lookup`/`record`-only
     /// store serves one dedup space per store, and the shared default
-    /// serializes the same key across every such store (F-015). A
+    /// serializes the same key across every such store. A
     /// durable store MUST override with its own atomic
     /// probe-and-record or keyed single-flight (contract §Repeat and
     /// idempotency).
@@ -641,7 +641,7 @@ fn decode_history_scope(op: &str, scope: Option<Value>) -> SpokeResult<Option<Sc
     };
     // A present scope must be a JSON object: the derived `Scope` decoder also
     // accepts positional sequences, which would slip past the responder's
-    // object-based cognition gate (QC2-01).
+    // object-based cognition gate.
     if !scope.is_object() {
         return spoke_reject(
             SpokeRejectCode::InvalidInput,
@@ -858,7 +858,7 @@ const REVISION_MEMBERS: [&str; 6] = [
 /// at `2^53` is still refused.
 ///
 /// Integral floats follow the VALUE-based TypeScript rule, not the Rust
-/// token's representation (F-013): `1e16` decodes as an integral f64
+/// token's representation: `1e16` decodes as an integral f64
 /// here and as an unsafe integral `number` there — the same wire
 /// payload must take the same refusal. Non-integral floats and
 /// out-of-u64 integral floats carry no integer identity to lose.
@@ -925,7 +925,7 @@ fn adopt_hashed_payload(payload: &Value) -> Value {
 
 /// The typed `knowledge.adopt` request decode. `source_revision` is
 /// compared through its exact integer representation, not only the
-/// generated `u64` binding (qc3-05): an integral-float spelling (`1.0`)
+/// generated `u64` binding: an integral-float spelling (`1.0`)
 /// names the same wire number and decodes to the same revision, an exact
 /// integer beyond the endpoint (`9007199254740993`) refuses instead of
 /// rounding back into the domain, and a non-integer or negative value
@@ -2113,7 +2113,7 @@ impl RemoteAdoptionService for AdoptionPortService {
         // destination `scope_id` is authorized against the admitted
         // context BEFORE any source-chain work — an out-of-scope
         // destination refuses `NOT_AUTHORIZED` without touching the
-        // source (qc1 F-016 / qc2 QC2-08 / qc3 F-017).
+        // source.
         if request.destination_scope_id.as_str() != effective_scope.scope_id.as_str() {
             return spoke_reject(
                 SpokeRejectCode::NotAuthorized,
@@ -2177,7 +2177,7 @@ impl RemoteAdoptionService for AdoptionPortService {
                 request.destination_entry_id.as_deref().map(String::as_str),
             ),
             SpokeResult::Reject(mut reject) => {
-                // qc1 F-031 — a provider Reject receipt's revision-typed
+                // A provider Reject receipt's revision-typed
                 // detail gets the same domain guard as the served
                 // branches: an out-of-domain `details.adopted_revision`
                 // settles as a provider fault instead of reaching the
@@ -2225,7 +2225,7 @@ fn adoption_replay(outcome: SpokeResult<Value>) -> SpokeResult<Value> {
 /// refuses instead of rounding back into the domain), an integral float
 /// spelling is admitted by its parsed value (`9007199254740992.0` ≡
 /// `2^53`). One rule shared by the prune success gate and the relation
-/// put fence (qc3-05).
+/// put fence.
 pub(crate) fn exact_revision_u64(value: &Value) -> Option<u64> {
     if let Some(revision) = value.as_u64() {
         return (revision <= ADOPT_EXACT_INTEGER_BOUND).then_some(revision);
@@ -2252,8 +2252,7 @@ pub(crate) fn f64_identity_revision_u64(value: &Value) -> Option<u64> {
 /// (`extensions`, `modules`, `state`, `computable`), the explicitly
 /// open `metadata` object, and `Finding.text_position` are skipped: their
 /// keys are not protocol members, so a product value that happens to be
-/// named `schema_version` must reach the provider untouched (qc2
-/// Important 6 / qc3-07).
+/// named `schema_version` must reach the provider untouched.
 pub(crate) fn schema_versions_in_domain(value: &Value) -> bool {
     match value {
         Value::Object(members) => members.iter().all(|(key, member)| {
@@ -2290,7 +2289,7 @@ fn schema_version_in_domain(value: &Value) -> bool {
 }
 
 /// Provider-fault guard for a Reject receipt's revision-typed detail
-/// (qc1 F-031 / qc3-05): `details.adopted_revision` obeys the `[0, 2^53]`
+/// `details.adopted_revision` obeys the `[0, 2^53]`
 /// domain compared on the exact integer representation — an exact
 /// `9007199254740993` is out of domain and settles as a provider-fault
 /// `INTERNAL_ERROR` (transport kind) instead of being rounded back into the
@@ -2320,7 +2319,7 @@ pub(crate) fn normalize_adopt_reject_details(reject: &mut SpokeReject) -> Option
 /// evaluated on the f64 VALUE — the same number JavaScript observes —
 /// not the wire token, so an integer spelling between `u64` and its f64
 /// rounding (`9007199254740993` ≡ `9007199254740992.0`) admits or
-/// refuses identically on both stacks (contract E1 / qc3 F-006). Admission
+/// refuses identically on both stacks (contract E1). Admission
 /// gates that must not round use [`exact_revision_u64`].
 fn revision_in_domain(value: &Value) -> bool {
     f64_identity_revision_u64(value).is_some()
@@ -2379,7 +2378,7 @@ fn valid_served_adopt_result(
                 "adoption provider returned a malformed error envelope",
             );
         }
-        // qc3 F-021 / qc3-05 - a revision-typed member inside the
+        // A revision-typed member inside the
         // failure `details` (`details.adopted_revision`, contract
         // §Refusal vocabulary) obeys the `[0, 2^53]` domain on its exact
         // integer representation: an exact out-of-domain integer refuses
@@ -2434,7 +2433,7 @@ fn valid_served_adopt_result(
         );
     }
     // A valid anchor does not make an invalid entry a valid adoption
-    // success (QC2-03): the emitted entry decodes as a full
+    // success: the emitted entry decodes as a full
     // `KnowledgeEntry` — every required wire member must be present and
     // well-formed.
     let Ok(decoded_entry) =
@@ -2456,7 +2455,7 @@ fn valid_served_adopt_result(
     // integer domain `[0, 2^53]` on the wire; the bound runs on the RAW
     // provider value (f64-observed) BEFORE any normalization to `u64`,
     // so an out-of-domain revision refuses instead of being rounded into
-    // the domain (qc1 F-013).
+    // the domain.
     let entry_revision_ok = entry.get("revision").is_none_or(revision_in_domain);
     if !entry_revision_ok {
         return history_transport_reject(
@@ -2480,7 +2479,7 @@ fn valid_served_adopt_result(
             );
         }
     }
-    // qc3 F-006 residual — JavaScript parses every number to one f64,
+    // JavaScript parses every number to one f64,
     // so the emitted revision members normalize to the SAME integer
     // identity a JS reader observes (`9007199254740993` serves as the
     // exact `9007199254740992.0`, float spellings decode like integer
@@ -4002,7 +4001,7 @@ mod history_tests {
         assert_eq!(port.prune_calls.load(AtomicOrdering::SeqCst), 0);
     }
 
-    /// F-QC2-01 — the prune digest keeps its previous opaque numeric
+    /// The prune digest keeps its previous opaque numeric
     /// domain: an integral float `-1e19` in `extensions` lies below the
     /// envelope normalizer's `-2^63` floor but inside the digest's old
     /// magnitude-below-`2^64` refusal, so it is `INVALID_INPUT` before any
@@ -4040,7 +4039,7 @@ mod history_tests {
         assert_eq!(port.prune_calls.load(AtomicOrdering::SeqCst), 1);
     }
 
-    /// E-01 / E-QC1-01 — the prune digest normalization follows the op's
+    /// The prune digest normalization follows the op's
     /// `keep`-only ownership. An extra top-level `revision` with the float
     /// endpoint spelling passes the shared six-member predicate, but it is
     /// not this digest's to re-spell, so the service answers a structured
@@ -4068,7 +4067,7 @@ mod history_tests {
         assert_eq!(port.prune_calls.load(AtomicOrdering::SeqCst), 0);
     }
 
-    /// qc2 Important 3 / qc3-05 — the typed history request decode accepts
+    /// The typed history request decode accepts
     /// an integral-float revision spelling on both request branches
     /// (`revision`, `keep`); the port receives the parsed endpoint value.
     #[tokio::test]
@@ -4126,7 +4125,7 @@ mod history_tests {
         assert_eq!(port.prune_calls.load(AtomicOrdering::SeqCst), 1);
     }
 
-    /// qc3-05: the prune success gate compares each revision member's exact
+    /// The prune success gate compares each revision member's exact
     /// integer representation — an exact `2^53 + 1` from a provider refuses
     /// as a transport fault instead of being f64-rounded back into the
     /// domain, while the `2^53` endpoint serves in either spelling.
@@ -4155,7 +4154,7 @@ mod history_tests {
         }
     }
 
-    /// qc3-05 end to end through the service: a provider's exact
+    /// End to end through the service: a provider's exact
     /// `9007199254740993` `deleted` answer is a fault, never a rounded
     /// success; the `2^53` endpoint reaches the caller unchanged.
     #[tokio::test]
@@ -4509,7 +4508,7 @@ mod history_tests {
         payload
     }
 
-    /// F-013 numeric parity: the predicate is value-based — `1e16`
+    /// Numeric parity: the predicate is value-based — `1e16`
     /// (integral f64 inside the u64 range) refuses like the integer
     /// literal `9007199254740993`, while `1e20`/`1e21` (integral floats
     /// beyond the u64 range) and non-integral floats pass, matching the
@@ -4541,7 +4540,7 @@ mod history_tests {
         }
     }
 
-    /// F-013 canonical spelling parity: integral floats the predicate
+    /// Canonical spelling parity: integral floats the predicate
     /// admits canonicalize without an exponent — the same bytes the
     /// TypeScript `canonicalize` (JSON.stringify) emits.
     #[test]
@@ -4599,7 +4598,7 @@ mod history_tests {
     /// The typed request decode sees the raw wire number for
     /// `source_revision`: an integral-float spelling names the same wire
     /// number as its integer spelling, while an exact integer beyond the
-    /// endpoint refuses `INVALID_INPUT` instead of rounding (qc3-05).
+    /// endpoint refuses `INVALID_INPUT` instead of rounding.
     fn decode_revision(revision: Value) -> SpokeResult<KnowledgeAdoptRequest> {
         let payload = adopt_payload(None);
         let mut payload = serde_json::to_value(&payload).expect("payload object");
@@ -4636,7 +4635,7 @@ mod history_tests {
         }
     }
 
-    /// QC2-06 / B5 member presence (qc3 F-006): the typed serializer is
+    /// B5 member presence: the typed serializer is
     /// presence-sensitive — a present `extensions` member emits
     /// byte-identically (an explicitly empty `{}` stays a present `{}`),
     /// and an absent member stays absent, so the provider-visible
@@ -4683,7 +4682,7 @@ mod history_tests {
     /// Destination admission (contract Wire-wide rules): an out-of-scope
     /// destination refuses `NOT_AUTHORIZED` before the provider runs —
     /// even when the source is also unadmitted (or retired), so no
-    /// source-dependent refusal can escape first (qc1 F-016 / qc3 F-017).
+    /// source-dependent refusal can escape first.
     #[tokio::test]
     async fn destination_admission_refuses_not_authorized_before_source_access() {
         struct NoCallPort;
@@ -4723,7 +4722,7 @@ mod history_tests {
 
     /// The numeric decode is wired into the serving path: an
     /// integral-float `source_revision` spelling reaches the provider as
-    /// the same revision its integer spelling carries (qc3 F-006).
+    /// the same revision its integer spelling carries.
     #[tokio::test]
     async fn integral_float_source_revision_serves_end_to_end() {
         struct RevisionCapturePort(Mutex<Vec<u64>>);
@@ -4896,7 +4895,7 @@ mod history_tests {
         assert_eq!(port.calls.load(AtomicOrdering::SeqCst), 1);
     }
 
-    /// Important 1 (fix 3): the adoption digest's `±2^53` endpoint is
+    /// The adoption digest's `±2^53` endpoint is
     /// revision-typed only. `source_revision = 2^53` reaches the provider,
     /// while the same integer in a product-owned `extensions` value keeps
     /// the pre-widening JCS treatment and refuses before any provider
@@ -5087,7 +5086,7 @@ mod history_tests {
         }
     }
 
-    /// qc1 F-004 / qc3 F-021/F-023 — a supplied response `extensions`
+    /// A supplied response `extensions`
     /// member must satisfy the shared `ExtensionMap` rule on BOTH
     /// outcome branches, and a producer refusal envelope
     /// (`OneOf1 {error, extensions}`) serves verbatim.
@@ -5138,7 +5137,7 @@ mod history_tests {
         assert_eq!(value["extensions"], json!({ "product": { "v": 1 } }));
         assert!(value.get("error").is_some());
 
-        // qc3 F-021 / qc3-05 — a revision-typed member inside failure
+        // A revision-typed member inside failure
         // `details` obeys the `[0, 2^53]` domain on its exact integer
         // representation: an exact out-of-domain integer refuses
         // `INTERNAL_ERROR`, an integral-float spelling normalizes to its
@@ -5210,7 +5209,7 @@ mod history_tests {
         );
     }
 
-    /// qc1 F-019/F-020/F-029, qc2 QC2-19, qc3 F-024 — parity pin for the
+    /// Parity pin for the
     /// TS `validServedAdoptResult` envelope rules: the typed
     /// `KnowledgeAdoptResponse` decode is the Rust trust boundary, so a
     /// mixed envelope (`entry`/`outcome` alongside `error`), an unknown
@@ -5263,7 +5262,7 @@ mod history_tests {
         }
     }
 
-    /// Dispute pin (qc1 F-013 residual) — an out-of-domain provider
+    /// Dispute pin — an out-of-domain provider
     /// revision refuses `INTERNAL_ERROR` in EVERY revision slot, and the
     /// normalizing rewrite never runs before the bound: `2^53 + 2`
     /// (f64-exact at this magnitude) is never rounded down into the
@@ -5339,7 +5338,7 @@ mod history_tests {
         );
     }
 
-    /// qc2 QC2-21 (F-030) — the client decode path (`invoke_mapped`'s
+    /// The client decode path (`invoke_mapped`'s
     /// success payload branch) accepts a served failure envelope as
     /// `Variant1`: a wire-valid `{error, extensions?}` payload is a
     /// successful port outcome, so the client returns it verbatim (TS
@@ -5359,7 +5358,7 @@ mod history_tests {
         assert!(matches!(decoded, KnowledgeAdoptResponse::Variant1 { .. }));
     }
 
-    /// qc1 F-033 — parity pin for the TS client gate (`isValidAdoptSuccessPayload`):
+    /// Parity pin for the TS client gate (`isValidAdoptSuccessPayload`):
     /// the typed `KnowledgeAdoptResponse` decode refuses a success entry
     /// without `adoption_anchor`, so the shallow `{outcome, entry}` shape
     /// alone is never a valid success payload.
@@ -5388,7 +5387,7 @@ mod history_tests {
         );
     }
 
-    /// qc1 F-031 / qc3-05 — a provider Reject receipt's
+    /// A provider Reject receipt's
     /// `details.adopted_revision` obeys the `[0, 2^53]` domain compared on
     /// its exact integer representation: an exact out-of-domain integer
     /// settles as a provider-fault `INTERNAL_ERROR`, an in-domain value
@@ -5476,7 +5475,7 @@ mod history_tests {
         }
     }
 
-    /// F-007 fixture: a lookup/record-only dedup store whose every
+    /// Fixture: a lookup/record-only dedup store whose every
     /// lookup reports `Unseen` — the pre-single-flight surface that
     /// inherits the default `claim_key`. `lookups` records when the
     /// dedup probe ran relative to provider invocations.
@@ -5494,7 +5493,7 @@ mod history_tests {
         async fn record(&self, _key: &str, _record: HistoryDedupRecord) {}
     }
 
-    /// A valid `knowledge.adopt` provider success for the F-007
+    /// A valid `knowledge.adopt` provider success for the
     /// single-flight tests — a well-formed anchored entry per B6.
     fn adopted_success() -> KnowledgeAdoptResponse {
         serde_json::from_value(json!({
@@ -5520,11 +5519,11 @@ mod history_tests {
         .expect("response decodes")
     }
 
-    /// F-007 default-claim exclusion: two services sharing ONE
+    /// Default-claim exclusion: two services sharing ONE
     /// lookup/record-only store serialize the same retry identity
     /// across lookup → provider → record (the second call's dedup
     /// probe cannot run while the first is in flight), while an
-    /// unrelated key proceeds concurrently (qc1 F-007).
+    /// unrelated key proceeds concurrently.
     #[tokio::test]
     async fn default_claim_serializes_same_key_across_services() {
         struct GatedPort {
@@ -5663,7 +5662,7 @@ mod history_tests {
         );
     }
 
-    /// F-007 unsettled retry: a caller whose invoke is cancelled while
+    /// Unsettled retry: a caller whose invoke is cancelled while
     /// its provider call is in flight releases the default claim — the
     /// next same-key call invokes the provider again (B3: an unsettled
     /// invocation frees the retry identity).

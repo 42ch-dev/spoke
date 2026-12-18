@@ -1729,7 +1729,7 @@ function isValidHistorySuccessPayload(
  * member at all (valid or not): lets the client gate separate a malformed
  * failure — a MIXED envelope (`outcome`/`entry` alongside `error`)
  * included — from the success shape. Rust's typed untagged decode refuses
- * a mixed envelope, so neither branch may accept it (qc1 F-032). */
+ * a mixed envelope, so neither branch may accept it. */
 export function carriesAdoptFailureMember(value: unknown): boolean {
   return isRecord(value) && "error" in value;
 }
@@ -1738,7 +1738,7 @@ export function carriesAdoptFailureMember(value: unknown): boolean {
  * `OneOf1`, E3): a closed `{error, extensions?}` envelope. A provider
  * refusal travels as the response PAYLOAD (a successful port outcome),
  * never a connect error envelope — the client gate must accept it
- * verbatim (qc2 QC2-21 / F-030; Rust `invoke_mapped<KnowledgeAdoptResponse>`
+ * verbatim (Rust `invoke_mapped<KnowledgeAdoptResponse>`
  * decodes both branches). */
 export function isAdoptFailurePayload(value: unknown): boolean {
   if (!isRecord(value)) {
@@ -1795,7 +1795,7 @@ export function isAdoptFailurePayload(value: unknown): boolean {
  * carrying a well-formed `adoption_anchor` — the same bar the serving face
  * and the typed Rust `OneOfEntry` decode apply. Accepting the shallow
  * `{outcome, entry}` shape alone would surface `spokeOk` for a payload the
- * Rust client refuses (qc1 F-033 / round-15). */
+ * Rust client refuses. */
 export function isValidAdoptSuccessPayload(value: unknown): boolean {
   if (!isRecord(value)) {
     return false;

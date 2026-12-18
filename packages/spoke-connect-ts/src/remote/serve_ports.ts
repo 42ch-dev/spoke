@@ -361,7 +361,7 @@ export interface RemoteHistoryService {
  * separate from the history digest predicate in Rust's
  * `payload_integers_jcs_exact`, whose stricter `2^53 − 1` ceiling
  * refuses an unrepresentable integer literal (Rust parity:
- * `adopt_payload_integers_exact`; qc1 F-013 / qc3 F-006).
+ * `adopt_payload_integers_exact`).
  */
 const ADOPT_EXACT_INTEGER_BOUND = 9_007_199_254_740_992; // 2^53, inclusive
 const U64_RANGE_BOUND = 18_446_744_073_709_551_616; // 2^64
@@ -380,7 +380,7 @@ function withinExactIntegerBound(value: number, bound: number): boolean {
  * endpoint. Every other integral member — product-owned `extensions`
  * included — keeps the `2^53 - 1` ceiling: Rust hashes the request with
  * `serde_jcs`, whose integer ceiling stops one below `2^53`, and only
- * re-spells the top-level `source_revision` (qc2 Important 2). Non-integral
+ * re-spells the top-level `source_revision`. Non-integral
  * and beyond-`2^64` values keep the pre-existing parsed-value behavior.
  */
 function adoptPayloadIntegersExact(value: unknown, depth = 0): boolean {
@@ -1237,7 +1237,7 @@ const ERROR_ENVELOPE_MEMBERS: Record<string, true> = {
 /** Closed top-level member set of the success branch
  * (`KnowledgeAdoptResponse` `OneOf0`): `extensions` is optional; any
  * other member is malformed (Rust: the untagged `deny_unknown_fields`
- * decode refuses it — qc1 F-020/F-029). */
+ * decode refuses it). */
 const SUCCESS_BRANCH_MEMBERS: Record<string, true> = {
   outcome: true,
   entry: true,
@@ -1245,7 +1245,7 @@ const SUCCESS_BRANCH_MEMBERS: Record<string, true> = {
 };
 
 /** Closed top-level member set of the failure branch (`OneOf1`):
- * `{error, extensions?}` and nothing else (qc1 F-029). */
+ * `{error, extensions?}` and nothing else. */
 const FAILURE_BRANCH_MEMBERS: Record<string, true> = {
   error: true,
   extensions: true,
@@ -1265,10 +1265,9 @@ function validServedAdoptResult(
   // Failure branch (`OneOf1` — contract E3): a provider error envelope
   // with an optional `extensions` member, emitted verbatim. A supplied
   // `extensions` on EITHER branch must satisfy `ExtensionMap` (namespace
-  // pattern + object values) — the same rule request payloads enforce
-  // (qc1 F-004 / qc3 F-021/F-023). The envelope rules below mirror the
-  // typed Rust `ErrorEnvelope` decode exactly (qc1 F-019/F-020, qc2
-  // QC2-19, qc3 F-024).
+  // pattern + object values) — the same rule request payloads enforce.
+  // The envelope rules below mirror the typed Rust `ErrorEnvelope`
+  // decode exactly.
   if ("error" in value) {
     // Contract §`KnowledgeAdoptResponse`: `entry` OR `error` — never
     // both. Any success member alongside `error` is a malformed mixed
@@ -1281,8 +1280,7 @@ function validServedAdoptResult(
       );
     }
     // The failure branch is a closed shape `{error, extensions?}`: an
-    // unknown top-level member is malformed (Rust parity — qc1
-    // F-020/F-029).
+    // unknown top-level member is malformed (Rust parity).
     if (
       Object.keys(value).some(
         (member) => FAILURE_BRANCH_MEMBERS[member] !== true,
@@ -1321,8 +1319,7 @@ function validServedAdoptResult(
     }
     // `details` is an optional map (contract §Refusal vocabulary). A
     // revision-typed member inside it obeys the same `[0, 2^53]` domain
-    // as every other revision member — an out-of-domain value refuses
-    // (qc3 F-021 residual).
+    // as every other revision member — an out-of-domain value refuses.
     if ("details" in value.error) {
       if (!isJsonObject(value.error.details)) {
         return spokeReject(
@@ -1358,7 +1355,7 @@ function validServedAdoptResult(
 
   // The success branch is a closed shape `{outcome, entry, extensions?}`:
   // an unknown top-level member is malformed — parity with the typed
-  // Rust untagged `deny_unknown_fields` decode (qc1 F-020/F-029).
+  // Rust untagged `deny_unknown_fields` decode.
   if (
     Object.keys(value).some(
       (member) => SUCCESS_BRANCH_MEMBERS[member] !== true,

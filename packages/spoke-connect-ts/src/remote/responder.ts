@@ -277,7 +277,7 @@ export function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** qc1 F-031 / qc3 F-032 — the adoption Reject channel's revision-typed
+/** The adoption Reject channel's revision-typed
  * detail (`details.adopted_revision`) obeys the same `[0, 2^53]`
  * f64-observed domain as the served branches. The guard lives here, at the
  * lower layer both boundaries import, so the serving face AND the responder
@@ -2115,7 +2115,7 @@ export class ConnectResponder {
       return;
     }
     if (!result.ok) {
-      // qc3 F-032 — the responder never trusts an arbitrary injected
+      // The responder never trusts an arbitrary injected
       // `RemoteAdoptionService`: a Reject receipt's revision-typed detail
       // gets the same `[0, 2^53]` guard as the served branches, so an
       // out-of-domain `details.adopted_revision` answers a provider-fault

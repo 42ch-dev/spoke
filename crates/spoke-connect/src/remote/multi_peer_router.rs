@@ -81,7 +81,7 @@ const ROUTED_CORE_OPS: [&str; 8] = [
 /// family and routing cannot drift from serving. Product-defined ops are
 /// product-documented and have no row; selection REJECTS ops outside both
 /// tables (`no_capable_peer`) — an op with no gate must not fall through
-/// ungated (QC2 S-1). The output lifetime is tied to `op` (`Option<&str>`).
+/// ungated. The output lifetime is tied to `op` (`Option<&str>`).
 fn required_capability(op: &str) -> Option<&str> {
     if op.starts_with("tools.") {
         return Some(op);
@@ -264,7 +264,7 @@ pub struct SelectablePeer {
 /// 1. Capability filter (hard): the peer's `capabilities` MUST include the
 ///    required capability for the op (§2 mapping table). Ops outside the
 ///    mapping table are rejected outright — no gate to run, never an
-///    ungated fall-through (QC2 S-1).
+///    ungated fall-through.
 /// 2. Ownership filter (hard, conditional — F2): when the request declares a
 ///    non-empty `payload.scope.viewpoint` on a Scope-bearing op, the peer's
 ///    `capabilities` MUST ALSO include `ke-ownership`. This is the same
@@ -308,8 +308,8 @@ pub fn select_peer_for_op(
 
     // Unknown ops are rejected outright: the §3 capability gate is step 1 of
     // every selection, and an op outside the locked mapping table has no gate
-    // to run — falling through would select an arbitrary Established peer
-    // (QC2 S-1). Same terminal §5 reject shape as a no-match.
+    // to run — falling through would select an arbitrary Established peer.
+    // Same terminal §5 reject shape as a no-match.
     let Some(required_capability) = required_capability(op) else {
         return SpokeResult::Reject(no_capable_peer(
             op,
@@ -1647,8 +1647,7 @@ mod tests {
     #[tokio::test]
     async fn keeps_the_no_capable_peer_regression_for_ops_outside_the_table() {
         // Even a capable peer cannot rescue an op with no gate row — the
-        // unknown-op reject is terminal, never an ungated fall-through
-        // (QC2 S-1).
+        // unknown-op reject is terminal, never an ungated fall-through.
         let fork_peer = SelectablePeer {
             peer_id: "peer-a".to_string(),
             manifest: manifest("h-a", &["l5-fork"]),
@@ -1681,7 +1680,7 @@ mod tests {
         }
     }
 
-    // ── Pure selection — unknown-op capability gate (QC2 S-1) ─────────────
+    // ── Pure selection — unknown-op capability gate ───────────────────────
 
     #[tokio::test]
     async fn rejects_unknown_ops_with_the_locked_reject_instead_of_skipping_the_capability_gate()
@@ -3256,7 +3255,7 @@ mod tests {
         assert!(ran > 0, "the shared vectors must cover routing");
     }
 
-    // ── Checked Pack projection (QC-02) ───────────────────────────────────
+    // ── Checked Pack projection ───────────────────────────────────────────
 
     /// A `SelectablePeer` whose manifest advertises exactly this
     /// `module_packs` member.

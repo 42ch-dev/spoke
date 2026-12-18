@@ -524,7 +524,7 @@ fn decode_knowledge_call(
             ),
         },
         "port.knowledge.put" => {
-            // Scoped-put wire-wide precedence (contract D1 / qc3 F-016):
+            // Scoped-put wire-wide precedence (contract D1):
             // request validation answers `INVALID_INPUT` first —
             // regardless of the stored state. An explicit-null
             // `destination_entry_id` is malformed, and the typed
@@ -579,7 +579,7 @@ fn decode_knowledge_call(
                         None,
                     );
                 }
-                // F-018 residual: the same `Option`-null collapse hides
+                // The same `Option`-null collapse hides
                 // inside the other nested declared objects — every declared
                 // member of `body` / `adoption_anchor` / `body.attributes[]`
                 // is non-nullable on the wire. The `source_anchor` subtree is
@@ -647,8 +647,8 @@ fn decode_knowledge_call(
             // bound runs on the RAW payload (TS parity:
             // `isAdoptExactNonNegativeInteger` inside
             // `isValidKnowledgeEntryDeep` / `validateKnowledgeOpPayload`).
-            // The bound is compared on the exact integer representation
-            // (qc3-05): an exact `9007199254740993` refuses instead of
+            // The bound is compared on the exact integer representation:
+            // an exact `9007199254740993` refuses instead of
             // rounding into `2^53`, while an integral-float spelling is
             // admitted by its parsed value.
             fn adopt_domain(value: Option<&Value>) -> bool {
@@ -691,7 +691,7 @@ fn decode_knowledge_call(
             };
             // The raw `Option<u64>` binding refuses an integral-float
             // spelling; the member decodes through its exact integer
-            // representation like `relation.put` does (qc3-05).
+            // representation like `relation.put` does.
             let expected = match payload.get("expected_base_revision") {
                 Some(Value::Null) => None,
                 Some(value) => match exact_revision_u64(value) {
@@ -994,8 +994,8 @@ fn decode_port_call<'a>(
             };
             // Contract E1: revision-typed members live in the `[0, 2^53]`
             // domain; the generated entity carries an unbounded `u64`, so
-            // the bound runs here before the provider (qc2 Important 1 /
-            // qc3-05) — an exact `9007199254740994` must refuse, never be
+            // the bound runs here before the provider — an exact
+            // `9007199254740994` must refuse, never be
             // flushed to the port.
             if relation
                 .revision
@@ -2933,7 +2933,7 @@ impl ConnectResponder {
         match result {
             SpokeResult::Ok(value) => self.send_ok_response(doc, value).await?,
             SpokeResult::Reject(mut reject) => {
-                // qc1 F-031 — the responder never trusts an arbitrary
+                // The responder never trusts an arbitrary
                 // `RemoteAdoptionService` implementation: a Reject
                 // receipt's revision-typed detail gets the same
                 // `[0, 2^53]` guard as the served branches, so an
@@ -4493,7 +4493,7 @@ mod tests {
         )
     }
 
-    /// qc3-05 — every revision slot of `port.knowledge.put` is compared on
+    /// Every revision slot of `port.knowledge.put` is compared on
     /// its exact integer representation: an integral-float spelling decodes
     /// by its parsed value, an exact integer past the endpoint refuses
     /// instead of rounding back into the domain.
@@ -4584,7 +4584,7 @@ mod tests {
         decode_port_call("port.relation.put", &payload, None)
     }
 
-    /// qc2 Important 1 / qc3-05 / qc3-07 — the relation put fence admits
+    /// The relation put fence admits
     /// the `2^53` revision endpoint and an integral-float base spelling,
     /// leaves the open `metadata` object untouched, and refuses an exact
     /// revision beyond the domain before the provider.
@@ -4734,7 +4734,7 @@ mod tests {
     /// Every declared nested member is non-nullable: an explicit `null`
     /// inside `body`, `source_anchor`, `source_anchor.span` or
     /// `body.attributes[]` is malformed `INVALID_INPUT`, never the
-    /// absent-member collapse (qc1 F-018 / qc3 F-016 residual — TS parity:
+    /// absent-member collapse (TS parity:
     /// `isValidKnowledgeEntryDeep` refuses them before the store).
     #[test]
     fn scoped_put_refuses_null_nested_entry_members() {
@@ -5340,7 +5340,7 @@ mod tests {
         }
     }
 
-    // ── Scoped put: anchor pre-read regression (QC2-11 / F-012) + CAS
+    // ── Scoped put: anchor pre-read regression + CAS
     //    binding (contract §Anchor immutability) ─────────────────────────
 
     /// Minimal scoped store: `get` answers the injected absence code or a
@@ -5415,12 +5415,12 @@ mod tests {
         serde_json::from_value(json!({"scope_id": "s1", "extensions": {}})).expect("valid Scope")
     }
 
-    /// QC2-11 / qc1 F-012 regression: a scoped `get` answering
+    /// Regression: a scoped `get` answering
     /// `KNOWLEDGE_ENTRY_NOT_FOUND` is an absent destination — a
     /// create-only put (caller base `None`) proceeds as a create, not a
     /// refusal. A non-null caller base on an absent entry is an update
     /// on a missing entry and refuses `STORED_REVISION_STALE` before
-    /// any write (QC2-12/F-014: the wire fence is never substituted).
+    /// any write (the wire fence is never substituted).
     #[tokio::test]
     async fn scoped_put_creates_when_the_store_answers_entry_not_found() {
         let store = Arc::new(ScopedPutStore {
@@ -5473,8 +5473,7 @@ mod tests {
     /// `expected_base_revision`, accepted only when it equals the stored
     /// snapshot the anchor check inspected — a stale base refuses
     /// `STORED_REVISION_STALE`, a create-only `None` on an occupied slot
-    /// refuses `REVISION_CONFLICT`, and a matched base writes (QC2-12 /
-    /// qc3 F-014).
+    /// refuses `REVISION_CONFLICT`, and a matched base writes.
     #[tokio::test]
     async fn scoped_put_honours_the_caller_occ_fence() {
         let mut stored_entry = put_entry("anchored-entry", Some(put_anchor()));
@@ -5528,7 +5527,7 @@ mod tests {
             "a create-only put on an occupied slot refuses: {create:?}"
         );
 
-        // D1 refusal precedence (qc2 QC2-14 / qc3 F-016): the SAME
+        // D1 refusal precedence: the SAME
         // occupied-create request whose candidate would REMOVE the stored
         // anchor still refuses the create-only `REVISION_CONFLICT` — the
         // caller OCC fence evaluates before the anchor-immutability

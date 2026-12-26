@@ -3,17 +3,11 @@ name: C++ connect (Windows + macOS)
 # Dedicated carrier lanes build refresh artifacts and verify the committed
 # carriers, exported symbols, and shared C++ smoke on both platforms.
 on:
-  # Unfiltered on pull requests: windows-smoke / macos-smoke are required
-  # checks, so every PR schedules both carrier lanes. Pushes rebuild on every
-  # non-docs change so a merge is never validated only by the PR path list.
+  # PRs run the fast committed-carrier checks only; carrier rebuilds run
+  # asynchronously on schedule / workflow_dispatch.
   pull_request:
-  push:
-    branches:
-      - main
-    paths-ignore:
-      - 'docs/**'
-      - 'tooling/docs/**'
-      - '**/*.md'
+  schedule:
+    - cron: '0 19 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -71,6 +65,10 @@ jobs:
           # pattern while the code regex classifies it as docs.
           if [[ "$rebuild" == "true" ]]; then
             code=true
+          fi
+          # PR checks stay fast: carrier rebuilds only run on schedule/dispatch.
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            rebuild=false
           fi
           echo "code=$code"       >> "$GITHUB_OUTPUT"
           echo "rebuild=$rebuild" >> "$GITHUB_OUTPUT"

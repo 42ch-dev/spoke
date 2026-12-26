@@ -122,6 +122,8 @@ jobs:
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
         with:
           shared-key: spoke-rust-xcframework-host
+          # Self-hosted cache uploads are large and slow; restore only.
+          save-if: false
           workspaces: .
       - name: Build host cdylib and Swift bindings
         # Host phase only: bindgen metadata source + generated/ + Headers/.
@@ -175,6 +177,8 @@ jobs:
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
         with:
           shared-key: spoke-rust-xcframework-macos-arm64
+          # Self-hosted cache uploads are large and slow; restore only.
+          save-if: false
           workspaces: .
       - name: Build macos-arm64 staticlib slice
         env:
@@ -228,6 +232,8 @@ jobs:
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
         with:
           shared-key: spoke-rust-xcframework-ios-arm64
+          # Self-hosted cache uploads are large and slow; restore only.
+          save-if: false
           workspaces: .
       - name: Build ios-arm64 staticlib slice
         env:
@@ -281,6 +287,8 @@ jobs:
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
         with:
           shared-key: spoke-rust-xcframework-ios-arm64-simulator
+          # Self-hosted cache uploads are large and slow; restore only.
+          save-if: false
           workspaces: .
       - name: Build ios-arm64-simulator staticlib slice
         env:
@@ -334,6 +342,8 @@ jobs:
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
         with:
           shared-key: spoke-rust-xcframework-ios-x86_64-simulator
+          # Self-hosted cache uploads are large and slow; restore only.
+          save-if: false
           workspaces: .
       - name: Build ios-x86_64-simulator staticlib slice
         env:

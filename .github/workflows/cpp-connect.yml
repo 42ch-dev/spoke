@@ -423,6 +423,8 @@ jobs:
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
         with:
           shared-key: spoke-rust-cpp-macos
+          # Self-hosted cache uploads are large and slow; restore only.
+          save-if: false
           workspaces: .
 
       - name: Check Rust flag precedence
@@ -532,6 +534,8 @@ jobs:
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
         with:
           shared-key: spoke-rust-cpp-macos-build
+          # Self-hosted cache uploads are large and slow; restore only.
+          save-if: false
           workspaces: .
 
       - name: Check Rust flag precedence

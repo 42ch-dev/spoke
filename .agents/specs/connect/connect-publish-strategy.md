@@ -264,7 +264,7 @@ A module declared in a subdirectory would be versioned by subdirectory-prefixed 
 | Manifest | **Root `Package.swift`** — SPM resolves git-url dependencies from the repo-root manifest only |
 | Product | Library `SpokeConnect`; consumers `.package(url: "https://github.com/42ch-dev/spoke.git", from: "X.Y.Z")` + `.product(name: "SpokeConnect", package: "spoke")` |
 | Targets | `SpokeConnect` at the committed generated path `crates/spoke-connect/bindings/swift/generated/`; `spoke_connectFFI` — local `.binaryTarget` xcframework committed under `crates/spoke-connect/bindings/swift/xcframework/` |
-| xcframework | CI assembles the three-slice xcframework on `[self-hosted, macOS, ARM64]` (fork PRs stay on GitHub-hosted `macos-15`) from the checkout's Rust sources with pinned toolchain 1.98.1 and `--locked` on every pull request that changes code (a docs-only diff short-circuits the build steps), uploads it with a hash manifest, and runs the committed-slice smoke. Slices: macOS arm64, iOS arm64, iOS simulators on arm64 and x86_64. Refresh with `tooling/connect/apply-xcframework-artifact.sh <run-id>` |
+| xcframework | CI assembles the three-slice xcframework with `host`, `slice-macos` and the gate on `[self-hosted, macOS, ARM64]` and the iOS slices + `assemble` on GitHub-hosted `macos-15` (fork PRs stay on `macos-15`) from the checkout's Rust sources with pinned toolchain 1.98.1 and `--locked` on every pull request that changes code (a docs-only diff short-circuits the build steps), uploads it with a hash manifest, and runs the committed-slice smoke. Slices: macOS arm64, iOS arm64, iOS simulators on arm64 and x86_64. Refresh with `tooling/connect/apply-xcframework-artifact.sh <run-id>` |
 | Smoke | `swift build` plus the golden-parity Swift smoke against the committed xcframework's macOS slice; `bindings/swift/IosSmoke/` runs the simulator smoke via `xcodebuild test` |
 | Scale-out | A release-asset `binaryTarget` replaces the committed xcframework only when pre-tag artifact + manifest-checksum automation exists |
 | Generator | First-party `--language swift` from the crate-local CLI |
@@ -340,7 +340,7 @@ Implementation technique: [`.agents/knowledge/architecture-patterns/connect-unif
 ## Where it lives
 
 - `.github/workflows/release.yml` — `publish-npm`, `publish-crates`, `publish-pypi`, `publish-nuget`, `publish-maven` and the `build-connect-ffi` matrix (`linux-x64`, `win-x64`, `osx-arm64`).
-- `.github/workflows/xcframework.yml` — CI-assembled Swift xcframework (`[self-hosted, macOS, ARM64]`; fork PRs: `macos-15`).
+- `.github/workflows/xcframework.yml` — CI-assembled Swift xcframework (`host`/`slice-macos`/gate on `[self-hosted, macOS, ARM64]`; iOS slices + `assemble` on `macos-15`).
 - `.github/workflows/cpp-connect.yml` — C/C++ carrier smoke lanes (`windows-smoke`, `macos-smoke`).
 - `packages/spoke-connect-ts/` — npm `@42ch/spoke-connect`, current metadata and exports in `package.json`.
 - `crates/spoke-connect/Cargo.toml` — crates.io `spoke-connect`, `bindings/**` excluded.

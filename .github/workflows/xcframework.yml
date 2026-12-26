@@ -31,6 +31,7 @@ jobs:
     outputs:
       code: ${{ steps.detect.outputs.code }}
       rebuild: ${{ steps.detect.outputs.rebuild }}
+      macos_runner: ${{ steps.detect.outputs.macos_runner }}
     steps:
       - name: Checkout
         # actions/checkout@v4.2.2
@@ -72,13 +73,20 @@ jobs:
           fi
           echo "code=$code"       >> "$GITHUB_OUTPUT"
           echo "rebuild=$rebuild" >> "$GITHUB_OUTPUT"
+          # Untrusted fork PRs stay on GitHub-hosted VMs; self-hosted runners
+          # execute PR-controlled build scripts.
+          if [[ "${{ github.event_name }}" == "pull_request" && "${{ github.event.pull_request.head.repo.fork }}" == "true" ]]; then
+            echo 'macos_runner=["macos-15"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'macos_runner=["self-hosted","macOS","ARM64"]' >> "$GITHUB_OUTPUT"
+          fi
           echo "code=$code rebuild=$rebuild" >> "$GITHUB_STEP_SUMMARY"
 
   host:
     name: host
     needs: changes
     if: needs.changes.outputs.rebuild == 'true'
-    runs-on: macos-15
+    runs-on: ${{ fromJSON(needs.changes.outputs.macos_runner) }}
     outputs:
       artifact-name: xc-host-${{ github.run_id }}-${{ github.run_attempt }}
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
@@ -88,17 +96,34 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           lfs: true
+      - name: Ensure LFS content
+        # Reused self-hosted workspaces can keep the pointer after checkout.
+        run: git lfs pull
       - name: Setup Rust toolchain (pinned exact stable)
         # dtolnay/rust-toolchain@stable (2026-07-16), pinned for the build.
         uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
         with:
           toolchain: 1.98.1
           targets: aarch64-apple-darwin
+      - name: Prepare self-hosted macOS shims
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          # rust-cache's macOS post step runs `sudo /usr/sbin/purge` and blocks
+          # on the password prompt on self-hosted runners.
+          mkdir -p "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo"
+          printf '#!/bin/sh\nexit 1\n' > "${RUNNER_TEMP}/sudo-shim/sudo"
+          chmod +x "${RUNNER_TEMP}/sudo-shim/sudo"
+          # A mirror cargo wrapper can ignore --target-dir; route through rustup.
+          ln -sf "${HOME}/.cargo/bin/rustup" "${RUNNER_TEMP}/rustup-cargo/cargo"
+          printf '%s\n' "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo" >> "${GITHUB_PATH}"
       - name: Cache Rust dependencies
         # Swatinem/rust-cache@v2.9.1
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
         with:
           shared-key: spoke-rust-xcframework-host
+          # Self-hosted cache uploads are large and slow; restore only.
+          save-if: false
           workspaces: .
       - name: Build host cdylib and Swift bindings
         # Host phase only: bindgen metadata source + generated/ + Headers/.
@@ -123,7 +148,7 @@ jobs:
     name: slice-macos
     needs: changes
     if: needs.changes.outputs.rebuild == 'true'
-    runs-on: macos-15
+    runs-on: ${{ fromJSON(needs.changes.outputs.macos_runner) }}
     outputs:
       artifact-name: xc-slice-macos-arm64-${{ github.run_id }}-${{ github.run_attempt }}
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
@@ -136,10 +161,24 @@ jobs:
         with:
           toolchain: 1.98.1
           targets: aarch64-apple-darwin
+      - name: Prepare self-hosted macOS shims
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          # rust-cache's macOS post step runs `sudo /usr/sbin/purge` and blocks
+          # on the password prompt on self-hosted runners.
+          mkdir -p "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo"
+          printf '#!/bin/sh\nexit 1\n' > "${RUNNER_TEMP}/sudo-shim/sudo"
+          chmod +x "${RUNNER_TEMP}/sudo-shim/sudo"
+          # A mirror cargo wrapper can ignore --target-dir; route through rustup.
+          ln -sf "${HOME}/.cargo/bin/rustup" "${RUNNER_TEMP}/rustup-cargo/cargo"
+          printf '%s\n' "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo" >> "${GITHUB_PATH}"
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
         with:
           shared-key: spoke-rust-xcframework-macos-arm64
+          # Self-hosted cache uploads are large and slow; restore only.
+          save-if: false
           workspaces: .
       - name: Build macos-arm64 staticlib slice
         env:
@@ -203,8 +242,10 @@ jobs:
 
   slice-ios-arm64-sim:
     name: slice-ios-arm64-sim
-    needs: changes
-    if: needs.changes.outputs.rebuild == 'true'
+    # Serialized: queued GitHub-hosted macOS jobs are cancelled after ~15m
+    # while other slices hold the limited macOS runner slots.
+    needs: [changes, slice-ios-arm64]
+    if: needs.changes.outputs.rebuild == 'true' && needs['slice-ios-arm64'].result == 'success'
     runs-on: macos-15
     outputs:
       artifact-name: xc-slice-ios-arm64-simulator-${{ github.run_id }}-${{ github.run_attempt }}
@@ -244,8 +285,8 @@ jobs:
 
   slice-ios-x86_64-sim:
     name: slice-ios-x86_64-sim
-    needs: changes
-    if: needs.changes.outputs.rebuild == 'true'
+    needs: [changes, slice-ios-arm64-sim]
+    if: needs.changes.outputs.rebuild == 'true' && needs['slice-ios-arm64-sim'].result == 'success'
     runs-on: macos-15
     outputs:
       artifact-name: xc-slice-ios-x86_64-simulator-${{ github.run_id }}-${{ github.run_attempt }}
@@ -520,7 +561,7 @@ jobs:
     # Never a condition that can evaluate false: a skipped required job
     # satisfies the required check without proving anything.
     if: ${{ always() }}
-    runs-on: macos-15
+    runs-on: ${{ fromJSON(needs.changes.outputs.macos_runner) }}
     steps:
       - name: Assert gate inputs and worker results
         id: assert
@@ -569,6 +610,11 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           lfs: true
+
+      - name: Ensure LFS content
+        if: steps.assert.outputs.ok == 'true' && needs.changes.outputs.code == 'true'
+        # Reused self-hosted workspaces can keep the pointer after checkout.
+        run: git lfs pull
 
       - name: Run committed Swift consumer smoke
         if: steps.assert.outputs.ok == 'true' && needs.changes.outputs.code == 'true'

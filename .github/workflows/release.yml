@@ -439,7 +439,7 @@ jobs:
 
   build-connect-ffi:
     name: build-connect-ffi (${{ matrix.rid }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner }}
     needs:
       - resolve-tag
       - verify-codegen
@@ -454,13 +454,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-22.04
+          - runner: ubuntu-22.04
             rid: linux-x64
             lib: libspoke_connect.so
-          - os: windows-latest
+          - runner: windows-latest
             rid: win-x64
             lib: spoke_connect.dll
-          - os: macos-15
+          - runner: [self-hosted, macOS, ARM64]
             rid: osx-arm64
             lib: libspoke_connect.dylib
     steps:
@@ -474,6 +474,19 @@ jobs:
       - name: Setup Rust toolchain
         # dtolnay/rust-toolchain@stable (2026-07-16)
         uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+
+      - name: Prepare self-hosted macOS shims
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          # rust-cache's macOS post step runs `sudo /usr/sbin/purge` and blocks
+          # on the password prompt on self-hosted runners.
+          mkdir -p "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo"
+          printf '#!/bin/sh\nexit 1\n' > "${RUNNER_TEMP}/sudo-shim/sudo"
+          chmod +x "${RUNNER_TEMP}/sudo-shim/sudo"
+          # A mirror cargo wrapper can ignore --target-dir; route through rustup.
+          ln -sf "${HOME}/.cargo/bin/rustup" "${RUNNER_TEMP}/rustup-cargo/cargo"
+          printf '%s\n' "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo" >> "${GITHUB_PATH}"
 
       - name: Cache Rust dependencies
         # Swatinem/rust-cache@v2.9.1

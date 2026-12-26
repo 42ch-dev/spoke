@@ -242,8 +242,10 @@ jobs:
 
   slice-ios-arm64-sim:
     name: slice-ios-arm64-sim
-    needs: changes
-    if: needs.changes.outputs.rebuild == 'true'
+    # Serialized: queued GitHub-hosted macOS jobs are cancelled after ~15m
+    # while other slices hold the limited macOS runner slots.
+    needs: [changes, slice-ios-arm64]
+    if: needs.changes.outputs.rebuild == 'true' && needs['slice-ios-arm64'].result == 'success'
     runs-on: macos-15
     outputs:
       artifact-name: xc-slice-ios-arm64-simulator-${{ github.run_id }}-${{ github.run_attempt }}
@@ -283,8 +285,8 @@ jobs:
 
   slice-ios-x86_64-sim:
     name: slice-ios-x86_64-sim
-    needs: changes
-    if: needs.changes.outputs.rebuild == 'true'
+    needs: [changes, slice-ios-arm64-sim]
+    if: needs.changes.outputs.rebuild == 'true' && needs['slice-ios-arm64-sim'].result == 'success'
     runs-on: macos-15
     outputs:
       artifact-name: xc-slice-ios-x86_64-simulator-${{ github.run_id }}-${{ github.run_attempt }}

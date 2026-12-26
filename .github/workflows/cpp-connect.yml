@@ -32,6 +32,7 @@ jobs:
     outputs:
       code: ${{ steps.detect.outputs.code }}
       rebuild: ${{ steps.detect.outputs.rebuild }}
+      macos_runner: ${{ steps.detect.outputs.macos_runner }}
     steps:
       - name: Checkout
         # actions/checkout@v4.2.2
@@ -73,6 +74,13 @@ jobs:
           fi
           echo "code=$code"       >> "$GITHUB_OUTPUT"
           echo "rebuild=$rebuild" >> "$GITHUB_OUTPUT"
+          # Untrusted fork PRs stay on GitHub-hosted VMs; self-hosted runners
+          # execute PR-controlled build scripts.
+          if [[ "${{ github.event_name }}" == "pull_request" && "${{ github.event.pull_request.head.repo.fork }}" == "true" ]]; then
+            echo 'macos_runner=["macos-15"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'macos_runner=["self-hosted","macOS","ARM64"]' >> "$GITHUB_OUTPUT"
+          fi
           echo "code=$code rebuild=$rebuild" >> "$GITHUB_STEP_SUMMARY"
 
   windows-smoke-committed:
@@ -364,7 +372,7 @@ jobs:
     name: macos-smoke-committed
     # PR-time ABI proof on the committed carrier; skipped on docs-only PRs.
     if: ${{ needs.changes.outputs.code == 'true' }}
-    runs-on: [self-hosted, macOS, ARM64]
+    runs-on: ${{ fromJSON(needs.changes.outputs.macos_runner) }}
     timeout-minutes: 30
     env:
       # Keep the higher-precedence global Rust flag channels empty so the
@@ -379,6 +387,10 @@ jobs:
           lfs: true
           fetch-depth: 0
 
+      - name: Ensure LFS content
+        # Reused self-hosted workspaces can keep the pointer after checkout.
+        run: git lfs pull
+
       - name: Setup Node.js
         # actions/setup-node@v4.4.0 — Node 24
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -392,6 +404,19 @@ jobs:
         with:
           toolchain: 1.98.1
           targets: aarch64-apple-darwin
+
+      - name: Prepare self-hosted macOS shims
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          # rust-cache's macOS post step runs `sudo /usr/sbin/purge` and blocks
+          # on the password prompt on self-hosted runners.
+          mkdir -p "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo"
+          printf '#!/bin/sh\nexit 1\n' > "${RUNNER_TEMP}/sudo-shim/sudo"
+          chmod +x "${RUNNER_TEMP}/sudo-shim/sudo"
+          # A mirror cargo wrapper can ignore --target-dir; route through rustup.
+          ln -sf "${HOME}/.cargo/bin/rustup" "${RUNNER_TEMP}/rustup-cargo/cargo"
+          printf '%s\n' "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo" >> "${GITHUB_PATH}"
 
       - name: Cache Rust dependencies
         # Swatinem/rust-cache@v2.9.1
@@ -463,7 +488,7 @@ jobs:
     name: macos-smoke-build
     # Carrier rebuild plus the rebuilt ABI proof on rebuild-triggering PRs.
     if: ${{ needs.changes.outputs.code == 'true' && needs.changes.outputs.rebuild == 'true' }}
-    runs-on: [self-hosted, macOS, ARM64]
+    runs-on: ${{ fromJSON(needs.changes.outputs.macos_runner) }}
     timeout-minutes: 30
     env:
       RUSTFLAGS: ""
@@ -487,6 +512,19 @@ jobs:
         with:
           toolchain: 1.98.1
           targets: aarch64-apple-darwin
+
+      - name: Prepare self-hosted macOS shims
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          # rust-cache's macOS post step runs `sudo /usr/sbin/purge` and blocks
+          # on the password prompt on self-hosted runners.
+          mkdir -p "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo"
+          printf '#!/bin/sh\nexit 1\n' > "${RUNNER_TEMP}/sudo-shim/sudo"
+          chmod +x "${RUNNER_TEMP}/sudo-shim/sudo"
+          # A mirror cargo wrapper can ignore --target-dir; route through rustup.
+          ln -sf "${HOME}/.cargo/bin/rustup" "${RUNNER_TEMP}/rustup-cargo/cargo"
+          printf '%s\n' "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo" >> "${GITHUB_PATH}"
 
       - name: Cache Rust dependencies
         # Swatinem/rust-cache@v2.9.1 — a distinct key: this job's dependency

@@ -439,7 +439,7 @@ jobs:
 
   build-connect-ffi:
     name: build-connect-ffi (${{ matrix.rid }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner }}
     needs:
       - resolve-tag
       - verify-codegen
@@ -454,13 +454,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-22.04
+          - runner: ubuntu-22.04
             rid: linux-x64
             lib: libspoke_connect.so
-          - os: windows-latest
+          - runner: windows-latest
             rid: win-x64
             lib: spoke_connect.dll
-          - os: macos-15
+          - runner: [self-hosted, macOS, ARM64]
             rid: osx-arm64
             lib: libspoke_connect.dylib
     steps:

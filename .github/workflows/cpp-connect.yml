@@ -364,7 +364,7 @@ jobs:
     name: macos-smoke-committed
     # PR-time ABI proof on the committed carrier; skipped on docs-only PRs.
     if: ${{ needs.changes.outputs.code == 'true' }}
-    runs-on: macos-15
+    runs-on: [self-hosted, macOS, ARM64]
     timeout-minutes: 30
     env:
       # Keep the higher-precedence global Rust flag channels empty so the
@@ -463,7 +463,7 @@ jobs:
     name: macos-smoke-build
     # Carrier rebuild plus the rebuilt ABI proof on rebuild-triggering PRs.
     if: ${{ needs.changes.outputs.code == 'true' && needs.changes.outputs.rebuild == 'true' }}
-    runs-on: macos-15
+    runs-on: [self-hosted, macOS, ARM64]
     timeout-minutes: 30
     env:
       RUSTFLAGS: ""

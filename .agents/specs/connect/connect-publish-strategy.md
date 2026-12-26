@@ -264,7 +264,7 @@ A module declared in a subdirectory would be versioned by subdirectory-prefixed 
 | Manifest | **Root `Package.swift`** — SPM resolves git-url dependencies from the repo-root manifest only |
 | Product | Library `SpokeConnect`; consumers `.package(url: "https://github.com/42ch-dev/spoke.git", from: "X.Y.Z")` + `.product(name: "SpokeConnect", package: "spoke")` |
 | Targets | `SpokeConnect` at the committed generated path `crates/spoke-connect/bindings/swift/generated/`; `spoke_connectFFI` — local `.binaryTarget` xcframework committed under `crates/spoke-connect/bindings/swift/xcframework/` |
-| xcframework | CI assembles the three-slice xcframework on `macos-15` from the checkout's Rust sources with pinned toolchain 1.98.1 and `--locked` on every pull request that changes code (a docs-only diff short-circuits the build steps), uploads it with a hash manifest, and runs the committed-slice smoke. Slices: macOS arm64, iOS arm64, iOS simulators on arm64 and x86_64. Refresh with `tooling/connect/apply-xcframework-artifact.sh <run-id>` |
+| xcframework | CI assembles the three-slice xcframework on `[self-hosted, macOS, ARM64]` from the checkout's Rust sources with pinned toolchain 1.98.1 and `--locked` on every pull request that changes code (a docs-only diff short-circuits the build steps), uploads it with a hash manifest, and runs the committed-slice smoke. Slices: macOS arm64, iOS arm64, iOS simulators on arm64 and x86_64. Refresh with `tooling/connect/apply-xcframework-artifact.sh <run-id>` |
 | Smoke | `swift build` plus the golden-parity Swift smoke against the committed xcframework's macOS slice; `bindings/swift/IosSmoke/` runs the simulator smoke via `xcodebuild test` |
 | Scale-out | A release-asset `binaryTarget` replaces the committed xcframework only when pre-tag artifact + manifest-checksum automation exists |
 | Generator | First-party `--language swift` from the crate-local CLI |
@@ -291,7 +291,7 @@ A module declared in a subdirectory would be versioned by subdirectory-prefixed 
 | Layout | `crates/spoke-connect/bindings/cpp/` — both headers, `native/osx-arm64/libspoke_connect_capi.dylib`, `native/win-x64/spoke_connect_capi.dll` + `spoke_connect_capi.dll.lib`, `native/provenance.json`, `Smoke/`, `parity.md`, `ue/`, `README.md` |
 | Generator route | Hand-written headers, no generator; the drift gate is executable: `node tooling/connect/cpp-symbol-check.mjs --header <header> --library <native>` |
 | Parity | `crates/spoke-connect/bindings/cpp/parity.md` maps every production facade member, callback and error variant to its C declaration and C++ counterpart (84 declarations) |
-| CI lane | `.github/workflows/cpp-connect.yml` runs `windows-smoke` on `windows-latest` and `macos-smoke` on `macos-15` for every pull request (run steps short-circuit on docs-only diffs), with path-filtered pushes and manual dispatch |
+| CI lane | `.github/workflows/cpp-connect.yml` runs `windows-smoke` on `windows-latest` and `macos-smoke` on `[self-hosted, macOS, ARM64]` for every pull request (run steps short-circuit on docs-only diffs), with path-filtered pushes and manual dispatch |
 | Distribution | Git-based — headers and per-RID natives resolve together from the tag `vX.Y.Z`; the two carrier libraries are git-lfs objects; no registry feed and no Release archive assets |
 
 **Feasibility gate for community generators** (runs before any generated binding is committed):
@@ -340,7 +340,7 @@ Implementation technique: [`.agents/knowledge/architecture-patterns/connect-unif
 ## Where it lives
 
 - `.github/workflows/release.yml` — `publish-npm`, `publish-crates`, `publish-pypi`, `publish-nuget`, `publish-maven` and the `build-connect-ffi` matrix (`linux-x64`, `win-x64`, `osx-arm64`).
-- `.github/workflows/xcframework.yml` — CI-assembled Swift xcframework (`macos-15`).
+- `.github/workflows/xcframework.yml` — CI-assembled Swift xcframework (`[self-hosted, macOS, ARM64]`).
 - `.github/workflows/cpp-connect.yml` — C/C++ carrier smoke lanes (`windows-smoke`, `macos-smoke`).
 - `packages/spoke-connect-ts/` — npm `@42ch/spoke-connect`, current metadata and exports in `package.json`.
 - `crates/spoke-connect/Cargo.toml` — crates.io `spoke-connect`, `bindings/**` excluded.

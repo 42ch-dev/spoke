@@ -78,7 +78,7 @@ jobs:
     name: host
     needs: changes
     if: needs.changes.outputs.rebuild == 'true'
-    runs-on: macos-15
+    runs-on: [self-hosted, macOS, ARM64]
     outputs:
       artifact-name: xc-host-${{ github.run_id }}-${{ github.run_attempt }}
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
@@ -123,7 +123,7 @@ jobs:
     name: slice-macos
     needs: changes
     if: needs.changes.outputs.rebuild == 'true'
-    runs-on: macos-15
+    runs-on: [self-hosted, macOS, ARM64]
     outputs:
       artifact-name: xc-slice-macos-arm64-${{ github.run_id }}-${{ github.run_attempt }}
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
@@ -164,7 +164,7 @@ jobs:
     name: slice-ios-arm64
     needs: changes
     if: needs.changes.outputs.rebuild == 'true'
-    runs-on: macos-15
+    runs-on: [self-hosted, macOS, ARM64]
     outputs:
       artifact-name: xc-slice-ios-arm64-${{ github.run_id }}-${{ github.run_attempt }}
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
@@ -205,7 +205,7 @@ jobs:
     name: slice-ios-arm64-sim
     needs: changes
     if: needs.changes.outputs.rebuild == 'true'
-    runs-on: macos-15
+    runs-on: [self-hosted, macOS, ARM64]
     outputs:
       artifact-name: xc-slice-ios-arm64-simulator-${{ github.run_id }}-${{ github.run_attempt }}
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
@@ -246,7 +246,7 @@ jobs:
     name: slice-ios-x86_64-sim
     needs: changes
     if: needs.changes.outputs.rebuild == 'true'
-    runs-on: macos-15
+    runs-on: [self-hosted, macOS, ARM64]
     outputs:
       artifact-name: xc-slice-ios-x86_64-simulator-${{ github.run_id }}-${{ github.run_attempt }}
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
@@ -295,7 +295,7 @@ jobs:
       needs['slice-ios-arm64'].result == 'success' &&
       needs['slice-ios-arm64-sim'].result == 'success' &&
       needs['slice-ios-x86_64-sim'].result == 'success'
-    runs-on: macos-15
+    runs-on: [self-hosted, macOS, ARM64]
     env:
       XCFRAMEWORK_OUTPUT_DIR: /tmp/spoke-xc-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
@@ -520,7 +520,7 @@ jobs:
     # Never a condition that can evaluate false: a skipped required job
     # satisfies the required check without proving anything.
     if: ${{ always() }}
-    runs-on: macos-15
+    runs-on: [self-hosted, macOS, ARM64]
     steps:
       - name: Assert gate inputs and worker results
         id: assert

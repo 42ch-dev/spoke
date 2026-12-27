@@ -381,7 +381,9 @@ jobs:
       needs['slice-ios-x86_64-sim'].result == 'success'
     runs-on: ${{ fromJSON(needs.changes.outputs.macos_runner) }}
     env:
-      XCFRAMEWORK_OUTPUT_DIR: ${{ runner.temp }}/spoke-xc-${{ github.run_id }}-${{ github.run_attempt }}
+      # Inside the checkout's gitignored target/ (job-level env cannot read the
+      # runner context); the cleanup step removes it after upload.
+      XCFRAMEWORK_OUTPUT_DIR: ${{ github.workspace }}/target/spoke-xc-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Checkout
         # actions/checkout@v4.2.2 — recipe + manifest tool, no LFS. Full
@@ -599,8 +601,8 @@ jobs:
           retention-days: 5
 
       - name: Clean assembled output
-        # The self-hosted runner's temp dir persists between jobs; remove the
-        # assembled tree after upload so the ~260MB of slices does not pile up.
+        # Remove the assembled tree after upload so the ~260MB of slices does
+        # not linger in the reused self-hosted workspace.
         if: always()
         run: rm -rf "${XCFRAMEWORK_OUTPUT_DIR}"
 

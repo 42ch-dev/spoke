@@ -204,7 +204,7 @@ jobs:
     name: slice-ios-arm64
     needs: changes
     if: needs.changes.outputs.rebuild == 'true'
-    runs-on: macos-15
+    runs-on: ${{ fromJSON(needs.changes.outputs.macos_runner) }}
     outputs:
       artifact-name: xc-slice-ios-arm64-${{ github.run_id }}-${{ github.run_attempt }}
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
@@ -217,10 +217,24 @@ jobs:
         with:
           toolchain: 1.98.1
           targets: aarch64-apple-ios
+      - name: Prepare self-hosted macOS shims
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          # rust-cache's macOS post step runs `sudo /usr/sbin/purge` and blocks
+          # on the password prompt on self-hosted runners.
+          mkdir -p "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo"
+          printf '#!/bin/sh\nexit 1\n' > "${RUNNER_TEMP}/sudo-shim/sudo"
+          chmod +x "${RUNNER_TEMP}/sudo-shim/sudo"
+          # A mirror cargo wrapper can ignore --target-dir; route through rustup.
+          ln -sf "${HOME}/.cargo/bin/rustup" "${RUNNER_TEMP}/rustup-cargo/cargo"
+          printf '%s\n' "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo" >> "${GITHUB_PATH}"
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
         with:
           shared-key: spoke-rust-xcframework-ios-arm64
+          # Self-hosted cache uploads are large and slow; restore only.
+          save-if: false
           workspaces: .
       - name: Build ios-arm64 staticlib slice
         env:
@@ -243,11 +257,11 @@ jobs:
 
   slice-ios-arm64-sim:
     name: slice-ios-arm64-sim
-    # Serialized: queued GitHub-hosted macOS jobs are cancelled after ~15m
-    # while other slices hold the limited macOS runner slots.
+    # Serialized: the self-hosted runner runs one job at a time, and fork PRs
+    # (GitHub-hosted macos-15) must not hold three queued macOS slots at once.
     needs: [changes, slice-ios-arm64]
     if: needs.changes.outputs.rebuild == 'true' && needs['slice-ios-arm64'].result == 'success'
-    runs-on: macos-15
+    runs-on: ${{ fromJSON(needs.changes.outputs.macos_runner) }}
     outputs:
       artifact-name: xc-slice-ios-arm64-simulator-${{ github.run_id }}-${{ github.run_attempt }}
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
@@ -260,10 +274,24 @@ jobs:
         with:
           toolchain: 1.98.1
           targets: aarch64-apple-ios-sim
+      - name: Prepare self-hosted macOS shims
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          # rust-cache's macOS post step runs `sudo /usr/sbin/purge` and blocks
+          # on the password prompt on self-hosted runners.
+          mkdir -p "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo"
+          printf '#!/bin/sh\nexit 1\n' > "${RUNNER_TEMP}/sudo-shim/sudo"
+          chmod +x "${RUNNER_TEMP}/sudo-shim/sudo"
+          # A mirror cargo wrapper can ignore --target-dir; route through rustup.
+          ln -sf "${HOME}/.cargo/bin/rustup" "${RUNNER_TEMP}/rustup-cargo/cargo"
+          printf '%s\n' "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo" >> "${GITHUB_PATH}"
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
         with:
           shared-key: spoke-rust-xcframework-ios-arm64-simulator
+          # Self-hosted cache uploads are large and slow; restore only.
+          save-if: false
           workspaces: .
       - name: Build ios-arm64-simulator staticlib slice
         env:
@@ -288,7 +316,7 @@ jobs:
     name: slice-ios-x86_64-sim
     needs: [changes, slice-ios-arm64-sim]
     if: needs.changes.outputs.rebuild == 'true' && needs['slice-ios-arm64-sim'].result == 'success'
-    runs-on: macos-15
+    runs-on: ${{ fromJSON(needs.changes.outputs.macos_runner) }}
     outputs:
       artifact-name: xc-slice-ios-x86_64-simulator-${{ github.run_id }}-${{ github.run_attempt }}
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
@@ -301,10 +329,24 @@ jobs:
         with:
           toolchain: 1.98.1
           targets: x86_64-apple-ios
+      - name: Prepare self-hosted macOS shims
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          # rust-cache's macOS post step runs `sudo /usr/sbin/purge` and blocks
+          # on the password prompt on self-hosted runners.
+          mkdir -p "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo"
+          printf '#!/bin/sh\nexit 1\n' > "${RUNNER_TEMP}/sudo-shim/sudo"
+          chmod +x "${RUNNER_TEMP}/sudo-shim/sudo"
+          # A mirror cargo wrapper can ignore --target-dir; route through rustup.
+          ln -sf "${HOME}/.cargo/bin/rustup" "${RUNNER_TEMP}/rustup-cargo/cargo"
+          printf '%s\n' "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo" >> "${GITHUB_PATH}"
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
         with:
           shared-key: spoke-rust-xcframework-ios-x86_64-simulator
+          # Self-hosted cache uploads are large and slow; restore only.
+          save-if: false
           workspaces: .
       - name: Build ios-x86_64-simulator staticlib slice
         env:
@@ -337,9 +379,9 @@ jobs:
       needs['slice-ios-arm64'].result == 'success' &&
       needs['slice-ios-arm64-sim'].result == 'success' &&
       needs['slice-ios-x86_64-sim'].result == 'success'
-    runs-on: macos-15
+    runs-on: ${{ fromJSON(needs.changes.outputs.macos_runner) }}
     env:
-      XCFRAMEWORK_OUTPUT_DIR: /tmp/spoke-xc-${{ github.run_id }}-${{ github.run_attempt }}
+      XCFRAMEWORK_OUTPUT_DIR: ${{ runner.temp }}/spoke-xc-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Checkout
         # actions/checkout@v4.2.2 — recipe + manifest tool, no LFS. Full
@@ -555,6 +597,12 @@ jobs:
           path: ${{ runner.temp }}/producer.json
           if-no-files-found: error
           retention-days: 5
+
+      - name: Clean assembled output
+        # The self-hosted runner's temp dir persists between jobs; remove the
+        # assembled tree after upload so the ~260MB of slices does not pile up.
+        if: always()
+        run: rm -rf "${XCFRAMEWORK_OUTPUT_DIR}"
 
   xcframework:
     needs: [changes, host, slice-macos, slice-ios-arm64, slice-ios-arm64-sim, slice-ios-x86_64-sim, assemble]

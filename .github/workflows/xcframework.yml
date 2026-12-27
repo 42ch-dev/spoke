@@ -115,8 +115,10 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo"
           printf '#!/bin/sh\nexit 1\n' > "${RUNNER_TEMP}/sudo-shim/sudo"
           chmod +x "${RUNNER_TEMP}/sudo-shim/sudo"
-          # A mirror cargo wrapper can ignore --target-dir; route through rustup.
+          # A mirror cargo wrapper can ignore --target-dir, and a restored
+          # rust-cache can replace ~/.cargo/bin/rustc; route both through rustup.
           ln -sf "${HOME}/.cargo/bin/rustup" "${RUNNER_TEMP}/rustup-cargo/cargo"
+          ln -sf "${HOME}/.cargo/bin/rustup" "${RUNNER_TEMP}/rustup-cargo/rustc"
           printf '%s\n' "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo" >> "${GITHUB_PATH}"
       - name: Cache Rust dependencies
         # Swatinem/rust-cache@v2.9.1
@@ -125,6 +127,8 @@ jobs:
           shared-key: spoke-rust-xcframework-host
           # Self-hosted cache uploads are large and slow; restore only.
           save-if: false
+          # Never restore a hosted ~/.cargo/bin over the runner's rustup shims.
+          cache-bin: false
           workspaces: .
       - name: Build host cdylib and Swift bindings
         # Host phase only: bindgen metadata source + generated/ + Headers/.
@@ -144,6 +148,11 @@ jobs:
           path: ${{ runner.temp }}/xc-out
           if-no-files-found: error
           retention-days: 1
+
+      - name: Clean worker output
+        # The self-hosted runner's temp dir persists between jobs.
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/xc-out"
 
   slice-macos:
     name: slice-macos
@@ -171,8 +180,10 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo"
           printf '#!/bin/sh\nexit 1\n' > "${RUNNER_TEMP}/sudo-shim/sudo"
           chmod +x "${RUNNER_TEMP}/sudo-shim/sudo"
-          # A mirror cargo wrapper can ignore --target-dir; route through rustup.
+          # A mirror cargo wrapper can ignore --target-dir, and a restored
+          # rust-cache can replace ~/.cargo/bin/rustc; route both through rustup.
           ln -sf "${HOME}/.cargo/bin/rustup" "${RUNNER_TEMP}/rustup-cargo/cargo"
+          ln -sf "${HOME}/.cargo/bin/rustup" "${RUNNER_TEMP}/rustup-cargo/rustc"
           printf '%s\n' "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo" >> "${GITHUB_PATH}"
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
@@ -180,6 +191,8 @@ jobs:
           shared-key: spoke-rust-xcframework-macos-arm64
           # Self-hosted cache uploads are large and slow; restore only.
           save-if: false
+          # Never restore a hosted ~/.cargo/bin over the runner's rustup shims.
+          cache-bin: false
           workspaces: .
       - name: Build macos-arm64 staticlib slice
         env:
@@ -199,6 +212,10 @@ jobs:
           path: ${{ runner.temp }}/xc-out/slices/macos-arm64
           if-no-files-found: error
           retention-days: 1
+
+      - name: Clean worker output
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/xc-out"
 
   slice-ios-arm64:
     name: slice-ios-arm64
@@ -226,8 +243,10 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo"
           printf '#!/bin/sh\nexit 1\n' > "${RUNNER_TEMP}/sudo-shim/sudo"
           chmod +x "${RUNNER_TEMP}/sudo-shim/sudo"
-          # A mirror cargo wrapper can ignore --target-dir; route through rustup.
+          # A mirror cargo wrapper can ignore --target-dir, and a restored
+          # rust-cache can replace ~/.cargo/bin/rustc; route both through rustup.
           ln -sf "${HOME}/.cargo/bin/rustup" "${RUNNER_TEMP}/rustup-cargo/cargo"
+          ln -sf "${HOME}/.cargo/bin/rustup" "${RUNNER_TEMP}/rustup-cargo/rustc"
           printf '%s\n' "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo" >> "${GITHUB_PATH}"
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
@@ -235,6 +254,8 @@ jobs:
           shared-key: spoke-rust-xcframework-ios-arm64
           # Self-hosted cache uploads are large and slow; restore only.
           save-if: false
+          # Never restore a hosted ~/.cargo/bin over the runner's rustup shims.
+          cache-bin: false
           workspaces: .
       - name: Build ios-arm64 staticlib slice
         env:
@@ -254,6 +275,10 @@ jobs:
           path: ${{ runner.temp }}/xc-out/slices/ios-arm64
           if-no-files-found: error
           retention-days: 1
+
+      - name: Clean worker output
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/xc-out"
 
   slice-ios-arm64-sim:
     name: slice-ios-arm64-sim
@@ -283,8 +308,10 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo"
           printf '#!/bin/sh\nexit 1\n' > "${RUNNER_TEMP}/sudo-shim/sudo"
           chmod +x "${RUNNER_TEMP}/sudo-shim/sudo"
-          # A mirror cargo wrapper can ignore --target-dir; route through rustup.
+          # A mirror cargo wrapper can ignore --target-dir, and a restored
+          # rust-cache can replace ~/.cargo/bin/rustc; route both through rustup.
           ln -sf "${HOME}/.cargo/bin/rustup" "${RUNNER_TEMP}/rustup-cargo/cargo"
+          ln -sf "${HOME}/.cargo/bin/rustup" "${RUNNER_TEMP}/rustup-cargo/rustc"
           printf '%s\n' "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo" >> "${GITHUB_PATH}"
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
@@ -292,6 +319,8 @@ jobs:
           shared-key: spoke-rust-xcframework-ios-arm64-simulator
           # Self-hosted cache uploads are large and slow; restore only.
           save-if: false
+          # Never restore a hosted ~/.cargo/bin over the runner's rustup shims.
+          cache-bin: false
           workspaces: .
       - name: Build ios-arm64-simulator staticlib slice
         env:
@@ -311,6 +340,10 @@ jobs:
           path: ${{ runner.temp }}/xc-out/slices/ios-arm64-simulator
           if-no-files-found: error
           retention-days: 1
+
+      - name: Clean worker output
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/xc-out"
 
   slice-ios-x86_64-sim:
     name: slice-ios-x86_64-sim
@@ -338,8 +371,10 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo"
           printf '#!/bin/sh\nexit 1\n' > "${RUNNER_TEMP}/sudo-shim/sudo"
           chmod +x "${RUNNER_TEMP}/sudo-shim/sudo"
-          # A mirror cargo wrapper can ignore --target-dir; route through rustup.
+          # A mirror cargo wrapper can ignore --target-dir, and a restored
+          # rust-cache can replace ~/.cargo/bin/rustc; route both through rustup.
           ln -sf "${HOME}/.cargo/bin/rustup" "${RUNNER_TEMP}/rustup-cargo/cargo"
+          ln -sf "${HOME}/.cargo/bin/rustup" "${RUNNER_TEMP}/rustup-cargo/rustc"
           printf '%s\n' "${RUNNER_TEMP}/sudo-shim" "${RUNNER_TEMP}/rustup-cargo" >> "${GITHUB_PATH}"
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
@@ -347,6 +382,8 @@ jobs:
           shared-key: spoke-rust-xcframework-ios-x86_64-simulator
           # Self-hosted cache uploads are large and slow; restore only.
           save-if: false
+          # Never restore a hosted ~/.cargo/bin over the runner's rustup shims.
+          cache-bin: false
           workspaces: .
       - name: Build ios-x86_64-simulator staticlib slice
         env:
@@ -366,6 +403,10 @@ jobs:
           path: ${{ runner.temp }}/xc-out/slices/ios-x86_64-simulator
           if-no-files-found: error
           retention-days: 1
+
+      - name: Clean worker output
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/xc-out"
 
   assemble:
     name: assemble

@@ -78,7 +78,7 @@
     "@noble/ed25519": "^3.3.0",
     "@noble/hashes": "^2.5.0",
     "canonicalize": "5.1.0",
-    "ws": "^8.23.3"
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@42ch/spoke-fixture-toy-world": "workspace:*",

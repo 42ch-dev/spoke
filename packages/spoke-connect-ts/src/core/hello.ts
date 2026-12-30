@@ -14,6 +14,87 @@ import { canonicalHelloBytes } from "../jcs.js";
 import { CoreError } from "./error.js";
 import { PROTOCOL_VERSION } from "./version.js";
 
+// Closed member sets of the generated `HostCapabilityManifest` schema: the
+// Rust decoder is `#[serde(deny_unknown_fields)]` at every closed level.
+const HOST_MANIFEST_MEMBERS: Record<string, true> = {
+  schema_version: true,
+  host_id: true,
+  roles: true,
+  capabilities: true,
+  namespaces: true,
+  authority: true,
+  extensions: true,
+  tools: true,
+  module_packs: true,
+};
+const HOST_AUTHORITY_MEMBERS: Record<string, true> = { scope_key: true };
+const HOST_MODULE_PACK_MEMBERS: Record<string, true> = {
+  participant: true,
+  dyadic: true,
+  shared: true,
+};
+const TOOL_DESCRIPTOR_MEMBERS: Record<string, true> = {
+  schema_version: true,
+  capability_id: true,
+  op: true,
+  description: true,
+  input: true,
+  output: true,
+  idempotent: true,
+};
+
+function assertClosedMembers(
+  value: unknown,
+  allowed: Record<string, true>,
+  path: string,
+): void {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new CoreError("handshake_failed", `hello ${path} must be an object`);
+  }
+  for (const key of Object.keys(value)) {
+    if (allowed[key] !== true) {
+      throw new CoreError(
+        "handshake_failed",
+        `hello ${path} has unknown member ${key}`,
+      );
+    }
+  }
+}
+
+function assertClosedHostManifest(host: unknown): void {
+  assertClosedMembers(host, HOST_MANIFEST_MEMBERS, "host manifest");
+  const manifest = host as Record<string, unknown>;
+  if (manifest.authority !== undefined) {
+    assertClosedMembers(
+      manifest.authority,
+      HOST_AUTHORITY_MEMBERS,
+      "host manifest authority",
+    );
+  }
+  if (manifest.module_packs !== undefined) {
+    assertClosedMembers(
+      manifest.module_packs,
+      HOST_MODULE_PACK_MEMBERS,
+      "host manifest module_packs",
+    );
+  }
+  if (manifest.tools !== undefined) {
+    if (!Array.isArray(manifest.tools)) {
+      throw new CoreError(
+        "handshake_failed",
+        "hello host manifest tools must be an array",
+      );
+    }
+    manifest.tools.forEach((tool, index) => {
+      assertClosedMembers(
+        tool,
+        TOOL_DESCRIPTOR_MEMBERS,
+        `host manifest tools[${index}]`,
+      );
+    });
+  }
+}
+
 function canonicalBytes(
   peerId: string,
   nonce: string,
@@ -108,6 +189,7 @@ export async function verifyHelloEd25519(
   hello: ConnectHello,
   expectedPeerNonce?: string,
 ): Promise<void> {
+  assertClosedHostManifest(hello.host);
   if (hello.protocol_version !== PROTOCOL_VERSION) {
     throw new CoreError(
       "protocol_version_mismatch",

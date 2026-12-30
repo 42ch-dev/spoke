@@ -456,31 +456,63 @@ describe("connectResponder handshake and session", () => {
   );
 
   it(
-    "caches known and unknown module_packs members on the established adapter (production dial)",
+    "caches a known module_packs manifest and rejects an unknown member on the production dial",
     async () => {
-      // I-000257: the TS dial runs no schema validation, so the production
-      // handshake must cache the wire host verbatim — checking the parsed
-      // value the guard/verifier saw would stay green even if the dial path
-      // stripped members before `#establish` or the getter stopped returning
-      // the stored host.
+      // I-000257: verifyHelloEd25519 rejects unknown manifest members
+      // fail-closed, so the production dial establishes and caches a known
+      // manifest verbatim, while an unknown-member manifest fails the
+      // handshake before establishment and leaves no cached manifest.
       const known = goldenWithModulePacksManifest();
       const unknown = {
         ...known,
         module_packs: { ...(known.module_packs ?? {}), future_pack: [7] },
         future_member: true,
       };
-      for (const responderManifest of [known, unknown]) {
-        const { responder, client } = await dialWithResponder({
-          responderManifest,
+      const knownDial = await dialWithResponder({ responderManifest: known });
+      try {
+        expect(knownDial.client.state).toBe("Established");
+        expect(knownDial.client.remoteManifest).toEqual(known);
+        expect(knownDial.client.remoteManifest.module_packs?.participant).toEqual(
+          [1],
+        );
+      } finally {
+        knownDial.client.close();
+        knownDial.responder.close();
+      }
+
+      const raw = await startRawResponder({ manifest: unknown });
+      let failedClient: RemoteAdapter | undefined;
+      const originalClose = RemoteAdapter.prototype.close;
+      const closeSpy = vi
+        .spyOn(RemoteAdapter.prototype, "close")
+        .mockImplementation(function (this: RemoteAdapter) {
+          failedClient = this;
+          originalClose.call(this);
         });
-        try {
-          expect(client.state).toBe("Established");
-          expect(client.remoteManifest).toEqual(responderManifest);
-          expect(client.remoteManifest.module_packs?.participant).toEqual([1]);
-        } finally {
-          client.close();
-          responder.close();
+      try {
+        await expect(
+          connectRemoteAdapter({
+            transport: raw.clientEnd,
+            localIdentity: { seed: raw.seedClient },
+            localManifest: toolManifest("test-client"),
+            remotePubkey: raw.pubkeyResponder,
+            allowlist: [raw.peerIdResponder],
+          }),
+        ).rejects.toThrowError(
+          expect.objectContaining({
+            code: "handshake_failed",
+            message: expect.stringContaining("future_member"),
+          }),
+        );
+        const closedClient = failedClient;
+        if (closedClient === undefined) {
+          throw new Error("expected the failed dial to close its client adapter");
         }
+        expect(closedClient.state).toBe("Closed");
+        expect(() => closedClient.remoteManifest).toThrow(/not established/);
+      } finally {
+        closeSpy.mockRestore();
+        raw.responder.close();
       }
     },
     15000,

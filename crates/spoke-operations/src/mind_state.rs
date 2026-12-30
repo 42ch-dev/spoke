@@ -180,7 +180,16 @@ fn requires_item_key(delta: &Map<String, Value>, known_slots: &KnownSlotInventor
 /// insert/remove deltas on structured items against `known_slots`, defaulting
 /// to the shipped Participant inventory. The optional derivative `cognition`
 /// CognitionProjection is validated when present.
-pub fn validate_mind_state(
+///
+/// One-argument form for published callers: validates against the shipped
+/// `NARRATIVE_PACK_INVENTORY`.
+pub fn validate_mind_state(value: &Value) -> SpokeResult<()> {
+    validate_mind_state_with_inventory(value, None)
+}
+
+/// Inventory-aware form of [`validate_mind_state`]; `known_slots = None`
+/// defaults to the shipped `NARRATIVE_PACK_INVENTORY`.
+pub fn validate_mind_state_with_inventory(
     value: &Value,
     known_slots: Option<&KnownSlotInventory>,
 ) -> SpokeResult<()> {
@@ -403,7 +412,7 @@ mod tests {
 
     #[test]
     fn validate_mind_state_accepts_valid_record() {
-        assert!(validate_mind_state(&valid_mind_state(), None).is_ok());
+        assert!(validate_mind_state(&valid_mind_state()).is_ok());
     }
 
     #[test]
@@ -415,7 +424,7 @@ mod tests {
             "extensions": {}
         });
 
-        assert!(validate_mind_state(&state, None).is_ok());
+        assert!(validate_mind_state(&state).is_ok());
     }
 
     #[test]
@@ -423,7 +432,7 @@ mod tests {
         let mut state = valid_mind_state();
         state.as_object_mut().unwrap().remove("holder_entry_id");
 
-        let result = validate_mind_state(&state, None);
+        let result = validate_mind_state(&state);
 
         assert!(result.is_reject());
         if let SpokeResult::Reject(reject) = result {
@@ -436,7 +445,7 @@ mod tests {
         let mut state = valid_mind_state();
         state.as_object_mut().unwrap().remove("mind_state_id");
 
-        assert!(validate_mind_state(&state, None).is_reject());
+        assert!(validate_mind_state(&state).is_reject());
     }
 
     #[test]
@@ -447,7 +456,7 @@ mod tests {
             .unwrap()
             .insert("holder_entry_id".into(), json!("  "));
 
-        assert!(validate_mind_state(&state, None).is_reject());
+        assert!(validate_mind_state(&state).is_reject());
     }
 
     #[test]
@@ -458,7 +467,7 @@ mod tests {
             .unwrap()
             .insert("mind_engine".into(), json!({}));
 
-        assert!(validate_mind_state(&state, None).is_reject());
+        assert!(validate_mind_state(&state).is_reject());
     }
 
     #[test]
@@ -469,7 +478,7 @@ mod tests {
             .unwrap()
             .insert("deltas".into(), json!([{ "previous": 1, "next": 2 }]));
 
-        assert!(validate_mind_state(&state, None).is_reject());
+        assert!(validate_mind_state(&state).is_reject());
     }
 
     #[test]
@@ -480,7 +489,7 @@ mod tests {
             .unwrap()
             .insert("deltas".into(), json!([{ "path": "/modules/mental/beliefs" }]));
 
-        assert!(validate_mind_state(&state, None).is_ok());
+        assert!(validate_mind_state(&state).is_ok());
     }
 
     #[test]
@@ -491,7 +500,7 @@ mod tests {
             .unwrap()
             .insert("deltas".into(), json!({ "path": "beliefs" }));
 
-        assert!(validate_mind_state(&state, None).is_reject());
+        assert!(validate_mind_state(&state).is_reject());
     }
 
     #[test]
@@ -502,7 +511,7 @@ mod tests {
             .unwrap()
             .insert("snapshot".into(), json!([]));
 
-        assert!(validate_mind_state(&state, None).is_reject());
+        assert!(validate_mind_state(&state).is_reject());
     }
 
     #[test]
@@ -518,7 +527,7 @@ mod tests {
                 "source_snapshot": { "system": "git", "revision": "4f3c1a0" },
             }),
         );
-        assert!(validate_mind_state(&state, None).is_ok());
+        assert!(validate_mind_state(&state).is_ok());
 
         let mut state = valid_mind_state();
         state.as_object_mut().unwrap().insert(
@@ -530,7 +539,7 @@ mod tests {
                 "span_digest": { "algorithm": "sha256", "value": "A".repeat(64) },
             }),
         );
-        assert!(validate_mind_state(&state, None).is_reject());
+        assert!(validate_mind_state(&state).is_reject());
 
         let mut state = valid_mind_state();
         state.as_object_mut().unwrap().insert(
@@ -542,7 +551,7 @@ mod tests {
                 "content_digest": "x",
             }),
         );
-        assert!(validate_mind_state(&state, None).is_reject());
+        assert!(validate_mind_state(&state).is_reject());
 
         let mut state = valid_mind_state();
         state.as_object_mut().unwrap().insert(
@@ -554,7 +563,7 @@ mod tests {
                 "source_snapshot": ["4f3c1a0", "git"],
             }),
         );
-        assert!(validate_mind_state(&state, None).is_reject());
+        assert!(validate_mind_state(&state).is_reject());
 
         let mut state = valid_mind_state();
         state.as_object_mut().unwrap().insert(
@@ -570,7 +579,7 @@ mod tests {
                 Value::Null
             ]),
         );
-        assert!(validate_mind_state(&state, None).is_reject());
+        assert!(validate_mind_state(&state).is_reject());
 
         let mut state = valid_mind_state();
         state.as_object_mut().unwrap().insert(
@@ -582,7 +591,7 @@ mod tests {
                 "source_snapshot": { "revision": "v1", "system": null },
             }),
         );
-        assert!(validate_mind_state(&state, None).is_reject());
+        assert!(validate_mind_state(&state).is_reject());
 
         let mut state = valid_mind_state();
         state.as_object_mut().unwrap().insert(
@@ -594,7 +603,7 @@ mod tests {
                 "span": [1.0, 2.0],
             }),
         );
-        assert!(validate_mind_state(&state, None).is_reject());
+        assert!(validate_mind_state(&state).is_reject());
     }
 
     #[test]
@@ -605,7 +614,7 @@ mod tests {
             .unwrap()
             .insert("extensions".into(), json!([]));
 
-        assert!(validate_mind_state(&state, None).is_reject());
+        assert!(validate_mind_state(&state).is_reject());
     }
 
     #[test]
@@ -616,7 +625,7 @@ mod tests {
             .unwrap()
             .insert("occurred_at".into(), json!("not-a-timestamp"));
 
-        assert!(validate_mind_state(&state, None).is_reject());
+        assert!(validate_mind_state(&state).is_reject());
     }
 
     #[test]
@@ -638,7 +647,7 @@ mod tests {
                 .unwrap()
                 .insert("occurred_at".into(), value.clone());
             assert!(
-                validate_mind_state(&state, None).is_ok(),
+                validate_mind_state(&state).is_ok(),
                 "expected {} to be accepted",
                 value
             );
@@ -650,7 +659,7 @@ mod tests {
                 .unwrap()
                 .insert("occurred_at".into(), value.clone());
             assert!(
-                validate_mind_state(&state, None).is_reject(),
+                validate_mind_state(&state).is_reject(),
                 "expected {} to be rejected",
                 value
             );
@@ -677,7 +686,7 @@ mod tests {
                 .unwrap()
                 .insert("deltas".into(), json!([{ "path": value }]));
             assert!(
-                validate_mind_state(&state, None).is_ok(),
+                validate_mind_state(&state).is_ok(),
                 "expected {} to be accepted",
                 value
             );
@@ -689,7 +698,7 @@ mod tests {
                 .unwrap()
                 .insert("deltas".into(), json!([{ "path": value }]));
             assert!(
-                validate_mind_state(&state, None).is_reject(),
+                validate_mind_state(&state).is_reject(),
                 "expected {} to be rejected",
                 value
             );
@@ -734,7 +743,7 @@ mod tests {
                 .as_bool()
                 .unwrap_or_else(|| panic!("vector {id} expect.accept"));
             assert_eq!(
-                validate_mind_state(&state, known_slots).is_ok(),
+                validate_mind_state_with_inventory(&state, known_slots).is_ok(),
                 expected_accept,
                 "vector {id}"
             );
@@ -752,9 +761,9 @@ mod tests {
             }]),
         );
 
-        assert!(validate_mind_state(&state, None).is_reject());
+        assert!(validate_mind_state(&state).is_reject());
         let empty = KnownSlotInventory::default();
-        assert!(validate_mind_state(&state, Some(&empty)).is_ok());
+        assert!(validate_mind_state_with_inventory(&state, Some(&empty)).is_ok());
     }
 
     #[test]
@@ -775,7 +784,9 @@ mod tests {
                 "next": { "item_key": "goal_1", "origin": "o" }
             }]),
         );
-        let SpokeResult::Reject(reject) = validate_mind_state(&state, Some(&inventory)) else {
+        let SpokeResult::Reject(reject) =
+            validate_mind_state_with_inventory(&state, Some(&inventory))
+        else {
             panic!("a structured insert without item_key must reject");
         };
         assert_eq!(reject.code, SpokeRejectCode::MissingRequiredField);
@@ -791,7 +802,9 @@ mod tests {
                 "next": { "item_key": "goal_1", "origin": "o" }
             }]),
         );
-        let SpokeResult::Reject(reject) = validate_mind_state(&state, Some(&inventory)) else {
+        let SpokeResult::Reject(reject) =
+            validate_mind_state_with_inventory(&state, Some(&inventory))
+        else {
             panic!("an empty item_key must reject");
         };
         assert_eq!(reject.code, SpokeRejectCode::InvalidInput);
@@ -830,7 +843,7 @@ mod tests {
                 "next": { "record_id": "rec_1" }
             }]),
         );
-        assert!(validate_mind_state(&state, Some(&inventory)).is_ok());
+        assert!(validate_mind_state_with_inventory(&state, Some(&inventory)).is_ok());
     }
 
     #[test]
@@ -841,7 +854,7 @@ mod tests {
             .unwrap()
             .insert("schema_version".into(), json!(0));
 
-        assert!(validate_mind_state(&state, None).is_reject());
+        assert!(validate_mind_state(&state).is_reject());
 
         // SchemaVersion is [1, 2^53-1]: the top endpoint is accepted and
         // the first value above it is refused.
@@ -849,19 +862,25 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .insert("schema_version".into(), json!((1u64 << 53) - 1));
-        assert!(validate_mind_state(&state, None).is_ok());
+        assert!(validate_mind_state(&state).is_ok());
 
         state
             .as_object_mut()
             .unwrap()
             .insert("schema_version".into(), json!(1u64 << 53));
-        assert!(validate_mind_state(&state, None).is_reject());
+        assert!(validate_mind_state(&state).is_reject());
+    }
+
+    #[test]
+    fn validate_mind_state_one_argument_call_uses_default_inventory() {
+        assert!(validate_mind_state(&valid_mind_state()).is_ok());
+        assert!(validate_mind_state(&json!({})).is_reject());
     }
 
     #[test]
     fn validate_mind_state_rejects_null_and_non_object_state() {
-        assert!(validate_mind_state(&Value::Null, None).is_reject());
-        assert!(validate_mind_state(&json!([]), None).is_reject());
-        assert!(validate_mind_state(&json!("mind"), None).is_reject());
+        assert!(validate_mind_state(&Value::Null).is_reject());
+        assert!(validate_mind_state(&json!([])).is_reject());
+        assert!(validate_mind_state(&json!("mind")).is_reject());
     }
 }

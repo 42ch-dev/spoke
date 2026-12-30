@@ -159,6 +159,21 @@ describe("narrative pack constants", () => {
     }
   });
 
+  it("freezes the exported pack ids and reserved-metadata arrays", () => {
+    const exported = [
+      NARRATIVE_PACK_IDS,
+      PARTICIPANT_RESERVED_METADATA,
+      DYADIC_RESERVED_METADATA,
+      SHARED_RESERVED_METADATA,
+    ];
+    for (const values of exported) {
+      expect(Object.isFrozen(values)).toBe(true);
+      expect(() => (values as unknown as string[]).push("mutated")).toThrow(
+        TypeError,
+      );
+    }
+  });
+
   it("freezes the root, mental object and every slot array", () => {
     expect(Object.isFrozen(NARRATIVE_PACK_INVENTORY)).toBe(true);
     expect(Object.isFrozen(NARRATIVE_PACK_INVENTORY.mental)).toBe(true);

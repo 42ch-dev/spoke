@@ -133,11 +133,14 @@ jobs:
       - name: Build host cdylib and Swift bindings
         # Host phase only: bindgen metadata source + generated/ + Headers/.
         env:
+          RUSTUP_TOOLCHAIN: "1.98.1"
           XCFRAMEWORK_LOCKED: "1"
           XCFRAMEWORK_OUTPUT_DIR: ${{ runner.temp }}/xc-out
         run: ./tooling/connect/build-swift-xcframework.sh --phase host
       - name: Record rustc version
         # The aggregate requires every worker to report the same compiler.
+        env:
+          RUSTUP_TOOLCHAIN: "1.98.1"
         run: rustc -Vv > "${{ runner.temp }}/xc-out/rustc-version.txt"
       - name: Upload host artifact
         # actions/upload-artifact@v4.6.2
@@ -196,12 +199,15 @@ jobs:
           workspaces: .
       - name: Build macos-arm64 staticlib slice
         env:
+          RUSTUP_TOOLCHAIN: "1.98.1"
           XCFRAMEWORK_LOCKED: "1"
           XCFRAMEWORK_OUTPUT_DIR: ${{ runner.temp }}/xc-out
         run: >-
           ./tooling/connect/build-swift-xcframework.sh --phase slice
           --slice-id macos-arm64 --target aarch64-apple-darwin
       - name: Record rustc version
+        env:
+          RUSTUP_TOOLCHAIN: "1.98.1"
         run: rustc -Vv > "${{ runner.temp }}/xc-out/slices/macos-arm64/rustc-version.txt"
       - name: Upload slice artifact
         # actions/upload-artifact@v4.6.2
@@ -259,12 +265,15 @@ jobs:
           workspaces: .
       - name: Build ios-arm64 staticlib slice
         env:
+          RUSTUP_TOOLCHAIN: "1.98.1"
           XCFRAMEWORK_LOCKED: "1"
           XCFRAMEWORK_OUTPUT_DIR: ${{ runner.temp }}/xc-out
         run: >-
           ./tooling/connect/build-swift-xcframework.sh --phase slice
           --slice-id ios-arm64 --target aarch64-apple-ios
       - name: Record rustc version
+        env:
+          RUSTUP_TOOLCHAIN: "1.98.1"
         run: rustc -Vv > "${{ runner.temp }}/xc-out/slices/ios-arm64/rustc-version.txt"
       - name: Upload slice artifact
         # actions/upload-artifact@v4.6.2
@@ -324,12 +333,15 @@ jobs:
           workspaces: .
       - name: Build ios-arm64-simulator staticlib slice
         env:
+          RUSTUP_TOOLCHAIN: "1.98.1"
           XCFRAMEWORK_LOCKED: "1"
           XCFRAMEWORK_OUTPUT_DIR: ${{ runner.temp }}/xc-out
         run: >-
           ./tooling/connect/build-swift-xcframework.sh --phase slice
           --slice-id ios-arm64-simulator --target aarch64-apple-ios-sim
       - name: Record rustc version
+        env:
+          RUSTUP_TOOLCHAIN: "1.98.1"
         run: rustc -Vv > "${{ runner.temp }}/xc-out/slices/ios-arm64-simulator/rustc-version.txt"
       - name: Upload slice artifact
         # actions/upload-artifact@v4.6.2
@@ -387,12 +399,15 @@ jobs:
           workspaces: .
       - name: Build ios-x86_64-simulator staticlib slice
         env:
+          RUSTUP_TOOLCHAIN: "1.98.1"
           XCFRAMEWORK_LOCKED: "1"
           XCFRAMEWORK_OUTPUT_DIR: ${{ runner.temp }}/xc-out
         run: >-
           ./tooling/connect/build-swift-xcframework.sh --phase slice
           --slice-id ios-x86_64-simulator --target x86_64-apple-ios
       - name: Record rustc version
+        env:
+          RUSTUP_TOOLCHAIN: "1.98.1"
         run: rustc -Vv > "${{ runner.temp }}/xc-out/slices/ios-x86_64-simulator/rustc-version.txt"
       - name: Upload slice artifact
         # actions/upload-artifact@v4.6.2

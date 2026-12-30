@@ -458,11 +458,10 @@ describe("connectResponder handshake and session", () => {
   it(
     "caches a known module_packs manifest and rejects an unknown member on the production dial",
     async () => {
-      // I-000257: the TS dial runs no schema validation, so the production
-      // handshake must cache the wire host verbatim — checking the parsed
-      // value the guard/verifier saw would stay green even if the dial path
-      // stripped members before `#establish` or the getter stopped returning
-      // the stored host.
+      // I-000257: verifyHelloEd25519 rejects unknown manifest members
+      // fail-closed, so the production dial establishes and caches a known
+      // manifest verbatim, while an unknown-member manifest fails the
+      // handshake before establishment and leaves no cached manifest.
       const known = goldenWithModulePacksManifest();
       const unknown = {
         ...known,

@@ -3,10 +3,10 @@
   "nativeArtifacts": {
     "osx-arm64": {
       "target": "aarch64-apple-darwin",
-      "sourceRevision": "28d8cf8de4fd093174478cd5d109867b8510d02a",
-      "recipeRevision": "ac508b0e487d03b94955af74c8ecab035c00bcfb",
+      "sourceRevision": "191f70b2d401749bc20fb8b4a4a8dec5f36c1c61",
+      "recipeRevision": "ebba318a19ef8718dc6e1250a73e1ff98a4b89a2",
       "rustcVersion": "rustc 1.98.1 (48a229cea 2026-09-01)\nbinary: rustc\ncommit-hash: 48a229ceaefd4985c50990b14116b6d856af0985\ncommit-date: 2026-09-01\nhost: aarch64-apple-darwin\nrelease: 1.98.1\nLLVM version: 22.1.8",
-      "compilerVersion": "Apple clang version 17.0.0 (clang-1700.0.13.5)",
+      "compilerVersion": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
       "buildFlags": {
         "cargoArgs": [
           "build",
@@ -26,16 +26,16 @@
       "artifacts": [
         {
           "path": "libspoke_connect_capi.dylib",
-          "sha256": "8c62aa48e6d75ae7b496c19902ec023f659e9b0c1cbff1f4a0659c97bbb40e48"
+          "sha256": "3eaf936615af316409a12964ee0ac7a7e8ef5c4c4ff903f7cf0a964505926f2e"
         }
       ]
     },
     "win-x64": {
       "target": "x86_64-pc-windows-msvc",
-      "sourceRevision": "28d8cf8de4fd093174478cd5d109867b8510d02a",
-      "recipeRevision": "ac508b0e487d03b94955af74c8ecab035c00bcfb",
+      "sourceRevision": "191f70b2d401749bc20fb8b4a4a8dec5f36c1c61",
+      "recipeRevision": "ebba318a19ef8718dc6e1250a73e1ff98a4b89a2",
       "rustcVersion": "rustc 1.98.1 (48a229cea 2026-09-01)\nbinary: rustc\ncommit-hash: 48a229ceaefd4985c50990b14116b6d856af0985\ncommit-date: 2026-09-01\nhost: x86_64-pc-windows-msvc\nrelease: 1.98.1\nLLVM version: 22.1.8",
-      "compilerVersion": "Microsoft (R) C/C++ Optimizing Compiler Version 19.52.37029 for x64",
+      "compilerVersion": "Microsoft (R) C/C++ Optimizing Compiler Version 19.52.37032 for x64",
       "buildFlags": {
         "cargoArgs": [
           "build",
@@ -58,11 +58,11 @@
       "artifacts": [
         {
           "path": "spoke_connect_capi.dll",
-          "sha256": "4f44e47d46754611a1f33123f40b5b9bc7addfdf8ed0f0651e14c2e77e00d782"
+          "sha256": "c0d1cef35a3530858ec294bfb1d7db611b9243b8b8fe7a5e3252b68aee3b99fb"
         },
         {
           "path": "spoke_connect_capi.dll.lib",
-          "sha256": "12980ab82525b937c7bfa39ae4113bca60adfcacaa89c809933d4f554f35d09f"
+          "sha256": "126f9419d3a3e29f3c3cbfebd5fa997702dde38970db8e7928666b558e009805"
         }
       ]
     }

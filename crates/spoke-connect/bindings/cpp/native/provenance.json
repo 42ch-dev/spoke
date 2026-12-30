@@ -3,7 +3,7 @@
   "nativeArtifacts": {
     "osx-arm64": {
       "target": "aarch64-apple-darwin",
-      "sourceRevision": "191f70b2d401749bc20fb8b4a4a8dec5f36c1c61",
+      "sourceRevision": "de058a326adffea5a33b312b262a73af21d5770f",
       "recipeRevision": "ebba318a19ef8718dc6e1250a73e1ff98a4b89a2",
       "rustcVersion": "rustc 1.98.1 (48a229cea 2026-09-01)\nbinary: rustc\ncommit-hash: 48a229ceaefd4985c50990b14116b6d856af0985\ncommit-date: 2026-09-01\nhost: aarch64-apple-darwin\nrelease: 1.98.1\nLLVM version: 22.1.8",
       "compilerVersion": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
@@ -26,13 +26,13 @@
       "artifacts": [
         {
           "path": "libspoke_connect_capi.dylib",
-          "sha256": "3eaf936615af316409a12964ee0ac7a7e8ef5c4c4ff903f7cf0a964505926f2e"
+          "sha256": "e5a141a973a7e8e204cc63abae30ff0b8e70ace798d307181a12ddad37a3a66c"
         }
       ]
     },
     "win-x64": {
       "target": "x86_64-pc-windows-msvc",
-      "sourceRevision": "191f70b2d401749bc20fb8b4a4a8dec5f36c1c61",
+      "sourceRevision": "de058a326adffea5a33b312b262a73af21d5770f",
       "recipeRevision": "ebba318a19ef8718dc6e1250a73e1ff98a4b89a2",
       "rustcVersion": "rustc 1.98.1 (48a229cea 2026-09-01)\nbinary: rustc\ncommit-hash: 48a229ceaefd4985c50990b14116b6d856af0985\ncommit-date: 2026-09-01\nhost: x86_64-pc-windows-msvc\nrelease: 1.98.1\nLLVM version: 22.1.8",
       "compilerVersion": "Microsoft (R) C/C++ Optimizing Compiler Version 19.52.37032 for x64",
@@ -58,7 +58,7 @@
       "artifacts": [
         {
           "path": "spoke_connect_capi.dll",
-          "sha256": "c0d1cef35a3530858ec294bfb1d7db611b9243b8b8fe7a5e3252b68aee3b99fb"
+          "sha256": "af5240655c67d97457efa81a283b53725bb64e4a709584a49a11b5dac1917d95"
         },
         {
           "path": "spoke_connect_capi.dll.lib",

@@ -1,16 +1,16 @@
 {
   "schemaVersion": 1,
   "xcframework": {
-    "artifact": "spoke-connect-xcframework-52426007122-1",
+    "artifact": "spoke-connect-xcframework-52687913005-1",
     "workflow": "Xcframework",
-    "runId": 52426007122,
+    "runId": 52687913005,
     "runConclusion": "success",
-    "headSha": "60bd749d42957fafbf45a063f353576732b6ac90",
-    "producerCheckout": "60bd749d42957fafbf45a063f353576732b6ac90",
-    "appliedAtHead": "60bd749d42957fafbf45a063f353576732b6ac90",
+    "headSha": "c6605a709a7d4e98b08afc99b3e3c306a65c9bdc",
+    "producerCheckout": "c6605a709a7d4e98b08afc99b3e3c306a65c9bdc",
+    "appliedAtHead": "c6605a709a7d4e98b08afc99b3e3c306a65c9bdc",
     "allowSha": null,
     "declaredRecipe": {
-      "source": ".github/workflows/xcframework.yml@60bd749d42957fafbf45a063f353576732b6ac90",
+      "source": ".github/workflows/xcframework.yml@c6605a709a7d4e98b08afc99b3e3c306a65c9bdc",
       "toolchain": "1.98.1",
       "targets": [
         "aarch64-apple-darwin",
@@ -22,8 +22,8 @@
     },
     "observedRustc": "rustc 1.98.1 (48a229cea 2026-09-01)\nbinary: rustc\ncommit-hash: 48a229ceaefd4985c50990b14116b6d856af0985\ncommit-date: 2026-09-01\nhost: aarch64-apple-darwin\nrelease: 1.98.1\nLLVM version: 22.1.8",
     "manifest": "spoke_connectFFI.xcframework.sha256",
-    "manifestSha256": "313f5aba764b7719c9aebe8f16805803af8db3fc3ef2d68c61b0f2917639e905",
-    "sourceRevision": "191f70b2d401749bc20fb8b4a4a8dec5f36c1c61",
-    "recipeRevision": "60bd749d42957fafbf45a063f353576732b6ac90"
+    "manifestSha256": "a4b6377c4757e9c61142a47d1a1ff882c2c350b3cc54b4e37d1cbaa9355e7896",
+    "sourceRevision": "de058a326adffea5a33b312b262a73af21d5770f",
+    "recipeRevision": "c6605a709a7d4e98b08afc99b3e3c306a65c9bdc"
   }
 }

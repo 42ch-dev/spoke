@@ -5,7 +5,7 @@ plugins {
 
 group = "dev.42ch"
 // Lockstep SemVer — asserted/bumped with tooling/release lockstep surfaces.
-version = "0.20.1"
+version = "0.20.2"
 
 repositories {
     mavenCentral()

@@ -59,7 +59,7 @@ pub use knowledge_view::{
     KnowledgeViewSectionByteRange, KnowledgeViewSectionCatalog, KnowledgeViewSectionDigest,
     ValidatedKnowledgeViewRequest, KNOWLEDGE_VIEW_CAPABILITY,
 };
-pub use mind_state::{validate_mind_state, validate_mind_state_with_inventory};
+pub use mind_state::validate_mind_state;
 pub use narrative::{
     is_open_loop_status_transition, narrative_pack_requirement, narrative_packs_from_manifest,
     transition_open_loop_status, validate_narrative_module, validate_open_loop,

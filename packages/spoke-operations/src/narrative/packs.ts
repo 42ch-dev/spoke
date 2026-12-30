@@ -3,11 +3,11 @@ import type { KnownSlotInventory, NarrativePackId } from "./slot-item.js";
 /**
  * Pack ids in frozen order (`.agents/specs/domain-profiles/narrative-pack-reference-bundle.md` § Runtime inventory).
  */
-export const NARRATIVE_PACK_IDS: readonly NarrativePackId[] = [
+export const NARRATIVE_PACK_IDS: readonly NarrativePackId[] = Object.freeze([
   "participant",
   "dyadic",
   "shared",
-];
+]);
 
 /** Independently versioned Pack wire versions. */
 export const PARTICIPANT_PACK_VERSION = 1;
@@ -15,15 +15,19 @@ export const DYADIC_PACK_VERSION = 2;
 export const SHARED_PACK_VERSION = 2;
 
 /** Reserved container metadata keys, sorted in UTF-16 code-unit order. */
-export const PARTICIPANT_RESERVED_METADATA: readonly string[] = [
+export const PARTICIPANT_RESERVED_METADATA: readonly string[] = Object.freeze([
   "pack_version",
   "psychometric_profile",
   "velocity_tier",
-];
+]);
 
-export const DYADIC_RESERVED_METADATA: readonly string[] = ["pack_version"];
+export const DYADIC_RESERVED_METADATA: readonly string[] = Object.freeze([
+  "pack_version",
+]);
 
-export const SHARED_RESERVED_METADATA: readonly string[] = ["pack_version"];
+export const SHARED_RESERVED_METADATA: readonly string[] = Object.freeze([
+  "pack_version",
+]);
 
 /**
  * Freezes the inventory at every level. `readonly` only constrains the

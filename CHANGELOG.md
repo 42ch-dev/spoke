@@ -6,6 +6,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Release notes for GitHub Releases are extracted from the matching version section here.
+## [0.20.1] - 2026-12-30
+
+
+### Documentation
+
+- Refresh protocol documentation and package guides (#286)
+
+
+### Fixed
+
+- **codegen:** Preserve wire shapes with typify 0.10.2
+
+- **connect,operations:** Closed-schema hello validation, frozen narrative exports, one-arg validate_mind_state (#316)
+
+
+### Internal
+
+- **fixtures:** Drop unused knowledge-ops delivery metadata (#285)
+
+- **harness:** Adopt Morning Star 6.0 harness layout (#296)
+
+- **connect:** Strip QA finding labels from remote comments (#297)
+
+- Run macOS jobs on self-hosted ARM64 runners (#305)
+
+- Run iOS xcframework slices and assemble on self-hosted (#314)
+
+- **connect:** Refresh native carriers from 60bd749d scheduled runs (#315)
+
+- Pin RUSTUP_TOOLCHAIN in xcframework workers (#317)
+
+- **connect:** Refresh native carriers from c6605a70 and de058a32 runs (#318)
+
 ## [0.20.0] - 2026-12-04
 
 

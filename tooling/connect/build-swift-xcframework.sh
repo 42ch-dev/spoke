@@ -125,13 +125,13 @@ fi
 # --locked builds and the pinned toolchain — never +nightly, so a runner
 # image that ships nightly cannot bypass the pin).
 CARGO=(cargo)
-RUSTUP_TOOLCHAIN=()
+TOOLCHAIN_ARGS=()
 RUSTC_TOOLCHAIN=()
 if [[ "${XCFRAMEWORK_LOCKED:-0}" != "1" ]] \
   && command -v rustup >/dev/null 2>&1 \
   && rustup toolchain list | grep -q '^nightly'; then
   CARGO=(cargo +nightly)
-  RUSTUP_TOOLCHAIN=(--toolchain nightly)
+  TOOLCHAIN_ARGS=(--toolchain nightly)
   RUSTC_TOOLCHAIN=(+nightly)
 fi
 
@@ -335,7 +335,7 @@ assert_rustup_targets() {
   local entry triple
   command -v rustup >/dev/null 2>&1 || return 0
   local INSTALLED
-  INSTALLED="$(rustup target list --installed ${RUSTUP_TOOLCHAIN[@]+"${RUSTUP_TOOLCHAIN[@]}"})"
+  INSTALLED="$(rustup target list --installed ${TOOLCHAIN_ARGS[@]+"${TOOLCHAIN_ARGS[@]}"})"
   local MISSING=()
   for triple in "$@"; do
     if ! grep -qx "${triple}" <<<"${INSTALLED}"; then
@@ -344,7 +344,7 @@ assert_rustup_targets() {
   done
   if [[ "${#MISSING[@]}" -gt 0 ]]; then
     echo "error: missing rustup targets for xcframework slices: ${MISSING[*]}" >&2
-    if [[ "${#RUSTUP_TOOLCHAIN[@]}" -gt 0 ]]; then
+    if [[ "${#TOOLCHAIN_ARGS[@]}" -gt 0 ]]; then
       echo "install with: rustup target add --toolchain nightly ${MISSING[*]}" >&2
     else
       echo "install with: rustup target add ${MISSING[*]}" >&2

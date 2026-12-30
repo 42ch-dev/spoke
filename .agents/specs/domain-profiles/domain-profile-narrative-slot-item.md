@@ -97,7 +97,7 @@ The value comes first and the scope second. `validateSlotItems` validates an arr
 
 A rejection is `INVALID_INPUT` with `details.reason` and `details.field` in the grammar of [`domain-profile-narrative-pack-validation.md`](domain-profile-narrative-pack-validation.md) § Diagnostics. The path is relative to the item (`item_key`, `provenance.references[1].id`, `extensions.toy`, `extensions["a-b"]`, `["toy.goal"]`) or to the array (`[1].item_key`); a root failure omits it. A member name is rendered as an identifier only when it matches `^[A-Za-z_][A-Za-z0-9_]*$`; a namespace such as `toy-1` therefore renders bracketed.
 
-`validateMindState` keeps its boolean type guard; `validate_mind_state(value)` validates against the shipped default inventory, and `validate_mind_state_with_inventory(value, known_slots: Option<&KnownSlotInventory>)` takes an optional inventory.
+`validateMindState` keeps its boolean type guard; `validate_mind_state(value, known_slots: Option<&KnownSlotInventory>)` takes an optional inventory.
 
 ### Authority and preservation
 

@@ -361,29 +361,66 @@ describe("signHelloEd25519 / verifyHelloEd25519 (port of hello_crypto.rs)", () =
     ).resolves.toBeUndefined();
   });
 
-  it("pins the older-peer asymmetry: the TS baseline accepts and keeps members it does not schema-validate", async () => {
-    // I-000257: the TS hello path runs no schema validation, so it accepts
-    // and caches manifest members the Rust closed-schema decoder rejects.
-    // Pinned only — adding schema validation here is out of scope.
-    const known = olderPeerManifest("older-peer-typescript-baseline-accepts-member");
-    const unknown = {
-      ...known,
-      module_packs: { ...(known.module_packs as object), future_pack: [7] },
-      future_member: true,
-    };
-    for (const host of [known, unknown]) {
-      // The vector pins a wire manifest shape, not the generated type.
-      const manifest = host as unknown as HostCapabilityManifest;
+  it("accepts the closed golden manifest and the declared module_packs member", async () => {
+    const olderPeer = olderPeerManifest(
+      "older-peer-typescript-baseline-accepts-member",
+    ) as unknown as HostCapabilityManifest;
+    for (const manifest of [
+      goldenManifest(),
+      schemaConformantManifest(),
+      goldenWithModulePacksManifest(),
+      goldenWithEmptyModulePacksManifest(),
+      olderPeer,
+    ]) {
       const hello = await signHelloEd25519(GOLDEN_SEED, GOLDEN_NONCE, manifest);
-      // What the receiving side sees after the wire round trip: the guard
-      // passes, the signature verifies, and the cached host keeps the member.
       const wire = JSON.parse(JSON.stringify(hello)) as ConnectHello;
       expect(isConnectHello(wire)).toBe(true);
       await expect(
         verifyHelloEd25519(GOLDEN_PUBKEY, GOLDEN_PEER_ID, wire),
       ).resolves.toBeUndefined();
-      expect(wire.host).toEqual(host);
-      expect(wire.host.module_packs?.participant).toEqual([1]);
     }
+  });
+
+  it("rejects a hello whose host manifest carries an unknown top-level member (I-000257)", async () => {
+    const known = olderPeerManifest("older-peer-typescript-baseline-accepts-member");
+    const unknown = { ...known, future_member: true };
+    const hello = await signHelloEd25519(
+      GOLDEN_SEED,
+      GOLDEN_NONCE,
+      unknown as unknown as HostCapabilityManifest,
+    );
+    const wire = JSON.parse(JSON.stringify(hello)) as ConnectHello;
+    expect(isConnectHello(wire)).toBe(true);
+    await expect(
+      verifyHelloEd25519(GOLDEN_PUBKEY, GOLDEN_PEER_ID, wire),
+    ).rejects.toThrowError(
+      expect.objectContaining({
+        code: "handshake_failed",
+        message: expect.stringContaining("future_member"),
+      }),
+    );
+  });
+
+  it("rejects an unknown member nested inside module_packs (I-000257)", async () => {
+    const known = olderPeerManifest("older-peer-typescript-baseline-accepts-member");
+    const unknown = {
+      ...known,
+      module_packs: { ...(known.module_packs as object), future_pack: [7] },
+    };
+    const hello = await signHelloEd25519(
+      GOLDEN_SEED,
+      GOLDEN_NONCE,
+      unknown as unknown as HostCapabilityManifest,
+    );
+    const wire = JSON.parse(JSON.stringify(hello)) as ConnectHello;
+    expect(isConnectHello(wire)).toBe(true);
+    await expect(
+      verifyHelloEd25519(GOLDEN_PUBKEY, GOLDEN_PEER_ID, wire),
+    ).rejects.toThrowError(
+      expect.objectContaining({
+        code: "handshake_failed",
+        message: expect.stringContaining("future_pack"),
+      }),
+    );
   });
 });
